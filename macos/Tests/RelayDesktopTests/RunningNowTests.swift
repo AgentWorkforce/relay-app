@@ -41,4 +41,11 @@ final class RunningNowTests: XCTestCase {
         XCTAssertEqual(RunningNowCopy.open(1), "Open running now, 1 task running")
         XCTAssertEqual(RunningNowCopy.waiting(2), "2 wait on you")
     }
+
+    func testThePanelWidthStaysBetween240And440() {
+        XCTAssertEqual(RunningNowWidth.clamp(100), 240)
+        XCTAssertEqual(RunningNowWidth.clamp(320), 320)
+        XCTAssertEqual(RunningNowWidth.clamp(900), 440)
+        XCTAssertEqual(RunningNowWidth.clamp(.nan), 288)
+    }
 }

@@ -3,6 +3,17 @@ import Foundation
 /// The Orchestrator's "Running now" panel (spec Part B §3.3): one row per
 /// work stream with a running session or one waiting on you, from Skip's
 /// projects. `gtk/src/models/running_now.rs` on Linux and Windows.
+/// The panel's width (spec Part A §6.1): 288 to start, dragged between
+/// 240 and 440.
+public enum RunningNowWidth {
+    public static let standard = 288.0
+    public static let minimum = 240.0
+    public static let maximum = 440.0
+    public static func clamp(_ width: Double) -> Double {
+        width.isFinite ? min(max(width, minimum), maximum) : standard
+    }
+}
+
 public enum RunningNowCopy {
     public static let title = "Running now"
     public static let tasks = "Tasks"

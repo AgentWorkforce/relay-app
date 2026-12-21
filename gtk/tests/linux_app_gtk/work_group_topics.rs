@@ -156,6 +156,11 @@ fn running_now_lists_streams_and_folds(runtime: &tokio::runtime::Runtime) {
     assert_eq!(case.app.page(), Page::Home);
     let shell = case.app.shell().unwrap();
     let panel = shell.running_now.panel.clone();
+    assert_eq!(
+        named::<gtk::Box>(&shell.running_now.frame, "running-now-resize").len(),
+        1,
+        "the panel's left edge resizes it"
+    );
     case.pump(|_| labels(&panel).contains(&"Busy task".to_string()));
     let shown = labels(&panel);
     for expected in [RUNNING_NOW_TITLE, RUNNING_NOW_TASKS, "Busy task", "Session b", "2"] {

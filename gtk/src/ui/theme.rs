@@ -394,6 +394,7 @@ button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 
 .new-session-choice-label { padding: 6px 10px; font-size: 13px; }
 .new-session-send { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; background: #2f7bb0; color: white; }
 .new-session-send:disabled { background: $card; color: $tertiary; }
+.running-now-resize { min-width: 6px; margin-right: -6px; }
 .running-now { border-left: 1px solid $border; background-color: $window; }
 .running-now-head { min-height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid $hairline; }
 .running-now-title { font-size: 13px; font-weight: 500; color: $text; }
