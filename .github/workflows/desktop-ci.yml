@@ -215,8 +215,8 @@ jobs:
           # Repository variables pick each runner, so moving a lane to another
           # provider is a settings change; each falls back to a GitHub-hosted
           # runner when its variable is unset.
-          MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
-          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
+          MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_CHECKS_ARM64_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_CHECKS_X64_RUNNER || vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
           # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
           # Release's own Windows jobs, which build and sign the installers
           # and keep CI_WINDOWS_RUNNER.

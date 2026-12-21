@@ -19,12 +19,16 @@ repository variable.
 | `DEPLOY_LINUX_RUNNER` | `ubuntu-latest` |
 | `CI_MACOS_ARM64_RUNNER` | `macos-15` |
 | `CI_MACOS_X64_RUNNER` | `macos-15-intel` |
+| `CI_MACOS_CHECKS_ARM64_RUNNER` | `CI_MACOS_ARM64_RUNNER` |
+| `CI_MACOS_CHECKS_X64_RUNNER` | `CI_MACOS_X64_RUNNER` |
 | `CI_WINDOWS_RUNNER` | `windows-latest` |
 | `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
-The macOS variables also choose the runners that sign and notarize release
-disk images; after changing one, publish a beta release and check its images
+`CI_MACOS_CHECKS_ARM64_RUNNER` and `CI_MACOS_CHECKS_X64_RUNNER` move only Desktop
+CI's macOS tests and unsigned packages, so CI can use our own Mac minis
+(`sf-mini-relay`) while release signing stays where it is. The other macOS
+variables also choose the runners that sign and notarize release disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
 toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
 Setup with Chocolatey, or winget where Chocolatey is missing, when the image
