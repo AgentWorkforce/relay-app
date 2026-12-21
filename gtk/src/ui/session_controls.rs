@@ -123,13 +123,13 @@ impl SessionControls {
             choices.push(choice(app, &activity, "is", value, label));
         }
 
-        let harness = section("Harnesses");
+        let harness = section("Agent tool");
         columns.append(&harness);
         columns.append(&activity);
         let messages = section("Messages");
         for (value, label) in [
-            ("on-relay", "Receives messages"),
-            ("off-relay", "Does not receive messages"),
+            ("on-relay", "On the relay"),
+            ("off-relay", "Not on the relay"),
         ] {
             choices.push(choice(app, &messages, "is", value, label));
         }
@@ -141,9 +141,9 @@ impl SessionControls {
         let upload = section("Upload");
         for (value, label) in [
             ("", "Any upload status"),
-            ("in-progress", "In progress"),
+            ("in-progress", "Waiting to upload"),
             ("uploaded", "Uploaded"),
-            ("local", "Not uploading"),
+            ("local", "Local only"),
             ("discovering", "Indexing"),
         ] {
             choices.push(choice(app, &upload, "upload", value, label));
@@ -413,7 +413,7 @@ impl SessionControls {
             let mut choices = self.choices.borrow_mut();
             choices.retain(|choice| choice.field != "harness");
             widgets::clear(&self.harness);
-            self.harness.append(&section_label("Harnesses"));
+            self.harness.append(&section_label("Agent tool"));
             choices.push(choice(app, &self.harness, "harness", "", "Any harness"));
             for source in sources {
                 choices.push(choice(

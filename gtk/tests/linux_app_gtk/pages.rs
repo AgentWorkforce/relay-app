@@ -317,7 +317,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     case.pump(|_| filters.is_mapped() && filters.width() > 0);
     case.app.focus_search();
     case.pump(|_| popover.is_visible());
-    assert!(labels(&popover).contains(&"Harnesses".into()));
+    assert!(labels(&popover).contains(&"Agent tool".into()));
     assert!(labels(&popover).contains(&"Status".into()));
     assert!(labels(&popover).contains(&"Projects".into()));
     let before_keys = case.chats();
@@ -2632,6 +2632,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "saved_views_default_on_first_open",
         saved_views_default_on_first_open,
     ),
+    ("filter_menu_toggles_its_tags", filter_menu_toggles_its_tags),
     (
         "confirmed_cloud_delete_still_runs_after_hide_excludes_upload",
         confirmed_cloud_delete_still_runs_after_hide_excludes_upload,
@@ -3026,6 +3027,44 @@ fn saved_views_save_restore_and_delete(runtime: &tokio::runtime::Runtime) {
         .map(|view| view.name)
         .collect();
     assert_eq!(names, ["On the relay", "Not uploaded"]);
+}
+
+/// As the Mac's `testFilterMenuTogglesItsTagsAndCountsThem`.
+fn filter_menu_toggles_its_tags(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.show_window();
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let menu: gtk::MenuButton =
+        named(&shell.agent_chats.search_controls, "session-filter-menu").remove(0);
+    assert!(!shell.agent_chats.filter_count.is_visible());
+    menu.popup();
+    case.settle();
+    let pop = menu.popover().unwrap();
+    assert_eq!(
+        ["Active", "On the relay", "Local only"]
+            .iter()
+            .map(|title| buttons(&pop, title).len())
+            .collect::<Vec<_>>(),
+        [1, 1, 1]
+    );
+    for title in ["Active", "On the relay", "Local only"] {
+        buttons(&pop, title)[0].emit_clicked();
+        case.settle();
+    }
+    assert_eq!(
+        case.app.with_state(|state| state.session_search.clone()),
+        "is:active is:on-relay upload:local "
+    );
+    assert!(shell.agent_chats.filter_count.is_visible());
+    assert_eq!(shell.agent_chats.filter_count.label(), "3");
+    buttons(&pop, "On the relay")[0].emit_clicked();
+    case.settle();
+    assert_eq!(shell.agent_chats.filter_count.label(), "2");
+    case.app.set_session_search("");
+    case.settle();
+    assert!(!shell.agent_chats.filter_count.is_visible());
 }
 
 fn saved_views_default_on_first_open(runtime: &tokio::runtime::Runtime) {
