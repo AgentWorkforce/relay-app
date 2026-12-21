@@ -31,8 +31,15 @@ pub struct Shell {
     /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
-    /// Home's and a machine's title, in the header beside the brand.
+    /// The title bar's breadcrumbs: a muted parent, a chevron, and the
+    /// current place, or the open session's editable title.
+    pub breadcrumbs: gtk::Box,
+    pub breadcrumb_parent: gtk::Button,
+    breadcrumb_separator: gtk::Widget,
+    /// The current place's crumb.
     pub header_title: gtk::Label,
+    /// Holds the open session's editable title (Sessions › title).
+    pub breadcrumb_session: gtk::Box,
     pub header: gtk::Box,
     navigation: history::Navigation,
     pub header_search: gtk::Box,
@@ -88,19 +95,45 @@ impl Shell {
         sessions_button.connect_clicked(move |_| home());
         let navigation = history::Navigation::build(app);
         header.append(&navigation.root);
+        let breadcrumbs = hbox(6, &["breadcrumbs"]);
+        breadcrumbs.set_valign(gtk::Align::Center);
+        breadcrumbs.set_hexpand(true);
+        let breadcrumb_parent = gtk::Button::with_label("");
+        breadcrumb_parent.add_css_class("flat");
+        breadcrumb_parent.add_css_class("crumb-parent");
+        widgets::action_cursor(&breadcrumb_parent);
+        breadcrumb_parent.set_valign(gtk::Align::Center);
+        let up = app.on(App::open_breadcrumb_parent);
+        breadcrumb_parent.connect_clicked(move |_| up());
+        breadcrumbs.append(&breadcrumb_parent);
+        let breadcrumb_separator = widgets::icon("pan-end-symbolic", 14);
+        breadcrumb_separator.add_css_class("crumb-separator");
+        breadcrumbs.append(&breadcrumb_separator);
         let header_title = text("", &["header-title"]).ellipsized();
         header_title.set_valign(gtk::Align::Center);
-        header_title.set_hexpand(true);
         header_title.set_visible(false);
-        header.append(&header_title);
+        breadcrumbs.append(&header_title);
+        let breadcrumb_session = hbox(0, &[]);
+        breadcrumb_session.set_valign(gtk::Align::Center);
+        breadcrumb_session.set_hexpand(true);
+        breadcrumbs.append(&breadcrumb_session);
+        header.append(&breadcrumbs);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
         header.append(&header_search);
-        let settings_back = super::session_open::back_to_sessions_button();
+        // Settings' left panel starts with Back to app; it is put back at the
+        // top of the rows each time Settings draws them.
         let back_home = app.on(|app| app.open_section(Section::Mine));
-        settings_back.connect_clicked(move |_| back_home());
-        header.insert_child_after(&settings_back, Some(&navigation.root));
+        let settings_back = widgets::sidebar_row(
+            crate::models::SIDEBAR_BACK_TO_APP,
+            widgets::RowExtras {
+                icon: Some("go-previous-symbolic"),
+                ..Default::default()
+            },
+            back_home,
+        );
+        super::zoom::margins(&settings_back, 0, 0, 8, 0);
         let account_button = gtk::Button::new();
         account_button.add_css_class("flat");
         account_button.add_css_class("header-account");
@@ -160,9 +193,9 @@ impl Shell {
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
-        // The existing editable session title belongs in the page header.
+        // The editable session title is the title bar's last crumb.
         // Keeping it mapped also retains its one click-away observer.
-        pages.chat.session_heading.append(&pages.sessions.transcript.title_group);
+        breadcrumb_session.append(&pages.sessions.transcript.title_group);
         pages.chat.controls.pane.add_overlay(&pages.sessions.transcript.hide_details);
         // The selected session's controls sit in Chat's details panel.
         pages
@@ -203,7 +236,11 @@ impl Shell {
             frame,
             root,
             sessions_button,
+            breadcrumbs,
+            breadcrumb_parent,
+            breadcrumb_separator: breadcrumb_separator.upcast(),
             header_title,
+            breadcrumb_session,
             header,
             navigation,
             header_search,
@@ -335,26 +372,52 @@ impl App {
         shell
             .settings_back
             .set_visible(section == Section::Settings);
-        // Home and a machine's page show their title where the search is.
-        let titled = section != Section::Settings;
         if let Some(search) = shell.header_search.first_child() {
-            search.set_visible(section != Section::Settings && !titled);
+            search.set_visible(false);
         }
-        shell.header_title.set_visible(titled);
-        if titled {
-            let title = match page {
-                Page::Machine => self.shown_machine_name(),
-                // The Orchestrator's title bar has no title.
-                Page::Home => String::new(),
-                _ => page.title().to_string(),
-            };
-            shell.header_title.set_text(&title);
-        }
+        self.render_breadcrumbs();
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
         self.render_account_button(&shell);
         self.render_skip_panel();
+    }
+
+    /// The title bar's breadcrumbs, as the Mac's `WorkspaceShell`: none on
+    /// the Orchestrator, the place elsewhere, Sessions › the session's title
+    /// while one is open, and Settings › the page in Settings.
+    pub fn render_breadcrumbs(&self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let page = self.page();
+        let session = page == Page::Chat && shell.pages.chat.local_session.get();
+        let parent = match page {
+            Page::Settings(_) => Some(crate::models::SIDEBAR_SETTINGS),
+            _ if session => Some(crate::models::SIDEBAR_SESSIONS),
+            _ => None,
+        };
+        let current = match page {
+            Page::Home => String::new(),
+            Page::Machine => self.shown_machine_name(),
+            Page::Settings(pane) => pane.title().to_string(),
+            _ if session => String::new(),
+            _ => page.title().to_string(),
+        };
+        shell.breadcrumb_parent.set_label(parent.unwrap_or_default());
+        shell.breadcrumb_parent.set_visible(parent.is_some());
+        shell.breadcrumb_separator.set_visible(parent.is_some());
+        shell.header_title.set_text(&current);
+        shell.header_title.set_visible(!current.is_empty());
+        shell.breadcrumb_session.set_visible(session);
+    }
+
+    /// A parent crumb: Sessions from a session, Settings' first page.
+    fn open_breadcrumb_parent(&self) {
+        match self.page() {
+            Page::Settings(_) => self.go(Page::Settings(Pane::General)),
+            _ => self.go(Page::Sessions),
+        }
     }
 
     pub fn render_topbar(&self) {

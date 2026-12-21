@@ -46,8 +46,8 @@ pub(super) fn diagnostics_has_one_heading_and_single_line_request_columns(
             }
         });
         assert_eq!(
-            headings, 2,
-            "One sidebar destination and one content heading"
+            headings, 3,
+            "One sidebar destination, the title bar's crumb and one content heading"
         );
         let mut rows = Vec::new();
         walk(&shell.settings.column.clone().upcast(), &mut |widget| {

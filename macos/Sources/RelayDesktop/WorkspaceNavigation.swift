@@ -170,6 +170,50 @@ struct SidebarRow: View {
     }
 }
 
+/// The main title bar's breadcrumbs: parents muted and clickable, the
+/// current place in ink, separated by a faint chevron.
+struct Breadcrumbs<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 6) { content }
+            .zoomFont(size: 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct BreadcrumbParent: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).lineLimit(1)
+                .foregroundStyle(hovering ? CloudTheme.foreground : CloudTheme.secondary)
+        }
+        .buttonStyle(.plain).fixedSize()
+        .onHover { hovering = $0 }
+        .help(title)
+    }
+}
+
+struct BreadcrumbSeparator: View {
+    var body: some View {
+        Image(systemName: "chevron.right").zoomFont(size: 11, weight: .medium)
+            .foregroundStyle(CloudTheme.placeholder).accessibilityHidden(true)
+    }
+}
+
+struct BreadcrumbCurrent: View {
+    let title: String
+
+    var body: some View {
+        Text(title).fontWeight(.medium).foregroundStyle(CloudTheme.foreground).lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// Your machines' page for another computer: its agents on the relay. An
 /// agent opens to its session, read from Agent Relay's history.
 struct MachinePage: View {

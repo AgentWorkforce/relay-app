@@ -108,7 +108,9 @@ import Vision
         XCTAssertFalse(app.showsSessionDetails)
         try await click("System prompt", in: host, window: window)
         XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("PRIVATE SETUP BODY") })
-        try await click("Details", in: host, window: window)
+        // Show details sits at the conversation's top left, 24 points under
+        // the 40-point title bar and 16 in from the side panel.
+        try await click(at: CGPoint(x: WorkspaceNavigation.width + 16 + 14, y: host.bounds.height - (40 + 24 + 14)), window: window, host: host)
         XCTAssertTrue(app.showsSessionDetails)
         let details = try recognized(in: host).map(\.text).joined(separator: "\n")
         for label in ["Sharing", "Messages", "Upload"] {
@@ -189,6 +191,15 @@ import Vision
                     y: region.minY + box.minY * region.height, width: box.width * region.width, height: box.height * region.height))
             }
         }
+    }
+
+    private func click(at point: CGPoint, window: NSWindow, host: NSView) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
     }
 
     private func click(_ label:String, in host:NSView, window:NSWindow) async throws {
