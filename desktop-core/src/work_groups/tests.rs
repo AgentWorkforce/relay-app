@@ -16,6 +16,7 @@ fn status(status: u16, message: &str) -> CloudError {
     CloudError::Status {
         status,
         message: Some(message.into()),
+        code: None,
     }
 }
 

@@ -48,6 +48,7 @@ pub async fn exchange_handoff(
         return Err(CloudError::Status {
             status: answer.status,
             message: Some("Agent Relay did not return a renewable session.".into()),
+            code: None,
         });
     };
     Ok(CloudSession {

@@ -92,6 +92,6 @@ pub(super) fn validate_native_capability(reply: &Value) -> Result<(), CloudError
     {
         Ok(())
     } else {
-        Err(CloudError::Status { status: 426, message: Some("Hosted Agent Relay needs an update before this desktop can safely connect provider chats.".into()) })
+        Err(CloudError::Status { status: 426, message: Some("Hosted Agent Relay needs an update before this desktop can safely connect provider chats.".into()), code: None })
     }
 }
