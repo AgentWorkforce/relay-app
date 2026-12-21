@@ -51,7 +51,7 @@ pub use database::{
 };
 pub use exclusions::{
     is_explicitly_excluded, is_shareable, set_policy_excluded, set_session_excluded,
-    user_exclusions,
+    user_exclusions, withhold_started_before,
 };
 pub use pending::read as pending_sessions;
 mod feed;

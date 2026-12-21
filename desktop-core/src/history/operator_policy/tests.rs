@@ -385,7 +385,70 @@ fn document(revision: i64) -> Document {
         version: 1,
         revision,
         settings: BTreeMap::from([(SHARING_MODE.to_string(), json!("all"))]),
+        sharing_mode_since: None,
     }
+}
+
+#[test]
+fn sharing_mode_since_is_kept_only_while_new_is_enforced() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |entry: Option<Entry>| {
+        let saved = json!({ "workspaces": { WORKSPACE: entry } });
+        std::fs::write(dir.path().join(FILE), serde_json::to_vec(&saved).unwrap()).unwrap();
+    };
+    let new_since = |since: Option<&str>| Document {
+        settings: BTreeMap::from([(SHARING_MODE.to_string(), json!("new"))]),
+        sharing_mode_since: since.map(str::to_string),
+        ..document(6)
+    };
+    let saved = |document: Document| apply(None, WORKSPACE, Fetched::Policy(document), 1);
+
+    // The served document parses with or without the field.
+    let Fetched::Policy(parsed) = parse_access_me(&json!({ "policy": {
+        "version": 1, "revision": 6, "settings": { "sharing_mode": "new" },
+        "sharing_mode_since": "2026-12-01T00:00:00.000Z" } }))
+    else {
+        panic!("parsed")
+    };
+    assert_eq!(
+        parsed.sharing_mode_since.as_deref(),
+        Some("2026-12-01T00:00:00.000Z")
+    );
+
+    let entry = saved(new_since(Some("2026-12-01T00:00:00.000Z")));
+    assert_eq!(
+        entry.as_ref().unwrap().sharing_mode_since,
+        Some(1_796_083_200_000)
+    );
+    write(entry.clone());
+    assert_eq!(
+        new_sessions_since_in(dir.path(), WORKSPACE),
+        Some(1_796_083_200_000)
+    );
+    assert_eq!(new_sessions_since_in(dir.path(), "another"), None);
+
+    // Not read from Cloud yet (a sign-in waiting for its read): nothing.
+    write(Some(Entry {
+        fetched_at: None,
+        ..entry.clone().unwrap()
+    }));
+    assert_eq!(new_sessions_since_in(dir.path(), WORKSPACE), None);
+    // A deployment default `new` carries no time; an unreadable time is none.
+    write(saved(new_since(None)));
+    assert_eq!(new_sessions_since_in(dir.path(), WORKSPACE), None);
+    write(saved(new_since(Some("yesterday"))));
+    assert_eq!(new_sessions_since_in(dir.path(), WORKSPACE), None);
+    // Another mode, even with a stray time, or no policy any more: nothing.
+    let all = Document {
+        sharing_mode_since: Some("2026-12-01T00:00:00.000Z".into()),
+        ..document(7)
+    };
+    let relaxed = apply(entry.clone(), WORKSPACE, Fetched::Policy(all), 2);
+    assert_eq!(relaxed.as_ref().unwrap().sharing_mode_since, None);
+    write(relaxed);
+    assert_eq!(new_sessions_since_in(dir.path(), WORKSPACE), None);
+    let absent = apply(entry, WORKSPACE, Fetched::Absent, 3);
+    assert_eq!(absent.as_ref().unwrap().sharing_mode_since, None);
 }
 
 #[tokio::test]

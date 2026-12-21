@@ -51,12 +51,17 @@ pub(super) fn deliver(
         .state
         .set_acquisition_account(Some(crate::history::acquisition::account_for(config)));
     reconcile_acquisition(session, config);
+    let since = crate::history::operator_policy::new_sessions_since_in(
+        &crate::history::retention::app_data_dir(),
+        &config.workspace_id,
+    );
     deliver_on(
         session,
         config,
         &receiver,
         &|| stopping(cancelled),
         oops_window_ms,
+        since,
     )
 }
 
@@ -173,6 +178,7 @@ pub(super) fn deliver_with_receiver(
         receiver,
         cancelled,
         None,
+        None,
     )
 }
 /// The operator policy's oops window for this delivery pass: it holds each
@@ -209,17 +215,32 @@ pub(super) fn deliver_under_policy(
         return Ok(None);
     };
     let session = &mut worker::DrainSession::open(db_path)?;
-    deliver_on(session, config, receiver, &|| false, oops_window_ms).map(Some)
+    let since =
+        crate::history::operator_policy::new_sessions_since_in(app_data_dir, &config.workspace_id);
+    deliver_on(session, config, receiver, &|| false, oops_window_ms, since).map(Some)
 }
 /// One delivery pass. `oops_window_ms` holds each session's records that
 /// long after its last activity (the operator policy's oops window).
+/// `new_sessions_since` (the organization's `sharing_mode_since` while it
+/// enforces `new`) withholds, before anything is prepared, every session that
+/// started earlier: the server never stores those, so sending them only
+/// costs uploads (and, on an older server, a refusal per session).
 fn deliver_on(
     session: &mut worker::DrainSession,
     config: &Config,
     receiver: &dyn worker::Receiver,
     cancelled: &(dyn Fn() -> bool + Sync),
     oops_window_ms: Option<i64>,
+    new_sessions_since: Option<i64>,
 ) -> Result<delivery::DeliveryStatus> {
+    if let Some(since) = new_sessions_since {
+        let withheld = delivery::withhold_started_before(session.connection()?, since)?;
+        if withheld > 0 {
+            eprintln!(
+                "delivery withheld sessions started before the sharing policy count={withheld}"
+            );
+        }
+    }
     // Registered agent names reach the store before the drain fills a batch,
     // so this pass's change feed carries them through filling and scrub like
     // any other change. An idle pass whose names are unchanged does nothing.

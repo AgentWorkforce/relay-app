@@ -98,6 +98,11 @@ pub struct Document {
     pub revision: i64,
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,
+    /// When the organization saved `sharing_mode: new` (RFC 3339), served
+    /// while the mode is `new`: sessions that started earlier are not shared
+    /// (see [`new_sessions_since_in`]).
+    #[serde(default)]
+    pub sharing_mode_since: Option<String>,
 }
 
 /// What one read of the policy found.
@@ -275,6 +280,10 @@ pub struct Entry {
     /// Uploads were paused here while the policy was unknown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// The document's `sharing_mode_since` (Unix milliseconds) while it
+    /// enforces `sharing_mode: new`; `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing_mode_since: Option<i64>,
 }
 
 /// What applies to a workspace now.
@@ -312,13 +321,45 @@ pub fn apply(
                 .is_none_or(|cached| document.revision >= cached)
             {
                 entry.revision = Some(document.revision);
+                entry.sharing_mode_since = since_of(&document);
                 entry.settings = document.settings;
             }
         }
-        None => entry.settings.clear(),
+        None => {
+            entry.settings.clear();
+            entry.sharing_mode_since = None;
+        }
     }
     entry.fetched_at = Some(now);
     Some(entry)
+}
+
+/// The organization's "new sessions only" time from `document`: only while it
+/// enforces `sharing_mode: new`, and only a time this build can read.
+fn since_of(document: &Document) -> Option<i64> {
+    if document.settings.get(SHARING_MODE).and_then(Value::as_str) != Some("new") {
+        return None;
+    }
+    let since = document.sharing_mode_since.as_deref()?;
+    chrono::DateTime::parse_from_rfc3339(since)
+        .ok()
+        .map(|at| at.timestamp_millis())
+}
+
+/// When the organization's policy cached in `app_data_dir` for
+/// `workspace_id`, as read from Cloud, began sharing only new sessions:
+/// sessions that started before it are not shared, the same rule the server
+/// applies (it acknowledges and never stores them). `None` when the policy
+/// is not read yet, does not enforce `sharing_mode: new`, or carries no
+/// time (a deployment default `new`), or the cache cannot be read.
+pub fn new_sessions_since_in(app_data_dir: &Path, workspace_id: &str) -> Option<i64> {
+    let saved = read_saved(&app_data_dir.join(FILE)).ok()?;
+    let entry = saved.workspaces.get(workspace_id)?;
+    entry.fetched_at?;
+    if entry.settings.get(SHARING_MODE).and_then(Value::as_str) != Some("new") {
+        return None;
+    }
+    entry.sharing_mode_since
 }
 
 /// What `entry` makes of the workspace, on a build without defaults.

@@ -143,3 +143,59 @@ fn the_collector_passes_the_policy_window_into_delivery() {
         .unwrap();
     assert_eq!(sent(), released.len());
 }
+
+#[test]
+fn a_pass_under_new_sessions_only_withholds_sessions_started_before_the_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let app_data = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("history.db");
+    let conn = delivery::open_db(&db_path).unwrap();
+    let since = now() - 60_000;
+    for (session, started) in [
+        ("old", Some(since - 1)),
+        ("fresh", Some(since + 1)),
+        ("unknown", None),
+    ] {
+        delivery::test_evidence(&conn)
+            .execute(
+                "INSERT INTO session_events(source,session_id,event_uid,ts_ms,role,kind,text) VALUES ('claude',?1,?2,42,'user','text','hello')",
+                rusqlite::params![session, format!("event-{session}")],
+            )
+            .unwrap();
+        active(&conn, session, now() - 120_000);
+        delivery::test_evidence(&conn)
+            .execute(
+                "UPDATE sessions SET first_activity_ms=?2 WHERE source='claude' AND session_id=?1",
+                rusqlite::params![session, started],
+            )
+            .unwrap();
+    }
+    let job = delivery::create_job(&conn, &job_config(true), now()).unwrap();
+    let config = crate::history::probe::live::tests::config(&job, false);
+    let receiver = Counting::default();
+    cache(
+        app_data.path(),
+        json!({ "workspace_id": "workspace", "revision": 4, "fetched_at": 1,
+                "settings": { "sharing_mode": "new" }, "sharing_mode_since": since }),
+    );
+    deliver_under_policy(&db_path, &config, &receiver, app_data.path())
+        .unwrap()
+        .unwrap();
+    let sent = receiver.sent.lock().unwrap().clone();
+    let sessions: std::collections::HashSet<_> =
+        sent.iter().filter_map(|(s, _, _)| s.clone()).collect();
+    assert!(
+        !sessions.contains("old"),
+        "a session started before the policy is never sent: {sent:?}"
+    );
+    assert!(sessions.contains("fresh"), "{sent:?}");
+    // No recorded start: left to the server, which holds it until the start is known.
+    assert!(sessions.contains("unknown"), "{sent:?}");
+    let old = delivery::SessionIdentity {
+        source: "claude".into(),
+        session_id: "old".into(),
+    };
+    assert!(delivery::is_explicitly_excluded(&conn, &old).unwrap());
+    // Withholding is the policy's: a person's own denial is untouched, and a second pass withholds nothing new.
+    assert_eq!(delivery::withhold_started_before(&conn, since).unwrap(), 0);
+}

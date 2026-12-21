@@ -75,6 +75,38 @@ pub fn set_policy_excluded(
     Ok(())
 }
 
+/// Withholds, as the policy's own exclusion (never over a person's saved
+/// denial, see [`set_policy_excluded`]), every catalogued session whose
+/// recorded start is before `since_ms`: an organization's "share only new
+/// sessions" from `sharing_mode_since`, the rule its server applies. A
+/// session with no recorded start is left alone; the server holds it until
+/// its start is known. Returns how many sessions it newly withheld.
+pub fn withhold_started_before(conn: &Connection, since_ms: i64) -> Result<usize> {
+    // The evidence attachment's table, as hold.rs reads it: the upload
+    // queue's main schema has no sessions.
+    if !schema::column_exists(conn, "sessions", "first_activity_ms")? {
+        return Ok(0);
+    }
+    let predating = {
+        let mut statement = conn.prepare_cached(
+            "SELECT s.source, s.session_id FROM sessions s \
+             WHERE s.first_activity_ms IS NOT NULL AND s.first_activity_ms > 0 AND s.first_activity_ms < ?1 \
+             AND NOT EXISTS (SELECT 1 FROM delivery_exclusions e WHERE e.source=s.source AND e.session_id=s.session_id)",
+        )?;
+        let rows = statement.query_map([since_ms], |row| {
+            Ok(SessionIdentity {
+                source: row.get(0)?,
+                session_id: row.get(1)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for session in &predating {
+        set_policy_excluded(conn, session, true)?;
+    }
+    Ok(predating.len())
+}
+
 /// User denials survive switching between selected, new and all uploads.
 pub fn user_exclusions(conn: &Connection) -> Result<Vec<SessionIdentity>> {
     let mut statement = conn.prepare("SELECT source,session_id FROM delivery_exclusions WHERE explicit_deny=1 ORDER BY source,session_id")?;
