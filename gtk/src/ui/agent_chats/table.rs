@@ -8,7 +8,7 @@ use crate::models::{
     SESSION_COLUMNS_KEY,
 };
 pub(super) use display::connect;
-use rows::{append_row, append_thread_row, bulk};
+use rows::{append_row, append_thread_row};
 
 pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     panel.toolbar.set_visible(app.skip_enabled());
@@ -77,6 +77,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         crate::ui::zoom::current(),
         serde_json::to_string(&rows).unwrap_or_default()
     );
+    rows::render_bulk(app, panel, &all_rows, &selection);
     if *panel.drawn.borrow() == signature {
         return;
     }
@@ -90,11 +91,6 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     }
     *panel.keys.borrow_mut() = rows.iter().map(LocalSessionRow::key).collect();
     header(app, panel, &layout, &rows);
-    if !selection.is_empty() {
-        panel
-            .list
-            .append(&bulk(app, selection.iter().cloned().collect()));
-    }
     let data = TableData {
         rows: &rows,
         layout: &layout,

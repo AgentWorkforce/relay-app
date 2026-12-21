@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A theme's colors, by the names the stylesheet uses.
-pub struct Palette(pub [(&'static str, &'static str); 36]);
+pub struct Palette(pub [(&'static str, &'static str); 37]);
 
 // The desktop design's palette (relay-web `tools/design/desktop/spec`, Part A
 // §1.1), tints mixed over their surface as on the Mac. Keep these paired with
@@ -57,6 +57,7 @@ pub const LIGHT: Palette = Palette([
     ("danger_fill", "#f9e5e6"),
     ("danger_fill_hover", "#f6d8da"),
     ("success_fill", "#dbf0e9"),
+    ("bulk_bar", "#1a222b"),
 ]);
 
 pub const DARK: Palette = Palette([
@@ -96,6 +97,7 @@ pub const DARK: Palette = Palette([
     ("danger_fill", "#2f2532"),
     ("danger_fill_hover", "#3f2a37"),
     ("success_fill", "#1c3839"),
+    ("bulk_bar", "#263240"),
 ]);
 
 /// The stylesheet, with `$name` for each palette color.
@@ -259,6 +261,13 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .session-table-pager button.flat { min-width: 28px; min-height: 28px; padding: 0; }
 /* Prototype table geometry and typography, matching SessionTableAppearance.swift. */
 .sessions-table { background: $window; }
+.sessions-bulk-bar { min-height: 44px; padding: 0 6px 0 16px; border-radius: 12px; background-color: $bulk_bar; color: rgba(255,255,255,0.92); font-size: 13px; box-shadow: 0 8px 28px rgba(0,0,0,0.18); }
+.sessions-bulk-bar label { color: rgba(255,255,255,0.92); }
+.sessions-bulk-bar button { color: rgba(255,255,255,0.92); background: transparent; border: 0; box-shadow: none; min-height: 28px; padding: 0 6px; }
+.sessions-bulk-bar button:hover { background-color: rgba(255,255,255,0.10); }
+.sessions-bulk-bar button.link { text-decoration: underline; color: rgba(255,255,255,0.75); }
+.sessions-bulk-bar .sessions-bulk-separator { min-width: 1px; min-height: 20px; margin: 12px 0; background-color: rgba(255,255,255,0.12); }
+.sessions-bulk-bar button.sessions-bulk-close { min-width: 28px; padding: 0; font-size: 16px; }
 .session-table-header { min-height: 32px; padding: 0 18px; border-bottom: 1px solid $border; }
 .session-table-header button { padding: 0; border: 0; box-shadow: none; min-height: 0; background: transparent; font-size: 12px; font-weight: 400; color: $tertiary; }
 .session-table-header button.sort-active { color: $text; }
