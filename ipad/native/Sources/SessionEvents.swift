@@ -191,6 +191,10 @@ struct SessionEventPage: Equatable, Sendable {
 
 /// The events request. The route has no tail and no `since`: the app reads
 /// the newest page (`order=desc`) and follows its cursor to older pages.
+/// Every read names the session's stored `source` (claude, codex, …) when the
+/// app knows it: with it the server opens the session from its stored
+/// transcript, without waiting for the search index. Cursors are opaque and
+/// sent back exactly as the server gave them.
 enum SessionEventsRequest {
     enum Order: String, Sendable { case asc, desc }
 
@@ -201,6 +205,8 @@ enum SessionEventsRequest {
         let order: Order
         let limit: Int
         let cursor: String?
+        /// The session's stored source; the client fills it in for each read.
+        var source: String? = nil
     }
 
     static let newest = Spec(order: .desc, limit: pageLimit, cursor: nil)
@@ -215,12 +221,31 @@ enum SessionEventsRequest {
         let query = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         guard let session = sessionID.addingPercentEncoding(withAllowedCharacters: segment) else { return nil }
         var items = ["limit=\(min(max(spec.limit, 1), maximumLimit))", "order=\(spec.order.rawValue)"]
+        if let source = spec.source?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty {
+            guard source.count <= 512, let encoded = source.addingPercentEncoding(withAllowedCharacters: query) else { return nil }
+            items.append("source=\(encoded)")
+        }
         if let cursor = spec.cursor, !cursor.isEmpty {
             guard let encoded = cursor.addingPercentEncoding(withAllowedCharacters: query) else { return nil }
             items.append("cursor=\(encoded)")
         }
         return "/workspaces/\(workspaceID.lowercased())/reflex/sessions/\(session)/events?" + items.joined(separator: "&")
     }
+
+    /// The server has the session but has not finished indexing it: a 503 or
+    /// 501 whose reason is `session_partial`. It is read again after the
+    /// server's `Retry-After` (else `indexingDelay`), at most
+    /// `indexingRetryLimit` times in a row; opening the chat again tries once more.
+    static func indexing(status: Int?, code: String, reason: String) -> Bool {
+        (status == 503 || status == 501) && (reason == "session_partial" || code == "session_partial")
+    }
+
+    /// `session_partial` answers in a row after which the chat stops reading.
+    static let indexingRetryLimit = 24
+    /// The wait between reads while indexing, when the server names none.
+    static let indexingDelay: TimeInterval = 5
+    /// The longest wait between reads while indexing, whatever the server asks.
+    static let indexingMaximumDelay: TimeInterval = 60
 
     /// The server no longer has the session: its cached copy is deleted;
     /// what is on screen stays until the chat closes.
@@ -366,6 +391,16 @@ struct SessionEventStore: Equatable, Sendable {
     /// no further read, newest or older, and no timer. In memory only; it
     /// ends when the store is dropped and is not part of the snapshot.
     private(set) var unavailable = false
+    /// The last read was answered `session_partial`: the session is still
+    /// being indexed. Cleared by the next read that succeeds or fails otherwise.
+    private(set) var indexing = false
+    /// `session_partial` answers in a row.
+    private(set) var indexingRetries = 0
+    /// The wait the last `session_partial` answer asked for, in seconds.
+    private(set) var indexingRetryAfter: TimeInterval?
+    /// Indexing answers reached `SessionEventsRequest.indexingRetryLimit`:
+    /// no timer until the chat is opened again.
+    var indexingGaveUp: Bool { indexing && indexingRetries >= SessionEventsRequest.indexingRetryLimit }
     private var keys: Set<SessionEvent.Key> = []
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
@@ -424,6 +459,7 @@ struct SessionEventStore: Equatable, Sendable {
         guard page.sessionID == sessionID else { return false }
         failures = 0
         unknownNotImplemented = 0
+        clearIndexing()
         let before = (olderCursor, reachedStart)
         if spec.cursor == nil {
             let overlaps = page.events.contains { keys.contains($0.key) }
@@ -462,9 +498,19 @@ struct SessionEventStore: Equatable, Sendable {
     /// page; a final 501, or the third unknown 501 in a row, makes the store
     /// final; a transient 501 is retried like a 500. What is held stays.
     /// `older`: the read was for older history.
-    mutating func failed(status: Int?, code: String, reason: String = "", older: Bool = false) {
+    mutating func failed(status: Int?, code: String, reason: String = "", older: Bool = false,
+                         retryAfter: TimeInterval? = nil) {
         failures += 1
         if older { olderAutoLoadStopped = true }
+        if SessionEventsRequest.indexing(status: status, code: code, reason: reason) {
+            // Still being indexed: not a failure of the session, read again soon.
+            indexing = true
+            indexingRetries += 1
+            indexingRetryAfter = retryAfter
+            unknownNotImplemented = 0
+            return
+        }
+        clearIndexing()
         if status == 501, SessionEventsRequest.notImplemented(code: code, reason: reason) == .unknown {
             unknownNotImplemented += 1
             if unknownNotImplemented >= SessionEventsRequest.unknownNotImplementedLimit { unavailable = true }
@@ -481,6 +527,12 @@ struct SessionEventStore: Equatable, Sendable {
             restarts += 1
             if restarts >= 2 { olderAutoLoadStopped = true }
         }
+    }
+
+    private mutating func clearIndexing() {
+        indexing = false
+        indexingRetries = 0
+        indexingRetryAfter = nil
     }
 
     /// Drops every event and cursor, keeping the failure count, so the chat
@@ -573,10 +625,19 @@ enum SessionEventPolling {
     /// row double it, up to 2 minutes, never below the base. A failed read
     /// in the no-timer tier is retried every 5 minutes until one succeeds.
     /// After an unknown 501 (`unknownNotImplemented` > 0) the wait is at
-    /// least 2 minutes. An unavailable session has no timer.
+    /// least 2 minutes. An unavailable session has no timer. A session still
+    /// being indexed (`indexingRetries` > 0) is read again after
+    /// `retryAfter` (else 5 s), between 1 s and 60 s, and has no timer once
+    /// `SessionEventsRequest.indexingRetryLimit` answers in a row said so.
     static func interval(newestEventAt newest: Date?, chatActivityAt chat: Date? = nil, now: Date, failures: Int,
-                         unavailable: Bool = false, unknownNotImplemented: Int = 0) -> TimeInterval? {
+                         unavailable: Bool = false, unknownNotImplemented: Int = 0,
+                         indexingRetries: Int = 0, retryAfter: TimeInterval? = nil) -> TimeInterval? {
         guard !unavailable else { return nil }
+        if indexingRetries > 0 {
+            guard indexingRetries < SessionEventsRequest.indexingRetryLimit else { return nil }
+            let asked = retryAfter ?? SessionEventsRequest.indexingDelay
+            return min(max(asked, 1), SessionEventsRequest.indexingMaximumDelay)
+        }
         let tier = baseInterval(reference: [newest, chat].compactMap { $0 }.max(), now: now)
         let retry: TimeInterval? = failures > 0 || unknownNotImplemented > 0 ? dormantInterval : nil
         guard let base = tier ?? retry else { return nil }
