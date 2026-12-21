@@ -81,15 +81,17 @@ status) and lists the agents that are `live` or `idle`; with it, every agent
 named in `unread_statuses` and logged; the list fails only when every read
 does.
 
-macOS's Message an Agent sheet looks the recipient up as it is entered and
-warns inline before queueing for one that is `offline` (**Queue Anyway**).
-After a send it shows the message state (**Queued — agent not running** or
-**Queued — not yet handed to the agent**, **Delivered**, **No longer queued —
-delivery unconfirmed**, **No such agent**, or **Sent — delivery unknown**),
-read again two seconds after the send, on `sessions`, `roster` and `messages`
-invalidations, and every 10 seconds while the sheet is open. Writing the next
-message or closing the sheet drops the note. Beneath the composer it says
-whether a reply is expected, with when the recipient was last seen.
+The New message dialog (macOS, Linux and Windows; desktop design Part B §4)
+picks first, then writes. **To** searches the agents on the relay by name,
+session or machine; a typed name or `agent@machine` that none matches is
+picked as typed. Once an agent is picked, the footer says where the message
+arrives (**Arrives in “<session>” on <machine>**). For an `offline` agent it
+says instead that the message waits until the agent is back, and Send reads
+**Queue**. A send the core takes closes the dialog with **Sent to @agent**. A
+refused send stays open with its error. On macOS the dialog keeps the
+composer's draft recovery and still shows **No such agent** and the other
+delivery errors above the footer. A conversation opened from a link or an
+agent's Message button shows the message state after a send, as before.
 
 The Linux app's Messages window does the same for its conversations: a
 recipient is looked up when its conversation is shown and two seconds after a

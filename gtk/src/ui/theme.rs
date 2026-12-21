@@ -354,6 +354,16 @@ button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 
 .command-menu-item { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; }
 .command-menu-item.command-menu-highlighted { background-color: $hover; }
 .command-menu-foot { min-height: 40px; padding: 0 14px; }
+.message-pick-to { min-height: 44px; padding: 0 20px; }
+.message-pick-to entry { background: transparent; border: 0; box-shadow: none; min-height: 42px; font-size: 14px; }
+.message-pick-chip { min-height: 26px; padding: 0 4px 0 8px; border-radius: 6px; background-color: $card; }
+.message-pick-chip button { min-width: 18px; min-height: 18px; padding: 0; }
+.message-pick-chip-name, .message-pick-name { font-weight: 500; font-size: 13px; }
+.message-pick-list { padding: 8px; }
+.message-pick-section { padding: 6px 12px; }
+.message-pick-option { min-height: 48px; padding: 0 12px; border-radius: 8px; }
+.message-pick-option.message-pick-highlighted { background-color: $hover; }
+.message-pick-foot { padding: 10px 12px 12px 20px; }
 .new-session-button { min-height: 28px; padding: 0 10px; color: $secondary; }
 .new-session-button:hover { color: $text; }
 .new-session-notice { color: $secondary; margin-right: 6px; }

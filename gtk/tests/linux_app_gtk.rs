@@ -1228,7 +1228,9 @@ fn navigation_cancels_pending_search_usage_even_after_returning(runtime: &tokio:
     case.app.go(Page::Settings(Pane::General));
     case.app.go(Page::Sessions); // Returning must not revive the cancelled debounce.
     case.app.set_session_search("private composer transition");
-    case.app.show_message_composer("");
+    // A conversation opened to an address leaves Sessions for Messages; the
+    // empty New message dialog stays over the page.
+    case.app.show_message_composer("web@desk");
     case.app.go(Page::Sessions);
     let deadline = Instant::now() + Duration::from_millis(650);
     case.pump(|_| Instant::now() >= deadline);
