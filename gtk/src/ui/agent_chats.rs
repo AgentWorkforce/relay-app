@@ -26,6 +26,9 @@ pub struct AgentChatsPanel {
     /// The Filter button's count of entries on.
     pub filter_count: gtk::Label,
     table_header: gtk::Box,
+    /// The bulk bar's slot, floating over the table (spec Part A §3.8).
+    bulk: gtk::Box,
+    bulk_drawn: RefCell<String>,
     flexible_cells: RefCell<Vec<gtk::Widget>>,
     pub scroller: gtk::ScrolledWindow,
     drawn_limit: Cell<usize>,
@@ -63,7 +66,17 @@ impl AgentChatsPanel {
         narrow.set_vexpand(true);
         narrow.set_hexpand(true);
         narrow.set_child(Some(&side));
-        root.append(&narrow);
+        let overlay = gtk::Overlay::new();
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
+        overlay.set_child(Some(&narrow));
+        let bulk = hbox(0, &[]);
+        bulk.set_halign(gtk::Align::Center);
+        bulk.set_valign(gtk::Align::End);
+        bulk.set_margin_bottom(64);
+        bulk.set_visible(false);
+        overlay.add_overlay(&bulk);
+        root.append(&overlay);
         Self {
             root,
             pager,
@@ -72,6 +85,8 @@ impl AgentChatsPanel {
             search_controls,
             filter_count: text("", &["badge"]),
             table_header,
+            bulk,
+            bulk_drawn: RefCell::default(),
             flexible_cells: RefCell::default(),
             scroller,
             drawn_limit: Cell::new(DRAWN_STEP),

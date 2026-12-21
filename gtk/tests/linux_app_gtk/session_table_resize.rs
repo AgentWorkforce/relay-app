@@ -99,6 +99,8 @@ fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Run
         .agent_chats
         .root
         .first_child()
+        .and_downcast::<gtk::Overlay>()
+        .and_then(|overlay| overlay.child())
         .and_downcast::<gtk::ScrolledWindow>()
         .expect("The actual outer table scroller");
     let window = case.app.window();
@@ -250,6 +252,8 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
         .agent_chats
         .root
         .first_child()
+        .and_downcast::<gtk::Overlay>()
+        .and_then(|overlay| overlay.child())
         .and_downcast::<gtk::ScrolledWindow>()
         .unwrap();
     let adjustment = outer.hadjustment();
