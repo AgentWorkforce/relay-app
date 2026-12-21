@@ -154,6 +154,50 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     assert!(page.transcript.save.is_active());
 }
 
+/// The bulk bar floats over the table while rows are selected (spec Part A
+/// §3.8): its count, Select all, the Upload switch and the close button.
+fn sessions_bulk_bar_floats_over_the_table(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.go(Page::Sessions);
+    case.app.set_session_search("");
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let chats = &shell.agent_chats;
+    let total = case.chats().len();
+    assert!(total > 2);
+    assert!(!labels(&chats.root).contains(&"2 selected".into()));
+    case.app.update_state(|state| {
+        state.session_selection = ["codex:one", "claude:two"].map(String::from).into();
+    });
+    case.app.render_page();
+    case.settle();
+    assert!(labels(&chats.root).contains(&"2 selected".into()));
+    let select_all = format!("Select all {total}");
+    buttons(&chats.root, &select_all)[0].emit_clicked();
+    case.settle();
+    assert_eq!(case.app.with_state(|state| state.session_selection.len()), total);
+    assert!(labels(&chats.root).contains(&format!("{total} selected")));
+    assert!(buttons(&chats.root, &select_all).is_empty(), "Select all hides once everything is selected");
+    case.app.update_state(|state| {
+        state.session_selection = ["claude:two"].map(String::from).into();
+    });
+    case.app.render_page();
+    case.settle();
+    let upload = named::<gtk::Switch>(&chats.root, "sessions-bulk-upload").remove(0);
+    assert!(!upload.is_active());
+    upload.set_active(true);
+    case.pump(|case| !case.called("uploader.sessions.include").is_empty());
+    assert_eq!(
+        case.called("uploader.sessions.include")[0],
+        json!({"session_keys": ["claude:two"]})
+    );
+    named::<gtk::Button>(&chats.root, "sessions-bulk-close")[0].emit_clicked();
+    case.settle();
+    assert!(case.app.with_state(|state| state.session_selection.is_empty()));
+    assert!(named::<gtk::Switch>(&chats.root, "sessions-bulk-upload").is_empty());
+}
+
 fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -915,8 +959,8 @@ fn sessions_cloud_delete_requires_confirmation(runtime: &tokio::runtime::Runtime
     {
         let confirmations = case.desktop.asked.borrow();
         let bulk = confirmations.last().unwrap();
-        assert_eq!(bulk.title, "Delete cloud copies?");
-        assert_eq!(bulk.detail, "This removes the selected cloud copies and stops future uploads. Your local history stays on this machine. The selected sessions also leave Agent Relay, including sessions you put on the relay yourself.");
+        assert_eq!(bulk.title, "Delete the Cloud copies?");
+        assert_eq!(bulk.detail, "Turning uploads off deletes these 2 sessions from Cloud. They stay on this machine and leave the relay.");
         assert!(bulk.destructive);
     }
     assert!(case.called("uploader.sessions.delete").is_empty());
@@ -2713,6 +2757,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "sessions_show_uploads_and_mutate_through_the_core",
         sessions_show_uploads_and_mutate_through_the_core,
+    ),
+    (
+        "sessions_bulk_bar_floats_over_the_table",
+        sessions_bulk_bar_floats_over_the_table,
     ),
     (
         "a_full_journal_is_compacted_from_its_stage",
