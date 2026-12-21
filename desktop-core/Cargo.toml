@@ -29,7 +29,18 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
+# main 29501fc: #2521 (owner-inbox follow-ups: lost filings are found and
+# cancelled, long option lists stay readable), #2520 (OpenCode, Pi and Oh My
+# Pi questions reach the owner's inbox), #2444 (sessions raise blockers there
+# with severity and structured options) and #2517 (Copilot form, Antigravity
+# and Devin questions are taken over), over
+# cc9c460: #2516 (questions a session asks its person are filed in the
+# owner's inbox, with severity and Yes/No choices, instead of a direct
+# message), #2515 (Grok 1.0.116 question escalation proven) and #2451 (a
+# /claude/question call with missing fields no longer panics), over
+# bb978bc6: #2510 (spawned agents report their orchestrator and task) and
+# #2507 (spawns pick the account with the most usage left), over
+# 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
 # renamed chats link with their original registered address), over
 # e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
 # main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
@@ -97,7 +108,7 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "bb978bc6a63d164a86300b628e765b99edc33e71", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "29501fcfa41a66bad611d404eae942c2e3c9b6f1", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
