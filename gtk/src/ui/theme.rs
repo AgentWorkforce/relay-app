@@ -329,6 +329,8 @@ button.owner-inbox-link:hover label { color: $text; }
 .owner-inbox-raw { font-size: 12px; background: $card; border-radius: 8px; padding: 12px 16px; }
 .owner-inbox-decision { background: $window; }
 button.owner-inbox-decide { min-height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+button.owner-inbox-choice { min-height: 36px; border-radius: 8px; background: $card; border: 1px solid $hairline; box-shadow: none; padding: 6px 12px; }
+button.owner-inbox-choice:hover { background: $hover; }
 .session-request { padding: 16px 16px 12px 16px; border-radius: 12px; background-color: $warning_fill; }
 .session-request-head, .session-request-head label { font-size: 12px; color: $secondary; }
 .session-request-head .session-request-urgent { color: $orange; }

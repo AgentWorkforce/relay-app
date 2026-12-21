@@ -71,6 +71,11 @@ private struct OwnerInboxCard: View {
                     Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
                         .foregroundStyle(CloudTheme.foreground)
                 }
+                // Where it was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+                if let source = OwnerInbox.sourceLine(item) {
+                    Text(source).zoomFont(size: 12).foregroundStyle(CloudTheme.placeholder)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .zoomPadding(.bottom, 4)
             Text(item.question ?? OwnerInbox.title(item))
@@ -251,7 +256,7 @@ private struct OwnerInboxDecisionBar: View {
             } else if item.kind == .approval {
                 approval
             } else {
-                answer(sending: sending)
+                answerControls(sending: sending)
             }
         }
         .disabled(sending)
@@ -279,10 +284,72 @@ private struct OwnerInboxDecisionBar: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func answer(sending: Bool) -> some View {
+    /// How a question is answered: Yes and No, a button per choice, tick
+    /// boxes and Submit, or words; a question that allows another answer
+    /// adds the field. `owner_inbox_answer` in GTK's view matches.
+    @ViewBuilder
+    private func answerControls(sending: Bool) -> some View {
+        let id = item.requestId
+        switch OwnerInbox.answerStyle(item) {
+        case .text:
+            answer(sending: sending)
+        case .yesNo(let yes, let no):
+            HStack(alignment: .top, spacing: 8) {
+                choiceButton(id, no, title: OwnerInboxCopy.no).buttonStyle(OwnerInboxChoiceStyle())
+                choiceButton(id, yes, title: OwnerInboxCopy.yes)
+                    .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13, expands: true))
+            }
+            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }
+        case .pick:
+            VStack(spacing: 6) {
+                ForEach(item.choices, id: \.id) { choice in
+                    choiceButton(id, choice, title: choice.label).buttonStyle(OwnerInboxChoiceStyle())
+                }
+            }
+            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }
+        case .tick:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(item.choices, id: \.id) { choice in
+                    Toggle(isOn: Binding(get: { inbox.list.picked.contains(choice.id) },
+                                         set: { _ in inbox.toggleChoice(choice.id) })) {
+                        choiceLabel(choice, title: choice.label, detail: true)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                Button(OwnerInboxCopy.submit) { inbox.submitChoices(id) }
+                    .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13, expands: true))
+                    .disabled(inbox.list.picked.isEmpty)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }
+        }
+    }
+
+    /// A choice as a button that answers with it in one tap. Yes and No
+    /// keep the agent's own label and description under them.
+    private func choiceButton(_ id: String, _ choice: OwnerInboxChoice, title: String) -> some View {
+        Button { inbox.answerChoice(id, choice.id) } label: {
+            choiceLabel(choice, title: title, detail: title != choice.label || choice.description != nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityLabel(title == choice.label ? title : "\(title), \(choice.label)")
+    }
+
+    /// A choice's title, with the agent's label (when the title is Yes or
+    /// No) and its description under it.
+    private func choiceLabel(_ choice: OwnerInboxChoice, title: String, detail: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).zoomFont(size: 13, weight: .medium).fixedSize(horizontal: false, vertical: true)
+            if detail, let note = OwnerInbox.choiceNote(choice, title: title) {
+                Text(note).zoomFont(size: 11).opacity(0.7).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func answer(sending: Bool, placeholder: String = OwnerInboxCardCopy.typeAnswer) -> some View {
         @Bindable var inbox = inbox
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField(OwnerInboxCardCopy.typeAnswer, text: $inbox.answer, axis: .vertical)
+            TextField(placeholder, text: $inbox.answer, axis: .vertical)
                 .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(1...7)
                 .zoomPadding(.vertical, 8).zoomPadding(.horizontal, 12)
                 .zoomFrame(minHeight: 36)
@@ -302,6 +369,26 @@ private struct OwnerInboxDecisionBar: View {
             .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!OwnerInbox.answerOK(inbox.answer))
+        }
+    }
+}
+
+/// A choice: the card's surface with a hairline, darker on hover.
+private struct OwnerInboxChoiceStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+    private struct Styled: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .foregroundStyle(CloudTheme.foreground)
+                .zoomPadding(.vertical, 8).zoomPadding(.horizontal, 12)
+                .zoomFrame(minHeight: 36)
+                .background(hovering || configuration.isPressed ? CloudTheme.hover : CloudTheme.card,
+                            in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CloudTheme.hairline))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
         }
     }
 }

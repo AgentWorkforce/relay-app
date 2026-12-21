@@ -6,12 +6,13 @@ use super::{kind_tag, outcome_tag, quiet};
 use crate::models::{
     owner_inbox_actions, owner_inbox_clock, owner_inbox_expired, owner_inbox_expires,
     owner_inbox_expires_clock, owner_inbox_raw, owner_inbox_requested_at, owner_inbox_requester,
+    owner_inbox_source_line,
     owner_inbox_title, owner_inbox_urgent, OwnerInboxData, OwnerInboxDone, OwnerInboxTab,
     OWNER_INBOX_APPROVE, OWNER_INBOX_ASKED, OWNER_INBOX_COUNTS_AS_DENY, OWNER_INBOX_COVERS,
     OWNER_INBOX_DENY, OWNER_INBOX_DETAILS, OWNER_INBOX_EXPIRED, OWNER_INBOX_HIDE,
     OWNER_INBOX_NOTHING_WAITING_DETAIL, OWNER_INBOX_ONE_USE, OWNER_INBOX_RAW_REQUEST,
     OWNER_INBOX_REQUEST, OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT, OWNER_INBOX_SHOW,
-    OWNER_INBOX_TYPE_ANSWER, OWNER_INBOX_WANTS_TO, OWNER_INBOX_YOUR_ANSWER,
+    OWNER_INBOX_WANTS_TO, OWNER_INBOX_YOUR_ANSWER,
 };
 use crate::ui::app::App;
 use crate::ui::widgets::{self, hbox, text, vbox, LabelStyle};
@@ -85,6 +86,10 @@ impl App {
             head.append(&text(owner_inbox_requester(item), &["caption", "secondary"]).ellipsized());
         } else {
             head.append(&text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized());
+        }
+        // Where it was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+        if let Some(source) = owner_inbox_source_line(item) {
+            head.append(&text(&source, &["caption", "tertiary"]).wrapped());
         }
         head
     }
@@ -191,7 +196,7 @@ impl App {
         } else if item.kind == OwnerInboxKind::Approval {
             bar.append(&self.owner_inbox_decide_row(item, busy));
         } else {
-            bar.append(&self.owner_inbox_answer_row(page, item, busy));
+            self.owner_inbox_answer(&bar, page, item, busy);
         }
         bar
     }
@@ -223,8 +228,8 @@ impl App {
         row
     }
 
-    /// The answer field and Send.
-    fn owner_inbox_answer_row(&self, page: &OwnerInboxPage, item: &OwnerInboxItem, busy: bool) -> gtk::Box {
+    /// The answer field and Send; `placeholder` is its tooltip.
+    pub(super) fn owner_inbox_answer_row(&self, page: &OwnerInboxPage, item: &OwnerInboxItem, busy: bool, placeholder: &str) -> gtk::Box {
         let row = hbox(8, &[]);
         let typed = gtk::TextView::with_buffer(&page.answer);
         typed.set_wrap_mode(gtk::WrapMode::WordChar);
@@ -234,7 +239,7 @@ impl App {
         crate::ui::zoom::size(&typed, -1, 36);
         typed.set_sensitive(!busy);
         widgets::name(&typed, OWNER_INBOX_YOUR_ANSWER);
-        typed.set_tooltip_text(Some(OWNER_INBOX_TYPE_ANSWER));
+        typed.set_tooltip_text(Some(placeholder));
         let send = gtk::Button::new();
         let content = hbox(6, &[]);
         content.append(&text(OWNER_INBOX_SEND_SHORT, &[]));

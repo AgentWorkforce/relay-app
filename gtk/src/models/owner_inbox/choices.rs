@@ -1,0 +1,199 @@
+//! How a question with ready answers is answered: Yes and No, a button
+//! per choice, tick boxes, or words; and where the question was asked.
+//! The Mac's `OwnerInbox.answerStyle`, `sourceLine` and `choiceNote` match.
+
+use super::{OwnerInboxData, OwnerInboxHeld, OwnerInboxOutcomeWord, OWNER_INBOX_SESSION};
+use agent_relay_desktop_core::contract::owner_inbox::{
+    OwnerInboxChoice, OwnerInboxItem, OwnerInboxKind,
+};
+
+/// How a question is answered in the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnerInboxAnswerStyle<'a> {
+    /// In words only, as before choices.
+    Text,
+    /// An exact yes/no pair: big Yes and No buttons.
+    YesNo {
+        yes: &'a OwnerInboxChoice,
+        no: &'a OwnerInboxChoice,
+    },
+    /// One button per choice, in order; a tap answers.
+    Pick,
+    /// A tick box per choice and Submit.
+    Tick,
+}
+
+/// The choice-id pairs that read as yes and no. Only ids decide: a label
+/// is the agent's free text.
+const YES_NO_IDS: [(&str, &str); 3] = [("yes", "no"), ("approve", "deny"), ("allow", "deny")];
+
+/// How `item` is answered: its choices decide, and a question without
+/// any is answered in words. `allow_other` adds the text field to any of
+/// them. The Mac's `OwnerInbox.answerStyle` matches.
+pub fn owner_inbox_answer_style(item: &OwnerInboxItem) -> OwnerInboxAnswerStyle<'_> {
+    if item.kind != OwnerInboxKind::Question || item.choices.is_empty() {
+        return OwnerInboxAnswerStyle::Text;
+    }
+    if item.multi_select {
+        return OwnerInboxAnswerStyle::Tick;
+    }
+    if let [first, second] = item.choices.as_slice() {
+        let (a, b) = (
+            first.id.to_ascii_lowercase(),
+            second.id.to_ascii_lowercase(),
+        );
+        for (yes, no) in YES_NO_IDS {
+            if a == yes && b == no {
+                return OwnerInboxAnswerStyle::YesNo {
+                    yes: first,
+                    no: second,
+                };
+            }
+            if a == no && b == yes {
+                return OwnerInboxAnswerStyle::YesNo {
+                    yes: second,
+                    no: first,
+                };
+            }
+        }
+    }
+    OwnerInboxAnswerStyle::Pick
+}
+
+/// Where the question was asked: "Codex · session 019b2f4e… · Bash ·
+/// relay-app". `None` when the site said nothing. The Mac's
+/// `OwnerInbox.sourceLine` matches.
+pub fn owner_inbox_source_line(item: &OwnerInboxItem) -> Option<String> {
+    let source = item.source.as_ref()?;
+    let mut parts = Vec::new();
+    if let Some(harness) = &source.harness {
+        parts.push(owner_inbox_harness_name(harness));
+    }
+    if let Some(session) = &source.session_id {
+        let short: String = session.chars().take(8).collect();
+        let more = if session.chars().count() > 8 {
+            "…"
+        } else {
+            ""
+        };
+        parts.push(format!("{OWNER_INBOX_SESSION} {short}{more}"));
+    }
+    parts.extend(source.tool.clone());
+    parts.extend(source.cwd_label.clone());
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A harness as people name it; one this build does not know, as sent.
+pub fn owner_inbox_harness_name(harness: &str) -> String {
+    let known = match harness
+        .to_ascii_lowercase()
+        .replace(['-', ' '], "_")
+        .as_str()
+    {
+        "codex" => "Codex",
+        "claude" | "claude_code" => "Claude Code",
+        "cursor" => "Cursor",
+        "copilot" => "Copilot",
+        "devin" => "Devin",
+        "gemini" => "Gemini",
+        "grok" => "Grok",
+        "opencode" | "open_code" => "OpenCode",
+        "antigravity" => "Antigravity",
+        _ => return harness.to_string(),
+    };
+    known.to_string()
+}
+
+/// Whether `item` has an answer field: a question without choices, or one
+/// whose choices allow another answer. Return starts it. The Mac's
+/// `OwnerInbox.takesWords` matches.
+pub fn owner_inbox_takes_words(item: &OwnerInboxItem) -> bool {
+    item.kind == OwnerInboxKind::Question
+        && (owner_inbox_answer_style(item) == OwnerInboxAnswerStyle::Text || item.allow_other)
+}
+
+/// What shows under a choice titled `title`: the agent's own label when the
+/// title is Yes or No and says otherwise, then its description. `None` when
+/// there is neither. The Mac's `OwnerInbox.choiceNote` matches.
+pub fn owner_inbox_choice_note(choice: &OwnerInboxChoice, title: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    let label = choice.label.trim();
+    if !label.is_empty() && label.to_lowercase() != title.to_lowercase() {
+        parts.push(label.to_string());
+    }
+    if let Some(description) = choice.description.as_deref().map(str::trim) {
+        if !description.is_empty() {
+            parts.push(description.to_string());
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" \u{2014} "))
+}
+
+impl OwnerInboxHeld {
+    /// The words typed for this answer: the answer itself when no choice was
+    /// picked, otherwise only what was typed beside the choices. The Mac's
+    /// `OwnerInboxHeld.typed`.
+    pub fn typed(&self) -> Option<&str> {
+        if self.choice_ids.is_empty() {
+            self.answer.as_deref()
+        } else {
+            self.other.as_deref()
+        }
+    }
+}
+
+impl OwnerInboxData {
+    /// The choices ticked on the open question; none once another opens.
+    pub fn picked(&self) -> &[String] {
+        if self.picked_for.is_some() && self.picked_for == self.open {
+            &self.picked
+        } else {
+            &[]
+        }
+    }
+
+    /// Holds an answer of picked choices for the Undo window, shown as
+    /// their labels then any words typed beside them, as the site records
+    /// it. Only ids the question offers are held, and words only on a
+    /// multi-select question that allows another answer; `None` otherwise.
+    pub fn hold_choices(
+        &mut self,
+        request_id: &str,
+        choice_ids: Vec<String>,
+        other: Option<String>,
+    ) -> Option<OwnerInboxHeld> {
+        let item = self.item(request_id)?;
+        let mut shown: Vec<String> = item
+            .choices
+            .iter()
+            .filter(|choice| choice_ids.contains(&choice.id))
+            .map(|choice| choice.label.clone())
+            .collect();
+        if shown.is_empty() || shown.len() != choice_ids.len() {
+            return None;
+        }
+        if other.is_some() && !(item.multi_select && item.allow_other) {
+            return None;
+        }
+        shown.extend(other.clone());
+        let mut held =
+            self.hold(request_id, OwnerInboxOutcomeWord::Answered, Some(shown.join(", ")))?;
+        held.choice_ids = choice_ids;
+        held.other = other;
+        self.held = Some(held.clone());
+        Some(held)
+    }
+
+    /// Ticks or unticks one of the open question's choices.
+    pub fn toggle_choice(&mut self, choice_id: &str) {
+        if self.picked_for != self.open {
+            self.picked.clear();
+            self.picked_for = self.open.clone();
+        }
+        if let Some(at) = self.picked.iter().position(|id| id == choice_id) {
+            self.picked.remove(at);
+        } else {
+            self.picked.push(choice_id.to_string());
+        }
+    }
+}

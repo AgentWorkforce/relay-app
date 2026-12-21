@@ -58,7 +58,13 @@ pub(super) async fn dispatch(
         method::OwnerInboxAnswer::NAME => Some(
             answer::<method::OwnerInboxAnswer, _>(raw, |request| async move {
                 let inbox = inbox.ok_or_else(unavailable)?;
-                inbox.answer(&request.request_id, &request.answer).await
+                inbox
+                    .answer(
+                        &request.request_id,
+                        request.answer.as_deref(),
+                        &request.choice_ids,
+                    )
+                    .await
             })
             .await,
         ),
