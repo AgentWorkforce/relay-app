@@ -251,6 +251,9 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .session-table-status.idle .dot { background: #7cab95; }
 .session-table-status.active .dot { box-shadow: 0 0 0 3px rgba(99,209,139,0.25); }
 .session-display-options { font-size: 13px; }
+.session-filter-options button.session-filter-option { padding: 0 10px; border-radius: 8px; font-size: 13px; color: $secondary; background: transparent; border: 0; }
+.session-filter-options button.session-filter-option:hover { color: $text; background-color: $hover; }
+.session-filter-options .dot { min-width: 7px; min-height: 7px; }
 .session-display-options flowboxchild { padding: 0; margin: 0; border: 0; }
 .session-display-options button.session-column-chip { min-height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: $secondary; background: transparent; border: 1px solid $border; }
 .session-display-options button.session-column-chip:checked { background: $card; color: $text; }

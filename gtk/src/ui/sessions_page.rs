@@ -293,6 +293,11 @@ impl App {
             page.syncing_search.set(false);
         }
         let query = LocalSessionQuery::new(&search);
+        if let Some(shell) = self.shell() {
+            let on = crate::models::session_quick_filters_on(&search);
+            shell.agent_chats.filter_count.set_label(&on.to_string());
+            shell.agent_chats.filter_count.set_visible(on > 0);
+        }
         if page.toolbar.borrow().is_none() {
             let toolbar = SessionControls::build(self, &page.search);
             if let Some(shell) = self.shell() {

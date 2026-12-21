@@ -23,6 +23,8 @@ pub struct AgentChatsPanel {
     list: gtk::Box,
     toolbar: gtk::Box,
     pub search_controls: gtk::Box,
+    /// The Filter button's count of entries on.
+    pub filter_count: gtk::Label,
     table_header: gtk::Box,
     flexible_cells: RefCell<Vec<gtk::Widget>>,
     pub scroller: gtk::ScrolledWindow,
@@ -68,6 +70,7 @@ impl AgentChatsPanel {
             list,
             toolbar,
             search_controls,
+            filter_count: text("", &["badge"]),
             table_header,
             flexible_cells: RefCell::default(),
             scroller,
