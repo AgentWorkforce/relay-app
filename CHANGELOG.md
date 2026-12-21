@@ -14,10 +14,21 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record. Long-running chats keep access as newer chats launch.
 - **macOS, Linux and Windows: see which agents each orchestrator spawned, and their tasks.** A new **Agents** tab next to Chat lists every orchestrator, such as a Grok bot or any agent that spawns agents, with the Relay tasks its agents work on. Each row shows the agent working the task and its state: working, waiting and for how long, needing attention, or its pull request with CI passing, failing or merged. **By task** turns this around to list each task with the agents working it and its sub-tasks. Click a task to open its agent's session on this computer, or to message the agent; click a pull request icon to open it. Done work is folded at the bottom. The page refreshes every 30 seconds while it is open. It reads your workspace's task tree as you, so agents in sessions you can't see are left out. Until your workspace offers that tree, or while it can't say who spawned whom, the page shows the agents spawned on this computer under the agent that spawned each, and says so.
 
+- **macOS, Linux and Windows: share a session transcript from a terminal.** The new `agent-relay-probe share create`, `list`, `revoke`, `open` and `received` commands work without opening the desktop window; there is no new app screen. `create` makes a seven-day link for one uploaded session. `--upload` explicitly includes one local session for workspace uploads; it stays included after link revoke or timeout until you exclude it, while the general upload choice stays as it was. The link gives anyone holding it and signed in to Agent Relay the full transcript until it expires or is revoked.
+
+## v2026.12.18
+
+- **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record. Long-running chats keep access as newer chats launch.
+
+- **macOS, Linux and Windows: a folder you unshare stays unshared.** If an agent's settings change failed while another Agent Relay app on this computer turned a Claude or Codex folder off, undoing that change could share the folder again. Now only the failed change itself is undone.
+
+- **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
 - **macOS, Linux and Windows: Agent Relay's tools work in every Codex account.** Agent Relay now adds its hosted MCP server, with its own header helper, to each shared Codex home it watches (such as one made by **Add Codex Account…**), not only `~/.codex`. A Codex home you stop sharing gets nothing, and the entry it had while shared is taken out. Removing Agent Relay from Codex takes it out of every home.
+- On macOS, Linux and Windows, the history collector picks up the first Codex transcript in a newly created sessions folder while older sessions are still syncing.
+
+- On macOS, Sessions draws task rows as they scroll into view so new sessions appear faster on large pages.
 
 - **macOS, Linux and Windows: chats from every Codex account go on the relay.** Agent Relay now watches each Codex home, not only `~/.codex`: the `.codex-<name>` folders beside it that hold a Codex login or Codex's state (such as one made by **Add Codex Account…**), homes listed in `AGENT_RELAY_CODEX_HOMES` and the `CODEX_HOME` of a running Codex. Each is shared unless you turn it off, and messages to a Codex chat are delivered through the home it runs in. On Linux, a Codex installed under any watched home is trusted too.
 
@@ -52,11 +63,12 @@ whose `## Unreleased` section has no bullet stops before building.
 - **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** Agent Relay does not report a successful join when Cloud skips that chat's identity. Temporary skips retry soon; ownership and invalid Codex sender refusals wait for the normal refresh.
 
 - **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.
+- **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+
+- **Codex can send verified Relay messages from Alpha on macOS, Linux and Windows.** Alpha now requests a Codex-specific credential and keeps its connection separate from other installed Relay builds.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
-
-- **macOS, Linux and Windows: share a session transcript from a terminal.** The new `agent-relay-probe share create`, `list`, `revoke`, `open` and `received` commands work without opening the desktop window; there is no new app screen. `create` makes a seven-day link for one uploaded session. `--upload` explicitly includes one local session for workspace uploads; it stays included after link revoke or timeout until you exclude it, while the general upload choice stays as it was. The link gives anyone holding it and signed in to Agent Relay the full transcript until it expires or is revoked.
 
 - **Windows: Claude Code chats can go on the relay from Git Bash.** Claude Code runs its Bash tool in Git Bash, which rewrote the relay route `/register` into a Windows path such as `C:/Program Files/Git/register`, so registering failed with "Unsupported relay socket request." Agent Relay now takes the route back when the path starts with a Git Bash or MSYS2 installation, and also accepts a route written without its leading slash.
 
