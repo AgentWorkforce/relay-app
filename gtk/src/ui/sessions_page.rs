@@ -38,8 +38,6 @@ pub struct SessionsPage {
     pub(super) grouping: Cell<u32>,
     /// The order the sessions are read in.
     pub(super) sort: Cell<LocalSessionSort>,
-    /// "N sessions on this machine", in the status bar.
-    pub count: gtk::Label,
 }
 
 impl SessionsPage {
@@ -76,7 +74,6 @@ impl SessionsPage {
         search.set_width_chars(36);
         search.set_max_width_chars(60);
         widgets::name(&search, "Search sessions");
-        let count = text("", &["caption"]);
         SessionsPage {
             transcript,
             toolbar: RefCell::default(),
@@ -86,7 +83,6 @@ impl SessionsPage {
             syncing_search: Cell::new(false),
             grouping: Cell::new(5),
             sort: Cell::new(LocalSessionSort::default()),
-            count,
         }
     }
 }
@@ -242,8 +238,6 @@ impl App {
         self.render_session_controls(page);
         self.reconcile_native_session_titles();
         self.refresh_session_title_cells();
-        page.count
-            .set_text(&self.with_state(|state| state.local_session_count_text()));
         if self.page() == super::state::Page::Sessions {
             self.render_agent_chats();
         }

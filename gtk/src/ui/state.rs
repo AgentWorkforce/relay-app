@@ -549,22 +549,6 @@ impl State {
             .shown(self.status.as_ref().is_some_and(|status| status.paused))
     }
 
-    /// The full indexed history, independent of loaded rows and search filters.
-    pub fn local_session_count_text(&self) -> String {
-        match &self.status {
-            Some(status)
-                if !status.upgrading
-                    && self.account().phase.as_deref() != Some("preparing_local_sessions") =>
-            {
-                let count = status.total_sessions;
-                format!(
-                    "{count} {} on this machine",
-                    if count == 1 { "session" } else { "sessions" }
-                )
-            }
-            _ => "Counting sessions…".into(),
-        }
-    }
 
     pub fn upload_status_text(&self) -> String {
         if !self.connected() {

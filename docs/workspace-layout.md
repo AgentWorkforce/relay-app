@@ -221,10 +221,10 @@ Native window controls and dragging remain platform-owned.
 | Global header | Agent Relay logo (with a co-branded build's "for <customer>" line beside it), search, avatar menu |
 | Sign-in notice | Under the header, only while connected but without a Cloud session the core may use: **Agent Relay needs you to sign in again.** / **Messages, session summaries and subscriptions wait until you do.** and a primary **Sign in again** (**Waiting for the browser…** while the browser approval runs), on macOS, Linux and Windows |
 | Sessions | The agent chats list beside the chat opened |
-| Status bar | Total indexed sessions on this machine and **Live Agents on Relay: N**, with a green dot for a nonzero live count and a grey dot for zero |
 
-Selecting **Live Agents on Relay** opens Sessions with `is:active is:on-relay`, replacing
-previous search filters and returning from any open transcript.
+The window has no status bar (desktop design Part A §7). The Sessions table's
+header counts the sessions listed, and Settings › Diagnostics keeps request
+failures.
 
 Provider setup is offered in the post-sign-in chooser and Settings › Providers,
 without duplicate Capy or Devin banners above Sessions. Capy's chooser row uses
@@ -1412,11 +1412,8 @@ display (Xvfb on Linux; Windows has its desktop session). The bridge tests use l
 Unix sockets and never require a real account. Inspect both wide and
 minimum-size native windows when modifying these regions.
 
-The bottom bar shows the full indexed session count for this machine, independent
-of pagination, search filters, and hidden rows. It shows **Counting sessions…**
-until that total is available. **Live Agents on Relay: N** has a green dot when
-N is greater than zero and a grey dot otherwise. Updates remain available
-in Settings and the account menu; request failures remain in Diagnostics.
+Updates remain available in Settings and the account menu; request failures
+remain in Diagnostics.
 
 ### Reading a local session
 

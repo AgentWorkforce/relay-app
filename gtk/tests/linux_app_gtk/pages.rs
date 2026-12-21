@@ -204,30 +204,16 @@ fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::R
     case.app.go(Page::Sessions);
     let shell = case.app.shell().unwrap();
     let chats = &shell.agent_chats;
-    let badge = buttons(&shell.root, "Live Agents on Relay: 1")
-        .into_iter()
-        .next()
-        .expect("live agents badge");
-    for start_page in [Page::Sessions, Page::Settings(Pane::Account)] {
-        case.app
-            .set_session_search("title:NoSuchSession is:off-relay");
-        case.app.go(start_page);
-        badge.emit_clicked();
-        case.settle();
-        assert_eq!(case.app.with_state(|state| state.page), Page::Sessions);
-        assert_eq!(
-            case.app.with_state(|state| state.session_search.clone()),
-            "is:active is:on-relay"
-        );
-        let shown = labels(&chats.root);
-        assert!(shown.contains(&"Web".into()));
-        assert!(
-            !shown.contains(&"Old".into()),
-            "Offline registrations are not live agents"
-        );
-        assert!(!shown.contains(&"API work".into()));
-        assert!(!shown.contains(&"Fix login".into()));
-    }
+    case.app.set_session_search("is:active is:on-relay");
+    case.settle();
+    let shown = labels(&chats.root);
+    assert!(shown.contains(&"Web".into()));
+    assert!(
+        !shown.contains(&"Old".into()),
+        "Offline registrations are not live agents"
+    );
+    assert!(!shown.contains(&"API work".into()));
+    assert!(!shown.contains(&"Fix login".into()));
     case.app.set_session_search("");
     case.settle();
     let keys = case.chats();
@@ -605,15 +591,10 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     assert_eq!(page.search.text().trim_end(), "is:active harness:codex");
     case.settle();
     assert_eq!(case.chats(), ["codex:thread-1"]);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     let shell = case.app.shell().unwrap();
-    assert_eq!(
-        page.count.parent(),
-        Some(shell.session_summary.clone().upcast())
-    );
     case.app
         .update_state(|state| state.session_error = Some("History upgrade needs attention".into()));
-    case.app.render_status_bar();
+    case.app.render_status_notices();
     case.app.go(Page::Settings(Pane::Diagnostics));
     assert_eq!(case.app.page(), Page::Settings(Pane::Diagnostics));
     assert!(labels(&shell.settings.column)
@@ -1609,11 +1590,9 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     let before = case.chats();
     case.app.set_session_search("API work");
     case.pump(|case| case.chats() == ["codex:thread-1"]);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     assert!(!labels(&shell.agent_chats.root).contains(&"Active agents".into()));
     case.app.set_session_search("");
     case.pump(|case| case.chats() == before);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     case.open_chat("codex:one");
     // A row opens Chat on its agent: the conversation, and the session's
     // controls in the details panel beside it.
