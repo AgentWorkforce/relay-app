@@ -291,7 +291,10 @@ label.topic-title { font-size: 14px; font-weight: 500; }
 label.topic-meta { font-size: 12px; color: $secondary; }
 label.topic-requests { font-weight: 500; color: $orange; }
 label.topic-tag { font-size: 11px; color: $secondary; border: 1px solid $border; border-radius: 999px; padding: 2px 6px; }
-.header-title { font-size: 15px; font-weight: 500; }
+.header-title { font-size: 13px; font-weight: 500; color: $text; }
+button.crumb-parent { background: transparent; border: 0; box-shadow: none; padding: 0; min-height: 0; font-size: 13px; font-weight: 400; color: $secondary; }
+button.crumb-parent:hover { color: $text; }
+image.crumb-separator { color: $tertiary; }
 button.sidebar-disclosure { background: transparent; border: 0; box-shadow: none; padding: 6px 10px 4px 10px; min-height: 0; }
 button.sidebar-disclosure image { color: $secondary; }
 .machine-page button.sidebar-row { background: transparent; border: 0; border-radius: 7px; box-shadow: none; }

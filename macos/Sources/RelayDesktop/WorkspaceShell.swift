@@ -161,55 +161,37 @@ struct WorkspaceShell<Content: View>: View {
                 // The Orchestrator's title bar has no title.
                 Spacer(minLength: 0)
             } else if model.page.isMachine || model.page == .ownerInbox || model.page == .agents {
-                Text(model.page.title).zoomFont(size: 14, weight: .medium).lineLimit(1)
-                Spacer(minLength: 0)
+                Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             } else if model.page == .chat {
                 Button("Sessions") { model.showLocalSessions() }
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
             } else if model.page == .sessions && model.selectedLocalSession == nil {
-                Text("Sessions").zoomFont(size: 14, weight: .medium)
-                Spacer(minLength: 0)
+                Breadcrumbs { BreadcrumbCurrent(title: WorkspaceSidebarCopy.sessions) }
             } else if !model.page.isSettings, let row = model.selectedLocalSession {
-                HStack(spacing: 12) {
-                    backToSessionsButton
-                    Divider().zoomFrame(height: 28).overlay(CloudTheme.border)
-                    AgentIconView(source: row.iconSource, size: 26)
-                    VStack(alignment: .leading, spacing: 5) {
-                        SessionTitleEditor(state: relay.titleState(for: currentTitleRow(row)),
-                            preload: { relay.preloadTitle(row) },
-                            save: { title in Task { await relay.setSessionTitle(title, for: currentTitleRow(row)) } })
-                            .id(row.id)
-                        SessionHeaderIdentity(row: row, relay: relay)
-                    }
-                    Spacer(minLength: 0)
-                    Button { model.showsSessionDetails.toggle() } label: {
-                        Label("Details", systemImage: "sidebar.right")
-                    }
-                    .buttonStyle(CloudControlStyle(flat: true, height: 32))
-                    .accessibilityValue(model.showsSessionDetails ? "Expanded" : "Collapsed")
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                .zoomPadding(.vertical, 12)
+                // Sessions › the editable session title. The provider, the
+                // agent's name and presence sit in the details panel.
+                Breadcrumbs {
+                    BreadcrumbParent(title: WorkspaceSidebarCopy.sessions) { model.showLocalSessions() }
+                    BreadcrumbSeparator()
+                    SessionTitleEditor(state: relay.titleState(for: currentTitleRow(row)),
+                        preload: { relay.preloadTitle(row) },
+                        save: { title in Task { await relay.setSessionTitle(title, for: currentTitleRow(row)) } })
+                        .id(row.id)
+                }
+            } else if case .settings(let pane) = model.page {
+                Breadcrumbs {
+                    BreadcrumbParent(title: WorkspaceSidebarCopy.settings) { model.page = .settings(.general) }
+                    BreadcrumbSeparator()
+                    BreadcrumbCurrent(title: pane.title)
+                }
             } else {
-                backToSessionsButton
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 6) {
-                if model.page.isSettings { HeaderAccountButton(relay: relay, updater: updater) }
+                Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             }
         }
-        .zoomPadding(.horizontal, 18)
-        // Keep Back to sessions aligned across the reader and Settings.
-        .zoomFrame(minHeight: model.page.isSettings || (model.page == .sessions && model.selectedLocalSession != nil) ? 68 : 40)
+        .zoomPadding(.leading, 18).zoomPadding(.trailing, 12)
+        .zoomFrame(height: 40)
         .background(CloudTheme.sidebar)
-    }
-
-    private var backToSessionsButton: some View {
-        Button { model.showLocalSessions() } label: {
-            Label("Back to sessions", systemImage: "chevron.left")
-        }
-        .buttonStyle(CloudControlStyle(flat: true, height: 32))
-        .fixedSize().help("Back to sessions")
     }
 
     // MARK: Sidebar
@@ -218,10 +200,15 @@ struct WorkspaceShell<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    sidebarRow(WorkspaceSidebarCopy.backToApp, symbol: "arrow.left") { model.showLocalSessions() }
+                        .zoomPadding(.bottom, 8)
                     settingsSidebar
                 }
                 .zoomPadding(10)
             }
+            // The account stays at the foot of the panel in Settings too.
+            Divider().overlay(CloudTheme.border)
+            HeaderAccountButton(relay: relay, updater: updater, expanded: true).zoomPadding(.horizontal, 16).zoomPadding(.vertical, 4)
         }
         .zoomFrame(width: WorkspaceNavigation.width)
         .background(CloudTheme.sidebar)

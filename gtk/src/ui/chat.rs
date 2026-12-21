@@ -74,6 +74,9 @@ pub struct ChatPage {
     pub selected: RefCell<Option<String>>,
     /// What the list last drew, so a redraw with nothing new keeps it.
     drawn: RefCell<Vec<String>>,
+    /// The agent shown is a session on this machine, whose title is the
+    /// title bar's last crumb.
+    pub local_session: Cell<bool>,
     pub sending: Cell<bool>,
     /// The last send dropped its files (see `send.rs`).
     pub unsent_files: Cell<bool>,
@@ -212,6 +215,7 @@ impl ChatPage {
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
+            local_session: Cell::default(),
             sending: Cell::new(false),
             unsent_files: Cell::new(false),
             inbox: RefCell::default(),
@@ -464,9 +468,12 @@ impl App {
             Some(agent) => {
                 page.stack.set_visible_child_name(THREAD);
                 self.render_chat_header(page, &agent);
+                self.render_breadcrumbs();
             }
             None => {
                 page.stack.set_visible_child_name(EMPTY);
+                page.local_session.set(false);
+                self.render_breadcrumbs();
                 self.render_chat_controls(&page.controls, None);
             }
         }
@@ -477,6 +484,9 @@ impl App {
         page.header_badge.append(&agent_badge(agent, 32));
         self.render_chat_controls(&page.controls, Some(agent));
         let local = agent.row().is_some();
+        page.local_session.set(local);
+        // A session's title and agent are in the title bar and details.
+        page.header_badge.set_visible(!local);
         page.session_heading.set_visible(local);
         page.header_title_line.set_visible(!local);
         page.header_meta.set_visible(!local);

@@ -91,7 +91,7 @@ import Vision
     try recognize(full, height: host.bounds.height)
     // Vision can join the title and Rename button into one misspelled line.
     // Retry exact labels in the header, retaining full-frame matches and click coordinates.
-    if result["Rename title"] == nil || result["Codex"] == nil || result["Polish session titles"] == nil {
+    if result["Rename title"] == nil || result["Polish session titles"] == nil {
         let pixels = ceil(80 * CGFloat(full.height) / host.bounds.height)
         let strip = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(full.width), height: pixels)))
         let height = pixels * host.bounds.height / CGFloat(full.height)
@@ -180,17 +180,12 @@ import Vision
             XCTAssertEqual(app.relay.titleState(for: row).generatedTitle, "Polish the session title editor")
             let resting = try titleText(in: host, diagnostics: diagnostic("resting-ocr"))
             let rename = try XCTUnwrap(resting["Rename title"])
-            XCTAssertNotNil(resting["Back to sessions"])
-            XCTAssertNotNil(resting["Codex"])
+            // Sessions › title: no back button, and no icon or provider line beside the title.
+            XCTAssertNil(resting["Back to sessions"])
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            // Vision's title box can start over the app icon; the provider line
-            // under the title shares its leading edge, so search from there.
-            let codex = try XCTUnwrap(resting["Codex"])
-            var titleStart = beforeTitle
-            titleStart.origin.x = max(beforeTitle.minX, codex.minX)
-            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: titleStart)
+            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -243,7 +238,6 @@ import Vision
                 try snapshot("long-title")
                 let labels = try titleText(in: host)
                 XCTAssertNotNil(labels["Rename title"], "Long titles must leave the edit control visible")
-                XCTAssertNotNil(labels["Codex"], "The subtitle remains visible below a truncated title")
             }
         }
         XCTAssertEqual(core.callCount("sessions.title.set"), 0)
