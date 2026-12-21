@@ -89,6 +89,7 @@ struct LocalSessionsView: View {
             HStack(spacing: 10) {
                 SessionHeaderSearch(relay: relay)
                 SavedSessionViewControls()
+                SessionFilterMenu()
                 Button { display.toggle() } label: { Label("Display", systemImage: "slider.horizontal.3").zoomFont(size: 14, weight: .regular) }
                     .buttonStyle(SessionDisplayButtonStyle())
                     .popover(isPresented: $display) { displayOptions }
