@@ -252,6 +252,11 @@ final class AppModel {
     func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
 
     var showsSessionSearch = false
+    /// The New session dialog is open (desktop design Part A §6.2).
+    var showsNewSession = false
+    /// "Started <Tool> on <Machine>" after the dialog started an agent,
+    /// until it is dismissed.
+    var newSessionNotice: String?
     var sessionSort = LocalSessionSort() { didSet { if oldValue != sessionSort { sessionQueryChanged() } } }
     var savedSessionViews = SavedSessionViews() {
         didSet { defaults.set(savedSessionViews.data, forKey: SavedSessionViews.preferenceKey) }
