@@ -299,6 +299,7 @@ impl App {
         self.view_call::<agent_relay_desktop_core::contract::method::SessionsOverviewGet>(
             SessionOverviewParams {
                 session_id: id.clone(),
+                source: (!source.is_empty()).then(|| source.clone()),
             },
             move |app, result| {
                 let overview = result
