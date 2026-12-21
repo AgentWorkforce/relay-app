@@ -13,6 +13,15 @@ pub const SIDEBAR_HOME: &str = "Orchestrator";
 pub const SIDEBAR_INBOX: &str = "Inbox";
 pub const SIDEBAR_SETTINGS: &str = "Settings";
 pub const SIDEBAR_BACK_TO_APP: &str = "Back to app";
+/// The saved views a first run starts with.
+pub const SAVED_VIEW_ON_THE_RELAY: &str = "On the relay";
+pub const SAVED_VIEW_NOT_UPLOADED: &str = "Not uploaded";
+/// Sessions when there are none, and when nothing matches.
+pub const SESSIONS_EMPTY: &str = "No sessions yet";
+pub const SESSIONS_EMPTY_DETAIL: &str =
+    "Sessions show up here as soon as you start Claude Code, Codex or another agent on this computer.";
+pub const SESSIONS_NO_MATCHES: &str = "No sessions match";
+pub const SESSIONS_CLEAR_SEARCH: &str = "Clear search and filters";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
