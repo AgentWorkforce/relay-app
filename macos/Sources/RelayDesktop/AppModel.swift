@@ -252,6 +252,8 @@ final class AppModel {
     func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
 
     var showsSessionSearch = false
+    /// The ⌘K command menu is open (desktop design Part A §2.7).
+    var showsCommandMenu = false
     /// The New session dialog is open (desktop design Part A §6.2).
     var showsNewSession = false
     /// "Started <Tool> on <Machine>" after the dialog started an agent,
