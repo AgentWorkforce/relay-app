@@ -41,6 +41,10 @@ pub struct Shell {
     pub header: gtk::Box,
     navigation: history::Navigation,
     pub header_search: gtk::Box,
+    /// The title bar's sidebar-coloured part, and the rule under each part.
+    pub header_side: gtk::Box,
+    header_rule_side: gtk::Box,
+    pub header_rule: gtk::Separator,
     /// "+ New session" at the right of the title bar.
     pub new_session: super::new_session::NewSessionHeader,
     /// The open Ctrl+K command menu.
@@ -95,7 +99,12 @@ impl Shell {
         let home = app.on(|app| app.go(Page::Home));
         sessions_button.connect_clicked(move |_| home());
         let navigation = history::Navigation::build(app);
-        header.append(&navigation.root);
+        // Two tones (spec Part A §2.2): the sidebar runs up through the
+        // title bar's left part; the rest is the main surface.
+        let header_side = hbox(0, &["header-side"]);
+        super::zoom::size(&header_side, 272, -1);
+        header_side.append(&navigation.root);
+        header.append(&header_side);
         let breadcrumbs = hbox(6, &["breadcrumbs"]);
         breadcrumbs.set_valign(gtk::Align::Center);
         breadcrumbs.set_hexpand(true);
@@ -147,7 +156,15 @@ impl Shell {
         let menu = app.on(App::show_account_menu);
         account_button.connect_clicked(move |_| menu());
 
-        root.prepend(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        // Only the main part has a hairline, and the Orchestrator's has none.
+        let header_rule_row = hbox(0, &[]);
+        let header_rule_side = hbox(0, &["header-rule-side"]);
+        super::zoom::size(&header_rule_side, 272, 1);
+        header_rule_row.append(&header_rule_side);
+        let header_rule = gtk::Separator::new(gtk::Orientation::Horizontal);
+        header_rule.set_hexpand(true);
+        header_rule_row.append(&header_rule);
+        root.prepend(&header_rule_row);
         root.prepend(&header);
 
         let sidebar = vbox(0, &["sidebar"]);
@@ -242,6 +259,9 @@ impl Shell {
             header,
             navigation,
             header_search,
+            header_side,
+            header_rule_side,
+            header_rule,
             new_session,
             command_menu: RefCell::default(),
             message_dialog: RefCell::default(),
@@ -369,6 +389,7 @@ impl App {
             search.set_visible(false);
         }
         self.render_breadcrumbs();
+        self.render_header_tones();
         self.render_new_session_button();
         self.render_sidebar();
         self.render_topbar();
@@ -506,6 +527,24 @@ impl App {
 
     /// The notices the status asks for: signing in again, upgrades and
     /// problems.
+    /// The title bar's two tones follow the sidebar: hidden, its controls
+    /// sit on the main surface. The Orchestrator's has no hairline.
+    pub fn render_header_tones(&self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let side = shell.sidebar.is_visible();
+        if side {
+            shell.header_side.remove_css_class("sidebar-hidden");
+        } else {
+            shell.header_side.add_css_class("sidebar-hidden");
+        }
+        shell.header_rule_side.set_visible(side);
+        shell
+            .header_rule
+            .set_opacity(if self.page() == Page::Home { 0.0 } else { 1.0 });
+    }
+
     pub fn render_status_notices(&self) {
         let Some(shell) = self.shell() else {
             return;
