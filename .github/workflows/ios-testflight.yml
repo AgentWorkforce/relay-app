@@ -3,6 +3,20 @@ name: iOS TestFlight
 on:
   workflow_dispatch:
     inputs:
+      scheme:
+        description: App scheme (pair Alpha with Staging Release)
+        type: choice
+        options:
+          - AgentRelayiPad
+          - AgentRelayiPadStagingAlpha
+        default: AgentRelayiPad
+      configuration:
+        description: Release configuration matching the selected scheme
+        type: choice
+        options:
+          - Release
+          - Staging Release
+        default: Release
       inventory_only:
         description: Read Apple build processing and Internal Devices status without uploading
         type: boolean
@@ -39,10 +53,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+      - name: Select mobile release target
+        id: target
+        env:
+          MOBILE_SCHEME: ${{ inputs.scheme }}
+          MOBILE_CONFIGURATION: ${{ inputs.configuration }}
+          MOBILE_DISTRIBUTION: ${{ inputs.distribution }}
+        run: scripts/mobile-release-target.sh "$MOBILE_SCHEME" "$MOBILE_CONFIGURATION" "$MOBILE_DISTRIBUTION" >> "$GITHUB_OUTPUT"
+
       - name: Test read-only transport and credential handling
         run: node --test scripts/mobile-build-inventory.test.mjs
       - name: Read inventory without changing distribution
         env:
+          MOBILE_BUNDLE_ID: ${{ steps.target.outputs.bundle_id }}
           APPLE_MOBILE_API_KEY_BASE64: ${{ secrets.APPLE_MOBILE_API_KEY_BASE64 }}
           APPLE_MOBILE_API_KEY_ID: ${{ secrets.APPLE_MOBILE_API_KEY_ID }}
           APPLE_MOBILE_API_ISSUER: ${{ secrets.APPLE_MOBILE_API_ISSUER }}
@@ -61,6 +84,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Select mobile release target
+        id: target
+        env:
+          MOBILE_SCHEME: ${{ inputs.scheme }}
+          MOBILE_CONFIGURATION: ${{ inputs.configuration }}
+          MOBILE_DISTRIBUTION: ${{ inputs.distribution }}
+        run: scripts/mobile-release-target.sh "$MOBILE_SCHEME" "$MOBILE_CONFIGURATION" "$MOBILE_DISTRIBUTION" >> "$GITHUB_OUTPUT"
 
       - name: Require current iOS SDK
         run: |
@@ -105,14 +136,16 @@ jobs:
 
       - name: Archive iPhone and iPad app
         env:
+          MOBILE_SCHEME: ${{ steps.target.outputs.scheme }}
+          MOBILE_CONFIGURATION: ${{ steps.target.outputs.configuration }}
           APPLE_MOBILE_API_KEY_ID: ${{ secrets.APPLE_MOBILE_API_KEY_ID }}
           APPLE_MOBILE_API_ISSUER: ${{ secrets.APPLE_MOBILE_API_ISSUER }}
         run: |
           set -euo pipefail
           xcodebuild \
             -project ipad/native/AgentRelayiPad.xcodeproj \
-            -scheme AgentRelayiPad \
-            -configuration Release \
+            -scheme "$MOBILE_SCHEME" \
+            -configuration "$MOBILE_CONFIGURATION" \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/AgentRelayMobile.xcarchive" \
             -allowProvisioningUpdates \
@@ -124,9 +157,16 @@ jobs:
             archive
 
       - name: Check the archive ships voice calls
+        env:
+          EXPECTED_BUNDLE_ID: ${{ steps.target.outputs.bundle_id }}
         run: |
           set -euo pipefail
           plist="$RUNNER_TEMP/AgentRelayMobile.xcarchive/Products/Applications/AgentRelayiPad.app/Info.plist"
+          actual_bundle="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist")"
+          if [ "$actual_bundle" != "$EXPECTED_BUNDLE_ID" ]; then
+            echo "::error::The archive bundle identifier does not match the selected app"
+            exit 1
+          fi
           enabled="$(/usr/libexec/PlistBuddy -c "Print :RelayVoiceCallEnabled" "$plist")"
           echo "RelayVoiceCallEnabled: $enabled"
           if [ "$enabled" != "YES" ]; then
