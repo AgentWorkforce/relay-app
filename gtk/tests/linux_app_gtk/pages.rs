@@ -1579,10 +1579,14 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert!(labels(&page.transcript.sidebar).contains(&"Upload".into()));
     assert!(labels(&page.transcript.sidebar).contains(&"Sharing".into()));
     assert!(labels(&page.transcript.title_group).contains(&"Fix login".into()));
+    // Sessions › the session's editable title, in the title bar.
     assert!(page
         .transcript
         .title_group
-        .is_ancestor(&shell.pages.chat.session_heading));
+        .is_ancestor(&shell.breadcrumb_session));
+    assert!(shell.breadcrumb_session.is_visible());
+    assert_eq!(shell.breadcrumb_parent.label().unwrap(), "Sessions");
+    assert!(!shell.pages.chat.header_badge.is_visible());
     page.transcript.more.popup();
     case.settle();
     for action in [

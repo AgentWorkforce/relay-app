@@ -23,6 +23,7 @@ impl App {
             self.render_navigation(rows);
             return;
         }
+        rows.append(&shell.settings_back);
         self.start_tools_poll();
         let update = self.with_state(|state| state.update_available());
         for (index, (title, panes)) in Pane::GROUPS.iter().enumerate() {
