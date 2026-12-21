@@ -154,6 +154,43 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     assert!(page.transcript.save.is_active());
 }
 
+/// The Ctrl+K command menu (spec Part A §2.7): Go to, the sessions that
+/// match, and asking the Orchestrator when nothing does.
+fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, super::skip_panel::local);
+    super::skip_panel::open(&case);
+    case.app.go(Page::Sessions);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    named::<gtk::Button>(&shell.root, "command-menu-open")[0].emit_clicked();
+    case.settle();
+    let menu = shell.command_menu.borrow().clone().expect("the menu is open");
+    let shown = labels(&menu);
+    for expected in ["Go to", "Orchestrator", "Inbox", "Sessions"] {
+        assert!(shown.contains(&expected.to_string()), "{expected} in {shown:?}");
+    }
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    entry.set_text("inbox");
+    case.settle();
+    assert!(!labels(&menu).contains(&"Orchestrator".to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    assert!(shell.command_menu.borrow().is_none(), "choosing closes the menu");
+
+    case.app.open_command_menu();
+    let menu = shell.command_menu.borrow().clone().unwrap();
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    entry.set_text("why is CI red");
+    case.settle();
+    let ask = "Ask the Orchestrator about “why is CI red”";
+    assert!(labels(&menu).contains(&ask.to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Home);
+    case.pump(|case| case.app.shell().unwrap().skip.entry.text().is_empty());
+}
+
 /// "+ New session" in the title bar (spec Part A §2, §6.2): not on the
 /// Orchestrator; its dialog starts the agent on the prompt in a terminal, in
 /// the most recent session's folder.
@@ -2771,6 +2808,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "sessions_show_uploads_and_mutate_through_the_core",
         sessions_show_uploads_and_mutate_through_the_core,
     ),
+    ("command_menu_jumps_and_asks", command_menu_jumps_and_asks),
     ("new_session_starts_an_agent_in_a_terminal", new_session_starts_an_agent_in_a_terminal),
     (
         "sessions_bulk_bar_floats_over_the_table",

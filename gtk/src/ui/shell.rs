@@ -43,6 +43,8 @@ pub struct Shell {
     pub header_search: gtk::Box,
     /// "+ New session" at the right of the title bar.
     pub new_session: super::new_session::NewSessionHeader,
+    /// The open Ctrl+K command menu.
+    pub command_menu: RefCell<Option<gtk::Window>>,
     pub settings_back: gtk::Button,
     pub account_button: gtk::Button,
     pub sidebar: gtk::Box,
@@ -238,6 +240,7 @@ impl Shell {
             navigation,
             header_search,
             new_session,
+            command_menu: RefCell::default(),
             settings_back,
             account_button,
             sidebar,

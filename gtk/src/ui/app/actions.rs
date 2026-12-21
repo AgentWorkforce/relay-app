@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// The actions the tray, notifications and keyboard shortcuts reach.
     pub fn install_actions(&self, application: &gtk::Application) {
-        let simple: [(&str, Action); 13] = [
+        let simple: [(&str, Action); 14] = [
             ("show", |app| app.show_window()),
             ("sessions", |app| app.go(Page::Sessions)),
             ("settings", |app| app.go(Page::Settings(Pane::General))),
@@ -15,6 +15,7 @@ impl App {
             ("resume", |app| app.set_paused(false)),
             ("refresh", |app| app.refresh_page()),
             ("find", |app| app.focus_search()),
+            ("command-menu", |app| app.open_command_menu()),
             ("message", |app| app.show_message_composer("")),
             ("chat", |app| app.show_chat_page(None)),
             ("check-updates", |app| app.check_updates(true)),
@@ -47,6 +48,7 @@ impl App {
         for (action, accels) in [
             ("app.refresh", "<Control>r"),
             ("app.find", "<Control>f"),
+            ("app.command-menu", "<Control>k"),
             ("app.settings", "<Control>comma"),
             ("app.message", "<Control>n"),
             ("app.quit", "<Control>q"),
