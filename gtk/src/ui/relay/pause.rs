@@ -36,7 +36,7 @@ impl App {
 
     /// Everything that shows whether uploads are paused.
     fn render_pause(&self) {
-        self.render_status_bar();
+        self.render_status_notices();
         if self.page() == Page::Sessions {
             self.render_page();
         }

@@ -161,7 +161,7 @@ row shows its transcript, address, ids, folder and upload. An
 Code delivery settings live in **Settings › Messages**.
 
 The default is **Only sessions I choose**. In **My sessions** (also the upload
-status in the window's status bar or the menu-bar panel), check the rows you want
+status in the menu-bar panel), check the rows you want
 and click **Upload selected**. Checking a row alone does not start an upload.
 Selected sessions continue uploading changes; other existing and newly discovered
 sessions stay local. **Settings › Session sharing** is where automatic uploads
