@@ -94,6 +94,9 @@ permissions:
   contents: read
 
 env:
+  # A snapshot branch disappears after its run. Restoring main's caches is
+  # useful, but writing branch-scoped copies evicts those shared entries.
+  CI_SAVE_CACHE: ${{ !startsWith(github.ref, 'refs/heads/ci/') && !startsWith(github.ref, 'refs/heads/review/') }}
   CI_PROBE_VERSION: ${{ inputs.probe-version || '0.0.0' }}
   # The loopback site the core the Linux end-to-end test hosts is built for
   # (`AGENT_RELAY_SITE_URL`), where that test's fake Cloud serves: a port
@@ -378,6 +381,12 @@ jobs:
     runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
+    # Skip debug symbols and incremental state on disposable runners.
+    # Cargo's test/dev assertions and overflow checks remain enabled.
+    env: &rust-test-env
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -396,6 +405,7 @@ jobs:
       - name: Cache the desktop core build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.CI_SAVE_CACHE }}
           workspaces: desktop-core -> ../target
 
       - name: Set up Node
@@ -490,6 +500,7 @@ jobs:
         if: ${{ !inputs.reuse-linux-core }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.CI_SAVE_CACHE }}
           # Retain the old key+job namespace after renaming the producer.
           shared-key: ci-linux-probe-zig-v1-${{ matrix.arch }}-linux-probe-glibc
           workspaces: desktop-core -> ../target
@@ -566,6 +577,7 @@ jobs:
       - name: Cache the Swift release build
         uses: ./.github/actions/swift-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           arch: ${{ matrix.arch }}
           lane: package
 
@@ -577,6 +589,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: package
@@ -701,6 +714,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
+    env: *rust-test-env
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -710,6 +724,7 @@ jobs:
       - name: Cache the Swift test build
         uses: ./.github/actions/swift-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           arch: ${{ matrix.arch }}
           lane: tests
 
@@ -743,6 +758,7 @@ jobs:
       - name: Cache native visibility builds
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: native-visibility
@@ -782,6 +798,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
+    env: *rust-test-env
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -796,6 +813,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           legacy-key: probe-${{ matrix.arch }}-macos
           lane: tests
           discard-profile: release
@@ -856,12 +874,14 @@ jobs:
         id: toolchain
         uses: ./.github/actions/windows-toolchain
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           msystem: ${{ matrix.msystem }}
 
       - name: Cache the Cargo release dependencies
         id: build-cache
         uses: ./.github/actions/windows-build-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           arch: ${{ matrix.arch }}
           profile: release
           toolchain: ${{ steps.toolchain.outputs.identity }}
@@ -979,7 +999,7 @@ jobs:
           retention-days: 7
 
       - name: Keep only reusable release dependencies in the cache
-        if: steps.build-cache.outputs.cache-hit != 'true'
+        if: env.CI_SAVE_CACHE == 'true' && steps.build-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/windows-build-cache-prune
         with:
           profile: release
@@ -1038,12 +1058,14 @@ jobs:
         id: toolchain
         uses: ./.github/actions/windows-toolchain
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           msystem: ${{ matrix.msystem }}
 
       - name: Cache the Cargo test dependencies
         id: build-cache
         uses: ./.github/actions/windows-build-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           arch: ${{ matrix.arch }}
           profile: debug
           toolchain: ${{ steps.toolchain.outputs.identity }}
@@ -1084,7 +1106,7 @@ jobs:
           cargo check --manifest-path desktop-core/Cargo.toml --locked --bins
 
       - name: Keep only reusable test dependencies in the cache
-        if: steps.build-cache.outputs.cache-hit != 'true'
+        if: env.CI_SAVE_CACHE == 'true' && steps.build-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/windows-build-cache-prune
         with:
           profile: debug
@@ -1123,6 +1145,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
           workspace: gtk
           lane: package
@@ -1180,8 +1203,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.linux-matrix) }}
-    env:
-      GLIBC_FLOOR: "2.34"
+    env: *rust-test-env
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1201,6 +1223,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ env.CI_SAVE_CACHE }}
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
           workspace: gtk
           lane: tests
@@ -1214,9 +1237,10 @@ jobs:
           rust-target: ${{ matrix.rust_target }}
           probe-version: ${{ env.CI_PROBE_VERSION }}
 
+      # Parallelize this cold Cargo build. The tests still run serially.
       - name: Test offline storage producer fences and cancellation (Unix)
         if: needs.changes.outputs.linux_integration == 'true'
-        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib history::storage_maintenance:: -- --test-threads=1'
 
       - name: Test the public offline storage CLI (Unix)
         if: needs.changes.outputs.linux_integration == 'true'
@@ -1239,6 +1263,8 @@ jobs:
       # call re-versioned after the floor, such as hypot@GLIBC_2.35, shows up
       # in the lib test binary too, so check that binary's floor in every run.
       - name: Check the app's glibc floor in its tests
+        env:
+          GLIBC_FLOOR: "2.34"
         if: needs.changes.outputs.linux == 'true'
         run: |
           set -euo pipefail
@@ -1261,7 +1287,7 @@ jobs:
             export RELAY_NATIVE_VISIBILITY_HOST="$GITHUB_WORKSPACE/target/debug/examples/native_visibility_host"
             export RELAY_NATIVE_VISIBILITY_PROBE="$GITHUB_WORKSPACE/probe-build/agent-relay-probe"
           fi
-          xvfb-run -a bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk
+          bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk -- --xvfb-pair
 
       - name: Upload native visibility evidence
         if: always()
@@ -1332,17 +1358,13 @@ jobs:
           done
           ! pgrep -x agent-relay
 
+  # needs reports the combined result of each matrix. Check it once.
+  # Keep macOS separate so remote-ci can distinguish deferred Intel failures.
   macos:
-    # Legacy architecture labels are compatibility completion gates over the
-    # SELECTED matrix; the summary states actual and deferred native coverage.
-    name: macOS ${{ matrix.arch }}
+    name: macOS checks
     needs: [changes, macos-package, macos-swift-tests, macos-core-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
     steps:
       - name: Check all selected macOS lanes
         env:
@@ -1358,7 +1380,6 @@ jobs:
           MACOS_CORE_TESTS_RESULT: ${{ needs.macos-core-tests.result }}
         run: |
           {
-            echo 'This legacy architecture label is a compatibility completion gate over the selected matrix.'
             echo "Native architectures tested when this component is selected: $SELECTED_ARCHITECTURES"
             echo "Architectures deferred: $DEFERRED_ARCHITECTURES"
             echo "Swift tests selected: $CHANGED; core tests selected: $CORE_CHANGED; packaging selected: $PACKAGE_CHANGED; unsigned package checks skipped: $SKIP_PACKAGES"
@@ -1385,17 +1406,11 @@ jobs:
             test "$MACOS_CORE_TESTS_RESULT" = skipped
           fi
 
-  windows:
-    # Legacy architecture labels are compatibility completion gates over the
-    # SELECTED matrix; the summary states actual and deferred native coverage.
-    name: Windows ${{ matrix.arch }}
-    needs: [changes, windows-package, windows-tests]
+  linux-windows:
+    name: Linux and Windows checks
+    needs: [changes, linux-core, linux-package, linux-tests, windows-package, windows-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
     steps:
       - name: Check all selected Windows lanes
         env:
@@ -1409,7 +1424,6 @@ jobs:
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
         run: |
           {
-            echo 'This legacy architecture label is a compatibility completion gate over the selected matrix.'
             echo "Native architectures tested when this component is selected: $SELECTED_ARCHITECTURES"
             echo "Architectures deferred: $DEFERRED_ARCHITECTURES"
             echo "Tests selected: $CHANGED; packaging selected: $PACKAGE_CHANGED; unsigned package checks skipped: $SKIP_PACKAGES"
@@ -1430,19 +1444,8 @@ jobs:
             test "$WINDOWS_PACKAGE_RESULT" = skipped
           fi
 
-  linux:
-    # Legacy architecture labels are compatibility completion gates over the
-    # SELECTED matrix; the summary states actual and deferred native coverage.
-    name: Linux ${{ matrix.arch }}
-    needs: [changes, linux-core, linux-package, linux-tests]
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
-    steps:
-      - name: Check all selected Linux lanes
+      - name: Check all selected Linux lanes including the glibc 2.34 core build
+        if: always()
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CHANGED: ${{ needs.changes.outputs.linux }}
@@ -1457,7 +1460,6 @@ jobs:
           LINUX_TESTS_RESULT: ${{ needs.linux-tests.result }}
         run: |
           {
-            echo 'This legacy architecture label is a compatibility completion gate over the selected matrix.'
             echo "Native architectures tested when this component is selected: $SELECTED_ARCHITECTURES"
             echo "Architectures deferred: $DEFERRED_ARCHITECTURES"
             echo "GTK tests selected: $CHANGED; core build selected: $CORE_CHANGED; integration selected: $INTEGRATION_CHANGED; packaging selected: $PACKAGE_CHANGED; unsigned package checks skipped: $SKIP_PACKAGES"
@@ -1487,44 +1489,11 @@ jobs:
             test "$LINUX_PACKAGE_RESULT" = skipped
           fi
 
-  linux-probe-glibc:
-    # Preserve both former required-check names over the selected native matrix.
-    name: Linux probe glibc 2.34 (${{ matrix.arch }})
-    needs: [changes, linux-core]
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
-    steps:
-      - name: Check the selected Linux core builds
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          CHANGED: ${{ needs.changes.outputs.linux_core }}
-          CORE_RESULT: ${{ needs.linux-core.result }}
-          SELECTED_ARCHITECTURES: ${{ env.CI_FULL_MATRIX == 'true' && 'arm64, x64' || 'x64' }}
-          DEFERRED_ARCHITECTURES: ${{ env.CI_FULL_MATRIX == 'true' && 'none' || 'arm64 (main and Desktop Release)' }}
-        run: |
-          {
-            echo 'This legacy architecture label is a compatibility completion gate over the selected matrix.'
-            echo "Linux cores checked against glibc 2.34 when selected: $SELECTED_ARCHITECTURES"
-            echo "Architectures deferred: $DEFERRED_ARCHITECTURES"
-            echo "Component selected: $CHANGED"
-          } >> "$GITHUB_STEP_SUMMARY"
-          test "$CHANGES_RESULT" = success
-          case "$CHANGED" in true|false) ;; *) exit 1 ;; esac
-          if [ "$CHANGED" = true ]; then
-            test "$CORE_RESULT" = success
-          else
-            test "$CORE_RESULT" = skipped
-          fi
-
   snapshot-evidence:
     name: Record successful snapshot gate
     # A run's successful conclusion is checked independently by the consumer.
     # Reruns use a separate artifact per attempt; stale attempts never count.
-    needs: [changes, open-source, shellcheck, probe, linux-core, macos-package, macos-swift-tests, macos-core-tests, windows-package, windows-tests, linux-package, linux-tests, macos, windows, linux, linux-probe-glibc]
+    needs: [changes, open-source, shellcheck, probe, linux-core, macos-package, macos-swift-tests, macos-core-tests, windows-package, windows-tests, linux-package, linux-tests, macos, linux-windows]
     if: >-
       always() && !failure() && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.full-matrix &&

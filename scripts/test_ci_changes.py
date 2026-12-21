@@ -36,13 +36,21 @@ class ClassificationTests(unittest.TestCase):
                      "gtk/resources/windows/icons/dev/README.md", "assets/dmg-background.prompt.txt"):
             with self.subTest(path=path):
                 self.assertEqual(selected(path), set())
-        self.assertEqual(selected("docs/relay-core.md"), set(CHANGES.JOBS))
         for path in ("docs/new-guide.md", "gtk/resources/windows/icons/new-README.md",
                      "integrations/new-connector/README.md", "assets/new.prompt.txt"):
             with self.subTest(path=path):
                 self.assertEqual(selected(path), set(CHANGES.JOBS))
 
+    def test_contract_document_is_checked_by_probe(self):
+        for path in ("docs/relay-core.md", "desktop-core/tests/relay_core_doc.rs"):
+            self.assertEqual(selected(path), {"probe"})
+            self.assertEqual(selected(path, "desktop-core/src/lib.rs"), NATIVE_GROUPS)
+            self.assertEqual(selected(path, "gtk/Cargo.lock"), set(CHANGES.JOBS))
+
     def test_agent_flows_only(self):
+        for path in (".github/workflows/agent-ci.yml", ".github/workflows/agent-deploy.yml"):
+            self.assertEqual(selected(path), {"shell"})
+            self.assertEqual(selected(path, "desktop-core/Cargo.toml"), set(CHANGES.JOBS))
         self.assertEqual(selected("flows/ci.flow.ts", "flows/lib/fleet.mjs", "flows/package.json"), {"shell"})
         self.assertEqual(selected("land.config.json", "flows/lib/state-dir.mjs"), {"shell"})
         self.assertEqual(selected("agent/tick.sh", "agent/agent.config.ts", "agent/lead-prompt.md"), {"shell"})
@@ -101,8 +109,7 @@ class ClassificationTests(unittest.TestCase):
     def test_core_and_shared_inputs_select_all_component_groups(self):
         for path in ("desktop-core/Cargo.toml", "desktop-core/Cargo.lock", "desktop-core/build.rs",
                      "desktop-core/build_version.rs", "config/posthog.json",
-                     "shared/session-filter-actions.json", "assets/agent-relay-mark.svg",
-                     "docs/relay-core.md"):
+                     "shared/session-filter-actions.json", "assets/agent-relay-mark.svg"):
             with self.subTest(path=path):
                 self.assertEqual(selected(path), set(CHANGES.JOBS))
 

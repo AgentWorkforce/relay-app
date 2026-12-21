@@ -75,7 +75,13 @@ def path_jobs(path):
         return set()
     if path.startswith("ipad/"):
         return set()
-    if path.startswith(("flows/", "agent/")) or path == "land.config.json":
+    # The Probe job runs the contract documentation integration test. Neither
+    # the document nor its test is an input to the packaged binaries.
+    if path in ("docs/relay-core.md", "desktop-core/tests/relay_core_doc.rs"):
+        return {"probe"}
+    if path.startswith(("flows/", "agent/")) or path in (
+        "land.config.json", ".github/workflows/agent-ci.yml", ".github/workflows/agent-deploy.yml",
+    ):
         # Agent workflow tooling (the land flow reads land.config.json) and
         # the layered agent's own lane files and stack (agent/): no build
         # reads them; the shell job checks them.

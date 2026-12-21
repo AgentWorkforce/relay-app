@@ -6640,6 +6640,40 @@ const TESTS: &[(&str, Test)] = &[
     ),
 ];
 
+/// GTK owns the main thread and window focus. Use two processes with private
+/// displays on one Linux runner. Pass exact names so filtering still works and
+/// each case runs once, including the real-core discovery case.
+#[cfg(target_os = "linux")]
+fn run_on_two_displays(selected: &[&(&str, Test)]) -> ExitCode {
+    let binary = std::env::current_exe().unwrap();
+    let names: Vec<_> = selected.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names.iter().collect::<std::collections::HashSet<_>>().len(),
+        names.len(),
+        "GTK case names must be unique"
+    );
+    assert!(names.len() >= 2, "each display needs at least one case");
+    let run = |offset: usize| {
+        std::process::Command::new("xvfb-run")
+            .args(["-a", "-n", if offset == 0 { "99" } else { "199" }])
+            .arg(&binary)
+            .arg("--exact")
+            .args(names.iter().skip(offset).step_by(2))
+            .status()
+            .expect("start GTK cases under Xvfb")
+            .success()
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(0));
+        let second = run(1);
+        if first.join().unwrap() && second {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        }
+    })
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::parse(std::env::args().skip(1));
     #[cfg(unix)]
@@ -6660,6 +6694,10 @@ fn main() -> ExitCode {
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))
         .collect();
+    #[cfg(target_os = "linux")]
+    if std::env::args().any(|arg| arg == "--xvfb-pair") {
+        return run_on_two_displays(&selected);
+    }
     // GTK's Win32 IME context leaves its window-message filter behind when
     // it is freed ("gtk_im_context_ime_message_filter: assertion failed"),
     // and after a few dozen cases a message reaches it and the harness dies

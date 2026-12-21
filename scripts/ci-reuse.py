@@ -23,7 +23,7 @@ changes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(changes)
 JOBS = changes.JOBS
 MATRICES = ("macos-matrix", "linux-matrix", "linux-probe-matrix", "windows-matrix")
-REQUIRED_GATES = {"changes", "open-source", "macos", "windows", "linux", "linux-probe-glibc"}
+REQUIRED_GATES = {"changes", "open-source", "macos", "linux-windows"}
 OPTIONAL_GATES = {
     "shellcheck": "shell", "probe": "probe", "linux-core": "linux_core",
     "macos-package": "macos_package", "macos-swift-tests": "macos",

@@ -160,15 +160,13 @@ export function latestRuns(runs, since, workflows) {
 export const DEFERRED_LANES = ["macOS package (x64)", "macOS Swift tests (x64)", "macOS core tests (x64)"];
 // The same lanes' arm64 rows, which do count.
 const ARM64_LANES = DEFERRED_LANES.map((name) => name.replace("(x64)", "(arm64)"));
-// The "macOS <arch>" completion gates read each lane's result over the whole
-// matrix, so one red x64 lane turns both of them red too.
-export const MACOS_COMPLETION = ["macOS arm64", "macOS x64"];
+// A red x64 lane turns the aggregate macOS check red too.
+export const MACOS_COMPLETION = ["macOS checks"];
 // Jobs that need the macOS lanes, x64 rows included, so they cannot finish
 // before the deferred lanes do.
 const AFTER_DEFERRED = [...MACOS_COMPLETION, "Record successful snapshot gate"];
-// The Windows and Linux completion gates need every other platform lane, so
-// once they are listed and finished, every lane that counts has finished.
-export const OTHER_COMPLETION = ["Windows arm64", "Windows x64", "Linux arm64", "Linux x64"];
+// This check depends on every Linux and Windows matrix.
+export const OTHER_COMPLETION = ["Linux and Windows checks"];
 
 const DEFERRED_NOTE = " (macOS x64 lanes deferred)";
 // A job listed without a status (as the tests write them) has finished.
@@ -177,7 +175,7 @@ const green = (job) => job.conclusion === "success" || job.conclusion === "skipp
 
 /**
  * True while a Desktop CI run is in progress but every job that counts has
- * finished: the Windows and Linux completion gates are listed, every listed
+ * finished: the Linux and Windows check is listed, every listed
  * job other than the deferred lanes and the jobs after them has finished, and
  * a deferred lane is still queued or running. The gate stops waiting then.
  */

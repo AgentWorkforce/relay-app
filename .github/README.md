@@ -62,18 +62,13 @@ release packaging on all platforms. Reviewed build inputs select the relevant
 package lanes; unknown inputs conservatively select everything. Fork pull
 requests retain the workflow's existing skip policy.
 
-The existing `macOS arm64`, `macOS x64`, `Linux arm64`, `Linux x64`,
-`Windows arm64` and `Windows x64` check names are retained as compatibility
-completion gates over the selected architecture matrix. Their names preserve
-existing branch protection; they do not imply that a deferred architecture
-was tested in that run. Job summaries list the actual architectures covered.
-Each gate requires successful change detection and successful completion of
-every applicable platform lane. A failed, cancelled or unexpectedly skipped
-applicable lane fails the gate. An intentionally excluded component passes its
-lightweight gate after successful detection and validation of the skipped
-native dependencies. Gate runners remain active to preserve the expanded
-architecture check names used by branch protection; missing/invalid flags,
-failed detection and unexpected dependency results fail validation.
+Two completion jobs validate the selected matrices. `macOS checks` stays
+separate because the landing flow distinguishes deferred Intel failures.
+`Linux and Windows checks` validates both platforms, including the Linux
+core build that enforces the glibc floor. Each reads the aggregate result
+of every relevant matrix once. Missing flags, failed detection, unexpected
+skips and unsuccessful selected lanes fail the check. Native job names
+still identify the architectures that ran.
 `Shell scripts` and `Probe` retain their names.
 
 Main also looks for the successful pre-landing snapshot gate for its exact Git
@@ -88,7 +83,7 @@ independently through the Actions API. Deleted snapshot branches are irrelevant.
 
 When proof matches, main avoids repeating the selected native work and links
 the original run in the Changed components summary. The public-source check
-and compatibility completion jobs still run; Desktop Release still receives a
+and both completion jobs still run. Desktop Release still receives a
 successful CI push on main and builds its signed packages as before. A failed
 or partial snapshot, changed tree/runner, missing lane, expired artifact, API
 error or missing proof leaves the original CI selection intact. Dispatches,
@@ -99,17 +94,9 @@ snapshot runs and three matching-tree artifacts, so older work is rerun.
 Verify the reuse contract with `python3 scripts/test_ci_reuse.py` and workflow
 syntax with `actionlint .github/workflows/desktop-ci.yml`.
 
-Both `Linux probe glibc 2.34 (arm64)` and `Linux probe glibc 2.34 (x64)` are
-also preserved as inexpensive compatibility gates over the selected Linux
-core builds in both representative and full-matrix modes. The actual producer
-jobs are named `Linux core (arch)`. Their
-gate summaries identify which architectures were checked and which are
-deferred; producer failure or an unexpected skip fails both gates.
-
-Changelog/prose-only diffs skip all tests and builds; only change detection and
-lightweight compatibility status jobs run. CI uses [job conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)
-to skip build/test jobs rather than the entire workflow, while retaining the
-compatibility runners so expanded required-check names still report.
+For changelog or allowlisted prose edits, Desktop CI still runs change
+detection, the public-source check and both completion jobs. The completion
+jobs verify that the excluded native jobs were skipped.
 
 Release first looks for a passing Desktop CI push run of its exact commit on
 `main` (waiting for one still in progress). With one, it skips the test matrix,
@@ -122,8 +109,7 @@ changed-path selection, as before. Either way the release's own build jobs then
 package both architectures, and duplicate unsigned CI packages are omitted.
 There is no nightly workflow. The tradeoff is deliberate: macOS x64, Linux
 arm64 and Windows arm64 regressions can pass pull request checks and are caught
-on `main` or by the release's full matrix. The existing completion gate names remain usable by
-branch protection under this representative-architecture policy. Release-only
+on `main` or by the release's full matrix. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
 ordinary source edits may likewise be caught during release packaging. Every
 release still packages both architectures after its full test prerequisite
@@ -146,6 +132,12 @@ floor (2.34) on the lib test binary it built, so a libm or glibc symbol newer
 than the floor in GTK code fails there even when no package job is selected.
 The Linux package job still checks the real release binary.
 
+Linux runs the GTK harness on two private Xvfb displays in the same job.
+Each process runs alternating cases from the selected list on its main
+thread. Both must pass. To reproduce this locally, run
+`bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked --features gtk --test linux_app_gtk -- --xvfb-pair`.
+The ordinary single-display command still works.
+
 Reusable CI accepts `full-matrix` (both architectures), `force-all` (every
 component), `skip-packages` (omit unsigned CI packaging), `probe-version`
 (the version embedded in the core, default `0.0.0`) and `core-only` (build
@@ -157,6 +149,11 @@ architecture-specific issue, and `base-sha` selects lanes from the changes
 since that commit (empty runs every lane): `flows/ci.flow.ts` dispatches a
 pushed snapshot with the merge base and the full matrix.
 
+Desktop CI restores build dependencies on `ci/*` and `review/*` without
+saving new branch-scoped copies. This keeps short-lived runs from evicting
+caches other branches can restore from main. Rust test jobs omit incremental
+state and dev/test debug symbols while keeping assertions and overflow checks.
+
 Swift build caches separate architecture and package/test lane, and include
 Swift, Xcode, SDK and manifest identities. Windows caches separate downloaded
 Cargo sources from compiled dependencies; compiled cache keys include
@@ -164,11 +161,8 @@ architecture, toolchain, dependency manifests and debug/release profile, stay
 stable across ordinary source commits, and exclude Cargo incremental state.
 Dependency-focused caching avoids storing a new copy of large app/test binaries
 for each source revision: workspace products are pruned before the first save,
-and the key includes profile settings rather than the source SHA. Windows tests
-disable dev/test debug symbols to limit linker work and cache size while
-retaining debug assertions and overflow checks. Release builds use the same
-Windows cache setup with their own release profile; test settings do not
-change release builds.
+and the key includes profile settings. Windows release builds use the same
+cache setup with their own release profile.
 
 Windows platform, wording/state, GTK and hosting tests use targeted
 `cargo test --no-default-features --features gtk` commands with `--lib` or
@@ -232,8 +226,9 @@ that code.
 | Swift source/tests in known macOS or shared package target directories | Swift checks only |
 | Exact Swift package manifests, macOS plist/entitlements, or macOS app resources | Swift checks and macOS packaging |
 | Generated `macos/Sources/RelayDesktopCore/CoreContract.swift` | Probe contract check and Swift checks |
+| `docs/relay-core.md` and `desktop-core/tests/relay_core_doc.rs` | Probe runs the contract documentation tests |
 | Agent flows under `flows/` | Shell (which type-checks the flows and runs their helper tests) |
-| The layered agent's lane files and stack under `agent/` | Shell (which lints its lane scripts; Agent CI runs its stack tests, dispatched by the review gate and by main's push) |
+| The layered agent's files under `agent/` and its `agent-ci.yml` and `agent-deploy.yml` workflows | Shell (which lints its lane scripts; Agent CI runs its stack tests, dispatched by the review gate and by main's push) |
 | Linux packaging under `linux/` | Shell, Linux GTK/library tests, core, integration and packaging |
 | Windows packaging under `windows/` | Shell, Windows native tests and Windows packaging |
 | `gtk/tests/linux_app_gtk.rs` or Rust modules under `gtk/tests/linux_app_gtk/` | Linux GTK/library and Windows native tests; no core build or integration |
@@ -245,8 +240,7 @@ The reviewed prose allowlist lives in the script as explicit paths; `.md`
 alone never exempts a file. It includes the reviewed top-level `docs/*.md`
 files, probe and integration READMEs, Windows icon READMEs and the DMG artwork
 prompt. New documents remain unknown until reviewed. `docs/relay-core.md` is
-excluded from that allowlist because contract tests read it, and keeps every
-component selected. Routine `CHANGELOG.md` edits add no tests or builds; in a
+excluded from that allowlist because contract tests read it. Routine `CHANGELOG.md` edits add no tests or builds; in a
 mixed change, the remaining paths determine all selected lanes. `desktop-core/build.rs`
 still reads the release heading and derives development version metadata from it, so
 changelog-only edits defer validation of that input until the next selected

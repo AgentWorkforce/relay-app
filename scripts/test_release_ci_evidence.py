@@ -32,6 +32,14 @@ class EvidenceTests(unittest.TestCase):
     def test_snapshot_and_squash_with_identical_trees(self):
         self.assertEqual(self.check()['source_sha'], 'a' * 40)
 
+    def test_completion_checks_cannot_replace_a_native_suite(self):
+        self.jobs.extend(dict(name=name, conclusion='success', steps=[])
+                         for name in ('macOS checks', 'Linux and Windows checks'))
+        self.check()
+        self.jobs = [job for job in self.jobs if job['name'] != 'Linux tests (arm64)']
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_refuses_wrong_tree_fork_workflow_and_old_run(self):
         for field, value in [('head_repository', {'full_name': 'attacker/fork'}),
                              ('path', '.github/workflows/other.yml'), ('conclusion', 'failure'),

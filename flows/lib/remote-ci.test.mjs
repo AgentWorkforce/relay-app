@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -155,7 +155,7 @@ test("a snapshot holding machine-local state is never pushed", () => {
 });
 
 const desktop = (conclusion) => ({ workflowName: "Desktop CI", conclusion });
-const green = ["changes", "Probe", "macOS Swift tests (arm64)", "macOS package (arm64)", "Linux tests (arm64)", "Windows x64"]
+const green = ["changes", "Probe", "macOS Swift tests (arm64)", "macOS package (arm64)", "Linux tests (arm64)", "Linux and Windows checks"]
   .map((name) => ({ name, conclusion: "success" }));
 
 test("a Desktop CI run whose only red jobs are the macOS x64 lanes passes the gate and says why", () => {
@@ -163,9 +163,7 @@ test("a Desktop CI run whose only red jobs are the macOS x64 lanes passes the ga
     ...green,
     { name: "macOS Swift tests (x64)", conclusion: "failure" },
     { name: "macOS package (x64)", conclusion: "failure" },
-    // Both completion gates read the lanes' result over the whole matrix.
-    { name: "macOS arm64", conclusion: "failure" },
-    { name: "macOS x64", conclusion: "failure" },
+    { name: "macOS checks", conclusion: "failure" },
     { name: "Record successful snapshot gate", conclusion: "skipped" },
   ];
   assert.deepEqual(verdict(desktop("failure"), jobs), { pass: true, note: " (macOS x64 lanes deferred)" });
@@ -182,7 +180,7 @@ test("an x64 failure beside any other red job, or no x64 failure at all, still f
     assert.equal(verdict(desktop("failure"), [...green, x64, other]).pass, false, other.name);
   }
   // A completion gate red on its own is not an x64 lane's doing.
-  assert.equal(verdict(desktop("failure"), [...green, { name: "macOS arm64", conclusion: "failure" }]).pass, false);
+  assert.equal(verdict(desktop("failure"), [...green, { name: "macOS checks", conclusion: "failure" }]).pass, false);
   // No jobs listed (the listing failed) proves nothing.
   assert.equal(verdict(desktop("failure")).pass, false);
   // Only Desktop CI failures are ever excused, and never a cancelled run.
@@ -200,14 +198,43 @@ test("the deferred lanes are the x64 rows of Desktop CI's macOS lane jobs", () =
   const x64 = ["macos-package", "macos-swift-tests", "macos-core-tests"]
     .map((id) => jobs[id].name.replace("${{ matrix.arch }}", "x64"));
   assert.deepEqual([...x64].sort(), [...DEFERRED_LANES].sort());
-  assert.equal(jobs.macos.name, "macOS ${{ matrix.arch }}");
+  assert.deepEqual(MACOS_COMPLETION, [jobs.macos.name]);
   assert.deepEqual(jobs.macos.needs, ["changes", "macos-package", "macos-swift-tests", "macos-core-tests"]);
-  assert.deepEqual(MACOS_COMPLETION, jobs.macos.strategy.matrix.arch.map((arch) => `macOS ${arch}`));
-  // The gate stops waiting once these are listed and finished, so between
-  // them they must need every lane that counts.
-  const others = ["windows", "linux"].flatMap((id) => jobs[id].strategy.matrix.arch.map((arch) => jobs[id].name.replace("${{ matrix.arch }}", arch)));
-  assert.deepEqual(OTHER_COMPLETION, others);
+  const other = jobs["linux-windows"];
+  assert.deepEqual(OTHER_COMPLETION, [other.name]);
+  assert.deepEqual(other.needs, ["changes", "linux-core", "linux-package", "linux-tests", "windows-package", "windows-tests"]);
+  for (const id of ["macos", "linux-windows"]) {
+    assert.equal(jobs[id].strategy, undefined);
+    assert.ok(jobs["snapshot-evidence"].needs.includes(id));
+  }
   assert.equal(jobs["snapshot-evidence"].name, "Record successful snapshot gate");
+});
+
+test("combined checks reject missing, failed or unexpectedly skipped native lanes", () => {
+  const { jobs } = parse(readFileSync(new URL("../../.github/workflows/desktop-ci.yml", import.meta.url), "utf8"));
+  for (const id of ["macos", "linux-windows"]) {
+    const gate = jobs[id];
+    const checked = new Set();
+    for (const step of gate.steps) {
+      const env = { GITHUB_STEP_SUMMARY: "/dev/null", SKIP_PACKAGES: "false" };
+      for (const [key, value] of Object.entries(step.env)) {
+        if (key.endsWith("CHANGED")) env[key] = "true";
+        if (key.endsWith("_RESULT")) {
+          checked.add(value.match(/needs\.([\w-]+)\.result/)[1]);
+          env[key] = "success";
+        }
+      }
+      const run = (overrides) => spawnSync("bash", ["-e", "-c", step.run], { env: { ...env, ...overrides } }).status;
+      assert.equal(run({}), 0, step.name);
+      assert.notEqual(run({ CHANGED: "" }), 0);
+      for (const key of Object.keys(env).filter((k) => k.endsWith("_RESULT"))) {
+        for (const result of ["failure", "skipped", "cancelled"]) {
+          assert.notEqual(run({ [key]: result }), 0, `${key}=${result}`);
+        }
+      }
+    }
+    assert.deepEqual(checked, new Set(gate.needs));
+  }
 });
 
 test("a macOS completion gate is excused only when the x64 rows alone can have turned it red", () => {
@@ -218,7 +245,7 @@ test("a macOS completion gate is excused only when the x64 rows alone can have t
     { name: "macOS core tests (x64)", conclusion: x64 },
   ];
   const gates = MACOS_COMPLETION.map((name) => ({ name, conclusion: "failure" }));
-  const base = [{ name: "changes", conclusion: "success" }, { name: "Windows x64", conclusion: "success" }];
+  const base = [{ name: "changes", conclusion: "success" }, { name: "Linux and Windows checks", conclusion: "success" }];
   assert.equal(verdict(desktop("failure"), [...base, ...lanes("success", "failure"), ...gates]).pass, true);
   // Red while every arm64 row and every x64 row is green: the gate failed its
   // own selection check.
@@ -254,7 +281,7 @@ test("the gate stops waiting once only the x64 lanes and the jobs after them are
   // A lane that counts is still running.
   assert.equal(settled([...counted.slice(1), { name: "changes", status: "in_progress", conclusion: null }, ...waiting]), false);
   // The Windows and Linux lanes may not even be listed yet.
-  assert.equal(settled([...counted.filter((job) => job.name !== "Linux x64"), ...waiting]), false);
+  assert.equal(settled([...counted.filter((job) => job.name !== "Linux and Windows checks"), ...waiting]), false);
   // Every x64 lane finished: the run ends soon, so wait for its own verdict.
   assert.equal(settled([...counted, ...DEFERRED_LANES.map((name) => done(name)), ...waiting.slice(3)]), false);
 });

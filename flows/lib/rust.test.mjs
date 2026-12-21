@@ -43,3 +43,14 @@ test("the code-quality ratchet installs the pinned rust-oleum over any other ver
   assert.match(step.command, /"rust-oleum 0\.4\.0"/);
   assert.match(step.command, /--force/);
 });
+
+test("prebuild follows the selected suite and keeps macOS library-only", () => {
+  for (const linux of [true, false]) {
+    for (const lanes of [everyLane, { linux: true }]) {
+      const [build, run] = rustSteps(lanes, linux, ".relayflow/ci");
+      assert.equal(build.command, `${run.command} --no-run`);
+      if (lanes.linux) assert.match(build.command, /gtk\/Cargo.toml/);
+      else if (!linux) assert.match(build.command, /--lib --no-run$/);
+    }
+  }
+});

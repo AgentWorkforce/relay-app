@@ -25,8 +25,7 @@ export const VOUCHING_JOB = { linux: "probe", macos: "macos-core-tests" } as con
  */
 export function rustSteps(lanes: Record<string, boolean>, linux: boolean, _dir: string): FleetStep[] {
   if (!lanes.probe && !lanes.macos_core && !lanes.linux) return [];
-  // Compile once first, so the test steps measure tests rather than the build.
-  const steps: FleetStep[] = [{ name: "build tests", command: `${CARGO} --no-run` }];
+  const steps: FleetStep[] = [];
   if (lanes.probe && linux) steps.push({ name: "desktop core tests", command: CARGO, cargoTests: true, vouched: true });
   if (lanes.macos_core && !linux) {
     steps.push({ name: "desktop core tests", command: `${CARGO} --lib`, cargoTests: true, vouched: true });
@@ -51,5 +50,9 @@ export function rustSteps(lanes: Record<string, boolean>, linux: boolean, _dir: 
         `else diff -u ${CONTRACT} "$generated" | head -60; echo 'CoreContract.swift is stale: run scripts/generate-contract.sh'; exit 1; fi`,
     });
   }
+  // Prebuild only what the first test step will run. An unrestricted core
+  // build also links every Linux integration test on Macs and GTK-only edits.
+  const first = steps.find((step) => step.cargoTests);
+  if (first) steps.unshift({ name: "build tests", command: `${first.command} --no-run` });
   return steps;
 }
