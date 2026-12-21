@@ -170,6 +170,7 @@ fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runti
         shell.page_stack.visible_child_name().unwrap(),
         "owner-inbox"
     );
+    assert!(!shell.header_title.get_visible(), "the Inbox's title bar has no title");
     assert_eq!(
         askers(&case),
         ["blocking-asker", "urgent-asker", "normal-asker"]
