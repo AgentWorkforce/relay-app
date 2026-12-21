@@ -19,8 +19,11 @@ struct CommandMenuView: View {
                                    source: row.iconSource)
             }
     }
+    /// In Settings, the menu finds settings (spec Part A §5.2).
+    private var findsSettings: Bool { model.page.isSettings }
     private var groups: [CommandMenuGroup] {
-        CommandMenu.groups(query: query, sessions: sessions, orchestrator: model.skipPanel.isEnabled)
+        findsSettings ? CommandMenu.settingGroups(query: query)
+            : CommandMenu.groups(query: query, sessions: sessions, orchestrator: model.skipPanel.isEnabled)
     }
 
     var body: some View {
@@ -32,7 +35,7 @@ struct CommandMenuView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "magnifyingglass").foregroundStyle(CloudTheme.secondary)
-                    TextField(CommandMenuCopy.placeholder, text: $query)
+                    TextField(findsSettings ? CommandMenuCopy.settingsPlaceholder : CommandMenuCopy.placeholder, text: $query)
                         .textFieldStyle(.plain).zoomFont(size: 14).focused($focused)
                         .onSubmit { choose(items) }
                         .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(items.count - 1, 0)); return .handled }
@@ -90,6 +93,7 @@ struct CommandMenuView: View {
                     case .sessions: Image(systemName: "list.bullet")
                     case .session(let session): AgentIconView(source: session.source, size: 16)
                     case .ask: Image(systemName: "point.3.connected.trianglepath.dotted")
+                    case .setting: Image(systemName: "gearshape")
                     }
                 }
                 .zoomFrame(width: 20)
@@ -124,6 +128,8 @@ struct CommandMenuView: View {
             if let row = model.localSessionRows.first(where: { $0.id == session.id }) {
                 model.openSessionFromMenu(row)
             }
+        case .setting(_, let page):
+            model.page = .settings(SettingsPane(rawValue: page) ?? .general)
         case .ask(let question):
             let panel = model.skipPanel
             model.page = .home

@@ -3,6 +3,9 @@ import Foundation
 /// The words of the ⌘K command menu (desktop design Part A §2.7).
 public enum CommandMenuCopy {
     public static let placeholder = "Jump to a session…"
+    /// In Settings (spec Part A §5.2).
+    public static let settingsPlaceholder = "Find a setting…"
+    public static let settings = "Settings"
     public static let goTo = "Go to"
     public static let sessions = "Sessions"
     public static let orchestrator = "Orchestrator"
@@ -33,6 +36,8 @@ public enum CommandMenuItem: Equatable, Sendable, Identifiable {
     case orchestrator, inbox, sessions
     case session(CommandMenuSession)
     case ask(String)
+    /// A setting's row title, and the key of the Settings page it is on.
+    case setting(String, page: String)
 
     public var id: String {
         switch self {
@@ -41,6 +46,7 @@ public enum CommandMenuItem: Equatable, Sendable, Identifiable {
         case .sessions: "go:sessions"
         case .session(let session): "session:\(session.id)"
         case .ask(let query): "ask:\(query)"
+        case .setting(let label, let page): "setting:\(page):\(label)"
         }
     }
 
@@ -51,11 +57,13 @@ public enum CommandMenuItem: Equatable, Sendable, Identifiable {
         case .sessions: CommandMenuCopy.sessions
         case .session(let session): session.title
         case .ask(let query): CommandMenuCopy.ask(query)
+        case .setting(let label, _): label
         }
     }
 
     public var hint: String {
         if case .session(let session) = self { return session.hint }
+        if case .setting(_, let page) = self { return CommandMenu.settingsPages[page] ?? "" }
         return ""
     }
 }
@@ -66,6 +74,37 @@ public struct CommandMenuGroup: Equatable, Sendable {
 }
 
 public enum CommandMenu {
+    /// Settings pages by key, as their sidebar names them.
+    public static let settingsPages = [
+        "general": "General", "tools": "Agents", "relay": "Messages", "starting": "Starting agents",
+        "sharing": "Sharing & privacy", "account": "Account", "about": "Updates", "diagnostics": "Diagnostics",
+    ]
+
+    /// What Find a setting searches: each page, then its rows, by the titles
+    /// they show. GTK's `SETTINGS_INDEX` lists the same.
+    public static let settingsIndex: [(label: String, page: String)] = [
+        ("General", "general"), ("Appearance", "general"), ("Text size", "general"),
+        ("Open at login", "general"), ("Keep agents connected after you quit", "general"),
+        ("Agents", "tools"),
+        ("Messages", "relay"), ("Let sessions put themselves on the relay", "relay"),
+        ("Starting agents", "starting"),
+        ("Sharing & privacy", "sharing"), ("Automatically connect sessions to Relay", "sharing"),
+        ("Upload policy", "sharing"), ("Share diagnostics", "sharing"), ("Keep session history", "sharing"),
+        ("Account", "account"), ("Account health", "account"), ("Workspace", "account"), ("Log out…", "account"),
+        ("Updates", "about"), ("Automatically check for updates", "about"), ("Include beta releases", "about"),
+        ("Diagnostics", "diagnostics"),
+    ]
+
+    /// Find a setting: the rows whose title or page contains `query`.
+    public static func settingGroups(query: String) -> [CommandMenuGroup] {
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = settingsIndex
+            .filter { words.isEmpty || $0.label.localizedCaseInsensitiveContains(words)
+                || (settingsPages[$0.page] ?? "").localizedCaseInsensitiveContains(words) }
+            .map { CommandMenuItem.setting($0.label, page: $0.page) }
+        return items.isEmpty ? [] : [CommandMenuGroup(title: CommandMenuCopy.settings, items: items)]
+    }
+
     /// The menu for `query`: Go to, then the sessions whose title or agent
     /// contains it, at most `limit`. With nothing matched, asking the
     /// Orchestrator, when it is on.

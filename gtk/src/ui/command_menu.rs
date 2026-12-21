@@ -10,11 +10,11 @@ use gtk4 as gtk;
 use gtk4::glib;
 
 use super::app::App;
-use super::state::Page;
+use super::state::{Page, Pane};
 use super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    command_menu_groups, CommandMenuItem, CommandMenuSession, COMMAND_MENU_FOOTER,
-    COMMAND_MENU_OPEN, COMMAND_MENU_PLACEHOLDER,
+    command_menu_groups, command_menu_setting_groups, CommandMenuItem, CommandMenuSession, COMMAND_MENU_FOOTER,
+    COMMAND_MENU_OPEN, COMMAND_MENU_PLACEHOLDER, COMMAND_MENU_SETTINGS_PLACEHOLDER,
 };
 
 impl App {
@@ -57,7 +57,13 @@ impl App {
         head.append(&widgets::icon("edit-find-symbolic", 16));
         let entry = gtk::Entry::new();
         entry.set_widget_name("command-menu-entry");
-        entry.set_placeholder_text(Some(COMMAND_MENU_PLACEHOLDER));
+        // In Settings, the menu finds settings (spec Part A §5.2).
+        let finds_settings = matches!(self.page(), Page::Settings(_));
+        entry.set_placeholder_text(Some(if finds_settings {
+            COMMAND_MENU_SETTINGS_PLACEHOLDER
+        } else {
+            COMMAND_MENU_PLACEHOLDER
+        }));
         entry.set_hexpand(true);
         entry.add_css_class("flat");
         head.append(&entry);
@@ -112,7 +118,11 @@ impl App {
                 clear(&list);
                 items.borrow_mut().clear();
                 highlighted.set(0);
-                let groups = command_menu_groups(query, &sessions, app.skip_enabled(), 8);
+                let groups = if finds_settings {
+                    command_menu_setting_groups(query)
+                } else {
+                    command_menu_groups(query, &sessions, app.skip_enabled(), 8)
+                };
                 for group in groups {
                     let title = text(group.title, &["command-menu-group"]);
                     title.set_xalign(0.0);
@@ -123,6 +133,7 @@ impl App {
                             CommandMenuItem::Inbox => "mail-unread-symbolic",
                             CommandMenuItem::Sessions => "view-list-symbolic",
                             CommandMenuItem::Session(_) => "utilities-terminal-symbolic",
+                            CommandMenuItem::Setting(..) => "emblem-system-symbolic",
                             CommandMenuItem::Orchestrator | CommandMenuItem::Ask(_) => {
                                 "point.3.connected.trianglepath.dotted"
                             }
@@ -216,6 +227,16 @@ impl App {
             CommandMenuItem::Session(session) => {
                 self.open_skip_session(Some(&session.id));
             }
+            CommandMenuItem::Setting(_, page) => self.go(Page::Settings(match *page {
+                "tools" => Pane::Tools,
+                "relay" => Pane::Relay,
+                "starting" => Pane::Starting,
+                "sharing" => Pane::Sharing,
+                "account" => Pane::Account,
+                "about" => Pane::About,
+                "diagnostics" => Pane::Diagnostics,
+                _ => Pane::General,
+            })),
             CommandMenuItem::Ask(question) => {
                 self.go(Page::Home);
                 let Some(shell) = self.shell() else {

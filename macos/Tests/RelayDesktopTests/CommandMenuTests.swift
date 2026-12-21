@@ -28,4 +28,13 @@ final class CommandMenuTests: XCTestCase {
         XCTAssertEqual(groups[0].items[0].label, "Ask the Orchestrator about “why is CI red”")
         XCTAssertTrue(CommandMenu.groups(query: "why is CI red", sessions: sessions, orchestrator: false).isEmpty)
     }
+
+    func testFindASettingSearchesTitlesAndPages() {
+        let items = CommandMenu.settingGroups(query: "beta").flatMap(\.items)
+        XCTAssertEqual(items, [.setting("Include beta releases", page: "about")])
+        XCTAssertEqual(items[0].hint, "Updates")
+        XCTAssertTrue(CommandMenu.settingGroups(query: "sharing").flatMap(\.items).contains(.setting("Upload policy", page: "sharing")))
+        XCTAssertTrue(CommandMenu.settingGroups(query: "zzz").isEmpty)
+        XCTAssertEqual(CommandMenu.settingGroups(query: "").first?.items.count, CommandMenu.settingsIndex.count)
+    }
 }
