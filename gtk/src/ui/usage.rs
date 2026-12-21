@@ -144,12 +144,16 @@ impl App {
     }
 
     pub(super) fn open_message_composer(&self) {
+        self.record_message_composer();
+        self.go(Page::Messages);
+    }
+
+    pub(super) fn record_message_composer(&self) {
         self.record_surface(
             TelemetryOperation::MessageComposer,
             TelemetryOutcome::Started,
             TelemetrySurface::Messages,
         );
-        self.go(Page::Messages);
     }
 }
 

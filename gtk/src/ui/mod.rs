@@ -58,6 +58,7 @@ mod launch;
 mod machine_page;
 mod owner_inbox;
 mod command_menu;
+mod message_dialog;
 mod new_session;
 mod running_now;
 pub mod messages;
