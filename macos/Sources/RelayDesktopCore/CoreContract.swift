@@ -4558,29 +4558,25 @@ public struct DirectMessage: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// One directory group.
+/// One active directory group. Control lists active groups only: a retired
+/// group is no longer listed.
 public struct DirectoryGroup: Codable, Equatable, Hashable, Sendable {
     /// The group's name; older servers may omit it, and the id is shown.
     public let displayName: String?
     public let groupId: String
     /// How many people are in the group, when known.
     public let memberCount: Int?
-    /// `active`, or `tombstoned` for a retired group, which is shown apart
-    /// and cannot be changed.
-    public let state: String
 
-    public init(displayName: String? = nil, groupId: String, memberCount: Int? = nil, state: String) {
+    public init(displayName: String? = nil, groupId: String, memberCount: Int? = nil) {
         self.displayName = displayName
         self.groupId = groupId
         self.memberCount = memberCount
-        self.state = state
     }
 
     enum CodingKeys: String, CodingKey {
         case displayName = "display_name"
         case groupId = "group_id"
         case memberCount = "member_count"
-        case state
     }
 
     public init(from decoder: Decoder) throws {
@@ -4588,7 +4584,6 @@ public struct DirectoryGroup: Codable, Equatable, Hashable, Sendable {
         self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         self.groupId = try c.decode(String.self, forKey: .groupId)
         self.memberCount = try c.decodeIfPresent(Int.self, forKey: .memberCount)
-        self.state = try c.decode(String.self, forKey: .state)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -4596,7 +4591,6 @@ public struct DirectoryGroup: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.displayName, forKey: .displayName)
         try c.encode(self.groupId, forKey: .groupId)
         try c.encodeIfPresent(self.memberCount, forKey: .memberCount)
-        try c.encode(self.state, forKey: .state)
     }
 }
 
@@ -4689,7 +4683,9 @@ public struct DirectoryGroupMembersAnswer: Codable, Equatable, Hashable, Sendabl
     /// Workspace members not in the group, sorted by name; empty when they
     /// could not be read or this person may not add anyone.
     public let candidates: [DirectoryGroupMember]
-    /// The group's members now, or `None` to keep those shown.
+    /// The group's members now, or `None` when they could not be read (keep
+    /// those shown) or may not be read by this person (`admin_only`: keep the
+    /// group's count and show `message`).
     public let members: [DirectoryGroupMember]?
     public let message: String?
     public let outcome: DirectoryGroupsOutcome
@@ -9765,8 +9761,9 @@ public enum SessionAccessGroupsOutcome: String, Codable, CaseIterable, Hashable,
     case unavailable
     /// A remove did not happen or could not be confirmed and the groups could
     /// not be read again, or the groups are being updated (a list or remove
-    /// still `directory_stale` after one retry): keep the chips shown and
-    /// show `message`.
+    /// still `directory_stale` after one retry), or the picker's directory
+    /// could not be read for an outage: keep the chips shown and show
+    /// `message`.
     case failed
 
     /// A value this build does not know reads as `unavailable`.

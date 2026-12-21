@@ -12,6 +12,7 @@ const THIRD: &str = "user-third";
 const G1: &str = "6f1c2a7e-0b8d-4c35-9a51-3e2f7d9b4c10";
 const G2: &str = "a3d9e2f1-7c4b-4e8a-b6d5-0f1e2c3b4a59";
 const NEW: &str = "0e8f1d2c-3b4a-4596-8778-695a4b3c2d1e";
+const THIRD_GROUP: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 
 #[derive(Default)]
 struct Server {
@@ -87,11 +88,15 @@ impl Server {
         let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
         match (method, parts.as_slice()) {
             ("GET", []) => {
+                // As Control (relay-control group-directory store): active
+                // groups only, as `{id, display_name}`; a retired group is
+                // not listed.
                 let groups: Vec<Value> = self
                     .groups
                     .iter()
-                    .map(|(id, (name, state))| {
-                        let mut row = json!({ "id": id, "display_name": name, "state": state });
+                    .filter(|(_, (_, state))| state == "active")
+                    .map(|(id, (name, _))| {
+                        let mut row = json!({ "id": id, "display_name": name });
                         if self.counts_in_list {
                             row["member_count"] = json!(self.members.get(id).map_or(0, Vec::len));
                         }
@@ -215,7 +220,7 @@ fn routes_match_the_cloud_admin_page() {
 }
 
 #[tokio::test]
-async fn an_admin_lists_groups_with_counts_and_retired_last() {
+async fn an_admin_lists_active_groups_with_counts() {
     let server = Server::new();
     let answer = with(&server, ADMIN, |d| {
         futures_util::FutureExt::now_or_never(d.list())
@@ -224,12 +229,10 @@ async fn an_admin_lists_groups_with_counts_and_retired_last() {
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Ok);
     assert!(answer.can_manage);
     let groups = answer.groups.unwrap();
-    assert_eq!(ids(&groups), vec![G1, G2]);
+    // The retired group is not listed by Control, so it is not shown.
+    assert_eq!(ids(&groups), vec![G1]);
     assert_eq!(groups[0].display_name.as_deref(), Some("Research"));
     assert_eq!(groups[0].member_count, Some(1));
-    assert_eq!(groups[1].state, "tombstoned");
-    // Retired groups are not counted.
-    assert_eq!(groups[1].member_count, None);
     assert_eq!(
         asked(&server),
         vec![
@@ -260,7 +263,7 @@ async fn a_member_sees_groups_read_only() {
     .unwrap();
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Ok);
     assert!(!answer.can_manage);
-    assert_eq!(answer.groups.unwrap().len(), 2);
+    assert_eq!(answer.groups.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -294,7 +297,7 @@ async fn a_stale_list_is_read_once_more() {
     })
     .unwrap();
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Ok);
-    assert_eq!(answer.groups.unwrap().len(), 2);
+    assert_eq!(answer.groups.unwrap().len(), 1);
 
     let server = Server::new();
     let stale = || reply(409, json!({ "error": { "code": "directory_stale" } }));
@@ -353,7 +356,7 @@ async fn create_posts_only_the_display_name_and_reads_again() {
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Ok);
     assert_eq!(answer.message, None);
     let groups = answer.groups.unwrap();
-    assert_eq!(ids(&groups), vec![NEW, G1, G2]);
+    assert_eq!(ids(&groups), vec![NEW, G1]);
     let first = server
         .borrow()
         .asked
@@ -380,7 +383,7 @@ async fn a_name_in_use_refreshes_with_the_reason() {
     .unwrap();
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Refreshed);
     assert_eq!(answer.message.as_deref(), Some(NAME_IN_USE));
-    assert_eq!(answer.groups.unwrap().len(), 2);
+    assert_eq!(answer.groups.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -403,7 +406,7 @@ async fn rename_patches_the_display_name() {
 }
 
 #[tokio::test]
-async fn retire_deletes_and_the_group_is_shown_retired() {
+async fn retire_deletes_and_the_group_is_no_longer_listed() {
     let server = Server::new();
     let answer = with(&server, ADMIN, |d| {
         futures_util::FutureExt::now_or_never(d.retire(G1))
@@ -411,7 +414,7 @@ async fn retire_deletes_and_the_group_is_shown_retired() {
     .unwrap();
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::Ok);
     let groups = answer.groups.unwrap();
-    assert!(groups.iter().all(|g| g.state == "tombstoned"));
+    assert!(groups.is_empty(), "Control no longer lists a retired group");
     assert!(server
         .borrow()
         .asked
@@ -659,7 +662,28 @@ async fn member_reads_map_refusals_gone_and_outages() {
     })
     .unwrap();
     assert_eq!(answer.outcome, DirectoryGroupsOutcome::AdminOnly);
-    assert_eq!(answer.members, Some(vec![]));
+    // Not known to be empty: the count shown is kept, with a note.
+    assert_eq!(answer.members, None);
+    assert_eq!(answer.message.as_deref(), Some(MEMBERS_ADMIN_ONLY));
+    assert!(answer.candidates.is_empty());
+
+    // A change refused, then members unreadable: still admin-only, not an outage.
+    let server = Server::new();
+    server.borrow_mut().force(
+        &format!("POST {}", members_path(WS, G1)),
+        vec![reply(403, Value::Null)],
+    );
+    server.borrow_mut().force(
+        &format!("GET {}", members_path(WS, G1)),
+        vec![reply(403, Value::Null)],
+    );
+    let answer = with(&server, ADMIN, |d| {
+        futures_util::FutureExt::now_or_never(d.add_member(G1, THIRD))
+    })
+    .unwrap();
+    assert_eq!(answer.outcome, DirectoryGroupsOutcome::AdminOnly);
+    assert_eq!(answer.members, None);
+    assert_eq!(answer.message.as_deref(), Some(MEMBERS_ADMIN_ONLY));
 
     let server = Server::new();
     let answer = with(&server, ADMIN, |d| {
@@ -717,18 +741,20 @@ fn group_rows_are_read_tolerantly() {
     let answer = Answer {
         status: 200,
         body: json!({ "data": { "groups": [
-            { "id": G2, "display_name": "  " , "retired_at": "2026-01-01" },
+            { "id": G2, "display_name": "Old", "retired_at": "2026-01-01" },
+            { "id": NEW, "display_name": "Gone", "state": "tombstoned" },
             { "groupId": G1, "displayName": "Research", "memberCount": 3 },
+            { "id": THIRD_GROUP, "display_name": "  " },
             { "id": G1, "display_name": "duplicate" },
             { "id": "nope" },
             7,
         ] } }),
     };
     let groups = groups(&answer).unwrap();
-    assert_eq!(ids(&groups), vec![G1, G2]);
-    assert_eq!(groups[0].member_count, Some(3));
-    assert_eq!(groups[1].display_name, None);
-    assert_eq!(groups[1].state, "tombstoned");
+    // Anything not active is skipped; a blank name falls back to the id.
+    assert_eq!(ids(&groups), vec![THIRD_GROUP, G1]);
+    assert_eq!(groups[0].display_name, None);
+    assert_eq!(groups[1].member_count, Some(3));
     let bare = Answer {
         status: 200,
         body: json!([{ "id": G1 }]),

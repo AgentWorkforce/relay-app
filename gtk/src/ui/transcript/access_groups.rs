@@ -5,8 +5,8 @@
 use super::*;
 use crate::models::{
     access_group_chip, access_group_name, access_group_picker_label, access_group_remove_label,
-    access_groups_after, available_access_groups, shows_access_groups, ACCESS_GROUP_ADD_FAILED,
-    ACCESS_GROUP_REMOVE_FAILED,
+    access_group_directory_failure, access_groups_after, available_access_groups,
+    shows_access_groups, ACCESS_GROUP_ADD_FAILED, ACCESS_GROUP_REMOVE_FAILED, ACCESS_GROUP_RETRY,
 };
 use agent_relay_desktop_core::contract::method as desktop_method;
 use agent_relay_desktop_core::contract::session_access_groups::{
@@ -24,6 +24,13 @@ pub(super) struct AccessGroups {
     directory: RefCell<Option<Vec<SessionAccessGroup>>>,
     add: gtk::MenuButton,
     choices: gtk::Box,
+    /// Why the picker's directory could not be read for an outage, with
+    /// Retry; hidden otherwise.
+    directory_failure: gtk::Box,
+    directory_failure_text: gtk::Label,
+    directory_retry: gtk::Button,
+    /// Whether Retry has been wired to the app (once, on first use).
+    retry_wired: Cell<bool>,
     changing: Cell<bool>,
     /// Bumped whenever the chips are for another session: an answer for
     /// the one before is dropped.
@@ -53,6 +60,15 @@ impl AccessGroups {
         popover.set_child(Some(&scroll));
         add.set_popover(Some(&popover));
         root.append(&add);
+        let directory_failure = hbox(6, &[]);
+        let directory_failure_text = sidebar_note("");
+        directory_failure.append(&directory_failure_text);
+        let retry = gtk::Button::with_label(ACCESS_GROUP_RETRY);
+        widgets::action_cursor(&retry);
+        widgets::name(&retry, ACCESS_GROUP_RETRY);
+        directory_failure.append(&retry);
+        directory_failure.set_visible(false);
+        root.append(&directory_failure);
         let message = sidebar_note("");
         message.set_visible(false);
         root.append(&message);
@@ -66,6 +82,10 @@ impl AccessGroups {
             directory: RefCell::default(),
             add,
             choices,
+            directory_failure,
+            directory_failure_text,
+            directory_retry: retry,
+            retry_wired: Cell::new(false),
             changing: Cell::new(false),
             ticket: Cell::new(0),
         }
@@ -91,6 +111,19 @@ impl App {
                 .flatten()
         });
         let access = &page.access_groups;
+        if !access.retry_wired.replace(true) {
+            let weak = self.downgrade();
+            access.directory_retry.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                let Some(shell) = app.shell() else { return };
+                let access = &shell.pages.sessions.transcript.access_groups;
+                let Some((_, session_id)) = access.shown_for.borrow().clone() else {
+                    return;
+                };
+                access.directory_failure.set_visible(false);
+                app.load_access_group_directory(session_id, access.ticket.get());
+            });
+        }
         if *access.shown_for.borrow() == wanted {
             return;
         }
@@ -98,6 +131,7 @@ impl App {
         access.changing.set(false);
         access.groups.borrow_mut().clear();
         *access.directory.borrow_mut() = None;
+        access.directory_failure.set_visible(false);
         access.add.popdown();
         access.message.set_visible(false);
         *access.shown_for.borrow_mut() = wanted.clone();
@@ -153,7 +187,11 @@ impl App {
                 if access.ticket.get() != ticket {
                     return;
                 }
-                if let Ok(answer) = result {
+                let answer = result.ok();
+                let failure = access_group_directory_failure(answer.as_ref());
+                access.directory_failure_text.set_text(failure.as_deref().unwrap_or_default());
+                access.directory_failure.set_visible(failure.is_some());
+                if let Some(answer) = answer {
                     if answer.outcome == SessionAccessGroupsOutcome::Ok {
                         *access.directory.borrow_mut() = Some(answer.groups);
                     }
@@ -290,7 +328,8 @@ impl App {
         access.root.set_visible(
             !access.groups.borrow().is_empty()
                 || directory.is_some()
-                || access.message.get_visible(),
+                || access.message.get_visible()
+                || access.directory_failure.get_visible(),
         );
     }
 

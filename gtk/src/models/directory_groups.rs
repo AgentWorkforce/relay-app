@@ -2,7 +2,8 @@
 //! app words them (`macos/Sources/RelayDesktopCore/DirectoryGroups.swift`).
 
 use agent_relay_desktop_core::contract::directory_groups::{
-    DirectoryGroup, DirectoryGroupMember, DirectoryGroupsAnswer, DirectoryGroupsOutcome,
+    DirectoryGroup, DirectoryGroupMember, DirectoryGroupMembersAnswer, DirectoryGroupsAnswer,
+    DirectoryGroupsOutcome,
 };
 
 pub const DIRECTORY_GROUPS_TITLE: &str = "Groups";
@@ -18,6 +19,10 @@ pub const DIRECTORY_GROUPS_LOADING: &str = "Loading groups…";
 pub const DIRECTORY_GROUPS_EMPTY: &str = "No directory groups yet.";
 pub const DIRECTORY_GROUPS_LOAD_FAILED: &str = "Couldn't load groups. Try again.";
 pub const DIRECTORY_GROUPS_MEMBERS_FAILED: &str = "Couldn't load members. Try again.";
+/// Shown, with the group's count kept, when this person may not read a
+/// group's members.
+pub const DIRECTORY_GROUPS_MEMBERS_ADMIN_ONLY: &str =
+    "Only workspace admins can see this group's members.";
 pub const DIRECTORY_GROUPS_UNAVAILABLE: &str = "Groups aren't available for this workspace.";
 pub const DIRECTORY_GROUPS_NEW_NAME: &str = "New group name";
 pub const DIRECTORY_GROUPS_CREATE: &str = "Create group";
@@ -43,18 +48,10 @@ pub fn directory_group_name(group: &DirectoryGroup) -> &str {
         .unwrap_or(&group.group_id)
 }
 
-pub fn directory_group_retired(group: &DirectoryGroup) -> bool {
-    group.state != "active"
-}
-
-/// The row's title: retired groups say so, as session chips do.
+/// The row's title. Control lists active groups only, so a retired group
+/// is no longer listed here.
 pub fn directory_group_label(group: &DirectoryGroup) -> String {
-    let name = directory_group_name(group);
-    if directory_group_retired(group) {
-        format!("{name} (retired)")
-    } else {
-        name.to_owned()
-    }
+    directory_group_name(group).to_owned()
 }
 
 pub fn directory_group_count(group: &DirectoryGroup) -> String {
@@ -90,6 +87,12 @@ pub fn directory_group_can_rename(text: &str, group: &DirectoryGroup) -> bool {
         .is_some_and(|name| Some(name.as_str()) != group.display_name.as_deref())
 }
 
+/// Whether the group's members may be read by admins only: the count shown
+/// is kept (it is not known to be zero) and no retry is offered.
+pub fn directory_group_members_hidden(answer: &DirectoryGroupMembersAnswer) -> bool {
+    answer.outcome == DirectoryGroupsOutcome::AdminOnly && answer.members.is_none()
+}
+
 /// Whether the controls that change groups are shown.
 pub fn directory_groups_editable(answer: Option<&DirectoryGroupsAnswer>) -> bool {
     answer.is_some_and(|answer| {
@@ -120,23 +123,23 @@ mod tests {
 
     const ID: &str = "6f1c2a7e-0b8d-4c35-9a51-3e2f7d9b4c10";
 
-    fn group(name: Option<&str>, state: &str, count: Option<u32>) -> DirectoryGroup {
+    fn group(name: Option<&str>, _state: &str, count: Option<u32>) -> DirectoryGroup {
         DirectoryGroup {
             group_id: ID.into(),
             display_name: name.map(Into::into),
-            state: state.into(),
             member_count: count,
         }
     }
 
     #[test]
-    fn retired_groups_are_distinguished_and_counts_worded() {
+    fn groups_are_named_and_counts_worded() {
         let active = group(Some("Research"), "active", Some(1));
         assert_eq!(directory_group_label(&active), "Research");
         assert_eq!(directory_group_count(&active), "1 member");
-        let retired = group(Some(" "), "tombstoned", Some(3));
-        assert_eq!(directory_group_label(&retired), format!("{ID} (retired)"));
-        assert_eq!(directory_group_count(&retired), "3 members");
+        let unnamed = group(Some(" "), "active", Some(3));
+        assert_eq!(directory_group_label(&unnamed), ID);
+        assert!(!directory_group_label(&unnamed).contains("retired"));
+        assert_eq!(directory_group_count(&unnamed), "3 members");
         assert_eq!(directory_group_count(&group(None, "active", None)), "");
         assert_eq!(
             directory_group_retire_question(&active),
@@ -214,5 +217,29 @@ mod tests {
                 assert!(line.contains("no access"));
             }
         }
+    }
+
+    #[test]
+    fn members_readable_by_admins_only_keep_the_count() {
+        let answer =
+            |outcome, members: Option<Vec<DirectoryGroupMember>>| DirectoryGroupMembersAnswer {
+                outcome,
+                can_manage: false,
+                members,
+                candidates: Vec::new(),
+                message: None,
+            };
+        assert!(directory_group_members_hidden(&answer(
+            DirectoryGroupsOutcome::AdminOnly,
+            None
+        )));
+        assert!(!directory_group_members_hidden(&answer(
+            DirectoryGroupsOutcome::Ok,
+            Some(Vec::new())
+        )));
+        assert!(!directory_group_members_hidden(&answer(
+            DirectoryGroupsOutcome::Outage,
+            None
+        )));
     }
 }

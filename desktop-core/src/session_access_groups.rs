@@ -289,6 +289,14 @@ pub fn directory_groups(answer: &Answer) -> Option<Vec<SessionAccessGroup>> {
     Some(groups)
 }
 
+/// Shown when the directory could not be read for an outage; the apps
+/// offer to read it again.
+pub const DIRECTORY_FAILED: &str = "Couldn't load groups to add. Try again.";
+
+/// The directory groups the picker offers. A refusal or a route that is not
+/// served (401, 403, 404, …) hides the picker silently; an outage (no
+/// answer, or a 5xx) is `failed` with a short message, so the apps can say
+/// so and read it again rather than drop **Add group** without a word.
 pub async fn directory<F, Fut>(mut send: F, stale_retry: Duration) -> SessionAccessGroupsAnswer
 where
     F: FnMut(&'static str, Option<Value>) -> Fut,
@@ -297,8 +305,10 @@ where
     match unless_stale(&mut send, "GET", None, stale_retry).await {
         Ok(answer) if answer.ok() => directory_groups(&answer)
             .map(|groups| current(groups, None))
-            .unwrap_or_else(unavailable),
+            .unwrap_or_else(|| failed(DIRECTORY_FAILED)),
         Ok(answer) if is_stale(&answer) => failed(STALE_MESSAGE),
+        Ok(answer) if answer.status >= 500 => failed(DIRECTORY_FAILED),
+        Err(_) => failed(DIRECTORY_FAILED),
         _ => unavailable(),
     }
 }

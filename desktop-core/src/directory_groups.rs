@@ -15,8 +15,11 @@
 //! (renewed once), never to another site. While no workspace is attached
 //! nothing is asked.
 //!
+//! Control lists active groups only: a retired group is no longer listed.
+//!
 //! Refusals as not an admin (401/403) are not errors: the groups are shown
-//! read-only. A target that is gone or changed (404, 409, 410,
+//! read-only, and a group whose members may not be read keeps its count and
+//! says its members are visible to admins only. A target that is gone or changed (404, 409, 410,
 //! `directory_stale`) reads the groups again and says so. Anything else is
 //! an outage: what is shown stays, with a short message. A change whose
 //! outcome is unknown is never sent again; the groups are read again instead.
@@ -56,6 +59,7 @@ pub const STALE_RETRY: Duration = crate::session_access_groups::STALE_RETRY;
 pub const LOAD_FAILED: &str = "Couldn't load groups. Try again.";
 pub const MEMBERS_FAILED: &str = "Couldn't load members. Try again.";
 pub const ADMIN_ONLY: &str = "Only workspace admins can change groups.";
+pub const MEMBERS_ADMIN_ONLY: &str = "Only workspace admins can see this group's members.";
 pub const CHANGED: &str = "Groups changed elsewhere. Showing them as they are now.";
 pub const STALE: &str =
     "Groups are being updated. Showing them as they are now; try again shortly.";
@@ -233,7 +237,7 @@ where
         let wanted: Vec<usize> = groups
             .iter()
             .enumerate()
-            .filter(|(_, group)| group.member_count.is_none() && group.state == "active")
+            .filter(|(_, group)| group.member_count.is_none())
             .map(|(index, _)| index)
             .take(MAX_COUNTED)
             .collect();
@@ -363,12 +367,14 @@ where
             );
         }
         match answer.status {
+            // Not known to be empty: the members stay unknown, so the count
+            // shown is kept, with a note.
             401 | 403 => members_answer(
                 DirectoryGroupsOutcome::AdminOnly,
                 false,
-                Some(Vec::new()),
-                &[],
                 None,
+                &[],
+                Some(MEMBERS_ADMIN_ONLY),
             ),
             404 | 410 => members_answer(
                 DirectoryGroupsOutcome::Refreshed,
@@ -422,7 +428,7 @@ where
         let sent = (self.send)(method, path, body).await;
         let (outcome, message) = judge(&sent);
         let mut now = self.members(group_id).await;
-        if now.members.is_none() {
+        if now.members.is_none() && now.outcome != DirectoryGroupsOutcome::AdminOnly {
             now.outcome = DirectoryGroupsOutcome::Outage;
             now.message = Some(match outcome {
                 DirectoryGroupsOutcome::Ok => {
@@ -570,8 +576,9 @@ fn count_of(row: &Value) -> Option<u32> {
 
 /// The groups of a directory answer, read tolerantly: `{groups:[…]}`, an
 /// enveloped one, or a bare list; rows without a UUID id are skipped, and
-/// each id is listed once. Active groups come first, by name, then retired
-/// ones. `None` when there is no list.
+/// each id is listed once, sorted by name. Control lists active groups
+/// only; a row that says otherwise (`state` other than `active`, or a
+/// `retired_at`/`deleted_at`) is skipped. `None` when there is no list.
 pub fn groups(answer: &Answer) -> Option<Vec<DirectoryGroup>> {
     let inner = answer.inner();
     let rows = inner.get("groups").unwrap_or(inner).as_array()?;
@@ -588,28 +595,27 @@ pub fn groups(answer: &Answer) -> Option<Vec<DirectoryGroup>> {
             continue;
         }
         let retired = row.get("retired_at").is_some_and(|value| !value.is_null())
-            || row.get("deleted_at").is_some_and(|value| !value.is_null());
-        let state = text(row, "state")
-            .unwrap_or_else(|| if retired { "tombstoned" } else { "active" }.into());
+            || row.get("deleted_at").is_some_and(|value| !value.is_null())
+            || text(row, "state").is_some_and(|state| state != "active");
+        if retired {
+            continue;
+        }
         groups.push(DirectoryGroup {
             group_id: id.to_owned(),
             display_name: text(row, "display_name").or_else(|| text(row, "displayName")),
-            state,
             member_count: count_of(row),
         });
     }
+    let name = |group: &DirectoryGroup| {
+        group
+            .display_name
+            .clone()
+            .unwrap_or_else(|| group.group_id.clone())
+            .to_lowercase()
+    };
     groups.sort_by(|a, b| {
-        (a.state != "active")
-            .cmp(&(b.state != "active"))
-            .then_with(|| {
-                let name = |g: &DirectoryGroup| {
-                    g.display_name
-                        .clone()
-                        .unwrap_or_else(|| g.group_id.clone())
-                        .to_lowercase()
-                };
-                name(a).cmp(&name(b))
-            })
+        name(a)
+            .cmp(&name(b))
             .then_with(|| a.group_id.cmp(&b.group_id))
     });
     Some(groups)

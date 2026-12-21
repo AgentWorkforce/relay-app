@@ -16,6 +16,9 @@ public enum DirectoryGroups {
     public static let empty = "No directory groups yet."
     public static let loadFailed = "Couldn't load groups. Try again."
     public static let membersFailed = "Couldn't load members. Try again."
+    /// Shown, with the group's count kept, when this person may not read a
+    /// group's members.
+    public static let membersAdminOnly = "Only workspace admins can see this group's members."
     public static let unavailable = "Groups aren't available for this workspace."
     public static let newName = "New group name"
     public static let create = "Create group"
@@ -37,12 +40,9 @@ public enum DirectoryGroups {
         return label.flatMap { $0.isEmpty ? nil : $0 } ?? group.groupId
     }
 
-    public static func isRetired(_ group: DirectoryGroup) -> Bool { group.state != "active" }
-
-    /// The row's title: retired groups say so, as session chips do.
-    public static func label(_ group: DirectoryGroup) -> String {
-        isRetired(group) ? name(group) + " (retired)" : name(group)
-    }
+    /// The row's title. Control lists active groups only, so a retired
+    /// group is no longer listed here.
+    public static func label(_ group: DirectoryGroup) -> String { name(group) }
 
     public static func count(_ group: DirectoryGroup) -> String {
         guard let count = group.memberCount else { return "" }
@@ -69,6 +69,12 @@ public enum DirectoryGroups {
     public static func canRename(_ text: String, group: DirectoryGroup) -> Bool {
         guard let name = validName(text) else { return false }
         return name != group.displayName
+    }
+
+    /// Whether the group's members may be read by admins only: the count
+    /// shown is kept (it is not known to be zero) and no retry is offered.
+    public static func membersHidden(_ answer: DirectoryGroupMembersAnswer) -> Bool {
+        answer.outcome == .adminOnly && answer.members == nil
     }
 
     /// Whether the controls that change groups are shown.

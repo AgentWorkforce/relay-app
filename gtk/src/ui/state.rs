@@ -222,6 +222,9 @@ pub struct DirectoryGroupsUi {
     pub candidates: Vec<agent_relay_desktop_core::contract::directory_groups::DirectoryGroupMember>,
     pub choice: Option<String>,
     pub members_message: Option<String>,
+    /// The opened group's members may be read by admins only: its count
+    /// stays and no retry is offered.
+    pub members_hidden: bool,
     pub confirming_retire: bool,
 }
 

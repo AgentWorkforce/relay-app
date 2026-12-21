@@ -91,6 +91,25 @@ pub const ACCESS_GROUP_ADD_FAILED: &str = "Couldn't add that group. Try again.";
 
 pub const ACCESS_GROUP_REMOVE_FAILED: &str = "Couldn't remove that group. Try again.";
 
+pub const ACCESS_GROUP_DIRECTORY_FAILED: &str = "Couldn't load groups to add. Try again.";
+pub const ACCESS_GROUP_RETRY: &str = "Retry";
+
+/// Why the picker's directory is missing after an outage (shown with
+/// Retry), or `None`: it was read, or it was refused (403/404), which hides
+/// the picker silently. Worded as on macOS.
+pub fn access_group_directory_failure(answer: Option<&SessionAccessGroupsAnswer>) -> Option<String> {
+    match answer {
+        None => Some(ACCESS_GROUP_DIRECTORY_FAILED.into()),
+        Some(answer) if answer.outcome == SessionAccessGroupsOutcome::Failed => Some(
+            answer
+                .message
+                .clone()
+                .unwrap_or_else(|| ACCESS_GROUP_DIRECTORY_FAILED.into()),
+        ),
+        Some(_) => None,
+    }
+}
+
 /// Whether Cloud knows the session, so it can have groups: only an
 /// uploaded session does; a local-only one shows no chips.
 pub fn shows_access_groups(upload: Option<&UploadSession>) -> bool {
@@ -196,5 +215,22 @@ mod tests {
         assert_eq!(access_groups_after(&answer(Failed, &[]), false), None);
         assert_eq!(access_groups_after(&answer(Failed, &[]), true), None);
         assert_eq!(access_groups_after(&answer(Unavailable, &[]), true), None);
+    }
+
+    #[test]
+    fn a_directory_outage_says_so_and_a_refusal_hides_the_picker() {
+        use SessionAccessGroupsOutcome::*;
+        assert_eq!(
+            access_group_directory_failure(None).as_deref(),
+            Some(ACCESS_GROUP_DIRECTORY_FAILED)
+        );
+        let mut failed = answer(Failed, &[]);
+        failed.message = Some("Couldn't load groups to add. Try again.".into());
+        assert_eq!(
+            access_group_directory_failure(Some(&failed)).as_deref(),
+            Some("Couldn't load groups to add. Try again.")
+        );
+        assert_eq!(access_group_directory_failure(Some(&answer(Unavailable, &[]))), None);
+        assert_eq!(access_group_directory_failure(Some(&answer(Ok, &[]))), None);
     }
 }

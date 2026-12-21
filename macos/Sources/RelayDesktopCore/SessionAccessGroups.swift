@@ -16,6 +16,16 @@ public enum SessionAccessGroups {
     public static func removeLabel(_ name: String) -> String { "Remove \(chip(name))" }
     public static let removeFailed = "Couldn't remove that group. Try again."
     public static let addFailed = "Couldn't add that group. Try again."
+    public static let directoryFailed = "Couldn't load groups to add. Try again."
+    public static let retry = "Retry"
+
+    /// Why the picker's directory is missing after an outage (shown with
+    /// Retry), or nil: it was read, or it was refused (403/404), which hides
+    /// the picker silently.
+    public static func directoryFailure(_ answer: SessionAccessGroupsAnswer?) -> String? {
+        guard let answer else { return directoryFailed }
+        return answer.outcome == .failed ? (answer.message ?? directoryFailed) : nil
+    }
 
     public static func shows(_ upload: UploadSession?) -> Bool { upload?.status == .uploaded }
 

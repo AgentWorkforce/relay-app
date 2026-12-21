@@ -1,6 +1,8 @@
 //! [`Account`] as the core's account plugin.
 
 mod coordination;
+#[cfg(test)]
+mod person_writes_tests;
 
 pub(crate) use coordination::Coordination;
 
@@ -220,6 +222,11 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = crate::task_tree::call(core, method, raw.clone()).await {
                 return Some(answer);
             }
+            // Group and sharing changes send as the signed-in person: an
+            // agent session on this computer is refused them first.
+            if let Some(refused) = person_write_refused(core, context, method).await {
+                return Some(Err(refused));
+            }
             if let Some(answer) =
                 crate::session_access_groups::call(core, &self.0.uploader, method, raw.clone())
                     .await
@@ -272,6 +279,35 @@ impl MethodExtension for AccountMethods {
         // Skip's questions it asked stop, with their provider runs.
         crate::skip_panel::answers::connection_closed(self.skip_owner(context));
     }
+}
+
+/// The directory-group and session-sharing changes. Each sends a Cloud
+/// request with the signed-in person's bearer, so, like the person's other
+/// controls, an agent session on this computer may not make them; it is
+/// refused before anything is sent. Reads are not listed.
+pub(crate) const PERSON_WRITES: [&str; 7] = [
+    method::SessionAccessGroupsAdd::NAME,
+    method::SessionAccessGroupsRemove::NAME,
+    method::DirectoryGroupsCreate::NAME,
+    method::DirectoryGroupsRename::NAME,
+    method::DirectoryGroupsRetire::NAME,
+    method::DirectoryGroupsMembersAdd::NAME,
+    method::DirectoryGroupsMembersRemove::NAME,
+];
+
+/// Why `context`'s caller may not make the person write `method`, or `None`
+/// when `method` is not one or the caller is the person.
+async fn person_write_refused(
+    core: &Arc<Core>,
+    context: &CallContext,
+    method: &str,
+) -> Option<RpcError> {
+    if !PERSON_WRITES.contains(&method) {
+        return None;
+    }
+    agent_relay_node::relay::person_guard::admit_person_control(core, context)
+        .await
+        .err()
 }
 
 async fn login_item_call(
@@ -596,7 +632,7 @@ mod tests {
 
     /// A process the session directory cannot rule out as an agent
     /// session's.
-    struct AgentCaller;
+    pub(super) struct AgentCaller;
 
     impl agent_relay_node::relay::sessions::SessionDirectory for AgentCaller {
         fn sessions(&self) -> Vec<agent_relay_node::relay::sessions::DiscoveredSession> {
@@ -730,6 +766,69 @@ mod tests {
             if let Some(folder) = folder {
                 assert!(!home.join(folder).exists(), "{name}");
             }
+        }
+    }
+
+    /// Every group and sharing change is refused to an agent session before
+    /// it is dispatched; the person (no agent process) and reads pass.
+    #[tokio::test]
+    async fn an_agent_session_cannot_change_groups_or_sharing() {
+        use agent_relay_node::relay::daemon::Plugins;
+        use agent_relay_node::relay::protocol::ErrorKind;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_path_buf();
+        let config = Config {
+            paths: CorePaths::for_socket(home.join("core.sock")).unwrap(),
+            home: home.clone(),
+            app_data_dir: home.join("app-data"),
+            env: Default::default(),
+            version: "test".into(),
+            host_name: "test".into(),
+            rediscover_every: std::time::Duration::from_secs(3600),
+            push_timing: Default::default(),
+            delivery_timing: Default::default(),
+        };
+        let plugins = Plugins {
+            sessions: Arc::new(AgentCaller),
+            ..Plugins::default()
+        };
+        let (core, _signals) =
+            agent_relay_node::relay::daemon::Core::with_plugins(config, plugins);
+        let agent = CallContext {
+            peer_pid: Some(4105),
+            connection_id: Some(1),
+        };
+        let writes = [
+            "sessions.access_groups.add",
+            "sessions.access_groups.remove",
+            "directory_groups.create",
+            "directory_groups.rename",
+            "directory_groups.retire",
+            "directory_groups.members.add",
+            "directory_groups.members.remove",
+        ];
+        assert_eq!(PERSON_WRITES, writes);
+        for write in writes {
+            let refused = person_write_refused(&core, &agent, write)
+                .await
+                .unwrap_or_else(|| panic!("{write} is refused to an agent"));
+            assert_eq!(refused.data.kind, ErrorKind::Refused, "{write}");
+            assert!(refused.message.contains("inside an agent session"), "{write}");
+        }
+        for read in [
+            "sessions.access_groups.list",
+            "sessions.access_groups.directory",
+            "directory_groups.list",
+            "directory_groups.members",
+        ] {
+            assert!(person_write_refused(&core, &agent, read).await.is_none(), "{read}");
+        }
+        let person = CallContext {
+            peer_pid: None,
+            connection_id: Some(2),
+        };
+        for write in writes {
+            assert!(person_write_refused(&core, &person, write).await.is_none(), "{write}");
         }
     }
 

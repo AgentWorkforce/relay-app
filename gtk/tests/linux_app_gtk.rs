@@ -2926,6 +2926,73 @@ fn session_opening_settings_route_clicks(runtime: &tokio::runtime::Runtime) {
     assert!(case.called("uploader.sessions.include").is_empty());
 }
 
+/// A directory outage after a good access-list read says so beside the
+/// chips with Retry, instead of dropping Add group without a word; Retry
+/// reads the directory again and brings Add group back.
+fn a_session_group_directory_outage_offers_retry(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::LocalSessionRow;
+    const GROUP: &str = "0b9f6a52-3f43-4c61-9d4e-2f1f6c1f8e3a";
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.answer("sessions.tags", json!({"tags": []}));
+    case.answer(
+        "sessions.access_groups.list",
+        json!({"outcome": "ok", "groups": []}),
+    );
+    case.answer(
+        "sessions.access_groups.directory",
+        json!({"outcome": "failed", "groups": [], "message": "Couldn't load groups to add. Try again."}),
+    );
+    let window = case.app.window();
+    let shows = |text: &str| {
+        let mut shown = false;
+        walk(window.upcast_ref(), &mut |widget| {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                shown |= label.text() == text && label.is_mapped();
+            }
+        });
+        shown
+    };
+    let mapped = |label: &str| -> Option<gtk::Widget> {
+        let mut found = None;
+        walk(window.upcast_ref(), &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.label().as_deref() == Some(label) && button.is_mapped() {
+                    found = Some(button.clone().upcast());
+                }
+            }
+            if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+                if menu.label().as_deref() == Some(label) && menu.is_mapped() {
+                    found = Some(menu.clone().upcast());
+                }
+            }
+        });
+        found
+    };
+    let uploaded = LocalSessionRow {
+        upload: Some(
+            serde_json::from_value(upload_row(
+                "codex", "one", "Fix login", "/w/api", true, "uploaded",
+            ))
+            .unwrap(),
+        ),
+        relay: None,
+    };
+    case.app.go(Page::Sessions);
+    open_in_chat(&case, &uploaded);
+    case.pump(|_| shows("Couldn't load groups to add. Try again."));
+    assert!(mapped("Add group").is_none(), "no picker without a directory");
+    let retry = mapped("Retry").expect("an outage offers Retry");
+    case.answer(
+        "sessions.access_groups.directory",
+        json!({"outcome": "ok", "groups": [{"group_id": GROUP, "display_name": "Research", "perm": "r", "state": "active"}]}),
+    );
+    retry.downcast::<gtk::Button>().unwrap().emit_clicked();
+    case.pump(|_| mapped("Add group").is_some());
+    assert!(!shows("Couldn't load groups to add. Try again."));
+    assert_eq!(case.called("sessions.access_groups.directory").len(), 2);
+}
+
 /// The "shared with <group>" chips under an uploaded session: a failed
 /// remove keeps the chip and says why; a removed group's chip goes; a
 /// session that is not uploaded reads no groups and shows none.
@@ -5605,9 +5672,11 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
 }
 
 /// Settings › Account › Groups: the policy is always shown; an admin sees
-/// groups with member counts and retired ones apart, opens one to see its
+/// the active groups Control lists, with member counts, opens one to see its
 /// members, adds a member, creates a group and retires one only after
-/// confirming; a refusal turns the view read-only rather than an error.
+/// confirming (it is then no longer listed); a refusal turns the view
+/// read-only rather than an error, and members only admins may read keep
+/// the group's count.
 fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) {
     use agent_relay_desktop_core::contract::method::{
         DirectoryGroupsCreate, DirectoryGroupsList, DirectoryGroupsMembers,
@@ -5618,12 +5687,12 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
     let listed = |groups: Value, can_manage: bool| {
         json!({"outcome": "ok", "can_manage": can_manage, "groups": groups})
     };
-    let research = json!({"group_id": G1, "display_name": "Research", "state": "active", "member_count": 1});
-    let retired = json!({"group_id": G2, "display_name": "Old team", "state": "tombstoned"});
+    let research = json!({"group_id": G1, "display_name": "Research", "member_count": 1});
+    let platform = json!({"group_id": G2, "display_name": "Platform", "member_count": 4});
     let case = Case::new(runtime);
     case.answer(
         "directory_groups.list",
-        check::<DirectoryGroupsList>(listed(json!([research.clone(), retired.clone()]), true)),
+        check::<DirectoryGroupsList>(listed(json!([platform.clone(), research.clone()]), true)),
     );
     case.answer(
         "directory_groups.members",
@@ -5643,11 +5712,13 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
         "Tags grant no access.",
         "Research",
         "1 member",
-        "Old team (retired)",
+        "Platform",
+        "4 members",
     ] {
         assert!(shown.contains(&line.to_string()), "{line} in {shown:?}");
     }
     assert!(!shown.contains(&"Only workspace admins can change groups.".to_string()));
+    assert!(!shown.iter().any(|line| line.contains("(retired)")));
     let shell = case.app.shell().unwrap();
     let column: gtk::Widget = shell.settings.column.clone().upcast();
     assert_eq!(buttons(&column, "Create group").len(), 1);
@@ -5696,10 +5767,10 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
     let column: gtk::Widget = shell.settings.column.clone().upcast();
     buttons(&column, "Cancel")[0].emit_clicked();
     assert!(case.called("directory_groups.retire").is_empty());
-    let retired_now = json!({"group_id": G1, "display_name": "Research", "state": "tombstoned"});
+    // Control no longer lists a retired group.
     case.answer(
         "directory_groups.retire",
-        check::<DirectoryGroupsRetire>(listed(json!([retired_now, retired.clone()]), true)),
+        check::<DirectoryGroupsRetire>(listed(json!([platform.clone()]), true)),
     );
     let column: gtk::Widget = shell.settings.column.clone().upcast();
     buttons(&column, "Retire group…")[0].emit_clicked();
@@ -5709,15 +5780,19 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
         && case.app.with_state(|state| !state.directory_groups.busy));
     assert_eq!(case.called("directory_groups.retire")[0], json!({"group_id": G1}));
     case.app.render_settings();
-    assert!(case.settings_labels().contains(&"Research (retired)".to_string()));
+    let shown = case.settings_labels();
+    assert!(!shown.contains(&"Research".to_string()), "a retired group is no longer listed");
+    assert!(shown.contains(&"Platform".to_string()));
+    assert!(case.app.with_state(|state| state.directory_groups.selected.is_none()));
+
 
     // Create sends the trimmed name; a refusal turns the view read-only.
-    case.app.update_state(|state| state.directory_groups.new_name = "  Platform ".into());
+    case.app.update_state(|state| state.directory_groups.new_name = "  Design ".into());
     case.app.render_settings();
     case.answer(
         "directory_groups.create",
         check::<DirectoryGroupsCreate>(json!({"outcome": "admin_only", "can_manage": false,
-            "groups": [research.clone()], "message": "Only workspace admins can change groups."})),
+            "groups": [platform.clone()], "message": "Only workspace admins can change groups."})),
     );
     let column: gtk::Widget = shell.settings.column.clone().upcast();
     let create = buttons(&column, "Create group");
@@ -5725,7 +5800,7 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
     create[0].emit_clicked();
     case.pump(|case| !case.called("directory_groups.create").is_empty()
         && case.app.with_state(|state| !state.directory_groups.busy));
-    assert_eq!(case.called("directory_groups.create")[0], json!({"display_name": "Platform"}));
+    assert_eq!(case.called("directory_groups.create")[0], json!({"display_name": "Design"}));
     case.app.render_settings();
     let shown = case.settings_labels();
     assert!(shown.contains(&"Only workspace admins can change groups.".to_string()));
@@ -5733,6 +5808,32 @@ fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) 
     let column: gtk::Widget = shell.settings.column.clone().upcast();
     assert!(buttons(&column, "Create group").is_empty(), "read-only for non-admins");
     assert!(buttons(&column, "Retire group…").is_empty());
+
+    // Members only admins may read: the count stays, with a note, no retry.
+    case.answer(
+        "directory_groups.members",
+        check::<DirectoryGroupsMembers>(json!({"outcome": "admin_only", "can_manage": false,
+            "candidates": [], "message": "Only workspace admins can see this group's members."})),
+    );
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    let mut platform_toggle = None;
+    walk(&column, &mut |widget| {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.tooltip_text().as_deref() == Some(G2) {
+                platform_toggle = Some(button.clone());
+            }
+        }
+    });
+    platform_toggle.expect("Platform opens").emit_clicked();
+    case.pump(|case| case.app.with_state(|state| state.directory_groups.members_hidden));
+    case.app.render_settings();
+    let shown = case.settings_labels();
+    assert!(shown.contains(&"Only workspace admins can see this group's members.".to_string()));
+    assert!(shown.contains(&"4 members".to_string()), "the count is kept: {shown:?}");
+    assert!(!shown.contains(&"No members yet.".to_string()));
+    assert!(!shown.contains(&"0 members".to_string()));
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    assert!(buttons(&column, "Retry").is_empty());
 }
 
 fn plan_snapshot(usage: Value) -> Value {
@@ -7176,6 +7277,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "the_account_pane_manages_directory_groups",
         the_account_pane_manages_directory_groups,
+    ),
+    (
+        "a_session_group_directory_outage_offers_retry",
+        a_session_group_directory_outage_offers_retry,
     ),
     (
         "a_connection_link_signs_in_to_its_workspace",
