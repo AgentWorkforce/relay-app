@@ -412,8 +412,8 @@ jobs:
 
       # The public core (its own suite, live Pi and Oh My Pi sessions, the
       # Claude mobile bridge) is tested in relay's Probe CI.
-      - name: Test the mobile build inventory
-        run: node --test scripts/mobile-build-inventory.test.mjs
+      - name: Test the mobile build inventory and TestFlight assignment
+        run: node --test scripts/mobile-build-inventory.test.mjs scripts/mobile-testflight-assign.test.mjs
 
       - name: Test the site normalization the build scripts share
         run: |

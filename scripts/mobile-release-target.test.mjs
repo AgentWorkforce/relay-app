@@ -62,3 +62,29 @@ test('workflow uses validated outputs for archive and inventory and checks archi
   const inventory = workflow.jobs.inventory.steps.find(step => step.name === 'Read inventory without changing distribution');
   assert.equal(inventory.env.MOBILE_BUNDLE_ID, '${{ steps.target.outputs.bundle_id }}');
 });
+
+test('internal uploads, and assign-only dispatches, add the build to the selected tester group', () => {
+  const workflow = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e',
+    'puts JSON.generate(YAML.load_file(ARGV.fetch(0)))', workflowFile], { encoding: 'utf8' }));
+  const inputs = (workflow.on ?? workflow.true).workflow_dispatch.inputs;
+  assert.equal(inputs.assign_build.type, 'string');
+  assert.equal(inputs.assign_build.default, '');
+  assert.match(workflow.jobs.upload.if, /inputs\.assign_build == ''/);
+  const version = workflow.jobs.upload.steps.find(step => step.id === 'archive_version');
+  assert.ok(workflow.jobs.upload.steps.indexOf(version) < workflow.jobs.upload.steps.findIndex(step => step.name === 'Upload to App Store Connect'));
+  assert.equal(workflow.jobs.upload.outputs.build_number, '${{ steps.archive_version.outputs.build_number }}');
+  const assign = workflow.jobs.assign;
+  assert.equal(assign.needs, 'upload');
+  for (const clause of [/!cancelled\(\)/, /!inputs\.inventory_only/, /inputs\.distribution == 'internal'/,
+    /inputs\.assign_build == '' && needs\.upload\.result == 'success'/, /inputs\.assign_build != '' && needs\.upload\.result == 'skipped'/]) {
+    assert.match(assign.if, clause);
+  }
+  const selector = assign.steps.find(step => step.id === 'target');
+  assert.match(selector.run, /mobile-release-target.sh/);
+  const run = assign.steps.find(step => /mobile-testflight-assign\.mjs$/.test(step.run ?? ''));
+  assert.ok(assign.steps.indexOf(selector) < assign.steps.indexOf(run));
+  assert.equal(run.env.MOBILE_BUNDLE_ID, '${{ steps.target.outputs.bundle_id }}');
+  assert.equal(run.env.MOBILE_BUILD_NUMBER, '${{ inputs.assign_build || needs.upload.outputs.build_number }}');
+  // Dispatch inputs reach the script only through the environment, never the shell text.
+  assert.ok(!/\$\{\{/.test(run.run));
+});

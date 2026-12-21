@@ -172,8 +172,8 @@ jobs:
       - name: Test dependency cache pruning
         run: node --test .github/actions/windows-build-cache-prune/main.test.cjs
 
-      - name: Test the mobile build inventory
-        run: node --test scripts/mobile-build-inventory.test.mjs
+      - name: Test the mobile build inventory and TestFlight assignment
+        run: node --test scripts/mobile-build-inventory.test.mjs scripts/mobile-testflight-assign.test.mjs
 
       - name: Test the site normalization the build scripts share
         run: |

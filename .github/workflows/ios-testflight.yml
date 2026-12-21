@@ -32,6 +32,10 @@ on:
         description: App Store only. Confirm the privacy policy and App Store privacy answers cover voice-call audio sent to OpenAI (docs/specs/ios-voice-call.md).
         type: boolean
         default: false
+      assign_build:
+        description: Internal only. Add an existing uploaded build number (such as 77) to the scheme's internal tester group without archiving or uploading. Leave empty to upload.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -72,13 +76,16 @@ jobs:
         run: node scripts/mobile-build-inventory.mjs
 
   upload:
-    if: ${{ !inputs.inventory_only }}
+    if: ${{ !inputs.inventory_only && inputs.assign_build == '' }}
     name: Archive and upload iOS
     # xcode-27 is a GitHub-hosted image label, not a self-hosted one. The image
     # carries Xcode 27; DEVELOPER_DIR below chooses the exact Xcode.
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    outputs:
+      app_version: ${{ steps.archive_version.outputs.app_version }}
+      build_number: ${{ steps.archive_version.outputs.build_number }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,6 +185,20 @@ jobs:
             exit 1
           fi
 
+      - name: Read the archived version and build number
+        id: archive_version
+        run: |
+          set -euo pipefail
+          plist="$RUNNER_TEMP/AgentRelayMobile.xcarchive/Products/Applications/AgentRelayiPad.app/Info.plist"
+          app_version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")"
+          build_number="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")"
+          if ! [[ "$app_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ && "$build_number" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::The archive has an unexpected version or build number"
+            exit 1
+          fi
+          echo "Archived $app_version ($build_number)"
+          printf 'app_version=%s\nbuild_number=%s\n' "$app_version" "$build_number" >> "$GITHUB_OUTPUT"
+
       - name: Preserve production push entitlement for cloud signing
         run: |
           set -euo pipefail
@@ -208,3 +229,44 @@ jobs:
             -authenticationKeyID "$APPLE_MOBILE_API_KEY_ID" \
             -authenticationKeyIssuerID "$APPLE_MOBILE_API_ISSUER" \
             -skipPackagePluginValidation
+
+  # Internal tester groups created without access to all builds receive only
+  # builds added to them, and Apple does not allow turning that access on for
+  # an existing group. So each internal upload is added to its group here, once
+  # Apple finishes processing it. assign_build reruns only this step for a
+  # build that is already uploaded.
+  assign:
+    name: Add the build to the internal tester group
+    needs: upload
+    if: >-
+      ${{ !cancelled() && !inputs.inventory_only && inputs.distribution == 'internal' &&
+      ((inputs.assign_build == '' && needs.upload.result == 'success') ||
+      (inputs.assign_build != '' && needs.upload.result == 'skipped')) }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Select mobile release target
+        id: target
+        env:
+          MOBILE_SCHEME: ${{ inputs.scheme }}
+          MOBILE_CONFIGURATION: ${{ inputs.configuration }}
+          MOBILE_DISTRIBUTION: ${{ inputs.distribution }}
+        run: scripts/mobile-release-target.sh "$MOBILE_SCHEME" "$MOBILE_CONFIGURATION" "$MOBILE_DISTRIBUTION" >> "$GITHUB_OUTPUT"
+
+      - name: Test scoped assignment transport and credential handling
+        run: node --test scripts/mobile-testflight-assign.test.mjs
+      - name: Wait for Apple processing and add the build to the tester group
+        env:
+          MOBILE_BUNDLE_ID: ${{ steps.target.outputs.bundle_id }}
+          MOBILE_BUILD_NUMBER: ${{ inputs.assign_build || needs.upload.outputs.build_number }}
+          MOBILE_APP_VERSION: ${{ inputs.assign_build == '' && needs.upload.outputs.app_version || '' }}
+          APPLE_MOBILE_API_KEY_BASE64: ${{ secrets.APPLE_MOBILE_API_KEY_BASE64 }}
+          APPLE_MOBILE_API_KEY_ID: ${{ secrets.APPLE_MOBILE_API_KEY_ID }}
+          APPLE_MOBILE_API_ISSUER: ${{ secrets.APPLE_MOBILE_API_ISSUER }}
+        run: node scripts/mobile-testflight-assign.mjs
