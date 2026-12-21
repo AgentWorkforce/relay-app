@@ -279,7 +279,10 @@ class FeedHarness(unittest.TestCase):
         self.feed = Feed(self.token)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.feed = self.feed
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # shutdown() waits for the next poll. Avoid up to half a second of
+        # teardown per fixture while keeping a fresh server for each test.
+        threading.Thread(target=self.server.serve_forever,
+                         kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.local = f"http://127.0.0.1:{self.server.server_address[1]}"
