@@ -50,9 +50,9 @@ final class SessionSearchProjectionTests: XCTestCase {
         XCTAssertEqual(LocalSessionQuery("is:off-relay").terms.first?.displayTitle, "Not on the relay")
         XCTAssertEqual(LocalSessionQuery("-is:off-relay").terms.first?.displayTitle, "On the relay")
         // Tags carry the names the suggestions give them; a leading - reads Not.
-        let titles = LocalSessionQuery("is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex")
+        let titles = LocalSessionQuery("is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex -source:claude-code")
             .terms.map(\.displayTitle)
-        XCTAssertEqual(titles, ["Active", "Not inactive", "Waiting to upload", "Not local only", "Indexing", "harness:codex"])
+        XCTAssertEqual(titles, ["Active", "Not inactive", "Waiting to upload", "Not local only", "Indexing", "Codex", "Not Claude Code"])
     }
 
     func testFilterMenuTogglesItsTagsAndCountsThem() {

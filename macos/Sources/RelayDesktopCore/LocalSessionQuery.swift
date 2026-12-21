@@ -38,6 +38,10 @@ public struct LocalSessionQuery {
             if field == "is", ["on-relay", "off-relay"].contains(value) {
                 return (value == "on-relay") != excluded ? "On the relay" : "Not on the relay"
             }
+            if field == "harness" || field == "source" {
+                let name = HarnessName.of(self.value)
+                return excluded ? "Not " + name : name
+            }
             guard let field, let title = Self.titles[field]?[value] else { return raw }
             return excluded ? "Not " + title.prefix(1).lowercased() + title.dropFirst() : title
         }
