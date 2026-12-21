@@ -343,6 +343,21 @@ button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 
 .session-table-search entry { min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: $card; font-size: 13px; box-shadow: none; }
 .session-table-search menubutton > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: $card; font-size: 14px; font-weight: 400; box-shadow: none; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
+.new-session-button { min-height: 28px; padding: 0 10px; color: $secondary; }
+.new-session-button:hover { color: $text; }
+.new-session-notice { color: $secondary; margin-right: 6px; }
+.new-session-head { padding: 14px 12px 10px 20px; }
+.new-session-title { font-size: 14px; font-weight: 500; color: $text; }
+.new-session-prompt, .new-session-prompt text { background: transparent; font-size: 14px; }
+.new-session-prompt { padding: 16px 20px; }
+.new-session-placeholder { color: $tertiary; font-size: 14px; margin: 16px 20px; }
+.new-session-error { margin: 0 20px 6px 20px; font-size: 12px; }
+.new-session-foot { padding: 10px 12px 12px 12px; }
+.new-session-select > button { min-height: 26px; padding: 0 6px 0 8px; border-radius: 6px; font-size: 12px; background: $card; box-shadow: inset 0 0 0 1px $border; }
+.new-session-choice { font-size: 13px; }
+.new-session-choice-label { padding: 6px 10px; font-size: 13px; }
+.new-session-send { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; background: #2f7bb0; color: white; }
+.new-session-send:disabled { background: $card; color: $tertiary; }
 .running-now { border-left: 1px solid $border; background-color: $window; }
 .running-now-head { min-height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid $hairline; }
 .running-now-title { font-size: 13px; font-weight: 500; color: $text; }

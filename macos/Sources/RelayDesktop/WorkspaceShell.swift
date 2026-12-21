@@ -52,7 +52,8 @@ struct WorkspaceShell<Content: View>: View {
 
     var body: some View {
         let _ = BodyEvaluations.record("WorkspaceShell")
-        VStack(spacing: 0) {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
             globalHeader
             Divider().hidden().overlay(CloudTheme.border)
             if model.needsSignIn {
@@ -74,6 +75,19 @@ struct WorkspaceShell<Content: View>: View {
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: destination, initial: true) { remember() }
         .onChange(of: model.readIdentity) { history = []; historyIndex = -1; remember() }
+        .sheet(isPresented: $model.showsNewSession) { NewSessionDialog() }
+        .overlay(alignment: .bottom) {
+            if let notice = model.newSessionNotice {
+                Text(notice).zoomFont(size: 13)
+                    .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 8)
+                    .background(Capsule().fill(.regularMaterial).shadow(radius: 6))
+                    .zoomPadding(.bottom, 24)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if model.newSessionNotice == notice { model.newSessionNotice = nil }
+                    }
+            }
+        }
         .alert("Could not change Receive messages", isPresented: Binding(
             get: { relay.receiveMessagesError != nil },
             set: { if !$0 { relay.receiveMessagesError = nil } }
@@ -186,6 +200,7 @@ struct WorkspaceShell<Content: View>: View {
             } else {
                 Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             }
+            if model.page != .home { NewSessionButton() }
         }
         .zoomPadding(.leading, 18).zoomPadding(.trailing, 12)
         .zoomFrame(height: 40)
