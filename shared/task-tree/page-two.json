@@ -1,0 +1,88 @@
+{
+  "contract": "relay-tasks-tree/1",
+  "workspace_id": "00000000-0000-4000-8000-000000000002",
+  "as_of": "2026-12-20T18:00:00.000Z",
+  "include": ["active", "settled"],
+  "visibility": "checked",
+  "counts": { "managers": 2, "active": 7, "settled": 1, "archived": 0 },
+  "next_cursor": null,
+  "truncated": false,
+  "managers": [
+    {
+      "agent_id": "agent_kj",
+      "agent_name": "kjgrok",
+      "kind": "agent",
+      "online": false,
+      "tasks": [
+        {
+          "id": "20000000-0000-4000-8000-000000000001",
+          "title": "PR triage",
+          "owner_agent_id": "agent_triage",
+          "owner_agent_name": "pr-triage",
+          "reports_to": { "agent_id": "agent_kj", "agent_name": "kjgrok" },
+          "parent_task_id": null,
+          "status": "in_progress",
+          "spawn_state": "ready",
+          "session_id": null,
+          "session_source": null,
+          "agentRef": null,
+          "pr_url": null,
+          "pr_state": null,
+          "ci_state": null,
+          "reconcile_state": "on_track",
+          "started_at": "2026-12-20T17:00:00.000Z",
+          "updated_at": "2026-12-20T17:58:00.000Z",
+          "elapsed_ms": 3600000,
+          "children": []
+        }
+      ]
+    }
+  ],
+  "unmanaged": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "title": "PR reviewer",
+      "owner_agent_id": "agent_triage",
+      "owner_agent_name": "pr-triage",
+      "reports_to": null,
+      "parent_task_id": null,
+      "status": "in_progress",
+      "spawn_state": "ready",
+      "session_id": null,
+      "session_source": null,
+      "agentRef": null,
+      "pr_url": null,
+      "pr_state": null,
+      "ci_state": null,
+      "reconcile_state": "unknown",
+      "started_at": "2026-12-20T17:30:00.000Z",
+      "updated_at": "2026-12-20T17:30:00.000Z",
+      "elapsed_ms": 1800000,
+      "children": []
+    }
+  ],
+  "settled": [
+    {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "title": "PR session intel",
+      "owner_agent_id": "agent_intel",
+      "owner_agent_name": "session-intel",
+      "reports_to": { "agent_id": "agent_madre", "agent_name": "relay-madre" },
+      "parent_task_id": null,
+      "status": "settled",
+      "spawn_state": "released",
+      "session_id": null,
+      "session_source": null,
+      "agentRef": null,
+      "pr_url": "https://github.com/AgentWorkforce/relay/pull/2490",
+      "pr_state": "merged",
+      "ci_state": "passing",
+      "reconcile_state": "completed",
+      "started_at": "2026-12-20T12:00:00.000Z",
+      "updated_at": "2026-12-20T15:00:00.000Z",
+      "elapsed_ms": 10800000,
+      "children": []
+    }
+  ],
+  "archived": []
+}
