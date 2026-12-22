@@ -70,7 +70,7 @@ so it is not faked).
 | List with search and Waiting filter beside the selected request | done | |
 | Session title and agent above the request's title | done | The title of the agent's session on this computer, over its name; the name alone for an agent elsewhere. |
 | Approve and Deny directly under the request rather than pinned to the bottom | done | The answer field for a question moved with them. |
-| The list's search in the title bar row (no empty strip above) | open | The find-a-setting branch left the Inbox's title bar empty on purpose ("Leave the Inbox's title bar empty"); moving the search up changes that branch's title bar, so it is left for its owner. |
+| The list's search in the title bar row (no empty strip above) | not matched (owner decision) | Kept below an empty title bar: that keeps the bar a window drag area and the Inbox's keys (J/K, A/D, Return) unchanged. Recommended to and left with the owner. |
 
 ## Settings
 
