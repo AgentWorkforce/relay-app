@@ -570,7 +570,7 @@ jobs:
     steps:
       - name: Limit build concurrency in the disposable guest
         if: runner.environment == 'self-hosted'
-        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
 
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -729,7 +729,7 @@ jobs:
     steps:
       - name: Limit build concurrency in the disposable guest
         if: runner.environment == 'self-hosted'
-        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
 
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -756,10 +756,10 @@ jobs:
           SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
           mkdir -p "$SESSION_COLUMNS_PREVIEW"
-          swift test --package-path macos --arch '${{ matrix.swift_arch }}'
+          swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}'
 
       - name: Test the shared session overview package
-        run: swift test --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
+        run: swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
 
       - name: Check the tested architecture
         run: |
@@ -805,7 +805,7 @@ jobs:
           cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
           bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
           cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
-          swift test --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
+          swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
 
       - name: Upload native visibility evidence
         if: always()
@@ -831,7 +831,7 @@ jobs:
     steps:
       - name: Limit build concurrency in the disposable guest
         if: runner.environment == 'self-hosted'
-        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
 
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

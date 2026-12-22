@@ -146,6 +146,19 @@ class MiniRouting(unittest.TestCase):
             for lane in mini.LANES:
                 self.assertEqual([r[lane+"_runner"] for r in rows], ["macos-15","macos-15-intel"])
 
+    def test_swift_canary_worker_limits(self):
+        workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()
+        job = workflow.split("  macos-swift-tests:\n")[1].split("  macos-core-tests:\n")[0]
+        self.assertIn("if: runner.environment == 'self-hosted'\n"
+                      '        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"', job)
+        commands = [line for line in job.splitlines() if "swift test " in line]
+        self.assertEqual(len(commands), 3)
+        for line in commands:
+            self.assertIn("swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path", line)
+        self.assertEqual(self.routed(MINI_LANES="swift-arm64"), ["swift-arm64"])
+        self.select("core", "package")
+        self.assertEqual(self.routed(MINI_LANES="swift-arm64"), [])
+
     def test_workflow_routes_only_the_three_native_jobs(self):
         workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()
         self.assertNotIn("CI_LINUX_CHECKS_", workflow)

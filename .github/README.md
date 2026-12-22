@@ -49,10 +49,18 @@ Keep both general macOS runner variables on their native hosted defaults.
 The SF controller supplies one isolated, one-job guest for trusted work.
 The workflow accepts only the exact label `sf-mini-relay` from
 `CI_MACOS_CHECKS_ARM64_RUNNER` or `CI_MACOS_CHECKS_X64_RUNNER`. Those
-settings alone leave all jobs hosted. An operator enables validated lanes
-in priority order with `CI_MINI_LANES`, for example
-`core-arm64,swift-arm64,package-arm64`. Only the first eligible job uses
-the slot. Use the matching `-x64` names only after validating those jobs
+settings alone leave all jobs hosted. After approval, start with
+`CI_MINI_LANES=swift-arm64`. In the [Swift comparison](https://github.com/AgentWorkforce/relay-app/actions/runs/50971141920)
+the prewarmed guest finished in 24m 32s versus 84m 33s hosted, including
+53m 11s of hosted queue time. The [core comparison](https://github.com/AgentWorkforce/relay-app/actions/runs/50968294459)
+favored hosted execution by 5m 22s. Each comparison used two build workers
+and one disposable 4 GiB guest. Monitor host pressure before expanding.
+
+The Swift test job limits SwiftPM and Cargo to two build workers each on
+the guest. To add validated lanes, list them in priority order separated
+by commas. Only the first eligible job uses the slot. The other arm64
+options are `core-arm64` and `package-arm64`. Use the matching `-x64`
+names only after validating those jobs
 on a clean guest with Rosetta installed. Never put signing material in the
 guest. The controller and GitHub admin credentials stay outside it.
 
