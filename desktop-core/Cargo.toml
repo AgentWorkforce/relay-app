@@ -99,8 +99,11 @@ service-callers-dev-attest = []
 # 540954b (#2418) sends the owner's fresh DM to a person-opened Antigravity
 # chat through its hook inbox instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
+# 6e0e8d3 (#2524) attributes Antigravity callers across long sibling turns
+# (backward chunked JSONL scan up to 64 MiB) so chats stop returning
+# not_a_relay_session when a sibling chat or subagent exceeds 256 KiB.
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "fcbe5eb2913566774bc9f11b89162012b58b3905", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "6e0e8d31bb40e2182192921b13e364514bffa421", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
