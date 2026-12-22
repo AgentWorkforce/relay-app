@@ -12,9 +12,20 @@ use agent_relay_node::relay::workspace::Workspace;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+mod connect_seats;
 mod sign_in_calls;
 mod usage_calls;
 use sign_in_calls::claude_sign_in_call;
+
+/// The account as the core's Cloud access, and as the claim for the Relay
+/// Connect seats chats hold through the remote MCP tools.
+pub(super) fn cloud_access(
+    plugins: &mut agent_relay_node::relay::daemon::Plugins,
+    account: &Arc<Account>,
+) {
+    plugins.cloud = account.clone();
+    plugins.connect_seats = Arc::new(connect_seats::AccountConnectSeats(account.clone()));
+}
 
 /// This computer's MCP setup, with a development build's private profiles,
 /// and the reclaim pass that takes the retired teammate-context hook out of

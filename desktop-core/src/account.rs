@@ -1825,7 +1825,7 @@ pub fn with_account(
     let telemetry = Telemetry::production(telemetry_config);
     account.telemetry = Some(telemetry.clone());
     let account = account.shared();
-    plugins.cloud = account.clone();
+    plugin::cloud_access(&mut plugins, &account);
     account.register_coordination_advisories(config, &mut plugins);
     plugins.settings.push(telemetry);
     let app_data = &config.app_data_dir;
