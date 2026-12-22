@@ -8,7 +8,7 @@ use super::super::app::App;
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use super::OwnerInboxPage;
 use crate::models::{
-    owner_inbox_actions, owner_inbox_ago, owner_inbox_clock, owner_inbox_expired,
+    owner_inbox_actions, owner_inbox_ago, OWNER_INBOX_LIST_EXPIRED, owner_inbox_clock, owner_inbox_expired,
     owner_inbox_expires, owner_inbox_expires_clock, owner_inbox_minutes_left,
     owner_inbox_minutes_until, owner_inbox_no_matches, owner_inbox_raw, owner_inbox_requested_at,
     owner_inbox_requester, owner_inbox_title, owner_inbox_urgent, OwnerInboxData, OwnerInboxDone,
@@ -701,11 +701,16 @@ fn when(item: &OwnerInboxItem, now: DateTime<Utc>) -> gtk::Widget {
     if !owner_inbox_urgent(item) {
         return text(&owner_inbox_ago(item, now), &["owner-inbox-faint"]).upcast();
     }
-    let words = (item.kind == OwnerInboxKind::Approval)
-        .then(|| owner_inbox_minutes_until(item, now))
-        .flatten()
-        .map(owner_inbox_minutes_left)
-        .unwrap_or_else(|| owner_inbox_ago(item, now));
+    let approval = item.kind == OwnerInboxKind::Approval;
+    let words = if approval && owner_inbox_expired(item, now) {
+        OWNER_INBOX_LIST_EXPIRED.to_string()
+    } else {
+        approval
+            .then(|| owner_inbox_minutes_until(item, now))
+            .flatten()
+            .map(owner_inbox_minutes_left)
+            .unwrap_or_else(|| owner_inbox_ago(item, now))
+    };
     let mark = hbox(4, &["owner-inbox-urgent"]);
     mark.append(&widgets::icon("dialog-warning-symbolic", 12));
     mark.append(&text(&words, &[]));

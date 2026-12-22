@@ -266,7 +266,8 @@ private struct OwnerInboxListColumn: View {
             return AnyView(Text(OwnerInbox.ago(item, now: now)).foregroundStyle(CloudTheme.placeholder))
         }
         let left = item.kind == .approval ? OwnerInbox.minutesLeft(item, now: now) : nil
-        let words = left.map(OwnerInboxCardCopy.minutesLeft) ?? OwnerInbox.ago(item, now: now)
+        let words = item.kind == .approval && OwnerInbox.isExpired(item, now: now) ? OwnerInboxCardCopy.expired
+            : left.map(OwnerInboxCardCopy.minutesLeft) ?? OwnerInbox.ago(item, now: now)
         return AnyView(HStack(spacing: 4) {
             Image(systemName: "exclamationmark.triangle").zoomFont(size: 11, weight: .semibold)
             Text(words)

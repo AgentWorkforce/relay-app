@@ -26,6 +26,8 @@ pub const OWNER_INBOX_SIGN_IN_AGAIN: &str =
 pub const OWNER_INBOX_UNAVAILABLE: &str = "Your workspace doesn't have an inbox yet.";
 pub const OWNER_INBOX_TRUNCATED: &str = "There are more than these. Answer some to see the rest.";
 pub const OWNER_INBOX_EXPIRED: &str = "Request expired";
+/// An urgent approval past its expiry, in the list.
+pub const OWNER_INBOX_LIST_EXPIRED: &str = "Expired";
 pub const OWNER_INBOX_ANSWER_PLACEHOLDER: &str = "Your answer";
 pub const OWNER_INBOX_SEND: &str = "Send answer";
 pub const OWNER_INBOX_APPROVE: &str = "Approve";

@@ -11,6 +11,8 @@ public enum OwnerInboxCardCopy {
     public static let search = "Search requests"
     public static let clearSearch = "Clear search"
     public static let waiting = "Waiting"
+    /// An urgent approval past its expiry, in the list.
+    public static let expired = "Expired"
     public static let done = "Done"
     public static let nothingWaiting = "Nothing waiting on you"
     public static let nothingWaitingDetail = "To see what you decided, pick Done in the filter."

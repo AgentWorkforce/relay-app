@@ -24,6 +24,7 @@ so it is not faked).
 | Item | Status | Notes |
 | --- | --- | --- |
 | Sidebar: Orchestrator, Inbox, Sessions, Saved views | done | Agents stays after Sessions: it shipped on alpha after the prototype was drawn. |
+| Recent Orchestrator questions listed under Orchestrator in the sidebar | not done | The app keeps one Orchestrator thread per page and no list of past questions to show. |
 | "+ New session" / "+ Message" at the title bar's right | excluded | Owner's instruction. New session opens from the ⌘K menu's Actions group (owner's decision); there is no ⌘N. |
 | "Ask workspace" button | excluded | Removed; the owner never asked for it. |
 | Skip is called the Orchestrator everywhere in the apps | done | macOS and GTK strings and their tests. |
@@ -81,7 +82,7 @@ so it is not faked).
 | Messages | not supported | The prototype has Reply from your phone, Teammates' messages start a turn, New agents join #general and Show relay messages in full; the app has none of these settings (unsupported, not faked). Ours keeps the Orchestrator preview switch here. |
 | Sharing & privacy | done | Owner decision (option A): Upload sessions (three choices in the design's words), On this Mac (Keep session history for), Reports (Share usage and error reports, with the longer note as the row's help). Under More: Automatically connect sessions to Relay, the upload explainer and Upload details. The Upload sessions note says "Sessions on the relay always upload." only on cores where joining the relay can upload; newer cores get "Putting a session on the relay doesn't upload it." Linux says "this computer". |
 | Account | done | Owner decision (option A): profile with Log out…, then Workspace (name, the design's note, the plan on the right, and the sign-in health row with Check now and Sign in again when needed). The plan's limits and Manage plan are under More. Caller requests moved to the end of Starting agents as Waiting for your approval. |
-| Diagnostics | done | Owner decision (option A): Copy a report for support (Copy report), then Recent requests with a Failures only switch. Under More: the log file, the build identity and the report's Build, Connections and Workspace sections. The report note says "App version and recent errors": the prototype adds "settings", which our report does not include. |
+| Diagnostics | done | Owner decision (option A): Copy a report for support (Copy report), then Recent requests with a Failures only switch. Under More: the log file, the build identity and the report's Build, Connections and Workspace sections. The report note says "App version, connection and workspace details": the prototype says "recent errors and settings", which our report does not hold. |
 | Updates page in the sidebar | done | Owner decision (option A): the Updates page is gone; General keeps the Updates section. Check for Updates…, Update available, the core's "about" pane name and Find a setting open General; the build identity is under Diagnostics › More. |
 | Find a setting (⌘K in Settings) | done | From the find-a-setting branch. |
 

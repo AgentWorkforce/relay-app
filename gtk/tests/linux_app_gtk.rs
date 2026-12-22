@@ -2740,12 +2740,12 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
         composer.input.placeholder_text().as_deref(),
         Some("Message @c1")
     );
-    // The header's second line names the agent on the relay, then its
-    // presence; the folder is the tooltip.
+    // The title sits alone in the title bar's breadcrumbs, as on the Mac:
+    // the line naming the agent and its presence stays hidden; the details
+    // panel shows whether it is on the relay.
     case.pump(|_| page.subtitle.text().ends_with(" · @c1"));
-    assert!(page.subtitle.text().ends_with(" · @c1"));
     assert_eq!(page.subtitle.tooltip_text().as_deref(), Some("/work/api"));
-    assert!(page.presence_badge.is_visible());
+    assert!(!page.subtitle.parent().unwrap().is_visible());
     let badge = page.presence_badge.text();
     assert!(
         (badge == "Online" && page.presence_badge.has_css_class("online"))

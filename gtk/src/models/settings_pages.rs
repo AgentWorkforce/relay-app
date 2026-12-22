@@ -64,7 +64,7 @@ pub const ACCOUNT_LOG_OUT_NOTE: &str =
 
 pub const DIAGNOSTICS_REPORT_TITLE: &str = "Copy a report for support";
 pub const DIAGNOSTICS_REPORT_NOTE: &str =
-    "App version and recent errors – no message text.";
+    "App version, connection and workspace details – no message text.";
 pub const DIAGNOSTICS_COPY_REPORT: &str = "Copy report";
 pub const DIAGNOSTICS_REQUESTS: &str = "Recent requests";
 pub const DIAGNOSTICS_FAILURES_ONLY: &str = "Failures only";
