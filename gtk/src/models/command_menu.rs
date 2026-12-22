@@ -41,6 +41,8 @@ pub const COMMAND_MENU_GO_TO: &str = "Go to";
 pub const COMMAND_MENU_SESSIONS: &str = "Sessions";
 pub const COMMAND_MENU_ORCHESTRATOR: &str = "Orchestrator";
 pub const COMMAND_MENU_INBOX: &str = "Inbox";
+pub const COMMAND_MENU_ACTIONS: &str = "Actions";
+pub const COMMAND_MENU_NEW_SESSION: &str = "New session";
 pub const COMMAND_MENU_FOOTER: &str = "↑↓ to choose, ↵ to open";
 pub const COMMAND_MENU_OPEN: &str = "Ctrl K to open";
 
@@ -62,6 +64,8 @@ pub enum CommandMenuItem {
     Orchestrator,
     Inbox,
     Sessions,
+    /// Opens New session: the agent, folder and prompt to start.
+    NewSession,
     Session(CommandMenuSession),
     Ask(String),
     /// A setting's row title, and the key of the Settings page it is on.
@@ -74,6 +78,7 @@ impl CommandMenuItem {
             CommandMenuItem::Orchestrator => COMMAND_MENU_ORCHESTRATOR.into(),
             CommandMenuItem::Inbox => COMMAND_MENU_INBOX.into(),
             CommandMenuItem::Sessions => COMMAND_MENU_SESSIONS.into(),
+            CommandMenuItem::NewSession => COMMAND_MENU_NEW_SESSION.into(),
             CommandMenuItem::Session(session) => session.title.clone(),
             CommandMenuItem::Ask(query) => command_menu_ask(query),
             CommandMenuItem::Setting(label, _) => (*label).into(),
@@ -95,7 +100,7 @@ pub struct CommandMenuGroup {
     pub items: Vec<CommandMenuItem>,
 }
 
-/// The menu for `query`: Go to, then the sessions whose title or agent
+/// The menu for `query`: Go to, New session, then the sessions whose title or agent
 /// contains it, at most `limit`. With nothing matched, asking the
 /// Orchestrator, when it is on.
 pub fn command_menu_groups(
@@ -123,6 +128,12 @@ pub fn command_menu_groups(
     let mut groups = Vec::new();
     if !go_to.is_empty() {
         groups.push(CommandMenuGroup { title: COMMAND_MENU_GO_TO, items: go_to });
+    }
+    if matches(COMMAND_MENU_NEW_SESSION) {
+        groups.push(CommandMenuGroup {
+            title: COMMAND_MENU_ACTIONS,
+            items: vec![CommandMenuItem::NewSession],
+        });
     }
     if !found.is_empty() {
         groups.push(CommandMenuGroup { title: COMMAND_MENU_SESSIONS, items: found });
@@ -179,7 +190,8 @@ mod tests {
     #[test]
     fn an_empty_query_lists_go_to_and_sessions() {
         let groups = command_menu_groups("", &sessions(), true, 8);
-        assert_eq!(groups.iter().map(|g| g.title).collect::<Vec<_>>(), ["Go to", "Sessions"]);
+        assert_eq!(groups.iter().map(|g| g.title).collect::<Vec<_>>(), ["Go to", "Actions", "Sessions"]);
+        assert_eq!(groups[1].items, [CommandMenuItem::NewSession]);
         assert_eq!(groups[0].items, [CommandMenuItem::Orchestrator, CommandMenuItem::Inbox, CommandMenuItem::Sessions]);
         assert_eq!(command_menu_groups("", &[], false, 8)[0].items, [CommandMenuItem::Inbox, CommandMenuItem::Sessions]);
     }
@@ -195,6 +207,7 @@ mod tests {
         };
         assert_eq!(labels("API", true), ["Fix login"]);
         assert_eq!(labels("inb", true), ["Inbox"]);
+        assert_eq!(labels("new", true), ["New session"]);
         assert_eq!(labels(" why is CI red ", true), ["Ask the Orchestrator about “why is CI red”"]);
         assert!(labels("why is CI red", false).is_empty());
     }

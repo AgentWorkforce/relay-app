@@ -9,9 +9,10 @@ final class CommandMenuTests: XCTestCase {
 
     func testAnEmptyQueryListsGoToAndSessions() {
         let groups = CommandMenu.groups(query: "", sessions: sessions, orchestrator: true)
-        XCTAssertEqual(groups.map(\.title), ["Go to", "Sessions"])
+        XCTAssertEqual(groups.map(\.title), ["Go to", "Actions", "Sessions"])
+        XCTAssertEqual(groups[1].items, [.newSession])
         XCTAssertEqual(groups[0].items, [.orchestrator, .inbox, .sessions])
-        XCTAssertEqual(groups[1].items.map(\.label), ["Fix login", "Docs"])
+        XCTAssertEqual(groups[2].items.map(\.label), ["Fix login", "Docs"])
         XCTAssertEqual(CommandMenu.groups(query: "", sessions: [], orchestrator: false)[0].items, [.inbox, .sessions],
                        "no Orchestrator while it is off")
     }
@@ -20,6 +21,7 @@ final class CommandMenuTests: XCTestCase {
         XCTAssertEqual(CommandMenu.groups(query: "API", sessions: sessions, orchestrator: true).flatMap(\.items).map(\.label),
                        ["Fix login"])
         XCTAssertEqual(CommandMenu.groups(query: "inb", sessions: sessions, orchestrator: true).flatMap(\.items), [.inbox])
+        XCTAssertEqual(CommandMenu.groups(query: "new", sessions: sessions, orchestrator: true).flatMap(\.items), [.newSession])
     }
 
     func testNoMatchAsksTheOrchestrator() {

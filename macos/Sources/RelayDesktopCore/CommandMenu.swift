@@ -10,6 +10,8 @@ public enum CommandMenuCopy {
     public static let sessions = "Sessions"
     public static let orchestrator = "Orchestrator"
     public static let inbox = "Inbox"
+    public static let actions = "Actions"
+    public static let newSession = "New session"
     public static let footer = "↑↓ to choose, ↵ to open"
     public static let open = "⌘ K to open"
     public static let noMatch = "No matches"
@@ -34,6 +36,8 @@ public struct CommandMenuSession: Equatable, Sendable {
 
 public enum CommandMenuItem: Equatable, Sendable, Identifiable {
     case orchestrator, inbox, sessions
+    /// Opens New session: the agent, folder and prompt to start.
+    case newSession
     case session(CommandMenuSession)
     case ask(String)
     /// A setting's row title, and the key of the Settings page it is on.
@@ -44,6 +48,7 @@ public enum CommandMenuItem: Equatable, Sendable, Identifiable {
         case .orchestrator: "go:orchestrator"
         case .inbox: "go:inbox"
         case .sessions: "go:sessions"
+        case .newSession: "action:new-session"
         case .session(let session): "session:\(session.id)"
         case .ask(let query): "ask:\(query)"
         case .setting(let label, let page): "setting:\(page):\(label)"
@@ -55,6 +60,7 @@ public enum CommandMenuItem: Equatable, Sendable, Identifiable {
         case .orchestrator: CommandMenuCopy.orchestrator
         case .inbox: CommandMenuCopy.inbox
         case .sessions: CommandMenuCopy.sessions
+        case .newSession: CommandMenuCopy.newSession
         case .session(let session): session.title
         case .ask(let query): CommandMenuCopy.ask(query)
         case .setting(let label, _): label
@@ -105,7 +111,7 @@ public enum CommandMenu {
         return items.isEmpty ? [] : [CommandMenuGroup(title: CommandMenuCopy.settings, items: items)]
     }
 
-    /// The menu for `query`: Go to, then the sessions whose title or agent
+    /// The menu for `query`: Go to, New session, then the sessions whose title or agent
     /// contains it, at most `limit`. With nothing matched, asking the
     /// Orchestrator, when it is on.
     public static func groups(query: String, sessions: [CommandMenuSession], orchestrator: Bool,
@@ -119,6 +125,9 @@ public enum CommandMenu {
             .prefix(limit).map(CommandMenuItem.session)
         var groups: [CommandMenuGroup] = []
         if !goTo.isEmpty { groups.append(CommandMenuGroup(title: CommandMenuCopy.goTo, items: goTo)) }
+        if matches(CommandMenuCopy.newSession) {
+            groups.append(CommandMenuGroup(title: CommandMenuCopy.actions, items: [.newSession]))
+        }
         if !found.isEmpty { groups.append(CommandMenuGroup(title: CommandMenuCopy.sessions, items: Array(found))) }
         if groups.isEmpty, !words.isEmpty, orchestrator {
             groups.append(CommandMenuGroup(title: CommandMenuCopy.orchestrator, items: [.ask(words)]))

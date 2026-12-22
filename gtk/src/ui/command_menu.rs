@@ -77,6 +77,7 @@ impl App {
             CommandMenuItem::Orchestrator => self.go(Page::Home),
             CommandMenuItem::Inbox => self.go(Page::OwnerInbox),
             CommandMenuItem::Sessions => self.go(Page::Sessions),
+            CommandMenuItem::NewSession => self.open_new_session(),
             CommandMenuItem::Session(session) => {
                 self.open_skip_session(Some(&session.id));
             }
@@ -258,6 +259,7 @@ fn item_icon(item: &CommandMenuItem) -> &'static str {
     match item {
         CommandMenuItem::Inbox => "mail-unread-symbolic",
         CommandMenuItem::Sessions => "view-list-symbolic",
+        CommandMenuItem::NewSession => "list-add-symbolic",
         CommandMenuItem::Session(_) => "utilities-terminal-symbolic",
         CommandMenuItem::Setting(..) => "emblem-system-symbolic",
         CommandMenuItem::Orchestrator | CommandMenuItem::Ask(_) => {

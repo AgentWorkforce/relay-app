@@ -91,6 +91,7 @@ struct CommandMenuView: View {
                     case .orchestrator: Image(systemName: "point.3.connected.trianglepath.dotted")
                     case .inbox: Image(systemName: "tray")
                     case .sessions: Image(systemName: "list.bullet")
+                    case .newSession: Image(systemName: "plus")
                     case .session(let session): AgentIconView(source: session.source, size: 16)
                     case .ask: Image(systemName: "point.3.connected.trianglepath.dotted")
                     case .setting: Image(systemName: "gearshape")
@@ -124,6 +125,7 @@ struct CommandMenuView: View {
         case .orchestrator: model.page = .home
         case .inbox: model.showOwnerInbox()
         case .sessions: model.showLocalSessions()
+        case .newSession: model.showsNewSession = true
         case .session(let session):
             if let row = model.localSessionRows.first(where: { $0.id == session.id }) {
                 model.openSessionFromMenu(row)
