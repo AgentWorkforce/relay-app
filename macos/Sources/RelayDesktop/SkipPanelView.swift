@@ -370,10 +370,12 @@ struct SkipMark: View {
     }
 }
 
-/// A question on the trailing side, or Skip's answer in Markdown.
+/// A question on the trailing side, or Skip's answer in Markdown, its
+/// `[S3]` citations links that open the session.
 struct SkipTurnRow: View {
     let turn: SkipTurn
     @Environment(\.uiZoom) private var zoom
+    @Environment(AppModel.self) private var model
 
     private var mine: Bool { turn.role == "user" }
 
@@ -386,8 +388,15 @@ struct SkipTurnRow: View {
                 if mine {
                     Text(turn.content).zoomFont(size: 13).textSelection(.enabled)
                 } else {
-                    ChatMarkdownView(SkipReply.visibleText(turn.content), conversation: true)
+                    ChatMarkdownView(SkipCitations.linked(SkipReply.visibleText(turn.content),
+                                                          references: model.skipPanel.thread?.references ?? [:]),
+                                     conversation: true)
                         .textSelection(.enabled)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let key = SkipCitations.key(url) else { return .systemAction }
+                            model.openSkipCitation(key)
+                            return .handled
+                        })
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

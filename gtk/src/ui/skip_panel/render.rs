@@ -109,8 +109,22 @@ impl App {
                 .unwrap_or_default();
             self.append_skip_questions(panel, &owner, turns.is_empty(), follow_ups);
         }
+        let references = thread
+            .as_ref()
+            .map(|thread| thread.references.clone())
+            .unwrap_or_default();
         for turn in turns {
-            panel.content.append(&turn_row(turn));
+            if turn.role == "assistant" && !references.is_empty() {
+                let linked = agent_relay_desktop_core::contract::skip_panel::SkipTurn {
+                    role: turn.role.clone(),
+                    content: crate::models::skip_citations_linked(&turn.content, &references),
+                };
+                let row = turn_row(&linked);
+                self.follow_skip_citations(row.upcast_ref());
+                panel.content.append(&row);
+            } else {
+                panel.content.append(&turn_row(turn));
+            }
         }
         if let Some(thread) = &thread {
             if thread.asking {
@@ -127,6 +141,27 @@ impl App {
                     .content
                     .append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
             }
+        }
+    }
+
+    /// Skip's citation links in `widget` open their session in the app.
+    fn follow_skip_citations(&self, widget: &gtk::Widget) {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            let app = self.downgrade();
+            label.connect_activate_link(move |_, uri| {
+                let Some(key) = crate::models::skip_citation_key(uri) else {
+                    return glib::Propagation::Proceed;
+                };
+                if let Some(app) = app.upgrade() {
+                    app.open_skip_citation(&key);
+                }
+                glib::Propagation::Stop
+            });
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            self.follow_skip_citations(&current);
+            child = current.next_sibling();
         }
     }
 

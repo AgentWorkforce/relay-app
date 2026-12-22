@@ -200,7 +200,10 @@ fn inline_markup(value: &str) -> String {
                 if let Some(end) = tail.find(')') {
                     let href = &tail[..end];
                     if url::Url::parse(href)
-                        .is_ok_and(|url| matches!(url.scheme(), "https" | "http" | "mailto"))
+                        .is_ok_and(|url| {
+                            matches!(url.scheme(), "https" | "http" | "mailto")
+                                || url.scheme() == crate::models::SKIP_CITATION_SCHEME
+                        })
                     {
                         result.push_str(&format!(
                             "<a href=\"{}\">{}</a>",

@@ -4,7 +4,9 @@ use crate::models::{skip_direct_restored, SkipAsked, SkipPageSnapshot};
 use crate::ui::app::App;
 use crate::ui::state::Page;
 use agent_relay_desktop_core::contract::method;
-use agent_relay_desktop_core::contract::skip_panel::{SkipAnswer, SkipAskParams, SkipPage, SkipTurn};
+use agent_relay_desktop_core::contract::skip_panel::{
+    SkipAnswer, SkipAskParams, SkipEvidence, SkipPage, SkipTurn,
+};
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
@@ -15,6 +17,11 @@ struct Request {
     generation: u64,
     serial: u64,
     asked: SkipAsked,
+    /// The session index's evidence sent with the question; its list
+    /// answers when the local assistant cannot.
+    evidence: Option<SkipEvidence>,
+    /// Chosen scopes' context is the page text.
+    scoped: bool,
 }
 
 impl App {
@@ -230,13 +237,15 @@ impl App {
             state.skip.page = Some(page);
             let asked = state.skip.begin_question(&text)?;
             state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
-            state.skip.pending_draft = Some((typed, scopes));
+            state.skip.pending_draft = Some((typed, scopes.clone()));
             state.skip.partial.clear();
             Some(Request {
                 owner,
                 generation: state.generation,
                 serial: state.skip.request_serial,
                 asked,
+                evidence: None,
+                scoped: !scopes.is_empty(),
             })
         });
         let Some(request) = started else {
@@ -245,16 +254,107 @@ impl App {
         shell.skip.entry.set_text("");
         shell.skip.scopes.borrow_mut().clear();
         self.render_skip_panel();
-        let params = SkipAskParams {
-            page: SkipPage {
-                title: request.asked.page.title.clone(),
-                text: request.asked.page.text.clone(),
-            },
-            question: Some(typed_question(&text)),
-            turns: request.asked.turns.clone(),
-            spoken: false,
+        let question = typed_question(&text);
+        let Some(evidence) = self.skip_evidence_params(&scopes) else {
+            let params = ask_params(&request, None, question);
+            self.ask_owned_local_answer(request, params);
+            return;
         };
-        self.ask_owned_local_answer(request, params);
+        let bridge = self.bridge().clone();
+        let task = self
+            .inner
+            .runtime
+            .spawn(async move { bridge.call::<method::SkipPanelEvidence>(evidence).await });
+        let app = self.downgrade();
+        glib::spawn_future_local(async move {
+            // Without an index to read (an older core, history not set up)
+            // the question goes with the page, as before.
+            let evidence = task.await.ok().and_then(Result::ok);
+            let Some(app) = app
+                .upgrade()
+                .filter(|app| app.local_request_current(&request))
+            else {
+                return;
+            };
+            let mut request = request;
+            if let Some(evidence) = &evidence {
+                app.update_state(|state| {
+                    if let Some(thread) = state.skip.threads.get_mut(&request.asked.page.key) {
+                        for reference in &evidence.references {
+                            thread
+                                .references
+                                .insert(reference.handle.clone(), reference.clone());
+                        }
+                    }
+                });
+            }
+            request.evidence = evidence;
+            let params = ask_params(&request, request.evidence.as_ref(), question);
+            app.ask_owned_local_answer(request, params);
+        });
+    }
+
+    /// "Claude" or "Codex", whichever answers Skip.
+    fn skip_provider_name(&self) -> &'static str {
+        let claude = self.with_state(|state| {
+            state
+                .skip
+                .state
+                .as_ref()
+                .and_then(|s| s.provider.as_deref())
+                == Some("claude")
+        });
+        if claude {
+            "Claude"
+        } else {
+            "Codex"
+        }
+    }
+
+    /// Home's request for the session index's evidence, when the core
+    /// offers it: the chosen period and sessions, what is hidden, and the
+    /// tasks the app shows.
+    fn skip_evidence_params(
+        &self,
+        scopes: &[crate::models::OrchestratorScope],
+    ) -> Option<agent_relay_desktop_core::contract::skip_panel::SkipEvidenceParams> {
+        if !self.bridge().offers(method::SkipPanelEvidence::NAME) {
+            return None;
+        }
+        let shell = self.shell()?;
+        let captured: std::collections::HashMap<_, std::collections::BTreeSet<String>> = shell
+            .skip
+            .captured_session_keys
+            .borrow()
+            .iter()
+            .map(|(reference, keys)| (reference.clone(), keys.iter().cloned().collect()))
+            .collect();
+        let hidden: std::collections::HashSet<String> =
+            self.hidden_sessions().into_iter().collect();
+        let titles: Vec<(String, String)> = super::context::visible_sessions(self)
+            .iter()
+            .map(|row| (row.key(), row.title().to_string()))
+            .collect();
+        let topics = match self.topics_source() {
+            crate::models::TopicsSource::WorkGroups(groups) => groups,
+            _ => Vec::new(),
+        };
+        let references = self.with_state(|state| {
+            state
+                .skip
+                .thread()
+                .map(|t| t.references.clone())
+                .unwrap_or_default()
+        });
+        Some(crate::models::skip_evidence_params(
+            scopes,
+            &captured,
+            &hidden,
+            &titles,
+            &topics,
+            &references,
+            chrono::Local::now(),
+        ))
     }
 
     fn ask_owned_local_answer(&self, request: Request, params: SkipAskParams) {
@@ -270,19 +370,31 @@ impl App {
                 .await
         });
         let app = self.downgrade();
+        let watchdog = self.with_state(|state| state.skip.request_cancel.clone());
         glib::spawn_future_local(async move {
             let mut watching = true;
+            let mut wrote = false;
+            let mut slow = false;
+            // With evidence, an answer that has written nothing in time is
+            // stopped and the index's list answers instead.
+            let mut deadline = Box::pin(glib::timeout_future(crate::models::SKIP_FALLBACK_AFTER));
+            let timed = request.evidence.is_some();
             loop {
                 tokio::select! {
                     result = &mut task => {
                         if let Some(app) = app.upgrade() {
                             let result = result.unwrap_or_else(|_| Err(crate::bridge::CoreError::interrupted()));
-                            app.local_answered(&request, result.map_err(|error| error.message));
+                            app.local_answered(&request, result.map_err(|error| error.message), slow);
                         }
                         return;
                     }
+                    _ = &mut deadline, if timed && !wrote && !slow => {
+                        slow = true;
+                        if let Some(cancel) = &watchdog { cancel.cancel(); }
+                    }
                     changed = updates.changed(), if watching => {
                         if changed.is_err() { watching = false; continue; }
+                        wrote = true;
                         if let Some(app) = app.upgrade().filter(|app| app.local_request_current(&request)) {
                             app.update_state(|state| state.skip.partial = updates.borrow().clone());
                             app.render_skip_panel();
@@ -302,10 +414,28 @@ impl App {
             })
     }
 
-    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>) {
+    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>, slow: bool) {
         if !self.local_request_current(request) {
             return;
         }
+        // The local assistant failed or wrote nothing in time: the session
+        // index's own list answers, said as such.
+        let result = match (result, &request.evidence) {
+            (Err(error), Some(evidence)) => {
+                let name = self.skip_provider_name();
+                let reason = if slow {
+                    format!("{name} took too long to start answering")
+                } else {
+                    format!("{name} couldn't answer ({error})")
+                };
+                Ok(SkipAnswer {
+                    message: crate::models::skip_fallback_answer(&reason, &evidence.fallback),
+                    suggestions: Vec::new(),
+                    actions: Vec::new(),
+                })
+            }
+            (result, _) => result,
+        };
         let failed = result.is_err();
         let actions = self.update_state(|state| {
             state.skip.request_cancel = None;
@@ -488,6 +618,30 @@ impl App {
 /// Why an answer asked in place was dropped.
 pub(in crate::ui) const INLINE_CHANGED: &str =
     "The connection or account changed before the Orchestrator answered. Ask again.";
+
+/// The question for `request`: chosen scopes' context first, the session
+/// evidence last so the core keeps it whole.
+fn ask_params(
+    request: &Request,
+    evidence: Option<&SkipEvidence>,
+    question: String,
+) -> SkipAskParams {
+    let page = &request.asked.page;
+    let text = match evidence {
+        Some(evidence) if page.text.trim().is_empty() || !request.scoped => evidence.text.clone(),
+        Some(evidence) => format!("{}\n\n{}", page.text, evidence.text),
+        None => page.text.clone(),
+    };
+    SkipAskParams {
+        page: SkipPage {
+            title: page.title.clone(),
+            text,
+        },
+        question: Some(question),
+        turns: request.asked.turns.clone(),
+        spoken: false,
+    }
+}
 
 fn typed_question(message: &str) -> String {
     crate::models::orchestrator_parse(message).0.to_string()

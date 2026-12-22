@@ -157,6 +157,7 @@ public enum CoreMethod {
     public static let skipPanelAskStream = "skip_panel.ask_stream"
     public static let skipPanelAskRead = "skip_panel.ask_read"
     public static let skipPanelAskCancel = "skip_panel.ask_cancel"
+    public static let skipPanelEvidence = "skip_panel.evidence"
     public static let contractorsStatus = "contractors.status"
     public static let contractorsRefresh = "contractors.refresh"
     public static let contractorsPropose = "contractors.propose"
@@ -12109,10 +12110,218 @@ public struct SkipEnabledParams: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// The evidence, as text for Skip's question and as a plain answer to show
+/// when the local assistant cannot answer.
+public struct SkipEvidence: Codable, Equatable, Hashable, Sendable {
+    /// How long gathering took.
+    public let buildMs: Int
+    /// Of those, the ones sent with an outcome excerpt.
+    public let detailed: Int
+    /// Markdown listing the sessions with their outcomes, citing handles,
+    /// straight from the index: shown when the local assistant fails.
+    public let fallback: String
+    /// Of those, the ones sent as one line each.
+    public let listed: Int
+    /// Sessions active in the period that match.
+    public let matched: Int
+    /// Every handle the text uses.
+    public let references: [SkipEvidenceReference]
+    /// The context sent with the question, at most 20,000 characters.
+    public let text: String
+
+    public init(buildMs: Int, detailed: Int, fallback: String, listed: Int, matched: Int, references: [SkipEvidenceReference], text: String) {
+        self.buildMs = buildMs
+        self.detailed = detailed
+        self.fallback = fallback
+        self.listed = listed
+        self.matched = matched
+        self.references = references
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case buildMs = "build_ms"
+        case detailed
+        case fallback
+        case listed
+        case matched
+        case references
+        case text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.buildMs = try c.decode(Int.self, forKey: .buildMs)
+        self.detailed = try c.decode(Int.self, forKey: .detailed)
+        self.fallback = try c.decode(String.self, forKey: .fallback)
+        self.listed = try c.decode(Int.self, forKey: .listed)
+        self.matched = try c.decode(Int.self, forKey: .matched)
+        self.references = try c.decode([SkipEvidenceReference].self, forKey: .references)
+        self.text = try c.decode(String.self, forKey: .text)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.buildMs, forKey: .buildMs)
+        try c.encode(self.detailed, forKey: .detailed)
+        try c.encode(self.fallback, forKey: .fallback)
+        try c.encode(self.listed, forKey: .listed)
+        try c.encode(self.matched, forKey: .matched)
+        try c.encode(self.references, forKey: .references)
+        try c.encode(self.text, forKey: .text)
+    }
+}
+
+/// What Skip is asked to gather from the session index before a question
+/// about work in a period: what got done, what is stuck, what overlaps.
+public struct SkipEvidenceParams: Codable, Equatable, Hashable, Sendable {
+    /// Handles given earlier in the same conversation, kept for the same
+    /// sessions so earlier answers' links stay right.
+    public let handles: [SkipEvidenceReference]
+    /// Sessions the person hid in this app (`source:session_id`): never read.
+    public let hidden: [String]
+    /// Only these sessions (`source:session_id`), from a chosen task,
+    /// person, agent or session; none is every session.
+    public let keys: [String]?
+    /// The period as the person chose it, such as "Today" or "This week".
+    public let period: String
+    /// The period's start, in Unix milliseconds: sessions active since then.
+    public let sinceMs: Int64
+    /// Relay tasks the app already shows, with the sessions on each.
+    public let tasks: [SkipEvidenceTask]
+    /// Display titles the app shows for sessions (renamed ones included).
+    public let titles: [SkipEvidenceReference]
+    /// The period's end; none is now.
+    public let untilMs: Int64?
+
+    public init(handles: [SkipEvidenceReference] = [], hidden: [String] = [], keys: [String]? = nil, period: String, sinceMs: Int64, tasks: [SkipEvidenceTask] = [], titles: [SkipEvidenceReference] = [], untilMs: Int64? = nil) {
+        self.handles = handles
+        self.hidden = hidden
+        self.keys = keys
+        self.period = period
+        self.sinceMs = sinceMs
+        self.tasks = tasks
+        self.titles = titles
+        self.untilMs = untilMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case handles
+        case hidden
+        case keys
+        case period
+        case sinceMs = "since_ms"
+        case tasks
+        case titles
+        case untilMs = "until_ms"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.handles = try c.decodeIfPresent([SkipEvidenceReference].self, forKey: .handles) ?? []
+        self.hidden = try c.decodeIfPresent([String].self, forKey: .hidden) ?? []
+        self.keys = try c.decodeIfPresent([String].self, forKey: .keys)
+        self.period = try c.decode(String.self, forKey: .period)
+        self.sinceMs = try c.decode(Int64.self, forKey: .sinceMs)
+        self.tasks = try c.decodeIfPresent([SkipEvidenceTask].self, forKey: .tasks) ?? []
+        self.titles = try c.decodeIfPresent([SkipEvidenceReference].self, forKey: .titles) ?? []
+        self.untilMs = try c.decodeIfPresent(Int64.self, forKey: .untilMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.handles, forKey: .handles)
+        try c.encode(self.hidden, forKey: .hidden)
+        try c.encodeIfPresent(self.keys, forKey: .keys)
+        try c.encode(self.period, forKey: .period)
+        try c.encode(self.sinceMs, forKey: .sinceMs)
+        try c.encode(self.tasks, forKey: .tasks)
+        try c.encode(self.titles, forKey: .titles)
+        try c.encodeIfPresent(self.untilMs, forKey: .untilMs)
+    }
+}
+
+/// A short handle such as `S3` that Skip cites for a session, and the
+/// session it names.
+public struct SkipEvidenceReference: Codable, Equatable, Hashable, Sendable {
+    public let handle: String
+    /// `source:session_id`.
+    public let key: String
+    public let title: String
+
+    public init(handle: String, key: String, title: String) {
+        self.handle = handle
+        self.key = key
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case handle
+        case key
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.handle = try c.decode(String.self, forKey: .handle)
+        self.key = try c.decode(String.self, forKey: .key)
+        self.title = try c.decode(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.handle, forKey: .handle)
+        try c.encode(self.key, forKey: .key)
+        try c.encode(self.title, forKey: .title)
+    }
+}
+
+/// A task as the app shows it.
+public struct SkipEvidenceTask: Codable, Equatable, Hashable, Sendable {
+    /// The sessions on it (`source:session_id`).
+    public let keys: [String]
+    /// State, such as `done`, `merged`, `failing` or `waiting`, when known.
+    public let state: String?
+    public let summary: String
+    public let title: String
+
+    public init(keys: [String] = [], state: String? = nil, summary: String = "", title: String) {
+        self.keys = keys
+        self.state = state
+        self.summary = summary
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case keys
+        case state
+        case summary
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.keys = try c.decodeIfPresent([String].self, forKey: .keys) ?? []
+        self.state = try c.decodeIfPresent(String.self, forKey: .state)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.title = try c.decode(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.keys, forKey: .keys)
+        try c.encodeIfPresent(self.state, forKey: .state)
+        try c.encode(self.summary, forKey: .summary)
+        try c.encode(self.title, forKey: .title)
+    }
+}
+
 /// What the window shows, as the app describes it.
 public struct SkipPage: Codable, Equatable, Hashable, Sendable {
     /// What is on it, as plain text: the listed sessions, or the latest
-    /// part of the open transcript. At most 10,000 characters are used.
+    /// part of the open transcript, or the session evidence
+    /// (`skip_panel.evidence`) last. At most 32,000 characters are used: the
+    /// latest ones.
     public let text: String
     /// The page's name, such as "Sessions" or a session's title.
     public let title: String
@@ -16246,6 +16455,12 @@ extension CoreClient {
     @discardableResult
     public func skipPanelAskCancel(_ params: SkipAskCancelParams) async throws -> Done {
         try await call(CoreMethod.skipPanelAskCancel, params)
+    }
+
+    /// `skip_panel.evidence`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelEvidence(_ params: SkipEvidenceParams) async throws -> SkipEvidence {
+        try await call(CoreMethod.skipPanelEvidence, params)
     }
 
     /// `contractors.status`; only a core built with an account answers it.
