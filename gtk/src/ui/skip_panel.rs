@@ -10,8 +10,8 @@ mod render;
 use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    HOME_DICTATE, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION, HOME_SCOPE, HOME_SEND, SKIP_CALL,
-    SKIP_TITLE, SKIP_YOU,
+    HOME_DICTATE, HOME_HEADING, HOME_HEADING_LEAD, HOME_HEADING_WORDS,
+    HOME_PLACEHOLDER_NO_DICTATION, HOME_SCOPE, HOME_SEND, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
 };
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -29,7 +29,7 @@ const CONVERSATION_UNAVAILABLE: &str = "On-device speech recognition and synthes
 pub struct SkipPanel {
     pub root: gtk::Box,
     /// The mark and "Ask about your agents", before anything is asked.
-    heading: gtk::Box,
+    pub(super) heading: gtk::Box,
     /// The conversation, and how it is going.
     pub content: gtk::Box,
     pub entry: input::Input,
@@ -43,7 +43,15 @@ pub struct SkipPanel {
     pub call: gtk::Button,
     /// What Skip answers from, while it is on.
     scope: gtk::Label,
-    suggestions: gtk::Box,
+    pub suggestions: gtk::Box,
+    /// Whether Suggestions has rows to show; the + menu covers them while
+    /// open before anything is asked.
+    pub(super) suggestions_wanted: std::cell::Cell<bool>,
+    /// The composer card and the words under it.
+    pub composer: gtk::Box,
+    /// The + menu, and the + (an × while it is open).
+    pub tray: gtk::Box,
+    pub plus: gtk::Button,
     /// What the content was last drawn from, so a redraw with nothing new
     /// keeps it (and the person's selection).
     drawn: RefCell<String>,
@@ -53,13 +61,7 @@ impl SkipPanel {
     pub fn build(app: &App) -> SkipPanel {
         let root = vbox(16, &["home-conversation"]);
 
-        let heading = hbox(10, &[]);
-        heading.set_halign(gtk::Align::Center);
-        super::zoom::margins(&heading, 24, 0, 12, 0);
-        heading.append(&mark(28));
-        let title = text(HOME_HEADING, &["home-heading"]);
-        title.set_valign(gtk::Align::Center);
-        heading.append(&title);
+        let heading = rotating_heading();
         root.append(&heading);
 
         let content = vbox(14, &[]);
@@ -87,7 +89,8 @@ impl SkipPanel {
         card.append(&entry.root);
         let buttons = hbox(8, &[]);
         buttons.set_hexpand(true);
-        buttons.append(&context::button(app, &entry));
+        let (plus, tray) = context::build(app, &entry);
+        buttons.append(&plus);
         let spacer = hbox(0, &[]);
         spacer.set_hexpand(true);
         buttons.append(&spacer);
@@ -140,6 +143,7 @@ impl SkipPanel {
         let scope = text(HOME_SCOPE, &["caption", "secondary"]).wrapped();
         composer.append(&scope);
         root.append(&composer);
+        root.append(&tray);
 
         app.start_skip_poll(&root);
 
@@ -157,9 +161,65 @@ impl SkipPanel {
             call,
             scope,
             suggestions,
+            suggestions_wanted: std::cell::Cell::new(false),
+            composer,
+            tray,
+            plus,
             drawn: RefCell::default(),
         }
     }
+}
+
+/// The mark and "Ask about your agents", the last word rotating through
+/// what Skip can be asked about every 2.6 s: it slides up out of view as the
+/// next slides up into it, and the width follows the word so "Ask about
+/// your" stays put. With animations off (GTK's Reduce Motion) the word
+/// changes in place. Assistive technology reads the fixed heading. The
+/// Mac's `HomeRotatingHeading`.
+fn rotating_heading() -> gtk::Box {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(2600);
+    let heading = hbox(10, &["home-heading-row"]);
+    heading.set_halign(gtk::Align::Center);
+    super::zoom::margins(&heading, 24, 0, 0, 0);
+    heading.append(&mark(28));
+    let words = hbox(0, &[]);
+    words.set_valign(gtk::Align::Center);
+    let lead = text(&format!("{HOME_HEADING_LEAD} "), &["home-heading"]);
+    words.append(&lead);
+    let stack = gtk::Stack::new();
+    stack.add_css_class("home-heading-rotate");
+    stack.set_hhomogeneous(false);
+    stack.set_interpolate_size(true);
+    stack.set_transition_type(gtk::StackTransitionType::SlideUp);
+    stack.set_transition_duration(500);
+    for word in HOME_HEADING_WORDS {
+        let label = text(word, &["home-heading", "home-heading-word"]);
+        label.set_xalign(0.0);
+        stack.add_named(&label, Some(word));
+    }
+    stack.set_visible_child_name(HOME_HEADING_WORDS[0]);
+    words.append(&stack);
+    heading.append(&words);
+    widgets::name(&heading, HOME_HEADING);
+    widgets::hidden(&words, true);
+    let weak = stack.downgrade();
+    let index = std::cell::Cell::new(0);
+    gtk::glib::timeout_add_local(EVERY, move || {
+        let Some(stack) = weak.upgrade() else {
+            return gtk::glib::ControlFlow::Break;
+        };
+        let animate = stack.settings().is_gtk_enable_animations();
+        stack.set_transition_type(if animate {
+            gtk::StackTransitionType::SlideUp
+        } else {
+            gtk::StackTransitionType::None
+        });
+        stack.set_interpolate_size(animate);
+        index.set((index.get() + 1) % HOME_HEADING_WORDS.len());
+        stack.set_visible_child_name(HOME_HEADING_WORDS[index.get()]);
+        gtk::glib::ControlFlow::Continue
+    });
+    heading
 }
 
 /// Skip's mark: a star in the accent color on a soft circle.

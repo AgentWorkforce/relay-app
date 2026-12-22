@@ -3,7 +3,8 @@
 
 use super::{busy, turn_row, MARK_ICON};
 use crate::models::{
-    SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
+    HOME_OPEN_INBOX, HOME_SUGGESTIONS_TITLE, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON,
+    SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
 };
 use crate::ui::app::App;
 use crate::ui::settings_page::{switch_accessory, toggle_switch};
@@ -92,6 +93,7 @@ impl App {
                 }),
         );
         if !enabled {
+            panel.suggestions_wanted.set(false);
             return;
         }
         let turns = thread
@@ -99,8 +101,9 @@ impl App {
             .map(|thread| thread.turns.as_slice())
             .unwrap_or_default();
         panel.heading.set_visible(turns.is_empty());
-        if !thread.as_ref().is_some_and(|t| t.asking) {
-            panel.suggestions.set_visible(true);
+        let asking = thread.as_ref().is_some_and(|t| t.asking);
+        panel.suggestions_wanted.set(!asking);
+        if !asking {
             self.append_skip_sessions(panel, &owner, links);
             self.append_skip_inbox(panel, &owner, waiting);
             let follow_ups = thread
@@ -109,6 +112,7 @@ impl App {
                 .unwrap_or_default();
             self.append_skip_questions(panel, &owner, turns.is_empty(), follow_ups);
         }
+        self.place_skip_tray();
         let references = thread
             .as_ref()
             .map(|thread| thread.references.clone())
@@ -176,7 +180,7 @@ impl App {
             let identity = owner.to_owned();
             panel
                 .suggestions
-                .append(&widgets::button(&title, &["flat"], move || {
+                .append(&suggestion_row("go-jump-symbolic", &title, move || {
                     if identity != app.projects_identity() {
                         return;
                     }
@@ -197,16 +201,15 @@ impl App {
         waiting: Vec<(String, String)>,
     ) {
         if !waiting.is_empty() {
-            panel
-                .suggestions
-                .append(&text("Waiting for you", &["caption", "secondary"]));
+            panel.suggestions.append(&list_title("Waiting for you"));
         }
         for (id, label) in waiting {
             let app = self.clone();
             let identity = owner.to_owned();
-            panel
-                .suggestions
-                .append(&widgets::button(&label, &["flat"], move || {
+            panel.suggestions.append(&suggestion_row(
+                "avatar-default-symbolic",
+                &label,
+                move || {
                     if app.projects_identity() != identity {
                         return;
                     }
@@ -220,12 +223,6 @@ impl App {
                     }
                 }));
         }
-        let app = self.clone();
-        panel
-            .suggestions
-            .append(&widgets::button("Open Inbox", &["flat"], move || {
-                app.go(crate::ui::state::Page::OwnerInbox)
-            }));
     }
 
     fn append_skip_questions(
@@ -235,11 +232,15 @@ impl App {
         empty: bool,
         follow_ups: &[String],
     ) {
-        for (label, prompt) in crate::models::home_questions(empty, follow_ups) {
+        panel
+            .suggestions
+            .append(&list_title(HOME_SUGGESTIONS_TITLE));
+        for question in crate::models::home_questions(empty, follow_ups) {
             let app = self.clone();
             let identity = owner.to_owned();
-            let machines = empty && label == "Check other machines";
-            let button = widgets::button(&label, &["flat"], move || {
+            let machines = question.other_machines;
+            let prompt = question.prompt.clone();
+            let button = suggestion_row(question.icon, &question.label, move || {
                 let Some(shell) = app.shell() else {
                     return;
                 };
@@ -278,6 +279,9 @@ impl App {
                     }
                 }
                 shell.skip.entry.set_text(&prompt);
+                if shell.skip.tray.is_visible() {
+                    super::context::close(&app, &shell.skip.tray, &shell.skip.plus);
+                }
                 app.send_skip_message();
             });
             button.add_css_class("skip-question");
@@ -285,6 +289,49 @@ impl App {
             panel.suggestions.append(&button);
         }
     }
+        let app = self.clone();
+        panel.suggestions.append(&suggestion_row(
+            "dialog-question-symbolic",
+            HOME_OPEN_INBOX,
+            move || app.go(crate::ui::state::Page::OwnerInbox),
+        ));
+    }
+
+    /// Before anything is asked: the heading, the composer, then the +
+    /// menu or Suggestions under it, as in the design. Once a conversation
+    /// starts, Suggestions and the menu sit over the composer, which stays
+    /// last.
+    pub(super) fn place_skip_tray(&self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let panel = &shell.skip;
+        let empty = panel.heading.is_visible();
+        let open = panel.tray.is_visible();
+        if empty {
+            panel
+                .root
+                .reorder_child_after(&panel.composer, Some(&panel.content));
+            panel
+                .root
+                .reorder_child_after(&panel.tray, Some(&panel.composer));
+            panel
+                .root
+                .reorder_child_after(&panel.suggestions, Some(&panel.tray));
+        } else {
+            panel
+                .root
+                .reorder_child_after(&panel.suggestions, Some(&panel.content));
+            panel
+                .root
+                .reorder_child_after(&panel.tray, Some(&panel.suggestions));
+            panel
+                .root
+                .reorder_child_after(&panel.composer, Some(&panel.tray));
+        }
+        panel
+            .suggestions
+            .set_visible(panel.suggestions_wanted.get() && !(empty && open));
 
     /// Send is offered for a typed message once the conversation has been
     /// read, while no send is on its way.
@@ -298,19 +345,33 @@ impl App {
         for scope in scopes {
             let chip = hbox(6, &[]);
             chip.add_css_class("orchestrator-chip");
-            chip.append(&text(&scope.title, &["caption"]));
+            let icon = widgets::icon(super::context::kind_icon(&scope.kind), 12);
+            icon.add_css_class("ask-muted");
+            chip.append(&icon);
+            let label = text(&scope.title, &["ask-chip-label"]).ellipsized();
+            // About 240 px at most, as in the design.
+            label.set_max_width_chars(36);
+            label.set_tooltip_text(Some(&scope.title));
+            chip.append(&label);
             let app = self.clone();
             let reference = scope.reference;
-            chip.append(&widgets::button("×", &["flat"], move || {
-                if let Some(shell) = app.shell() {
-                    shell
-                        .skip
-                        .scopes
-                        .borrow_mut()
-                        .retain(|scope| scope.reference != reference);
-                }
-                app.render_skip_composer();
-            }));
+            let remove = widgets::icon_button(
+                "window-close-symbolic",
+                &format!("Remove {} {}", scope.kind.to_lowercase(), scope.title),
+                &["flat", "ask-chip-remove"],
+                move || {
+                    if let Some(shell) = app.shell() {
+                        shell
+                            .skip
+                            .scopes
+                            .borrow_mut()
+                            .retain(|scope| scope.reference != reference);
+                    }
+                    app.render_skip_composer();
+                },
+            );
+            remove.set_child(Some(&widgets::icon("window-close-symbolic", 10)));
+            chip.append(&remove);
             shell.skip.context_chips.append(&chip);
         }
         let can = self.skip_enabled()
@@ -426,4 +487,35 @@ impl App {
             },
         );
     }
+}
+
+/// "Suggestions" and "Waiting for you": muted words over rows.
+fn list_title(words: &str) -> gtk::Label {
+    let title = text(words, &["ask-list-title"]);
+    title.set_xalign(0.0);
+    title
+}
+
+/// A Suggestions row: a muted icon, the words, and an arrow that shows on
+/// hover or focus. The Mac's `AskRowStyle` with `HomeSuggestionLabel`.
+fn suggestion_row(icon: &str, words: &str, on: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("ask-suggest");
+    widgets::action_cursor(&button);
+    let content = hbox(10, &[]);
+    let image = widgets::icon(icon, 16);
+    image.add_css_class("ask-muted");
+    content.append(&image);
+    let label = text(words, &["ask-suggest-text"]).wrapped();
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    content.append(&label);
+    let go = widgets::icon("go-next-symbolic", 14);
+    go.add_css_class("ask-go");
+    content.append(&go);
+    button.set_child(Some(&content));
+    widgets::name(&button, words);
+    button.connect_clicked(move |_| on());
+    button
 }
