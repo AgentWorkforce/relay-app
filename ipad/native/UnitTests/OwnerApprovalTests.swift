@@ -574,7 +574,7 @@ import Combine
         XCTAssertEqual(service.confirmations, 0)
         XCTAssertNotNil(inbox.review)
         XCTAssertNotNil(inbox.held)
-        XCTAssertFalse(inbox.canDecide)
+        XCTAssertTrue(inbox.canDecide, "A gated decision waiting for its Review must not lock the other cards")
         await inbox.confirm()
         XCTAssertEqual(service.confirmations, 1)
         XCTAssertNil(inbox.held)
@@ -598,6 +598,77 @@ import Combine
         XCTAssertEqual(service.confirmed, [first.id], "Undo applies to the decision the toast names")
         XCTAssertEqual(inbox.waiting.map(\.id), [second.id])
         XCTAssertEqual(inbox.done.map(\.id), [first.id])
+    }
+    private static func question(_ id: String, _ text: String) throws -> OwnerApprovalRequest {
+        try item(question: true, overrides: ["request_id": id, "question": text])
+    }
+    func testAnsweringOneQuestionLeavesTheNextAnswerable() async throws {
+        let first = try Self.question("huq_firstquestion", "Which day?")
+        let second = try Self.question("huq_secondquestion", "Which time?")
+        let service = Service(item: first)
+        service.others = [second]
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(first, decision: .answer, answer: "Tuesday")
+        XCTAssertEqual(service.confirmed, [first.id])
+        XCTAssertTrue(inbox.canDecide)
+        XCTAssertEqual(inbox.waiting.map(\.id), [second.id])
+        await inbox.decide(second, decision: .answer, answer: "Noon")
+        XCTAssertEqual(service.confirmed, [first.id, second.id])
+        XCTAssertTrue(inbox.canDecide)
+        XCTAssertNil(inbox.held)
+    }
+    func testGatedAnswerWaitingForReviewGivesWayToTheNextAnswer() async throws {
+        // Naming a merge makes the first answer gated: it waits for an explicit Review.
+        let gated = try Self.question("huq_gatedquestion", "Should I merge demo/repo#12?")
+        let next = try Self.question("huq_nextquestion", "Which day?")
+        XCTAssertTrue(gated.needsConfirmation)
+        XCTAssertFalse(next.needsConfirmation)
+        let service = Service(item: gated)
+        service.others = [next]
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(gated, decision: .answer, answer: "yes")
+        XCTAssertEqual(inbox.review?.card.request.id, gated.id)
+        XCTAssertEqual(inbox.held?.item.id, gated.id)
+        XCTAssertTrue(inbox.canDecide, "The next card must stay enabled while the first waits for its Review")
+        XCTAssertTrue(next.permits(.answer, answer: "Tuesday", now: .now))
+        await inbox.decide(next, decision: .answer, answer: "Tuesday")
+        XCTAssertEqual(service.confirmed, [next.id], "The gated answer is never sent without its Review")
+        XCTAssertEqual(service.preparations, 2)
+        XCTAssertNil(inbox.held)
+        XCTAssertNil(inbox.review)
+        XCTAssertEqual(inbox.waiting.map(\.id), [gated.id], "The unsent gated card is back in the list")
+        XCTAssertTrue(inbox.canDecide)
+        // It can be decided again, and goes to its Review again.
+        await inbox.decide(gated, decision: .answer, answer: "yes")
+        XCTAssertEqual(inbox.review?.card.request.id, gated.id)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmed, [next.id, gated.id])
+        XCTAssertTrue(inbox.canDecide)
+    }
+    func testGatedDecisionStillBeingPreparedGivesWayToTheNextOne() async throws {
+        let gated = try Self.item(overrides: ["request_id": "apq_gatedrequest"])
+        let next = try Self.routine("apq_nextrequest")
+        XCTAssertTrue(gated.needsConfirmation)
+        let service = Service(item: gated)
+        service.others = [next]
+        service.pausePrepare = true
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        let one = Task { await inbox.decide(gated, decision: .approve) }
+        await until { service.prepareContinuation != nil }
+        XCTAssertTrue(inbox.canDecide)
+        service.pausePrepare = false
+        let two = Task { await inbox.decide(next, decision: .approve) }
+        await until { inbox.held?.item.id == next.id }
+        service.prepareContinuation?.resume()
+        await one.value
+        await two.value
+        XCTAssertEqual(service.confirmed, [next.id])
+        XCTAssertNil(inbox.review)
+        XCTAssertEqual(inbox.waiting.map(\.id), [gated.id])
+        XCTAssertTrue(inbox.canDecide)
     }
     func testYesNoSwipeSendsLiteralAnswerThroughTheSamePath() async throws {
         let service = Service(item: try Self.item(question: true, overrides: ["question": "Should I retry?"]))
