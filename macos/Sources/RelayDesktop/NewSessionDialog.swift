@@ -2,21 +2,6 @@ import AppKit
 import SwiftUI
 import RelayDesktopCore
 
-/// The title bar's "+ New session" (desktop design Part A §2): on every page
-/// but the Orchestrator, where you ask in the chat instead.
-struct NewSessionButton: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Button { model.showsNewSession = true } label: {
-            Label(NewSessionCopy.button, systemImage: "plus").zoomFont(size: 13)
-        }
-        .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 10))
-        .keyboardShortcut("n", modifiers: .command)
-        .help(NewSessionCopy.button)
-    }
-}
-
 /// Starts an agent on a prompt (desktop design Part A §6.2): it opens in a
 /// new Terminal window in the project's folder, with the prompt as its first
 /// message.

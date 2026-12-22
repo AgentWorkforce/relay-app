@@ -247,9 +247,9 @@ fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
     assert_eq!(case.app.page(), Page::Settings(Pane::About));
 }
 
-/// "+ New session" in the title bar (spec Part A §2, §6.2): not on the
-/// Orchestrator; its dialog starts the agent on the prompt in a terminal, in
-/// the most recent session's folder.
+/// No "+ New session" in the title bar on any page (Khaliq excluded the
+/// prototype's top-right button); the dialog still starts the agent on the
+/// prompt in a terminal, in the most recent session's folder.
 fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) {
     use agent_relay_app::models::NEW_SESSION_START;
     let case = Case::with(runtime, super::skip_panel::local);
@@ -261,7 +261,7 @@ fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) 
     assert_eq!(shell.header_rule.opacity(), 0.0, "the Orchestrator's title bar has no hairline");
     case.app.go(Page::Sessions);
     case.settle();
-    assert!(button.is_visible());
+    assert!(!button.is_visible(), "no New session button in the title bar");
     // Two tones: the sidebar's part follows the sidebar (spec Part A §2.2).
     assert_eq!(shell.header_rule.opacity(), 1.0);
     assert!(!shell.header_side.has_css_class("sidebar-hidden"));
@@ -276,7 +276,7 @@ fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) 
     toggle.emit_clicked();
     assert!(!shell.header_side.has_css_class("sidebar-hidden"));
     case.settle();
-    button.emit_clicked();
+    case.app.open_new_session();
     case.settle();
     let window = shell.new_session.window.borrow().clone().expect("the dialog is open");
     let start = named::<gtk::Button>(&window, "new-session-start").remove(0);

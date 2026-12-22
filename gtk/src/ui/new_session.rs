@@ -9,7 +9,6 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use gtk4::glib;
 
-use super::state::Page;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use super::app::App;
 use crate::models::{
@@ -88,16 +87,14 @@ fn choice(menu: &gtk::MenuButton, label: &str, on: impl Fn() + 'static) -> gtk::
 }
 
 impl App {
-    /// Shows "+ New session" in the title bar on every page but the
-    /// Orchestrator, where you ask in the chat instead.
+    /// Keeps "+ New session" out of the title bar: Khaliq excluded the
+    /// prototype's top-right button (2026-12-22). The dialog stays for a
+    /// future entry point.
     pub fn render_new_session_button(&self) {
         let Some(shell) = self.shell() else {
             return;
         };
-        shell
-            .new_session
-            .button
-            .set_visible(self.page() != Page::Home);
+        shell.new_session.button.set_visible(false);
     }
 
     pub fn open_new_session(&self) {

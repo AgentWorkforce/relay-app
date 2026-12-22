@@ -210,7 +210,6 @@ struct WorkspaceShell<Content: View>: View {
             } else {
                 Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             }
-            if model.page != .home { NewSessionButton() }
         }
         .zoomPadding(.leading, 18).zoomPadding(.trailing, 12)
         .zoomFrame(height: 40)
