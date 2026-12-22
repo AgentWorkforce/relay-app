@@ -65,6 +65,21 @@ pub(super) fn decode_cloud<T: serde::de::DeserializeOwned>(
     })
 }
 
+/// `<session path>/events`, naming the session's stored source when the
+/// caller gave one, so Cloud reads the stored transcript rather than waiting
+/// for the search index.
+fn events_path(session_path: &str, request: &SessionOverviewParams) -> String {
+    match request
+        .source
+        .as_deref()
+        .map(str::trim)
+        .filter(|source| !source.is_empty() && source.len() <= 512)
+    {
+        Some(source) => format!("{session_path}/events?source={}", segment(source)),
+        None => format!("{session_path}/events"),
+    }
+}
+
 /// The bridge accepts 1 MiB frames. Cloud events can include large tool
 /// payloads, while the shared goal parser needs only these three fields.
 fn project_goal_events(response: Value) -> Result<Value, RpcError> {
@@ -95,7 +110,26 @@ fn project_goal_events(response: Value) -> Result<Value, RpcError> {
 
 #[cfg(test)]
 mod overview_tests {
-    use super::{project_goal_events, session_path_for};
+    use super::{events_path, project_goal_events, session_path_for};
+    use agent_relay_node::relay::contract::directory::SessionOverviewParams;
+
+    #[test]
+    fn overview_events_name_the_source_when_given() {
+        let params = |source: Option<&str>| SessionOverviewParams {
+            session_id: "s".into(),
+            source: source.map(str::to_string),
+        };
+        assert_eq!(
+            events_path("/p", &params(Some("claude"))),
+            "/p/events?source=claude"
+        );
+        assert_eq!(
+            events_path("/p", &params(Some("a b&c"))),
+            "/p/events?source=a%20b%26c"
+        );
+        assert_eq!(events_path("/p", &params(None)), "/p/events");
+        assert_eq!(events_path("/p", &params(Some("  "))), "/p/events");
+    }
     use serde_json::{json, Value};
 
     #[test]
@@ -162,7 +196,7 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
         }
         method::SessionsOverviewEvents::NAME => {
             answer::<method::SessionsOverviewEvents, _>(raw.clone(), |request| async move {
-                let path = format!("{}/events", session_path(core, &request)?);
+                let path = events_path(&session_path(core, &request)?, &request);
                 let response = core
                     .plugins
                     .cloud

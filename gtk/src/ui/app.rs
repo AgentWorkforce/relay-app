@@ -831,53 +831,6 @@ impl App {
         self.render_page();
     }
 
-    /// Draws the page shown.
-    pub fn render_page(&self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        if !self.with_state(|state| state.connected()) {
-            return;
-        }
-        let page = self.page();
-        shell.page_stack.set_visible_child_name(page.stack_name());
-        let error = self.with_state(|state| state.page_error.clone());
-        shell.page_error.set_tooltip_text(error.as_deref());
-        shell.page_error.set_visible(error.is_some());
-        match page {
-            Page::Sessions => self.render_sessions(),
-            Page::Chat => self.render_chat(),
-            Page::Messages => self.render_messages(),
-            Page::Settings(_) => self.render_settings(),
-        }
-    }
-
-    pub fn refresh_page(&self) {
-        match self.page() {
-            Page::Sessions => {
-                self.refresh_uploader(true);
-                self.refresh_local();
-            }
-            Page::Chat => self.refresh_chat_page(),
-            Page::Messages => {
-                if let Some(shown) = self.shown_chat() {
-                    self.ask_chat(&shown);
-                }
-            }
-            Page::Settings(Pane::Tools) => self.refresh_provider_preferences(),
-            Page::Settings(Pane::Relay) => {
-                self.load_settings();
-                self.refresh_claude_delivery();
-                self.refresh_local();
-            }
-            Page::Settings(Pane::General) => {
-                self.load_settings();
-                self.refresh_service();
-            }
-            Page::Settings(_) => self.load_settings(),
-        }
-    }
-
     /// One tick of the poll timer (every 5 s); public so the GTK suite can
     /// drive it without waiting on the timer.
     pub fn poll(&self) {
@@ -898,6 +851,7 @@ impl App {
             self.refresh_request_log();
         }
         self.roster_tick(ticks, visible, page);
+        self.agents_tick(ticks, visible, page);
         if visible && ticks % 6 == 0 {
             self.refresh_settings_delivery(page);
         }

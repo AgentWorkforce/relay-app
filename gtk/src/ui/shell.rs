@@ -28,6 +28,8 @@ pub struct Shell {
     /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
+    /// The header's Agents tab, beside the brand.
+    pub agents_tab: gtk::Button,
     pub header: gtk::Box,
     pub header_search: gtk::Box,
     pub settings_back: gtk::Button,
@@ -73,6 +75,8 @@ impl Shell {
         let home = app.on(|app| app.open_section(Section::Mine));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
+        let agents_tab = app.agents_tab();
+        header.append(&agents_tab);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
@@ -128,6 +132,7 @@ impl Shell {
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
+        app.connect_agents_page(&pages.agents);
         // The selected session's controls sit in Chat's details panel.
         pages
             .chat
@@ -168,6 +173,7 @@ impl Shell {
             frame,
             root,
             sessions_button,
+            agents_tab,
             header,
             header_search,
             settings_back,
@@ -273,9 +279,7 @@ impl App {
         if let Some(search) = shell.header_search.first_child() {
             search.set_visible(section != Section::Settings);
         }
-        shell
-            .header_grouping
-            .set_visible(section != Section::Settings);
+        self.show_agents_tab(&shell, section != Section::Settings);
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
@@ -288,7 +292,10 @@ impl App {
             return;
         };
         let page = self.page();
-        shell.header_search.set_visible(page != Page::Chat); // The table's search.
+        // The table's search.
+        shell
+            .header_search
+            .set_visible(!matches!(page, Page::Chat | Page::Agents));
         shell.topbar.set_visible(!matches!(page, Page::Sessions | Page::Chat));
         shell.topbar_separator.set_visible(!matches!(page, Page::Sessions | Page::Chat));
         // A status refresh must not take the search field from someone
@@ -325,6 +332,7 @@ impl App {
             }
             _ => None,
         };
+        self.agents_topbar(&shell, page, &actions);
         shell.topbar.append(&actions);
         if let (Some(search), Some((typed, caret))) = (&search, typing) {
             // The entry reports a change after a short delay: carry over

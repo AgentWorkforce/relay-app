@@ -438,6 +438,7 @@ async fn cloud_not_serving_the_route_is_no_policy() {
         Err(CloudError::Status {
             status: 404,
             message: None,
+            code: None,
         })
     };
     let cloud = FakeCloud::answering(vec![me(Some(example(5))), not_found()]);
@@ -455,6 +456,7 @@ async fn a_failed_read_keeps_the_cached_document() {
         Err(CloudError::Status {
             status: 500,
             message: None,
+            code: None,
         }),
         me(Some(json!({ "version": 3, "revision": 9 }))),
         me(Some(json!({ "version": 2, "revision": 4 }))),

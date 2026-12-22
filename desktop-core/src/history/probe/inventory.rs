@@ -569,25 +569,120 @@ mod tests {
         // A backend may still report the writes made before it attached.
         let mut seen = last_pass(&directory);
         let quiescing = std::time::Instant::now();
+        let mut passes = PassLog::new(quiescing);
         loop {
             assert!(
                 quiescing.elapsed() < Duration::from_secs(20),
-                "inventory never becomes idle; last diagnostic: {:?}",
-                fs::read_to_string(directory.join("inventory-diagnostic.json"))
+                "inventory never becomes idle within 20s; {passes}"
             );
             std::thread::sleep(Duration::from_millis(1_000));
             let now = last_pass(&directory);
             if now == seen {
                 break;
             }
+            passes.record(&directory, "quiescing", seen, now);
             seen = now;
         }
+        let idle_after = quiescing.elapsed();
         std::thread::sleep(Duration::from_millis(1_500));
+        let after = last_pass(&directory);
+        if after != seen {
+            passes.record(&directory, "quiet window", seen, after);
+        }
         assert_eq!(
-            last_pass(&directory),
+            after,
             seen,
-            "a pass ran with nothing written"
+            "a pass ran with nothing written; idle after {}ms; {passes}",
+            idle_after.as_millis()
         );
+        eprintln!("idle after {}ms; {passes}", idle_after.as_millis());
+    }
+
+    /// The inventory diagnostic's counters and classes alone: never a path,
+    /// a session id or an error's text, so a failure message is safe to share.
+    fn sanitized_pass(directory: &Path) -> String {
+        const KEPT: [&str; 6] = [
+            "stage",
+            "elapsed_ms",
+            "sqlite_busy_wait_ms",
+            "sessions_captured",
+            "failures",
+            "error_class",
+        ];
+        let Ok(text) = fs::read_to_string(directory.join("inventory-diagnostic.json")) else {
+            return "no diagnostic".to_owned();
+        };
+        let Ok(serde_json::Value::Object(all)) = serde_json::from_str(&text) else {
+            return "unreadable diagnostic".to_owned();
+        };
+        let kept: serde_json::Map<String, serde_json::Value> = KEPT
+            .iter()
+            .filter_map(|key| {
+                all.get(*key)
+                    .map(|value| ((*key).to_owned(), value.clone()))
+            })
+            .collect();
+        serde_json::Value::Object(kept).to_string()
+    }
+
+    /// The passes a quiet-window test saw, bounded so a busy inventory cannot
+    /// grow its failure message without limit.
+    struct PassLog {
+        started: std::time::Instant,
+        entries: Vec<String>,
+        dropped: usize,
+    }
+
+    impl PassLog {
+        const LIMIT: usize = 16;
+
+        fn new(started: std::time::Instant) -> Self {
+            Self {
+                started,
+                entries: Vec::new(),
+                dropped: 0,
+            }
+        }
+
+        /// One pass seen in `window`, by when the test saw it, how long after
+        /// the pass before it it finished, and its sanitized diagnostic.
+        fn record(
+            &mut self,
+            directory: &Path,
+            window: &str,
+            before: Option<std::time::SystemTime>,
+            finished: Option<std::time::SystemTime>,
+        ) {
+            if self.entries.len() == Self::LIMIT {
+                self.dropped += 1;
+                return;
+            }
+            let gap = match (before, finished) {
+                (Some(before), Some(finished)) => finished.duration_since(before).map_or_else(
+                    |_| "earlier".to_owned(),
+                    |gap| format!("{}ms", gap.as_millis()),
+                ),
+                _ => "unknown".to_owned(),
+            };
+            self.entries.push(format!(
+                "{window} seen at +{}ms, {gap} after the previous pass: {}",
+                self.started.elapsed().as_millis(),
+                sanitized_pass(directory)
+            ));
+        }
+    }
+
+    impl std::fmt::Display for PassLog {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{} pass(es) seen", self.entries.len() + self.dropped)?;
+            for entry in &self.entries {
+                write!(f, "\n  {entry}")?;
+            }
+            if self.dropped > 0 {
+                write!(f, "\n  ({} more not kept)", self.dropped)?;
+            }
+            Ok(())
+        }
     }
 
     /// Without a filesystem watcher every pass discovers every source, at the

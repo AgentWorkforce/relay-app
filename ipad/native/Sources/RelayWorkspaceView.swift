@@ -1387,7 +1387,7 @@ struct RelayWorkspaceView: View {
             + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")|\(client.liveSessions.contains(agent.sessionID))"
         // The live stream follows the same chat, without restarting on messages.
         let liveID = "\(agent.id)|\(agent.sessionID)|\(sessionApplies)|\(scenePhase == .active)|"
-            + client.sessionLiveSource(for: agent)
+            + (client.sessionEventSource(for: agent) ?? "")
         return VStack(spacing: 0) {
             if agent.source == .drive {
                 HStack(spacing: 10) {
@@ -1436,6 +1436,12 @@ struct RelayWorkspaceView: View {
                                 Text(store.loaded ? "Newer session activity is not available for this session."
                                      : "Session activity is not available for this session.")
                                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                            } else if let store, store.indexing {
+                                Text(store.indexingGaveUp
+                                     ? "This session is still being indexed. Open it again in a moment to check."
+                                     : "This session is still being indexed. It will appear here shortly…")
+                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                    .accessibilityIdentifier("Session still indexing")
                             } else if let store, store.failures > 0 {
                                 Text(store.loaded ? "Session activity could not refresh. Retrying…"
                                      : "Session activity could not load. Retrying…")

@@ -444,12 +444,13 @@ pub(crate) async fn route(
         }
         error
     };
+    refresh_worker_receipt_before(&identities, &target, deadline).await;
     let prepared = (|| {
         let requested_name = requested_name(&fields, tool)?;
-        check_registration(outbound, &target, requested_name.as_deref())?;
+        let spawned = check_registration(outbound, &target, requested_name.as_deref())?;
         let identity = identities
             .current_claude_identity(&account, generation, &target)
-            .ok_or_else(identity_stale)?;
+            .ok_or_else(|| missing_claude_identity(spawned))?;
         let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
         let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
         Ok((identity, native_join, key))
@@ -488,11 +489,29 @@ pub(crate) async fn route(
     }
 }
 
+async fn refresh_worker_receipt_before(identities: &Identities, target: &Target, deadline: Instant) {
+    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+        let _ = tokio::time::timeout(wait, identities.refresh_worker_receipt(target)).await;
+    }
+}
+
+fn missing_claude_identity(spawned: bool) -> OutboundError {
+    if spawned {
+        OutboundError::new(
+            409,
+            "handoff_refused",
+            "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
+        )
+    } else {
+        identity_stale()
+    }
+}
+
 fn check_registration(
     outbound: &Outbound,
     target: &Target,
     requested_name: Option<&str>,
-) -> Result<(), OutboundError> {
+) -> Result<bool, OutboundError> {
     let registration = outbound.core.store.read(|store| {
         store
             .registration_for(target)
@@ -506,17 +525,7 @@ fn check_registration(
     });
     require_matching_name(mismatch, outbound.core.allows_self_registration())?;
     let registration = registration.ok_or_else(OutboundError::not_registered)?;
-    // The scoped spawn protocol only accepts Codex. An ordinary Claude
-    // proof would give the worker the wrong authority. Use the hook's
-    // permanent refusal path so it doesn't keep retrying a missing proof.
-    if registration.spawn.is_some() {
-        return Err(OutboundError::new(
-            409,
-            "handoff_refused",
-            "This version of Agent Relay does not support hosted tools for spawned Claude chats. Report the blocked task to the agent that started this chat.",
-        ));
-    }
-    Ok(())
+    Ok(registration.spawn.is_some())
 }
 
 fn check_join(

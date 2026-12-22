@@ -249,6 +249,7 @@ mod tests {
                     Err(CloudError::Status {
                         status: 403,
                         message: None,
+                        code: None,
                     })
                 }
             }
@@ -294,7 +295,8 @@ mod tests {
         assert_eq!(
             connection(Err(CloudError::Status {
                 status: 503,
-                message: None
+                message: None,
+                code: None,
             })),
             Proof::Unavailable
         );

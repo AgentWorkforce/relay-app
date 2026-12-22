@@ -1,8 +1,8 @@
 //! Read-only verification with the exact scoped credentials installed in native
 //! providers. This proves the configured connection, not every running chat.
 use super::*;
-use crate::mcp_settings::Binding;
 use crate::contract::tool_integrations::ToolsReport;
+use crate::mcp_settings::Binding;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Instant;
