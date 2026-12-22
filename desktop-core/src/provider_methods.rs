@@ -41,6 +41,15 @@ fn session_path(core: &Arc<Core>, request: &SessionOverviewParams) -> Result<Str
     session_path_for(&account.workspace_id, &request.session_id)
 }
 
+/// The Cloud events route below `session_path`, naming the session's stored
+/// source when the caller gave one.
+fn events_path(session_path: &str, source: Option<&str>) -> String {
+    match source.map(str::trim).filter(|source| !source.is_empty()) {
+        Some(source) => format!("{session_path}/events?source={}", segment(source)),
+        None => format!("{session_path}/events"),
+    }
+}
+
 /// Past `session_path` the account is connected, so a refusal means the
 /// session the core calls Cloud with expired, not that nobody signed in.
 fn overview_error(error: CloudError) -> RpcError {
@@ -95,7 +104,7 @@ fn project_goal_events(response: Value) -> Result<Value, RpcError> {
 
 #[cfg(test)]
 mod overview_tests {
-    use super::{project_goal_events, session_path_for};
+    use super::{call, project_goal_events, session_path_for};
     use serde_json::{json, Value};
 
     #[test]
@@ -106,6 +115,23 @@ mod overview_tests {
         );
         assert!(session_path_for("workspace", " ").is_err());
         assert!(session_path_for("workspace", &"a".repeat(513)).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_events_request_names_the_source_it_was_given() {
+        let f = crate::attestation_route::tests::copilot::registered_copilot().await.unwrap();
+        for (source, query) in [
+            (json!("claude"), "?source=claude"),
+            (json!("a&b c"), "?source=a%26b%20c"),
+            (json!(" "), ""),
+            (Value::Null, ""),
+        ] {
+            let params = json!({"session_id": "s", "source": source});
+            let _ = call(&f.core, "sessions.overview.events", &params).await.unwrap();
+            let (method, path, _) = f.cloud.calls.lock().unwrap().last().unwrap().clone();
+            assert_eq!(method, "GET");
+            assert!(path.ends_with(&format!("/sessions/s/events{query}")), "{path}");
+        }
     }
 
     #[test]
@@ -162,7 +188,7 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
         }
         method::SessionsOverviewEvents::NAME => {
             answer::<method::SessionsOverviewEvents, _>(raw.clone(), |request| async move {
-                let path = format!("{}/events", session_path(core, &request)?);
+                let path = events_path(&session_path(core, &request)?, request.source.as_deref());
                 let response = core
                     .plugins
                     .cloud

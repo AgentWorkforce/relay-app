@@ -26,7 +26,7 @@ const IN_UNREGISTERED: i32 = 4200;
 
 #[derive(Default)]
 pub(crate) struct FakeCloud {
-    calls: Mutex<Vec<(String, String, Option<Value>)>>,
+    pub(crate) calls: Mutex<Vec<(String, String, Option<Value>)>>,
     capabilities: Mutex<Value>,
     account_override: Mutex<Option<CloudAccount>>,
     pub(crate) generation: std::sync::atomic::AtomicU64,
