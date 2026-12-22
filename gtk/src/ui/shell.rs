@@ -219,6 +219,7 @@ impl Shell {
         // Keeping it mapped also retains its one click-away observer.
         breadcrumb_session.append(&pages.sessions.transcript.title_group);
         pages.chat.controls.pane.add_overlay(&pages.sessions.transcript.hide_details);
+        app.connect_session_ask_toggle(&pages.sessions.transcript.ask_toggle, &pages.chat);
         app.connect_agents_page(&pages.agents);
         // The selected session's controls sit in Chat's details panel.
         pages

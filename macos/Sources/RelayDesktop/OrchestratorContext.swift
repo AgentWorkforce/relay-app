@@ -139,6 +139,7 @@ struct AskOrchestratorBar: View {
     var rows: [LocalSessionRow]? = nil
     var sessionRow: LocalSessionRow? = nil
     var transcriptEntries: [LocalTranscriptEntry] = []
+    var focusOnAppear = false
     @Environment(AppModel.self) private var model
     @State private var question = ""
     @State private var contextOwner = ""
@@ -179,6 +180,7 @@ struct AskOrchestratorBar: View {
             .onChange(of: model.readIdentity, initial: true) { resetContext() }
             .onChange(of: model.skipPanel.contextSelectionToken, initial: true) { resetContext() }
             .onChange(of: sessionRow?.id) { resetContext() }
+            .onAppear { if focusOnAppear { questionFocused = true } }
             .onDisappear { asking?.cancel() }
         }
     }

@@ -178,6 +178,9 @@ final class AppModel {
             if selectedLocalSession != nil { showsSessionSearch = false }
         }
     }
+    /// The session's Ask the Orchestrator field, opened from the Orchestrator
+    /// button beside Open in Terminal or with /.
+    var showsSessionAsk = false
     var showsSessionDetails = true {
         didSet {
             if !sessionDetailsNarrow { defaults.set(showsSessionDetails, forKey: SessionDetailsLayout.openKey) }

@@ -5,6 +5,33 @@ use agent_relay_desktop_core::contract::skip_panel::SkipAnswer;
 use super::*;
 
 impl App {
+    /// The Orchestrator button beside Open in Terminal opens and closes the
+    /// question; / opens it from anywhere in the conversation.
+    pub(in crate::ui) fn connect_session_ask_toggle(&self, toggle: &gtk::ToggleButton, page: &ChatPage) {
+        let (app, entry) = (self.clone(), page.ask.clone());
+        toggle.connect_toggled(move |toggle| {
+            app.render_chat();
+            if toggle.is_active() {
+                entry.grab_focus();
+            }
+        });
+        let shortcuts = gtk::ShortcutController::new();
+        shortcuts.set_scope(gtk::ShortcutScope::Managed);
+        shortcuts.set_propagation_phase(gtk::PropagationPhase::Bubble);
+        let (app, toggle) = (self.clone(), toggle.clone());
+        shortcuts.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("slash"),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                if !app.skip_enabled() {
+                    return glib::Propagation::Proceed;
+                }
+                toggle.set_active(true);
+                glib::Propagation::Stop
+            })),
+        ));
+        page.thread.view.add_controller(shortcuts);
+    }
+
     /// Connects the card's own buttons and the suggested questions.
     pub(super) fn connect_session_ask(&self, entry: &gtk::Entry, card: &InlineCard) {
         let app = self.clone();

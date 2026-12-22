@@ -228,9 +228,17 @@ struct LocalTranscriptView: View {
 
     private var conversation: some View {
             VStack(spacing: 0) {
-                AskOrchestratorBar(scope: "this session", sessionRow: transcript.row, transcriptEntries: transcript.entries)
+                if model.showsSessionAsk {
+                    AskOrchestratorBar(scope: "this session", sessionRow: transcript.row,
+                                       transcriptEntries: transcript.entries, focusOnAppear: true)
+                } else if model.skipPanel.isEnabled {
+                    // / opens the question even while the details are hidden.
+                    Button("") { model.showsSessionAsk = true }
+                        .keyboardShortcut("/", modifiers: []).hidden().frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
                 SessionRequestCard(agent: session?.registration?.name)
-                TranscriptScroll(transcript: transcript, topInset: model.skipPanel.isEnabled ? 0 : 40)
+                TranscriptScroll(transcript: transcript, topInset: model.showsSessionAsk && model.skipPanel.isEnabled ? 0 : 40)
                 if let chatActivity {
                     chatControls(chatActivity)
                 } else if SpawnHandover.joins(session), let registration = session?.registration {

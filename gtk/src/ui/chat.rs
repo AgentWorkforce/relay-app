@@ -317,11 +317,13 @@ impl App {
             return;
         };
         let page = &shell.pages.chat;
-        page.ask_root.set_visible(self.skip_enabled());
+        let toggle = &shell.pages.sessions.transcript.ask_toggle;
+        toggle.set_visible(self.skip_enabled());
+        page.ask_root.set_visible(self.skip_enabled() && toggle.is_active());
         self.keep_session_ask_current(&page.ask_card);
         super::zoom::margins(
             &page.thread.view,
-            if self.skip_enabled() { 0 } else { 40 },
+            if page.ask_root.is_visible() { 0 } else { 40 },
             0,
             0,
             0,
