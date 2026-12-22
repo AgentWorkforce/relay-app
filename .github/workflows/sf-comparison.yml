@@ -1,0 +1,45 @@
+name: Isolated SF guest comparison
+on:
+  push:
+    branches: [ci/sf-comparison-05c187e4c23a60]
+permissions:
+  contents: read
+jobs:
+  core:
+    if: github.repository == 'AgentWorkforce/relay-app'
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-15, sf-canary-05c187e4c23a60]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: Inspect runtime and verify clean guest
+        run: |
+          set -euo pipefail
+          test "$(uname -sm)" = 'Darwin arm64'
+          xcodebuild -version
+          test ! -e "$HOME/.sf-ci-comparison"
+          touch "$HOME/.sf-ci-comparison"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then echo 'Rosetta available'; else echo 'Intel required'; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - name: Test the desktop core
+        run: |
+          bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target aarch64-apple-darwin --lib
+      - name: Test the offline storage fences
+        run: |
+          bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target aarch64-apple-darwin --lib history::storage_maintenance:: -- --test-threads=1
+      - name: Test the storage CLI
+        run: |
+          bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target aarch64-apple-darwin --test storage_cli -- --test-threads=1
