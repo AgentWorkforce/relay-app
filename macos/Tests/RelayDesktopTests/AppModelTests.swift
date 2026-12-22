@@ -1914,11 +1914,13 @@ final class AppModelTests: XCTestCase {
         defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
         let policy = Locked(10)
         let held = DispatchSemaphore(value: 0)
-        defer { held.signal() }
+        let heldRetry = DispatchSemaphore(value: 0)
+        defer { held.signal(); heldRetry.signal() }
         let requests = Locked(0)
         core.on("uploader.sessions.exclude") { _ in
             requests.value += 1
             if requests.value == 1 { held.wait() }
+            else if requests.value == 2 { heldRetry.wait() }
             return ["updated": 1]
         }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
@@ -1936,13 +1938,15 @@ final class AppModelTests: XCTestCase {
         await model.refreshStatus() // A new policy arrives before the exclusion's reply.
         XCTAssertEqual(model.status?.uploadPolicyRevision, 10)
         held.signal()
-        let answered = await eventually { model.hidingSessionIDs.isEmpty }
-        XCTAssertTrue(answered)
+        // A fresh list can retry immediately, before we observe an idle state.
+        // Hold the new policy's reply so only the stale reply has taken effect.
+        let retried = await eventually { requests.value == 2 }
+        XCTAssertTrue(retried)
         XCTAssertNil(model.uploadErrors["cursor:x"])
-        XCTAssertEqual(requests.value, 1)
         XCTAssertEqual(savedHidden(), ["cursor-cli:x"])
         XCTAssertTrue(model.hiddenSessionIDs.contains("cursor:x"))
         XCTAssertFalse(model.uploadErrors["cursor:x"]?.contains("Could not hide session") == true)
+        heldRetry.signal()
         await assertOldCursorHideDroppedAfterRetry(model)
         XCTAssertEqual(requests.value, 2)
     }
