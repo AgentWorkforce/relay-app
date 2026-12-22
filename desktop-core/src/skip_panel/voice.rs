@@ -22,7 +22,7 @@ use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 pub const LOCAL_TURNS: &str = "local_turns";
 
 /// Why calling is unavailable.
-pub const UNAVAILABLE: &str = "Calling Skip isn't available yet: Skip answers with your own Claude Code or Codex, which can't take a call.";
+pub const UNAVAILABLE: &str = "Calling the Orchestrator isn't available yet: it answers with your own Claude Code or Codex, which can't take a call.";
 
 impl SkipPanel {
     /// Whether the panel can call Skip here: never through Cloud, and why;

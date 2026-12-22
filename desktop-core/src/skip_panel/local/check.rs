@@ -148,7 +148,7 @@ impl Local {
             return Ok(());
         }
         Err(format!(
-            "{name} on this computer is too old for Skip (it has no {}): update it.",
+            "{name} on this computer is too old for the Orchestrator (it has no {}): update it.",
             missing.join(", ")
         ))
     }
@@ -183,7 +183,7 @@ impl Local {
             Ok(())
         } else {
             Err(format!(
-                "Codex cannot verify disabled {} for Skip: update it.",
+                "Codex cannot verify disabled {} for the Orchestrator: update it.",
                 missing.join(", ")
             ))
         }

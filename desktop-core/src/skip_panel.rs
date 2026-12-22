@@ -160,7 +160,7 @@ impl SkipPanel {
     /// question is one it takes.
     pub fn turns_for(&self, params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcError> {
         if !self.is_enabled() {
-            return Err(RpcError::new(ErrorKind::Refused, "The Skip panel is turned off."));
+            return Err(RpcError::new(ErrorKind::Refused, "The Orchestrator is turned off."));
         }
         turns_for(params)
     }
@@ -172,7 +172,7 @@ impl SkipPanel {
             Some(status) => Ok(status.clone()),
             None => Err(availability
                 .unavailable()
-                .unwrap_or_else(|| RpcError::new(ErrorKind::Refused, "Skip is unavailable."))),
+                .unwrap_or_else(|| RpcError::new(ErrorKind::Refused, "The Orchestrator is unavailable."))),
         }
     }
 
@@ -399,7 +399,7 @@ async fn gather(
     params: SkipEvidenceParams,
 ) -> Result<SkipEvidence, RpcError> {
     if !panel.is_enabled() {
-        return Err(RpcError::new(ErrorKind::Refused, "The Skip panel is turned off."));
+        return Err(RpcError::new(ErrorKind::Refused, "The Orchestrator is turned off."));
     }
     let too_many = params.hidden.len() > EVIDENCE_ENTRIES
         || params.keys.as_ref().is_some_and(|k| k.len() > EVIDENCE_ENTRIES)
@@ -451,7 +451,7 @@ async fn admit_person(core: &Arc<Core>, context: &CallContext) -> Result<(), Rpc
         .map_err(|_| {
             RpcError::new(
                 ErrorKind::Refused,
-                "Skip answers the person in the Agent Relay app. This call comes from inside an agent session on this computer, so it is refused.",
+                "The Orchestrator answers the person in the Agent Relay app. This call comes from inside an agent session on this computer, so it is refused.",
             )
         })
 }
