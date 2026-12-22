@@ -399,11 +399,13 @@ impl App {
                     }
                     return;
                 };
+                // Deny and Approve, or the answer field, right under the
+                // request's details.
                 let card = self.owner_inbox_card(page, item, None, now);
+                card.append(&self.owner_inbox_decision_bar(page, data, item, now));
                 let scroller = widgets::scrolled(&card);
                 scroller.set_vexpand(true);
                 page.detail.append(&scroller);
-                page.detail.append(&self.owner_inbox_decision_bar(page, data, item, now));
             }
             OwnerInboxTab::Done => {
                 let Some(done) = selected.and_then(|id| data.decided().into_iter().find(|d| d.item.request_id == id)) else {
@@ -422,8 +424,16 @@ impl App {
         let _ = now;
         let card = vbox(24, &["owner-inbox-card"]);
         widgets::pad(&card, 32, Some(40), Some(16));
-        let who = text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized();
-        card.append(&who);
+        // The session it came from over the agent's name, when it runs here.
+        let session = item.requester_name.as_deref().and_then(|name| self.owner_inbox_session_title(name));
+        let head = vbox(2, &[]);
+        if let Some(session) = session {
+            head.append(&text(&session, &["owner-inbox-who"]).ellipsized());
+            head.append(&text(owner_inbox_requester(item), &["caption", "secondary"]).ellipsized());
+        } else {
+            head.append(&text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized());
+        }
+        card.append(&head);
         let title = item.question.clone().unwrap_or_else(|| owner_inbox_title(item));
         card.append(&text(&title, &["owner-inbox-title"]).wrapped().copyable());
 
@@ -551,7 +561,6 @@ impl App {
     /// Deny and Approve, or the answer field (Part B §1.6).
     fn owner_inbox_decision_bar(&self, page: &OwnerInboxPage, data: &OwnerInboxData, item: &OwnerInboxItem, now: DateTime<Utc>) -> gtk::Box {
         let bar = vbox(8, &["owner-inbox-decision"]);
-        widgets::pad(&bar, 8, Some(40), Some(24));
         if let Some(notice) = &data.notice {
             bar.append(&text(notice, &["caption", "warning"]).wrapped());
         }

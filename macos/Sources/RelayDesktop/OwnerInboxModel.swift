@@ -285,6 +285,15 @@ extension AppModel {
     /// Opens the session of the agent that asked, in Chat.
     /// Opens the session of the agent that asked: its Session view when it
     /// runs here, otherwise its conversation in Chat.
+    /// The title of the session `requester` runs in on this computer, as
+    /// the app shows it; nil when it isn't one of them.
+    func ownerInboxSessionTitle(_ requester: String) -> String? {
+        let wanted = requester.lowercased()
+        guard let row = chatSessionRows.first(where: { $0.relay?.registration?.name.lowercased() == wanted }) else { return nil }
+        let title = relay.displayedTitle(for: row).trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
+    }
+
     func openOwnerInboxSession(_ requester: String, from requestId: String? = nil) {
         let wanted = requester.lowercased()
         if let row = chatSessionRows.first(where: { $0.relay?.registration?.name.lowercased() == wanted }) {

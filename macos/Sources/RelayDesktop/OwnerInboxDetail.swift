@@ -14,9 +14,7 @@ struct OwnerInboxDetail: View {
         switch list.tab {
         case .waiting:
             if let id = list.selected, let item = list.item(id) {
-                card(item, outcome: nil)
-                    .id(id)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { OwnerInboxDecisionBar(inbox: inbox, item: item, focus: focus) }
+                card(item, outcome: nil, decide: true).id(id)
             } else if list.search.isEmpty, list.statusNote == nil, list.held == nil {
                 quiet(OwnerInboxCardCopy.nothingWaitingDetail)
             }
@@ -33,9 +31,17 @@ struct OwnerInboxDetail: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func card(_ item: OwnerInboxItem, outcome: OwnerInboxDone?) -> some View {
+    /// The request, with Deny and Approve (or the answer field) right under
+    /// its details while it waits.
+    private func card(_ item: OwnerInboxItem, outcome: OwnerInboxDone?, decide: Bool = false) -> some View {
         ScrollView {
-            OwnerInboxCard(item: item, outcome: outcome) { name in model.openOwnerInboxSession(name, from: outcome == nil ? item.requestId : nil) }
+            VStack(alignment: .leading, spacing: 24) {
+                OwnerInboxCard(item: item, outcome: outcome,
+                               sessionTitle: item.requesterName.flatMap { model.ownerInboxSessionTitle($0) }) { name in
+                    model.openOwnerInboxSession(name, from: outcome == nil ? item.requestId : nil)
+                }
+                if decide { OwnerInboxDecisionBar(inbox: inbox, item: item, focus: focus) }
+            }
                 .frame(maxWidth: 680, alignment: .leading)
                 .zoomPadding(.top, 32).zoomPadding(.horizontal, 40).zoomPadding(.bottom, 16)
                 .frame(maxWidth: .infinity)
@@ -47,15 +53,26 @@ struct OwnerInboxDetail: View {
 private struct OwnerInboxCard: View {
     let item: OwnerInboxItem
     let outcome: OwnerInboxDone?
+    /// The session the request came from, shown over the agent's name.
+    let sessionTitle: String?
     let openSession: (String) -> Void
     @State private var details = false
     @State private var raw = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
-                .foregroundStyle(CloudTheme.foreground)
-                .zoomPadding(.bottom, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                if let sessionTitle {
+                    Text(sessionTitle).zoomFont(size: 13, weight: .medium).lineLimit(1)
+                        .foregroundStyle(CloudTheme.foreground)
+                    Text(OwnerInbox.requester(item)).zoomFont(size: 12).lineLimit(1)
+                        .foregroundStyle(CloudTheme.secondary)
+                } else {
+                    Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
+                        .foregroundStyle(CloudTheme.foreground)
+                }
+            }
+            .zoomPadding(.bottom, 4)
             Text(item.question ?? OwnerInbox.title(item))
                 .zoomFont(size: 24, weight: .medium).kerning(-0.3)
                 .foregroundStyle(CloudTheme.foreground)
@@ -212,8 +229,8 @@ struct OwnerInboxLinkStyle: ButtonStyle {
     }
 }
 
-/// Deny and Approve, or the answer field (Part B §1.6), at the bottom of
-/// the detail.
+/// Deny and Approve, or the answer field (Part B §1.6), under the
+/// request's details.
 private struct OwnerInboxDecisionBar: View {
     let inbox: OwnerInboxModel
     let item: OwnerInboxItem
@@ -238,10 +255,6 @@ private struct OwnerInboxDecisionBar: View {
             }
         }
         .disabled(sending)
-        .frame(maxWidth: 600)
-        .zoomPadding(.top, 8).zoomPadding(.horizontal, 40).zoomPadding(.bottom, 24)
-        .frame(maxWidth: .infinity)
-        .background(CloudTheme.background)
     }
 
     private var approval: some View {

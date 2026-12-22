@@ -68,8 +68,8 @@ so it is not faked).
 | Item | Status | Notes |
 | --- | --- | --- |
 | List with search and Waiting filter beside the selected request | done | |
-| Session title and agent above the request's title | open | |
-| Approve and Deny directly under the request rather than pinned to the bottom | open | |
+| Session title and agent above the request's title | done | The title of the agent's session on this computer, over its name; the name alone for an agent elsewhere. |
+| Approve and Deny directly under the request rather than pinned to the bottom | done | The answer field for a question moved with them. |
 | The list's search in the title bar row (no empty strip above) | open | |
 
 ## Settings

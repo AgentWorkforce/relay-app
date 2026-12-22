@@ -59,6 +59,17 @@ impl ChatAgent {
         }
     }
 
+    /// The title of its session on this computer; None for an agent
+    /// elsewhere.
+    pub fn session_title(&self) -> Option<String> {
+        match &self.place {
+            ChatPlace::Local { row, .. } | ChatPlace::History(row) => {
+                Some(row.title()).filter(|title| !title.trim().is_empty())
+            }
+            ChatPlace::Elsewhere(_) => None,
+        }
+    }
+
     pub fn title(&self) -> String {
         match &self.place {
             ChatPlace::Local { row, .. } | ChatPlace::History(row) => row.title(),

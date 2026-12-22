@@ -480,6 +480,20 @@ impl App {
 
     /// Opens the session of the agent that asked, in Chat. `from` is the
     /// request it was opened from, for the session's Back button.
+    /// The title of the session `requester` runs in on this computer, as
+    /// the Mac's `ownerInboxSessionTitle`; None when it isn't one of them.
+    pub(super) fn owner_inbox_session_title(&self, requester: &str) -> Option<String> {
+        self.chat_agents_with_unlisted(true)
+            .into_iter()
+            .find(|agent| {
+                agent
+                    .relay_names()
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(requester))
+            })
+            .and_then(|agent| agent.session_title())
+    }
+
     pub(super) fn open_owner_inbox_session(&self, requester: &str, from: Option<&str>) {
         if let Some(shell) = self.shell() {
             *shell.owner_inbox.session_origin.borrow_mut() = from.map(str::to_string);
