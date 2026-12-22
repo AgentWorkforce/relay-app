@@ -1,0 +1,86 @@
+"""Choose at most one eligible macOS lane for the disposable SF slot."""
+import json
+import os
+import re
+import subprocess
+import time
+
+REPO = "AgentWorkforce/relay-app"
+LABEL = "sf-mini-relay"
+LANES = {"core": "macos_core", "swift": "macos", "package": "macos_package"}
+
+
+def trusted(env):
+    ref = env["GITHUB_REF"]
+    if (env["GITHUB_REPOSITORY"] != REPO or
+            env["GITHUB_WORKFLOW_REF"] != f"{REPO}/.github/workflows/desktop-ci.yml@{ref}" or
+            env["GITHUB_RUN_ATTEMPT"] != "1"):
+        return False
+    if env["GITHUB_EVENT_NAME"] == "push":
+        return ref == "refs/heads/main"
+    return (env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and
+            ref == "refs/heads/ci/" + env["GITHUB_SHA"][:12] and
+            not env["REQUEST_ID"] and env["PROBE_VERSION"] == "0.0.0")
+
+
+def api(path):
+    data = subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"],
+                                   timeout=5, stderr=subprocess.DEVNULL)
+    return json.loads(data)
+
+
+def uncontested(run_id, read):
+    # A heartbeat can still be fresh after a different run claimed the VM.
+    # On concurrent selection or an incomplete view, prefer hosted capacity.
+    runs = read("workflows/desktop-ci.yml/runs?status=in_progress&per_page=5")
+    active = runs["workflow_runs"]
+    if runs["total_count"] != len(active) or not any(str(r["id"]) == run_id for r in active):
+        return False
+    for run in active:
+        if str(run["id"]) == run_id:
+            continue
+        result = read(f"runs/{run['id']}/jobs?per_page=100")
+        jobs = result["jobs"]
+        if result["total_count"] != len(jobs) or not any(
+                j["name"] == "Changed components" and j["status"] == "completed" for j in jobs):
+            return False
+        if any(LABEL in j["labels"] and j["status"] != "completed" for j in jobs):
+            return False
+    return True
+
+
+def choose(env, rows, read=api, clock=time.time):
+    lanes = env.get("MINI_LANES", "").split(",")
+    if not all(re.fullmatch(r"(core|swift|package)-(arm64|x64)", item) for item in lanes):
+        return None
+    idle = env.get("IDLE_AT", "")
+    if not trusted(env) or not re.fullmatch(r"[1-9][0-9]{9}", idle):
+        return None
+    if not 0 <= clock() - int(idle) < 120:
+        return None
+    selection = json.loads(env["SELECTION_JSON"])
+    for item in lanes:
+        lane, arch = item.split("-")
+        if selection[LANES[lane]] != "true" or (lane == "package" and env["SKIP_PACKAGES"] == "true"):
+            continue
+        if arch == "x64" and env["GITHUB_EVENT_NAME"] == "push":
+            continue  # Keep main's Intel execution native.
+        if env.get("CHECKS_" + arch.upper()) != LABEL or not any(r["arch"] == arch for r in rows):
+            continue
+        if uncontested(env["GITHUB_RUN_ID"], read) and 0 <= clock() - int(idle) < 120:
+            return lane, arch
+        break
+    return None
+
+
+def route(rows, env=os.environ, read=api, clock=time.time):
+    try:
+        choice = choose(env, rows, read, clock)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        print("Mini status unavailable. Using hosted runners.")
+        choice = None
+    for row in rows:
+        for lane in LANES:
+            selected = choice == (lane, row["arch"])
+            row[lane + "_runner"] = LABEL if selected else row["runner"]
+    print(f"SF mini selection: {choice or 'none'}")

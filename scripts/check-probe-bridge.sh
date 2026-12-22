@@ -3,14 +3,24 @@
 # installs, credentials or session data.
 set -euo pipefail
 PROBE_BINARY="${1:?Usage: check-probe-bridge.sh /path/to/agent-relay-probe [arm64|x64]}"
-# Execute target probes only on a matching host, as in the CI build matrix.
+# Execute target probes only on a host that can run them: a matching Mac, or
+# an x64 probe on Apple silicon with Rosetta 2, where the x64 lanes build.
 if [ -n "${2:-}" ]; then
   case "$2" in
     arm64) target_machine=arm64 ;;
     x64) target_machine=x86_64 ;;
     *) printf 'Unsupported probe architecture: %s\n' "$2" >&2; exit 1 ;;
   esac
-  if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != "$target_machine" ]; then
+  runnable=no
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ "$(uname -m)" = "$target_machine" ]; then
+      runnable=yes
+    elif [ "$target_machine" = x86_64 ] && arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+      printf 'Running the x64 probe bridge smoke test under Rosetta 2\n'
+      runnable=yes
+    fi
+  fi
+  if [ "$runnable" = no ]; then
     printf 'Skipping probe bridge smoke test: target macOS/%s, host %s/%s\n' "$2" "$(uname -s)" "$(uname -m)"
     exit 0
   fi

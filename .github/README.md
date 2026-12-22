@@ -1,6 +1,6 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
+CI and release builds default to GitHub-hosted runners. Each job picks its runner
 from a repository Actions variable and falls back to the GitHub-hosted label
 below when the variable is unset, so moving a lane is a settings change.
 Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
@@ -23,7 +23,7 @@ repository variable.
 | `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
-The macOS variables also choose the runners that sign and notarize release
+The two general macOS variables above also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
 toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
@@ -42,6 +42,46 @@ Set a variable under repository Settings → Secrets and variables → Actions �
 Variables, or with `gh variable set NAME --body VALUE`; delete it to return its
 jobs to the default on the next run. The defaults apply when a variable is
 empty, not when a configured runner is unavailable.
+
+## Disposable Mac mini for Desktop CI
+
+Keep both general macOS runner variables on their native hosted defaults.
+The SF controller supplies one isolated, one-job guest for trusted work.
+The workflow accepts only the exact label `sf-mini-relay` from
+`CI_MACOS_CHECKS_ARM64_RUNNER` or `CI_MACOS_CHECKS_X64_RUNNER`. Those
+settings alone leave all jobs hosted. An operator enables validated lanes
+in priority order with `CI_MINI_LANES`, for example
+`core-arm64,swift-arm64,package-arm64`. Only the first eligible job uses
+the slot. Use the matching `-x64` names only after validating those jobs
+on a clean guest with Rosetta installed. Never put signing material in the
+guest. The controller and GitHub admin credentials stay outside it.
+
+Only initial main pushes and directly dispatched `ci/<12-character SHA>`
+snapshots with default probe version and no release request may opt in.
+Main x64 stays on Intel. Pull requests, reruns and reusable release calls
+stay hosted. Job names and coverage do not depend on runner availability.
+The matrix records each job's runner so snapshot reuse requires the same
+placement. Guest caches restore only. Each VM discards its workspace.
+
+### Health, recovery and rollback
+
+* Check the SF controller, the runner's online and busy flags in Actions,
+  and the operator's `CI_MINI_IDLE_AT` Unix timestamp. The controller must
+  report only an idle, isolated guest after storage and resource checks.
+  Check the **Select native architectures** log for the chosen lane.
+  Missing, future or 120-second-old heartbeats, malformed settings,
+  concurrent selection, visible SF reservations or failed capacity queries
+  leave new jobs hosted. Admission is a snapshot, not an atomic reservation.
+* If SF goes offline, set `CI_MINI_LANES` to `off` to drain new work.
+  Check the controller's SSH path, host memory pressure, external disk,
+  guest lock, network isolation and VM cleanup. Follow the infra repo's
+  `runners/macos-fleet/VM-RUNNERS.md`. Keep a single controller. Never
+  interrupt a busy guest or register the host itself.
+* GitHub cannot move an already assigned job to a different runner. If a
+  listener disappears after selection, verify the failure and rerun the
+  complete workflow on hosted capacity. Preserve test failures for review.
+  Verify a new, clean registration and a fresh idle report before enabling
+  one lane again. Compare job queue and execution times before expanding.
 
 ## Parallel CI lanes and required checks
 

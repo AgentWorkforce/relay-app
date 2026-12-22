@@ -182,54 +182,6 @@ jobs:
           # Fetch authenticated history during checkout, before credentials are removed.
           fetch-depth: 0
 
-      - name: Select native architectures
-        id: matrices
-        env:
-          FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
-          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-          LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
-          LINUX_2204_RUNNER: ${{ vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
-          LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
-          # Repository variables pick each runner, so moving a lane to another
-          # provider is a settings change; each falls back to a GitHub-hosted
-          # runner when its variable is unset.
-          MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
-          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
-          # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
-          # Release's own Windows jobs, which build and sign the installers
-          # and keep CI_WINDOWS_RUNNER.
-          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_CHECKS_RUNNER || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
-          WINDOWS_ARM64_RUNNER: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
-        run: |
-          python3 - <<'PY_MATRIX'
-          import json
-          import os
-
-          full = os.environ["FULL_MATRIX"] == "true"
-          matrices = {
-              "macos": [
-                  {"runner": os.environ["MACOS_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
-                  {"runner": os.environ["MACOS_X64_RUNNER"], "arch": "x64", "rust_target": "x86_64-apple-darwin"},
-              ],
-              "linux": [
-                  {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
-                  {"runner": os.environ["LINUX_2204_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu"},
-              ],
-              "linux_probe": [
-                  {"runner": os.environ["LINUX_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu", "zig_host": "x86_64-linux", "zig_sha256": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"},
-                  {"runner": os.environ["LINUX_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu", "zig_host": "aarch64-linux", "zig_sha256": "041ac42323837eb5624068acd8b00cd5777dac4cf91179e8dad7a7e90dd0c556"},
-              ],
-              "windows": [
-                  {"runner": os.environ["WINDOWS_RUNNER"], "arch": "x64", "msystem": "CLANG64"},
-                  {"runner": os.environ["WINDOWS_ARM64_RUNNER"], "arch": "arm64", "msystem": "CLANGARM64"},
-              ],
-          }
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              for name, rows in matrices.items():
-                  selected = rows if full else rows[:1]
-                  print(f"{name}={json.dumps(selected, separators=(',', ':'))}", file=output)
-          PY_MATRIX
-
       # Desktop Release trusts a passing main run for its commit, so a push
       # to main compares against the last commit main passed, not the previous
       # push: a component whose push run failed is tested again until green.
@@ -284,6 +236,66 @@ jobs:
           fi
 
 
+      - name: Select native architectures
+        id: matrices
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTION_JSON: ${{ toJSON(steps.changes.outputs) }}
+          MINI_LANES: ${{ vars.CI_MINI_LANES }}
+          IDLE_AT: ${{ vars.CI_MINI_IDLE_AT }}
+          CHECKS_ARM64: ${{ vars.CI_MACOS_CHECKS_ARM64_RUNNER }}
+          CHECKS_X64: ${{ vars.CI_MACOS_CHECKS_X64_RUNNER }}
+          REQUEST_ID: ${{ inputs.request-id }}
+          PROBE_VERSION: ${{ env.CI_PROBE_VERSION }}
+          SKIP_PACKAGES: ${{ inputs.skip-packages }}
+          FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
+          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+          LINUX_2204_RUNNER: ${{ vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
+          LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
+          # Repository variables pick each runner, so moving a lane to another
+          # provider is a settings change; each falls back to a GitHub-hosted
+          # runner when its variable is unset.
+          MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
+          # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
+          # Release's own Windows jobs, which build and sign the installers
+          # and keep CI_WINDOWS_RUNNER.
+          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_CHECKS_RUNNER || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+          WINDOWS_ARM64_RUNNER: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
+        run: |
+          python3 - <<'PY_MATRIX'
+          import json
+          import os
+          from scripts.ci_mini import route
+
+          full = os.environ["FULL_MATRIX"] == "true"
+          matrices = {
+              "macos": [
+                  {"runner": os.environ["MACOS_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-apple-darwin", "swift_arch": "arm64"},
+                  {"runner": os.environ["MACOS_X64_RUNNER"], "arch": "x64", "rust_target": "x86_64-apple-darwin", "swift_arch": "x86_64"},
+              ],
+              "linux": [
+                  {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
+                  {"runner": os.environ["LINUX_2204_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu"},
+              ],
+              "linux_probe": [
+                  {"runner": os.environ["LINUX_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu", "zig_host": "x86_64-linux", "zig_sha256": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"},
+                  {"runner": os.environ["LINUX_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu", "zig_host": "aarch64-linux", "zig_sha256": "041ac42323837eb5624068acd8b00cd5777dac4cf91179e8dad7a7e90dd0c556"},
+              ],
+              "windows": [
+                  {"runner": os.environ["WINDOWS_RUNNER"], "arch": "x64", "msystem": "CLANG64"},
+                  {"runner": os.environ["WINDOWS_ARM64_RUNNER"], "arch": "arm64", "msystem": "CLANGARM64"},
+              ],
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for name, rows in matrices.items():
+                  selected = rows if full else rows[:1]
+                  if name == "macos":
+                      route(selected)
+                  print(f"{name}={json.dumps(selected, separators=(',', ':'))}", file=output)
+          PY_MATRIX
+
       # A squash changes the commit SHA, but not its source tree. Reuse only
       # a completed snapshot gate proving all lanes main currently needs.
       # Keep this main run (and its completion gates) for Desktop Release.
@@ -330,6 +342,7 @@ jobs:
         run: |
           python3 scripts/test_ci_changes.py
           python3 scripts/test_ci_reuse.py
+          python3 scripts/test_ci_mini.py
 
       - name: Test release tooling and both installers
         run: bash scripts/test-packaging.sh
@@ -545,7 +558,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_package == 'true' && !inputs.skip-packages
     name: macOS package (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.package_runner }}
     permissions:
       contents: read
     strategy:
@@ -553,6 +566,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
     steps:
+      - name: Limit build concurrency in the disposable guest
+        if: runner.environment == 'self-hosted'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -561,7 +578,7 @@ jobs:
       - name: Cache the Swift release build
         uses: ./.github/actions/swift-cache
         with:
-          save: ${{ env.CI_SAVE_CACHE }}
+          save: ${{ env.CI_SAVE_CACHE == 'true' && runner.environment == 'github-hosted' }}
           arch: ${{ matrix.arch }}
           lane: package
 
@@ -573,11 +590,16 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
-          save: ${{ env.CI_SAVE_CACHE }}
+          save: ${{ env.CI_SAVE_CACHE == 'true' && runner.environment == 'github-hosted' }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: package
           discard-profile: debug
+
+      # The x64 lanes may run on Apple silicon: they cross-compile for x64
+      # and require a guest image provisioned with Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
 
       - name: Build the probe
         run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
@@ -676,6 +698,9 @@ jobs:
             --app 'dist/Agent Relay.app' \
             --out 'dist/AgentRelay-CI-${{ matrix.arch }}.dmg'
 
+      - name: Check the app bundle's architecture
+        run: bash scripts/check-macos-arch.sh '${{ matrix.arch }}' 'dist/Agent Relay.app'
+
       - name: Zip the app bundle
         run: ditto -c -k --keepParent 'dist/Agent Relay.app' "AgentRelay-macOS-${{ matrix.arch }}.zip"
 
@@ -691,7 +716,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     name: macOS Swift tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.swift_runner }}
     permissions:
       contents: read
     strategy:
@@ -700,6 +725,10 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
     env: *rust-test-env
     steps:
+      - name: Limit build concurrency in the disposable guest
+        if: runner.environment == 'self-hosted'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -708,9 +737,14 @@ jobs:
       - name: Cache the Swift test build
         uses: ./.github/actions/swift-cache
         with:
-          save: ${{ env.CI_SAVE_CACHE }}
+          save: ${{ env.CI_SAVE_CACHE == 'true' && runner.environment == 'github-hosted' }}
           arch: ${{ matrix.arch }}
           lane: tests
+
+      # The x64 lanes may run on Apple silicon: every build below names its
+      # architecture, and x64 tests run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
 
       # RelayDesktopTests depends on the executable target, so this also
       # compiles the app entrypoint when unsigned packaging is not selected.
@@ -720,10 +754,18 @@ jobs:
           SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
           mkdir -p "$SESSION_COLUMNS_PREVIEW"
-          swift test --package-path macos
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}'
 
       - name: Test the shared session overview package
-        run: swift test --package-path shared/RelaySessionOverview
+        run: swift test --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
+
+      - name: Check the tested architecture
+        run: |
+          set -euo pipefail
+          for package in macos shared/RelaySessionOverview; do
+            bin="$(swift build --package-path "$package" --arch '${{ matrix.swift_arch }}' --show-bin-path | tail -n 1)"
+            bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$bin"/*.xctest
+          done
 
       - name: Upload Swift rendering fixtures
         if: always()
@@ -742,7 +784,7 @@ jobs:
       - name: Cache native visibility builds
         uses: ./.github/actions/rust-lane-cache
         with:
-          save: ${{ env.CI_SAVE_CACHE }}
+          save: ${{ env.CI_SAVE_CACHE == 'true' && runner.environment == 'github-hosted' }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: native-visibility
@@ -754,13 +796,14 @@ jobs:
 
       - name: Test newly started threads in the native app
         env:
-          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/debug/examples/native_visibility_host
+          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
           RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
           RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
         run: |
-          cargo build --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
-          cargo test --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
-          swift test --package-path macos --filter NativeVisibilityTests
+          cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
+          cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
 
       - name: Upload native visibility evidence
         if: always()
@@ -775,7 +818,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.core_runner }}
     permissions:
       contents: read
     strategy:
@@ -784,6 +827,10 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
     env: *rust-test-env
     steps:
+      - name: Limit build concurrency in the disposable guest
+        if: runner.environment == 'self-hosted'
+        run: echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -797,20 +844,31 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
-          save: ${{ env.CI_SAVE_CACHE }}
+          save: ${{ env.CI_SAVE_CACHE == 'true' && runner.environment == 'github-hosted' }}
           legacy-key: probe-${{ matrix.arch }}-macos
           lane: tests
           discard-profile: release
 
+      # The x64 lanes may run on Apple silicon: the tests below build for
+      # the lane's target and x64 test binaries run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
       # The public core's macOS tests run in relay's Probe CI.
       - name: Test the desktop core
-        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --lib
 
       - name: Test offline storage producer fences and cancellation (Unix)
-        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target ''${{ matrix.rust_target }}'' -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
 
       - name: Test the public offline storage CLI (Unix)
-        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli -- --test-threads=1
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' -j 1 --test storage_cli -- --test-threads=1
+
+      - name: Check the tested architecture
+        run: |
+          find 'target/${{ matrix.rust_target }}/debug/deps' -maxdepth 1 -type f -perm -u+x -print0 |
+            xargs -0 bash scripts/check-macos-arch.sh '${{ matrix.arch }}'
+
 
   windows-package:
     needs: changes
