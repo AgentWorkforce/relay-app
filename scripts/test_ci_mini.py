@@ -3,6 +3,9 @@
 import json
 import subprocess
 import unittest
+import sys
+import tempfile
+import textwrap
 from copy import deepcopy
 from pathlib import Path
 
@@ -22,6 +25,7 @@ class MiniRouting(unittest.TestCase):
         self.select(*mini.LANES)
         self.rows = [dict(arch="arm64", runner="macos-15"), dict(arch="x64", runner="macos-15-intel")]
         self.runs = {"total_count": 1, "workflow_runs": [{"id": 5}]}
+        self.queued = {"total_count": 0, "workflow_runs": []}
         self.jobs = [{"name": "Changed components", "status": "completed", "labels": ["ubuntu-latest"]}]
 
     def select(self, *lanes):
@@ -33,7 +37,7 @@ class MiniRouting(unittest.TestCase):
 
     def read(self, path):
         if path.startswith("workflows/"):
-            return self.runs
+            return self.queued if "status=queued" in path else self.runs
         self.assertEqual(path, "runs/4/jobs?per_page=100")
         return {"total_count": len(self.jobs), "jobs": self.jobs}
 
@@ -103,6 +107,15 @@ class MiniRouting(unittest.TestCase):
         self.jobs[-1]["status"] = "completed"
         self.assertEqual(self.routed(), ["core-arm64"])
 
+    def test_workflow_queued_while_jobs_running(self):
+        self.queued = {"total_count": 1, "workflow_runs": [{"id": 4}]}
+        self.jobs.append(dict(name="macOS Swift tests (arm64)", labels=[mini.LABEL], status="queued"))
+        self.assertEqual(self.routed(), [])
+        self.jobs[-1]["status"] = "in_progress"
+        self.assertEqual(self.routed(), [])
+        self.jobs[-1]["status"] = "completed"
+        self.assertEqual(self.routed(), ["core-arm64"])
+
     def test_read_timeout_and_lost_freshness(self):
         def timeout(_):
             raise subprocess.TimeoutExpired("gh", 5)
@@ -113,6 +126,25 @@ class MiniRouting(unittest.TestCase):
             return self.runs
         self.read = slow
         self.assertEqual(self.routed(), [])
+
+    def test_real_matrix_step_with_stale_report(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root/".github/workflows/desktop-ci.yml").read_text()
+        code = textwrap.dedent(workflow.split("python3 - <<'PY_MATRIX'\n")[1].split("\n          PY_MATRIX")[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/"output"
+            env = dict(self.env, FULL_MATRIX="true", IDLE_AT="1000000000",
+                       GITHUB_OUTPUT=str(output), MACOS_ARM64_RUNNER="macos-15",
+                       MACOS_X64_RUNNER="macos-15-intel")
+            for key in ("LINUX", "LINUX_2204", "LINUX_2204_ARM64", "LINUX_ARM64", "WINDOWS", "WINDOWS_ARM64"):
+                env[key+"_RUNNER"] = key
+            subprocess.run([sys.executable, "-c", code], env=env, cwd=root, check=True)
+            matrices = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual(set(matrices), {"macos","linux","linux_probe","windows"})
+            rows = json.loads(matrices["macos"])
+            self.assertEqual([r["arch"] for r in rows], ["arm64","x64"])
+            for lane in mini.LANES:
+                self.assertEqual([r[lane+"_runner"] for r in rows], ["macos-15","macos-15-intel"])
 
     def test_workflow_routes_only_the_three_native_jobs(self):
         workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()

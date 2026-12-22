@@ -32,14 +32,17 @@ def api(path):
 def uncontested(run_id, read):
     # A heartbeat can still be fresh after a different run claimed the VM.
     # On concurrent selection or an incomplete view, prefer hosted capacity.
-    runs = read("workflows/desktop-ci.yml/runs?status=in_progress&per_page=5")
-    active = runs["workflow_runs"]
-    if runs["total_count"] != len(active) or not any(str(r["id"]) == run_id for r in active):
+    # GitHub can report a workflow as queued while some of its jobs run.
+    active = set()
+    for status in ("queued", "in_progress"):
+        runs = read(f"workflows/desktop-ci.yml/runs?status={status}&per_page=5")
+        if runs["total_count"] != len(runs["workflow_runs"]):
+            return False
+        active.update(str(run["id"]) for run in runs["workflow_runs"])
+    if run_id not in active or len(active) > 5:
         return False
-    for run in active:
-        if str(run["id"]) == run_id:
-            continue
-        result = read(f"runs/{run['id']}/jobs?per_page=100")
+    for other in sorted(active - {run_id}):
+        result = read(f"runs/{other}/jobs?per_page=100")
         jobs = result["jobs"]
         if result["total_count"] != len(jobs) or not any(
                 j["name"] == "Changed components" and j["status"] == "completed" for j in jobs):

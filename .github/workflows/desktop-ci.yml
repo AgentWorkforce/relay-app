@@ -267,7 +267,9 @@ jobs:
           python3 - <<'PY_MATRIX'
           import json
           import os
-          from scripts.ci_mini import route
+          import sys
+          sys.path.insert(0, 'scripts')
+          from ci_mini import route
 
           full = os.environ["FULL_MATRIX"] == "true"
           matrices = {
