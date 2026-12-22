@@ -59,6 +59,17 @@ impl Dialog {
         }
     }
 
+    /// Moves the highlight by `offset`, within the listed agents.
+    fn step(&self, offset: isize) {
+        let count = self.options.borrow().len();
+        if count == 0 {
+            return;
+        }
+        self.highlighted
+            .set(self.highlighted.get().saturating_add_signed(offset).min(count - 1));
+        self.paint();
+    }
+
     fn refresh_send(&self) {
         let body = self.body();
         self.placeholder.set_visible(body.is_empty());
@@ -205,35 +216,8 @@ impl App {
         let weak = self.downgrade();
         let chosen = dialog.clone();
         search.connect_activate(move |entry| {
-            let Some(app) = weak.upgrade() else { return };
-            let option = chosen
-                .options
-                .borrow()
-                .get(chosen.highlighted.get())
-                .map(|(option, _)| option.clone());
-            match option {
-                Some(option) => app.pick_message_recipient(&chosen, Some(option)),
-                None => {
-                    // A typed name or address that no listed agent matches
-                    // is picked as it is.
-                    let typed = entry.text().trim().to_string();
-                    if !typed.is_empty() && !typed.contains(char::is_whitespace) {
-                        let endpoint = if typed.contains('@') { typed } else { format!("@{typed}") };
-                        let name = message_pick_name(&endpoint);
-                        app.pick_message_recipient(
-                            &chosen,
-                            Some(MessagePickOption {
-                                place: endpoint.clone(),
-                                endpoint,
-                                name,
-                                title: String::new(),
-                                provider: None,
-                                offline: false,
-                                shared: false,
-                            }),
-                        );
-                    }
-                }
+            if let Some(app) = weak.upgrade() {
+                app.choose_message_recipient(&chosen, &entry.text());
             }
         });
         let weak = self.downgrade();
@@ -260,35 +244,9 @@ impl App {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let keyed = Rc::downgrade(&dialog);
         let weak = self.downgrade();
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            let (Some(dialog), Some(app)) = (keyed.upgrade(), weak.upgrade()) else {
-                return glib::Propagation::Proceed;
-            };
-            let picking = dialog.picked.borrow().is_none();
-            let count = dialog.options.borrow().len();
-            match key {
-                gdk::Key::Escape => dialog.window.close(),
-                gdk::Key::Down if picking && count > 0 => {
-                    dialog.highlighted.set((dialog.highlighted.get() + 1).min(count - 1));
-                    dialog.paint();
-                }
-                gdk::Key::Up if picking => {
-                    dialog.highlighted.set(dialog.highlighted.get().saturating_sub(1));
-                    dialog.paint();
-                }
-                gdk::Key::Return | gdk::Key::KP_Enter
-                    if !picking && modifiers.contains(gdk::ModifierType::CONTROL_MASK) =>
-                {
-                    if dialog.send.is_sensitive() {
-                        app.send_message_dialog(&dialog);
-                    }
-                }
-                gdk::Key::BackSpace if !picking && dialog.body().is_empty() && dialog.message.has_focus() => {
-                    app.pick_message_recipient(&dialog, None);
-                }
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
+        keys.connect_key_pressed(move |_, key, _, modifiers| match (keyed.upgrade(), weak.upgrade()) {
+            (Some(dialog), Some(app)) => app.message_dialog_key(&dialog, key, modifiers),
+            _ => glib::Propagation::Proceed,
         });
         window.add_controller(keys);
         let weak = self.downgrade();
@@ -301,6 +259,45 @@ impl App {
         *shell.message_dialog.borrow_mut() = Some(window.clone());
         window.present();
         search.grab_focus();
+    }
+
+    /// Return in the search: the highlighted agent, or else what was typed.
+    fn choose_message_recipient(&self, dialog: &Rc<Dialog>, typed: &str) {
+        let option = dialog
+            .options
+            .borrow()
+            .get(dialog.highlighted.get())
+            .map(|(option, _)| option.clone());
+        if let Some(option) = option.or_else(|| typed_recipient(typed)) {
+            self.pick_message_recipient(dialog, Some(option));
+        }
+    }
+
+    /// The dialog's keys: Escape closes, Up and Down move through the
+    /// agents, Ctrl+Return sends, Backspace in an empty message unpicks.
+    fn message_dialog_key(
+        &self,
+        dialog: &Rc<Dialog>,
+        key: gdk::Key,
+        modifiers: gdk::ModifierType,
+    ) -> glib::Propagation {
+        let picking = dialog.picked.borrow().is_none();
+        let sends = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
+        match key {
+            gdk::Key::Escape => dialog.window.close(),
+            gdk::Key::Down if picking => dialog.step(1),
+            gdk::Key::Up if picking => dialog.step(-1),
+            gdk::Key::Return | gdk::Key::KP_Enter if !picking && sends => {
+                if dialog.send.is_sensitive() {
+                    self.send_message_dialog(dialog);
+                }
+            }
+            gdk::Key::BackSpace if !picking && dialog.body().is_empty() && dialog.message.has_focus() => {
+                self.pick_message_recipient(dialog, None);
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
     }
 
     /// Lists the agents on the relay that match the search.
@@ -428,4 +425,22 @@ impl App {
             },
         );
     }
+}
+
+/// A typed name or address that no listed agent matches is picked as it is.
+fn typed_recipient(typed: &str) -> Option<MessagePickOption> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.contains(char::is_whitespace) {
+        return None;
+    }
+    let endpoint = if typed.contains('@') { typed.to_string() } else { format!("@{typed}") };
+    Some(MessagePickOption {
+        name: message_pick_name(&endpoint),
+        place: endpoint.clone(),
+        endpoint,
+        title: String::new(),
+        provider: None,
+        offline: false,
+        shared: false,
+    })
 }

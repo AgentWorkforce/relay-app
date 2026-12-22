@@ -259,52 +259,15 @@ impl App {
         let (starting_prompt, starting_window, starting_error) =
             (prompt.clone(), window.downgrade(), error.clone());
         start.connect_clicked(move |_| {
-            let Some(app) = weak.upgrade() else { return };
             let buffer = starting_prompt.buffer();
             let body = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-            let Some(start) = directory
-                .borrow()
-                .as_deref()
-                .and_then(|folder| NewSessionStart::new(tool.get(), folder, &body))
-            else {
-                return;
-            };
-            match app.inner.desktop.open_terminal(&start.shell_line()) {
-                Ok(()) => {
-                    app.show_toast(&new_session_started(start.tool, &machine));
-                    if let Some(window) = starting_window.upgrade() {
-                        window.close();
-                    }
-                }
-                Err(message) => {
-                    starting_error.set_text(&message);
-                    starting_error.set_visible(true);
-                }
+            let folder = directory.borrow().clone();
+            let start = folder.and_then(|folder| NewSessionStart::new(tool.get(), &folder, &body));
+            if let (Some(app), Some(start)) = (weak.upgrade(), start) {
+                app.start_new_session(&start, &machine, &starting_window, &starting_error);
             }
         });
-
-        // Ctrl+Enter starts; Escape closes.
-        let keys = gtk::EventControllerKey::new();
-        let (key_start, key_window) = (start.clone(), window.downgrade());
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gtk::gdk::Key::Escape {
-                if let Some(window) = key_window.upgrade() {
-                    window.close();
-                }
-                return glib::Propagation::Stop;
-            }
-            if matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
-                && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-            {
-                if key_start.is_sensitive() {
-                    key_start.emit_clicked();
-                }
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        window.add_controller(keys);
+        window.add_controller(start_keys(&start, &window));
 
         let weak = self.downgrade();
         window.connect_close_request(move |_| {
@@ -316,6 +279,28 @@ impl App {
         *shell.new_session.window.borrow_mut() = Some(window.clone());
         window.present();
         prompt.grab_focus();
+    }
+
+    /// Opens the agent in a terminal and closes the dialog, or says why not.
+    fn start_new_session(
+        &self,
+        start: &NewSessionStart,
+        machine: &str,
+        window: &glib::WeakRef<gtk::Window>,
+        error: &gtk::Label,
+    ) {
+        match self.inner.desktop.open_terminal(&start.shell_line()) {
+            Ok(()) => {
+                self.show_toast(&new_session_started(start.tool, machine));
+                if let Some(window) = window.upgrade() {
+                    window.close();
+                }
+            }
+            Err(message) => {
+                error.set_text(&message);
+                error.set_visible(true);
+            }
+        }
     }
 
     fn choose_new_session_folder(&self, set_project: Rc<dyn Fn(String)>) {
@@ -359,4 +344,26 @@ impl App {
             }
         });
     }
+}
+
+/// Ctrl+Enter starts; Escape closes.
+fn start_keys(start: &gtk::Button, window: &gtk::Window) -> gtk::EventControllerKey {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (start, window) = (start.clone(), window.downgrade());
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        let sends = matches!(key, gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter)
+            && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        if key == gtk::gdk::Key::Escape {
+            if let Some(window) = window.upgrade() {
+                window.close();
+            }
+        } else if sends && start.is_sensitive() {
+            start.emit_clicked();
+        } else if !sends {
+            return glib::Propagation::Proceed;
+        }
+        glib::Propagation::Stop
+    });
+    keys
 }
