@@ -39,6 +39,12 @@ import RelayDesktopCore
             ["sessions": [], "local_sessions": rows, "verification_pending": false,
              "revision": 1, "unchanged": false, "candidates_scanned": 0, "next_cursor": NSNull()]
         }
+        core.on("sessions.transcript") { _ in ["entries": [
+            ["id": "ask", "role": "user", "kind": "text", "timestamp_ms": now - 600_000, "truncated": false,
+             "text": "The cache tests fail about one run in five on CI. Find out why and fix it."],
+            ["id": "done", "role": "assistant", "kind": "text", "timestamp_ms": now - 60_000, "truncated": false,
+             "text": "The test waited a fixed 200 ms for the invalidation; it now waits for the event instead. 20 of 20 runs pass."],
+        ], "next_cursor": NSNull()] as [String: Any] }
         core.on("skip_panel.state") { _ in
             ["enabled": true, "enabled_by_environment": false, "available": true,
              "backend": "local_provider", "provider": "claude"] as [String: Any]
@@ -72,6 +78,8 @@ import RelayDesktopCore
         window.makeKeyAndOrderFront(nil)
         model.windowVisibilityChanged(true)
         defer { window.close() }
+        let enabled = await eventually(10) { model.skipPanel.isEnabled }
+        XCTAssertTrue(enabled, "The Orchestrator home needs the local assistant enabled")
 
         func capture(_ name: String) async throws {
             for _ in 0..<12 {

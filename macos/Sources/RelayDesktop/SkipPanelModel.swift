@@ -28,6 +28,8 @@ enum SkipPanelCopy {
     static let thinking = "Skip is thinking…"
     static let noPage = "Open a page and Skip will summarize it here."
     static let you = "You"
+    static let inlineOff = "Turn on the Orchestrator in Settings to ask about this."
+    static let inlineChanged = "The connection or account changed before the Orchestrator answered. Ask again."
     static let skip = "Skip"
     static let suggestionsTitle = "Ask next"
     static let actionsTitle = "Skip can open"
@@ -492,6 +494,37 @@ final class SkipPanelModel {
             }
             throw error
         }
+    }
+
+    /// Answers one question about `context` where it was asked, such as a
+    /// session: the page stays put, nothing joins the Orchestrator's
+    /// conversation and no action runs until the person picks it.
+    /// `partial` is told the answer so far.
+    func answerInline(_ question: String, title: String, context: String,
+                      partial: @escaping @MainActor (String) -> Void = { _ in }) async throws -> SkipAnswer {
+        guard isEnabled else { throw SkipCallError(SkipPanelCopy.inlineOff) }
+        let identity = self.identity
+        let generation = self.generation
+        let params = SkipAskParams(page: SkipPage(text: context, title: title), question: OrchestratorDraft.parse(question).text)
+        let answer = try await client.localAssistantAnswer(params) { text in await partial(text) }
+        try Task.checkCancellation()
+        guard generation == self.generation, identity == self.identity else {
+            throw SkipCallError(SkipPanelCopy.inlineChanged)
+        }
+        return answer
+    }
+
+    /// Carries an answer given in place into the Orchestrator's own
+    /// conversation, question first, so it can be followed up there.
+    func carryInline(_ question: String, scope: OrchestratorScope, answer: String, owner: String) {
+        guard isEnabled, owner == identity else { return }
+        let key = "local-assistant"
+        var thread = threads[key] ?? SkipPageThread(text: visiblePage(owner: owner).text)
+        thread.turns.append(SkipTurn(content: OrchestratorDraft.message(question, scopes: [scope]), role: "user"))
+        thread.turns.append(SkipTurn(content: answer, role: "assistant"))
+        thread.suggestions = []
+        thread.error = nil
+        threads[key] = thread
     }
 
     /// Runs one of Skip's actions, from a button or an answer.
