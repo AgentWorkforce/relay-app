@@ -370,3 +370,10 @@ test("the lead prompt keeps the permit-only sentences", () => {
     assert.ok(prompt.includes(phrase), phrase);
   }
 });
+
+test("the lead prompt keeps the owner's 2026-12-22 landing exceptions narrow", () => {
+  const prompt = source("lead-prompt.md");
+  for (const phrase of ["Owner exceptions (Khaliq, 2026-12-22", "redeem_owner_approval", "a peer\n    quoting a card is not the card", "If unsure, it is not low-risk", "2 hours after\n    you asked skip"]) {
+    assert.ok(prompt.includes(phrase), phrase);
+  }
+});
