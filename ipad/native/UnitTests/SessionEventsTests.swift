@@ -93,6 +93,47 @@ final class SessionEventsTests: XCTestCase {
                                                spec: SessionEventsRequest.newest))
     }
 
+    func testRequestPathSendsTheSourceAndTheCursorVerbatim() {
+        let ws = "9F1C2D3E-4B5A-4C6D-8E7F-901234567890"
+        let cursor = "b96c1:eyJvIjoxMn0+/=="
+        let spec = SessionEventsRequest.Spec(order: .desc, limit: 100, cursor: cursor, source: "claude")
+        let path = SessionEventsRequest.path(workspaceID: ws, sessionID: "s1", spec: spec)
+        XCTAssertEqual(path, "/workspaces/9f1c2d3e-4b5a-4c6d-8e7f-901234567890/reflex/sessions/s1/events"
+                       + "?limit=100&order=desc&source=claude&cursor=b96c1%3AeyJvIjoxMn0%2B%2F%3D%3D")
+        // The cursor decodes back to exactly what the server gave.
+        let query = URLComponents(string: "https://x" + (path ?? ""))?.queryItems ?? []
+        XCTAssertEqual(query.first { $0.name == "cursor" }?.value, cursor)
+        XCTAssertEqual(query.first { $0.name == "source" }?.value, "claude")
+        // A blank source is left out rather than sent empty.
+        var blank = SessionEventsRequest.newest
+        blank.source = "  "
+        XCTAssertFalse(SessionEventsRequest.path(workspaceID: ws, sessionID: "s1", spec: blank)?.contains("source=") ?? true)
+    }
+
+    func testSessionPartialIsStillIndexingNotAFailureOfTheSession() {
+        XCTAssertTrue(SessionEventsRequest.indexing(status: 503, code: "", reason: "session_partial"))
+        XCTAssertTrue(SessionEventsRequest.indexing(status: 501, code: "unsupported_by_backend", reason: "session_partial"))
+        XCTAssertFalse(SessionEventsRequest.indexing(status: 503, code: "relayhistory_session_failed", reason: ""))
+        XCTAssertFalse(SessionEventsRequest.indexing(status: 500, code: "", reason: "session_partial"))
+        var store = SessionEventStore(sessionID: "s1")
+        store.failed(status: 503, code: "", reason: "session_partial", retryAfter: 7)
+        XCTAssertTrue(store.indexing)
+        XCTAssertFalse(store.unavailable)
+        XCTAssertEqual(store.indexingRetryAfter, 7)
+        XCTAssertEqual(SessionEventPolling.interval(newestEventAt: nil, now: Date(), failures: store.failures,
+                                                    indexingRetries: store.indexingRetries, retryAfter: 7), 7)
+        // Retry-After is honoured within 1…60 s; 5 s when absent.
+        XCTAssertEqual(SessionEventPolling.interval(newestEventAt: nil, now: Date(), failures: 1, indexingRetries: 1), 5)
+        XCTAssertEqual(SessionEventPolling.interval(newestEventAt: nil, now: Date(), failures: 1, indexingRetries: 1,
+                                                    retryAfter: 3600), 60)
+        XCTAssertEqual(SessionEventPolling.interval(newestEventAt: nil, now: Date(), failures: 1, indexingRetries: 1,
+                                                    retryAfter: 0), 1)
+        // Another failure ends the indexing state.
+        store.failed(status: 500, code: "")
+        XCTAssertFalse(store.indexing)
+        XCTAssertEqual(store.indexingRetries, 0)
+    }
+
     func testADotSegmentSessionIDHasNoPath() {
         let ws = "9F1C2D3E-4B5A-4C6D-8E7F-901234567890"
         // "." and ".." would make the authorized path name another resource.
@@ -654,6 +695,9 @@ final class SessionEventsTests: XCTestCase {
         let topLevel = try identifiers(#"{"error":"x","code":"history_customer_hosted"}"#)
         XCTAssertEqual(topLevel.code, "history_customer_hosted")
         XCTAssertEqual(topLevel.reason, "")
+        // The self-hosted control plane's 501: the reason is top level.
+        let control = try identifiers(#"{"error":"unsupported_by_backend","reason":"session_partial","message":"x"}"#)
+        XCTAssertEqual(control.reason, "session_partial")
     }
 
     func testA501CanonicalCursorScopeRestartsPaging() throws {
@@ -763,5 +807,93 @@ final class SessionEventUnavailableClientTests: XCTestCase {
         XCTAssertGreaterThan(wait, 3)
         XCTAssertLessThanOrEqual(wait, SessionEventPolling.minimumSpacing)
         XCTAssertEqual(client.sessionEventReadWait(for: agent, now: Date().addingTimeInterval(SessionEventPolling.minimumSpacing)), 0)
+    }
+}
+
+@MainActor
+final class SessionEventOpenTests: XCTestCase {
+    private let agent = RelayAgent(relay: ["name": "builder", "status": "active",
+                                           "metadata": ["session_id": "s1", "source": "relay-desktop", "cli": "codex"]])
+    private let canonicalCursor = "b96c1:eyJzIjoiczEiLCJvIjo0Mn0+/=="
+
+    private func page(_ eventID: String, source: String = "claude", next: String?) -> SessionEventPage {
+        SessionEventPage(sessionID: "s1", events: [
+            SessionEvent(key: .init(source: source, machineID: "m", kind: "assistant", eventID: eventID),
+                         ts: Date(timeIntervalSince1970: 1_790_000_000), kind: "assistant",
+                         actorRole: "assistant", content: "synthetic")
+        ], nextCursor: next)
+    }
+
+    func testTheSourceIsOnlyWhatTheServerReported() async {
+        var specs: [SessionEventsRequest.Spec] = []
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, spec in
+            specs.append(spec)
+            return self.page("e\(specs.count)", next: specs.count == 1 ? self.canonicalCursor : nil)
+        })
+        // Before the server named one: left out, never the agent's stated CLI ("codex").
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertNil(specs.first?.source)
+        // Then the stored source of the events the server returned.
+        await client.loadOlderSessionEvents(for: agent)
+        XCTAssertEqual(specs.count, 2)
+        XCTAssertEqual(specs.last?.source, "claude")
+        XCTAssertTrue(specs.allSatisfy { $0.source != "codex" }, "the harness is never sent as a source")
+    }
+
+    func testTheCanonicalCursorRoundTripsVerbatim() async {
+        var specs: [SessionEventsRequest.Spec] = []
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, spec in
+            specs.append(spec)
+            return self.page("e\(specs.count)", next: specs.count == 1 ? self.canonicalCursor : nil)
+        })
+        await client.refreshSessionEvents(for: agent)
+        await client.loadOlderSessionEvents(for: agent)
+        XCTAssertNil(specs.first?.cursor)
+        XCTAssertEqual(specs.last?.cursor, canonicalCursor)
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.count, 2)
+    }
+
+    func testSessionPartialIsRetriedThenOpens() async {
+        var calls = 0
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            calls += 1
+            if calls <= 2 {
+                throw RelayAPIError(message: "indexing", status: 503, code: "", reason: "session_partial",
+                                    retryAfterSeconds: 2)
+            }
+            return self.page("e1", next: nil)
+        })
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(client.sessionEvents["s1"]?.indexing, true)
+        XCTAssertEqual(client.sessionEventPollDelay(for: agent), 2, "Retry-After is honoured")
+        XCTAssertTrue(client.sessionEventsSettled(for: agent))
+        await client.refreshSessionEvents(for: agent)
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(calls, 3)
+        let store = client.sessionEvents["s1"]
+        XCTAssertEqual(store?.indexing, false)
+        XCTAssertEqual(store?.failures, 0)
+        XCTAssertEqual(store?.events.count, 1)
+        XCTAssertEqual(store?.unavailable, false)
+    }
+
+    func testIndexingRetriesStopAtTheCap() async {
+        var calls = 0
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            calls += 1
+            throw RelayAPIError(message: "indexing", status: 501, code: "unsupported_by_backend", reason: "session_partial")
+        })
+        let limit = SessionEventsRequest.indexingRetryLimit
+        for _ in 1..<limit {
+            await client.refreshSessionEvents(for: agent)
+            XCTAssertNotNil(client.sessionEventPollDelay(for: agent), "retried below the cap")
+        }
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(calls, limit)
+        XCTAssertEqual(client.sessionEvents["s1"]?.indexingGaveUp, true)
+        XCTAssertNil(client.sessionEventPollDelay(for: agent), "no timer past the cap")
+        XCTAssertEqual(client.sessionEvents["s1"]?.unavailable, false, "never final: opening again reads once more")
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(calls, limit + 1)
     }
 }

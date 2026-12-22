@@ -4,24 +4,79 @@
 
 use super::*;
 use crate::contract::cloud_transcript::{CloudTranscriptPage, CloudTranscriptParams};
+use agent_relay_node::relay::cloud_session::CloudAccess;
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
+use agent_relay_node::relay::workspace::Secret;
+use agent_relay_node::relay::{cloud_http, cloud_session};
+use std::time::Duration;
 
 /// The page size when none is asked for, and the most Cloud gives.
 const DEFAULT_LIMIT: u32 = 200;
 const MAX_LIMIT: u32 = 1000;
 
+/// Reads after the first that a `session_partial` answer gets, and the wait
+/// before each when Cloud names none: the session is in Cloud but its index
+/// is still catching up. A `Retry-After` Cloud gives is waited instead,
+/// between `MIN_ASKED_WAIT` and `MAX_ASKED_WAIT`.
+const PARTIAL_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
+const MIN_ASKED_WAIT: Duration = Duration::from_secs(1);
+const MAX_ASKED_WAIT: Duration = Duration::from_secs(10);
+
+/// What the app shows when the session is still being indexed after the
+/// retries: a state that clears on its own, not a failure.
+pub(super) const STILL_INDEXING: &str =
+    "This session is still being indexed. It will open in a moment; try again shortly.";
+
 pub(super) async fn read(
     core: &Arc<Core>,
     request: CloudTranscriptParams,
 ) -> Result<CloudTranscriptPage, RpcError> {
+    let query = events_query(core, &request)?;
+    let cloud = &core.plugins.cloud;
+    let response = read_with_retries(
+        |_| fetch(cloud.as_ref(), &query),
+        |wait| tokio::time::sleep(wait),
+    )
+    .await?;
+    page(&response)
+}
+
+/// `…/reflex/sessions/:id/events?order=desc&limit=…[&source=…][&cursor=…]`.
+pub(super) fn events_query(
+    core: &Arc<Core>,
+    request: &CloudTranscriptParams,
+) -> Result<String, RpcError> {
     let path = session_path(
         core,
         &SessionOverviewParams {
             session_id: request.session_id.clone(),
+            source: None,
         },
     )?;
+    query_for(&path, request)
+}
+
+fn query_for(path: &str, request: &CloudTranscriptParams) -> Result<String, RpcError> {
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut query = format!("{path}/events?order=desc&limit={limit}");
+    // Only a source Cloud reported; without one Cloud resolves it.
+    if let Some(source) = request.source.as_deref().map(str::trim) {
+        if source.len() > 512 {
+            return Err(RpcError::invalid_params(
+                "Give a session source of at most 512 characters.",
+            ));
+        }
+        if !source.is_empty() {
+            query.push_str("&source=");
+            query.push_str(&segment(source));
+        }
+    }
+    // The cursor is opaque: sent back byte for byte, only percent-encoded.
     if let Some(cursor) = request
         .cursor
         .as_deref()
@@ -30,13 +85,109 @@ pub(super) async fn read(
         query.push_str("&cursor=");
         query.push_str(&segment(cursor));
     }
-    let response = core
-        .plugins
-        .cloud
-        .request("GET", query, None)
+    Ok(query)
+}
+
+/// One read's outcome.
+pub(super) enum Fetched {
+    Page(Value),
+    /// A 503 or 501 whose reason is `session_partial`, with the
+    /// `Retry-After` it gave.
+    Indexing(Option<Duration>),
+    Failed(RpcError),
+}
+
+/// One GET with the account's bearer, kept as an answer so a
+/// `session_partial` reason in the body is seen (the plain request path
+/// keeps only a 5xx's status). A refused bearer is renewed once. Without a
+/// held credential the plain request path answers.
+async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
+    let Some((site, bearer)) = cloud.credential(None).await else {
+        return match cloud.request("GET", query.to_string(), None).await {
+            Ok(value) => Fetched::Page(value),
+            Err(error) => Fetched::Failed(overview_error(error)),
+        };
+    };
+    let send = |site: String, bearer: Secret| async move {
+        cloud_http::send_with_retry_after(
+            "GET",
+            format!("{}{query}", cloud_session::api_base(&site)),
+            Some(bearer.expose().to_string()),
+            None,
+            cloud_session::REQUEST_TIMEOUT,
+        )
         .await
-        .map_err(overview_error)?;
-    page(&response)
+    };
+    let mut answer = send(site, bearer.clone()).await;
+    if matches!(&answer, Ok((first, _)) if first.status == 401) {
+        answer = match cloud.credential(Some(bearer)).await {
+            Some((site, renewed)) => send(site, renewed).await,
+            None => return Fetched::Failed(overview_error(CloudError::Rejected)),
+        };
+    }
+    match answer {
+        Ok((answer, retry_after)) => classify(&answer, retry_after),
+        Err(unreachable) => Fetched::Failed(overview_error(CloudError::from(unreachable))),
+    }
+}
+
+/// A Cloud answer (and its `Retry-After`) as a page, `Indexing`, or the
+/// error the plain request path would have given.
+pub(super) fn classify(answer: &cloud_http::Answer, retry_after: Option<Duration>) -> Fetched {
+    if answer.ok() {
+        return Fetched::Page(answer.body.clone());
+    }
+    if is_session_partial(answer.status, &answer.body) {
+        return Fetched::Indexing(retry_after);
+    }
+    Fetched::Failed(overview_error(cloud_session::status_error(answer)))
+}
+
+/// A 503 or 501 that says the session is still being indexed: the read
+/// API's `{error: {code, reason: "session_partial"}}` or the control
+/// plane's `{error: "unsupported_by_backend", reason: "session_partial"}`.
+pub(super) fn is_session_partial(status: u16, body: &Value) -> bool {
+    if status != 503 && status != 501 {
+        return false;
+    }
+    let named = |value: &Value| value.as_str() == Some("session_partial");
+    named(&body["reason"]) || named(&body["error"]["reason"]) || named(&body["error"]["code"])
+}
+
+/// Reads until a page comes back, retrying `Indexing` up to
+/// `PARTIAL_WAITS.len()` times: after the `Retry-After` Cloud asked for
+/// (1–10 s), else the matching `PARTIAL_WAITS` entry. After the last it
+/// answers `STILL_INDEXING`, carrying the last asked delay as its retry-after.
+pub(super) async fn read_with_retries<F, Fut, S, SFut>(
+    mut fetch: F,
+    mut sleep: S,
+) -> Result<Value, RpcError>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = Fetched>,
+    S: FnMut(Duration) -> SFut,
+    SFut: std::future::Future<Output = ()>,
+{
+    let mut last_asked = None;
+    for attempt in 0..=PARTIAL_WAITS.len() {
+        match fetch(attempt).await {
+            Fetched::Page(value) => return Ok(value),
+            Fetched::Failed(error) => return Err(error),
+            Fetched::Indexing(asked) => {
+                last_asked = asked;
+                let Some(fallback) = PARTIAL_WAITS.get(attempt) else {
+                    break;
+                };
+                let wait = asked.map_or(*fallback, |asked| {
+                    asked.clamp(MIN_ASKED_WAIT, MAX_ASKED_WAIT)
+                });
+                sleep(wait).await;
+            }
+        }
+    }
+    let mut error = RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING);
+    error.retry_after_secs = last_asked.map(|asked| asked.as_secs().max(1));
+    Err(error)
 }
 
 /// Cloud's events page as transcript entries.
@@ -232,5 +383,171 @@ mod tests {
         assert!(page(&json!({"sessionId": "s"})).is_err());
         let end = page(&json!({"events": [], "nextCursor": null})).unwrap();
         assert!(end.entries.is_empty() && end.next_cursor.is_none());
+    }
+
+    fn params(source: Option<&str>, cursor: Option<&str>) -> CloudTranscriptParams {
+        CloudTranscriptParams {
+            session_id: "s".into(),
+            source: source.map(str::to_string),
+            cursor: cursor.map(str::to_string),
+            limit: None,
+        }
+    }
+
+    #[test]
+    fn a_reported_source_is_sent_and_the_cursor_returns_verbatim() {
+        let cursor = "b96c1:eyJvIjo0Mn0+/==&x";
+        let query = query_for(
+            "/workspaces/w/reflex/sessions/s",
+            &params(Some("claude"), Some(cursor)),
+        )
+        .unwrap();
+        let url = url::Url::parse(&format!("https://x{query}")).unwrap();
+        let pairs: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs["source"], "claude");
+        assert_eq!(
+            pairs["cursor"], cursor,
+            "the opaque cursor round-trips byte for byte"
+        );
+        assert_eq!(pairs["order"], "desc");
+        let named = query_for("/p", &params(Some("codex"), None)).unwrap();
+        assert_eq!(named, "/p/events?order=desc&limit=200&source=codex");
+        // Without a reported source it is left out and Cloud resolves it.
+        let unnamed = query_for("/p", &params(None, None)).unwrap();
+        assert_eq!(unnamed, "/p/events?order=desc&limit=200");
+        assert_eq!(query_for("/p", &params(Some(" "), None)).unwrap(), unnamed);
+        assert!(query_for("/p", &params(Some(&"x".repeat(513)), None)).is_err());
+    }
+
+    #[test]
+    fn session_partial_is_recognised_in_either_body() {
+        let native = json!({"error": {"code": "unavailable", "reason": "session_partial"}});
+        let control = json!({"error": "unsupported_by_backend", "reason": "session_partial"});
+        assert!(is_session_partial(503, &native));
+        assert!(is_session_partial(501, &control));
+        assert!(!is_session_partial(500, &native));
+        assert!(!is_session_partial(
+            503,
+            &json!({"error": "relayhistory_session_failed"})
+        ));
+        let answer = |status, body| cloud_http::Answer { status, body };
+        assert!(matches!(
+            classify(&answer(503, native), None),
+            Fetched::Indexing(None)
+        ));
+        assert!(matches!(
+            classify(&answer(200, json!({"events": []})), None),
+            Fetched::Page(_)
+        ));
+        let failed = answer(503, json!({"error": "relayhistory_session_failed"}));
+        match classify(&failed, Some(Duration::from_secs(5))) {
+            Fetched::Failed(error) => assert_ne!(error.message, STILL_INDEXING),
+            _ => panic!("another 503 is a failure"),
+        }
+    }
+
+    #[tokio::test]
+    async fn session_partial_is_retried_then_the_page_opens() {
+        let mut sleeps = Vec::new();
+        let mut answers = vec![
+            Fetched::Indexing(None),
+            Fetched::Indexing(None),
+            Fetched::Page(json!({"events": []})),
+        ]
+        .into_iter();
+        let mut fetches = 0;
+        let value = read_with_retries(
+            |_| {
+                fetches += 1;
+                std::future::ready(answers.next().unwrap())
+            },
+            |wait| {
+                sleeps.push(wait);
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(value, json!({"events": []}));
+        assert_eq!(fetches, 3);
+        assert_eq!(sleeps, [Duration::from_secs(1), Duration::from_secs(2)]);
+    }
+
+    #[tokio::test]
+    async fn indexing_retries_stop_at_the_cap_with_a_clear_message() {
+        let mut fetches = 0;
+        let mut sleeps = Vec::new();
+        let error = read_with_retries(
+            |_| {
+                fetches += 1;
+                std::future::ready(Fetched::Indexing(None))
+            },
+            |wait| {
+                sleeps.push(wait);
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(fetches, PARTIAL_WAITS.len() + 1);
+        assert_eq!(sleeps, PARTIAL_WAITS);
+        assert_eq!(error.message, STILL_INDEXING);
+        // Any other failure is answered at once, without a retry.
+        let mut fetches = 0;
+        let refused = read_with_retries(
+            |_| {
+                fetches += 1;
+                std::future::ready(Fetched::Failed(RpcError::invalid_params("no")))
+            },
+            |_| std::future::ready(()),
+        )
+        .await;
+        assert!(refused.is_err());
+        assert_eq!(fetches, 1);
+    }
+
+    #[tokio::test]
+    async fn the_asked_retry_after_is_waited_within_bounds() {
+        let asked = [Some(7), Some(0), Some(600), None].map(|s| s.map(Duration::from_secs));
+        let mut fetches = 0;
+        let mut sleeps = Vec::new();
+        let error = read_with_retries(
+            |attempt| {
+                fetches += 1;
+                std::future::ready(Fetched::Indexing(asked[attempt.min(3)]))
+            },
+            |wait| {
+                sleeps.push(wait);
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(fetches, 4);
+        // 7 s as asked, 0 raised to 1 s, 600 s capped at 10 s.
+        assert_eq!(sleeps, [7, 1, 10].map(Duration::from_secs));
+        assert_eq!(error.message, STILL_INDEXING);
+        assert_eq!(
+            error.retry_after_secs, None,
+            "the last answer asked for no delay"
+        );
+        // The last asked delay rides on the final error.
+        let error = read_with_retries(
+            |_| std::future::ready(Fetched::Indexing(Some(Duration::from_secs(30)))),
+            |_| std::future::ready(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.retry_after_secs, Some(30));
+    }
+
+    #[test]
+    fn a_session_partial_keeps_the_retry_after_it_gave() {
+        let answer = cloud_http::Answer {
+            status: 503,
+            body: json!({"error": "unavailable", "reason": "session_partial"}),
+        };
+        let asked = Some(Duration::from_secs(9));
+        assert!(matches!(classify(&answer, asked), Fetched::Indexing(got) if got == asked));
     }
 }

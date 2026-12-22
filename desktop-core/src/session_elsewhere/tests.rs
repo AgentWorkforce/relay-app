@@ -143,6 +143,7 @@ async fn a_server_without_the_list_and_a_signed_out_person_are_told_so() {
     let refusal = CloudError::Status {
         status: 400,
         message: Some("Invalid session parameter: owner".into()),
+        code: None,
     };
     let (_home, _, old) = core(true, vec![Err(refusal)]);
     let error = list(&old, SessionsElsewhereParams::default())

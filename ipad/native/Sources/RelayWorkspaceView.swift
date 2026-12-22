@@ -1433,6 +1433,12 @@ struct RelayWorkspaceView: View {
                                 Text(store.loaded ? "Newer session activity is not available for this session."
                                      : "Session activity is not available for this session.")
                                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                            } else if let store, store.indexing {
+                                Text(store.indexingGaveUp
+                                     ? "This session is still being indexed. Open it again in a moment to check."
+                                     : "This session is still being indexed. It will appear here shortly…")
+                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                    .accessibilityIdentifier("Session still indexing")
                             } else if let store, store.failures > 0 {
                                 Text(store.loaded ? "Session activity could not refresh. Retrying…"
                                      : "Session activity could not load. Retrying…")

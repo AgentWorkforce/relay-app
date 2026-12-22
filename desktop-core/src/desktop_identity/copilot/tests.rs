@@ -1,12 +1,12 @@
 //! Exercise native hooks against failed refreshes and contended sync work.
 use super::*;
-use agent_relay_node::relay::workspace::Secret;
-use serde_json::{json, Value};
 use crate::attestation_route::tests::{
     copilot::{hook_request, registered_copilot, rename::rename},
     Fixture, IN_REGISTERED, REGISTERED,
 };
+use agent_relay_node::relay::workspace::Secret;
 use agent_relay_node::relay::{cloud_session::CloudError, outbound::OutboundError};
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 async fn ask(f: &Fixture, tool: &str, budget: Duration) -> Result<Value, OutboundError> {
@@ -45,10 +45,12 @@ async fn unchanged_copilot_senders_survive_failed_and_backed_off_refreshes() {
             CloudError::Status {
                 status: 503,
                 message: None,
+                code: None,
             },
             CloudError::Status {
                 status: 403,
                 message: None,
+                code: None,
             },
         ] {
             let f = registered_copilot().await.unwrap();

@@ -48,6 +48,7 @@ pub use panes::Pane;
 pub enum Page {
     Sessions,
     Chat,
+    Agents,
     Messages,
     Settings(Pane),
 }
@@ -55,7 +56,7 @@ pub enum Page {
 impl Page {
     pub fn section(self) -> Section {
         match self {
-            Page::Sessions | Page::Chat | Page::Messages => Section::Mine,
+            Page::Sessions | Page::Chat | Page::Agents | Page::Messages => Section::Mine,
             Page::Settings(_) => Section::Settings,
         }
     }
@@ -65,6 +66,7 @@ impl Page {
         match self {
             Page::Sessions => "sessions",
             Page::Chat => "chat",
+            Page::Agents => "agents",
             Page::Messages => "messages",
             Page::Settings(_) => "settings",
         }
@@ -74,6 +76,7 @@ impl Page {
         match self {
             Page::Sessions => "Sessions",
             Page::Chat => crate::models::CHAT_TITLE,
+            Page::Agents => crate::models::task_tree::AGENTS_TITLE,
             Page::Messages => "Messages",
             Page::Settings(pane) => pane.title(),
         }
@@ -83,6 +86,7 @@ impl Page {
         match self {
             Page::Sessions => "This machine",
             Page::Chat => crate::models::CHAT_SUBTITLE,
+            Page::Agents => crate::models::task_tree::AGENTS_SUBTITLE,
             Page::Messages => "Message an agent by name or exact address.",
             Page::Settings(pane) => pane.subtitle(),
         }

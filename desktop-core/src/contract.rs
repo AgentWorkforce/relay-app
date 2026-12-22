@@ -16,6 +16,7 @@ pub mod replicas;
 pub mod service_callers;
 pub mod share;
 pub mod skip_panel;
+pub mod task_tree;
 pub mod tool_integrations;
 pub mod work_groups;
 
@@ -172,6 +173,10 @@ methods! {
 
     // Topics' pipeline source: work groups read as the signed-in person.
     WorkGroupsRead = "work_groups.read", NoParams => work_groups::WorkGroupsAnswer;
+
+    // The Agents page: orchestrators, the agents they spawned and their
+    // Relay tasks, read as the signed-in person.
+    TasksTree = "tasks.tree", NoParams => task_tree::TaskTreeAnswer;
 
     // The Skip panel: Skip summarizes the page shown and answers questions about it.
     SkipPanelState = "skip_panel.state", NoParams => skip_panel::SkipPanelState;

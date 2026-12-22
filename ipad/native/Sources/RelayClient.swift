@@ -342,12 +342,15 @@ struct RelayAPIError: LocalizedError {
 }
 
 /// The identifiers in an error body. Cloud routes report `{error, code}`;
-/// Relaycast nests the code in `error`; the reason is `error.reason`.
+/// Relaycast nests the code in `error`; the reason is `error.reason`, or a
+/// top-level `reason` (the self-hosted control plane's 501s:
+/// `{error: "unsupported_by_backend", reason}`).
 enum RelayErrorBody {
     static func identifiers(in json: JSONObject) -> (code: String, reason: String) {
         let problem = object(json["error"])
         let code = string(problem["code"]).isEmpty ? string(json["code"]) : string(problem["code"])
-        return (code, string(problem["reason"]))
+        let reason = string(problem["reason"]).isEmpty ? string(json["reason"]) : string(problem["reason"])
+        return (code, reason)
     }
 }
 
@@ -2235,7 +2238,9 @@ private enum SecureStore {
         let store = sessionEvents[agent.sessionID]
         return SessionEventPolling.interval(newestEventAt: store?.newest?.ts, chatActivityAt: chatActivityAt, now: now,
                                             failures: store?.failures ?? 0, unavailable: store?.unavailable ?? false,
-                                            unknownNotImplemented: store?.unknownNotImplemented ?? 0)
+                                            unknownNotImplemented: store?.unknownNotImplemented ?? 0,
+                                            indexingRetries: store?.indexing == true ? store?.indexingRetries ?? 0 : 0,
+                                            retryAfter: store?.indexingRetryAfter)
     }
 
     /// How long to wait before the next newest-page read of `agent`'s
@@ -2251,17 +2256,32 @@ private enum SecureStore {
     /// another. A failure keeps what is shown. Nothing once the server said
     /// the session is unavailable.
     func refreshSessionEvents(for agent: RelayAgent) async {
-        await readSessionEvents(agent.sessionID, available: sessionEventsAvailable(for: agent), older: false) { _ in
-            SessionEventsRequest.newest
+        await readSessionEvents(agent.sessionID, available: sessionEventsAvailable(for: agent), older: false) { [weak self] _ in
+            var spec = SessionEventsRequest.newest
+            spec.source = self?.sessionEventSource(for: agent)
+            return spec
         }
+    }
+
+    /// The stored source `agent`'s session is read by, only as the server
+    /// reported it: what the summary list gave, else the source of events it
+    /// already returned. Nil otherwise, and the server resolves the source
+    /// itself. Never guessed from the agent's harness: a wrong source is not
+    /// corrected server-side, and harness names are not stored sources.
+    func sessionEventSource(for agent: RelayAgent) -> String? {
+        let id = agent.sessionID
+        let candidates = [sessionSources[id], sessionEvents[id]?.newest?.key.source]
+        return candidates.lazy.compactMap { SessionSummaryRequest.usableSource($0) }.first
     }
 
     /// Reads the next older page, or the newest page again after the server
     /// dropped the cursor. Nothing once the start was reached or the
     /// session is unavailable.
     func loadOlderSessionEvents(for agent: RelayAgent) async {
-        await readSessionEvents(agent.sessionID, available: sessionEventsAvailable(for: agent), older: true) { store in
-            store.olderRequest
+        await readSessionEvents(agent.sessionID, available: sessionEventsAvailable(for: agent), older: true) { [weak self] store in
+            guard var spec = store.olderRequest else { return nil }
+            spec.source = self?.sessionEventSource(for: agent)
+            return spec
         }
     }
 
@@ -2308,7 +2328,8 @@ private enum SecureStore {
                 guard self.sessionEventsGeneration == generation else { return }
                 let failure = error as? RelayAPIError
                 self.sessionEvents[id]?.failed(status: failure?.status, code: failure?.code ?? "",
-                                               reason: failure?.reason ?? "", older: older)
+                                               reason: failure?.reason ?? "", older: older,
+                                               retryAfter: failure?.retryAfterSeconds.map(TimeInterval.init))
                 if SessionEventsRequest.accessRevoked(status: failure?.status) {
                     // This account may no longer read it: off the screen and the disk.
                     self.sessionEvents[id]?.forgetEvents()

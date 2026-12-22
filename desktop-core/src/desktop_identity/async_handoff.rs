@@ -99,7 +99,9 @@ impl DesktopIdentitySync {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .is_some_and(|declared| declared.account == *account && declared.generation == generation)
+            .is_some_and(|declared| {
+                declared.account == *account && declared.generation == generation
+            })
     }
 
     fn record_declared(&self, account: CloudAccount, generation: u64) {
@@ -167,8 +169,11 @@ impl Identities {
         let cloud = &self.plugins.cloud;
         cloud.account().is_some_and(|account| {
             let generation = cloud.identity_sync_generation();
-            self.state.declared_within(&account, generation, MARKERS_FOR)
-                || self.state.attempted_within(&account, generation, MARKERS_FOR)
+            self.state
+                .declared_within(&account, generation, MARKERS_FOR)
+                || self
+                    .state
+                    .attempted_within(&account, generation, MARKERS_FOR)
                 || (!self.state.attempted(&account, generation)
                     && self
                         .state
