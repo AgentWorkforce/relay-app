@@ -45,7 +45,7 @@ final class OutgoingReceiptTests: XCTestCase {
         let receipt = try decode(answer([row()]))
         XCTAssertEqual(receipt.settlement, .accepted(at: atDate))
         XCTAssertNil(receipt.explicitConsume)
-        XCTAssertEqual(receipt.label(sendState: "Sent"), "Accepted")
+        XCTAssertEqual(receipt.word(sendState: "Sent"), "Delivered")
         XCTAssertEqual(try decode(answer([row(state: "replied", extra: ["replied_at": at])])).settlement, .accepted(at: atDate))
     }
 
@@ -56,7 +56,7 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertEqual(receipt.settlement, .accepted(at: atDate))
         XCTAssertEqual(receipt.legacyCursorAt, atDate, "read_at is kept as a legacy cursor only")
         XCTAssertNil(receipt.explicitConsume, "no wire value yields an explicit consume")
-        XCTAssertEqual(receipt.label(sendState: "Sent"), "Accepted")
+        XCTAssertEqual(receipt.word(sendState: "Sent"), "Delivered")
     }
 
     func testSocketWriteWithoutAcceptanceIsNotAccepted() throws {
@@ -64,7 +64,7 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertEqual(try decode(answer([socketOnly])).settlement, .pending)
         XCTAssertEqual(try decode(answer([row(accepted: false)])).settlement, .pending, "an accepted state without accepted_at")
         XCTAssertEqual(try decode(answer([row(extra: ["accepted_at": "not a time"])])).settlement, .pending)
-        XCTAssertEqual(try decode(answer([socketOnly])).label(sendState: "Sent"), "Sent")
+        XCTAssertEqual(try decode(answer([socketOnly])).word(sendState: "Sent"), "Sent")
     }
 
     func testFailedAndDeadLetteredRowsShowDeliveryFailure() throws {
@@ -72,8 +72,8 @@ final class OutgoingReceiptTests: XCTestCase {
         let dead = try decode(answer([row(state: "failed", status: "dead_lettered", accepted: false, extra: ["dead_lettered_at": at])]))
         XCTAssertEqual(failed.settlement, .failed)
         XCTAssertEqual(dead.settlement, .failed)
-        XCTAssertEqual(failed.label(sendState: "Sent"), "Could not deliver")
-        XCTAssertEqual(dead.label(sendState: "Queued"), "Could not deliver")
+        XCTAssertEqual(failed.word(sendState: "Sent"), "Could not deliver")
+        XCTAssertEqual(dead.word(sendState: "Queued"), "Could not deliver")
     }
 
     func testUnknownStateIsUnknown() throws {
@@ -136,7 +136,7 @@ final class OutgoingReceiptTests: XCTestCase {
 
     private func label(_ row: [String: Any], isAgent: Bool = true) throws -> String {
         let bound = try XCTUnwrap(binding(isAgent: isAgent))
-        return OutgoingReceipt.decode(deliveries: answer([row]), for: bound).label(sendState: "Sent")
+        return OutgoingReceipt.decode(deliveries: answer([row]), for: bound).word(sendState: "Sent")
     }
 
     func testProvenConsumeForAnAgentIsRead() throws {
@@ -150,25 +150,25 @@ final class OutgoingReceiptTests: XCTestCase {
 
     func testSameEvidenceForAPersonOrUnknownKindIsOnlyAccepted() throws {
         XCTAssertEqual(try label(consumed(), isAgent: true), "Read")
-        XCTAssertEqual(try label(consumed(), isAgent: false), "Accepted", "a person's or unknown kind of recipient")
+        XCTAssertEqual(try label(consumed(), isAgent: false), "Delivered", "a person's or unknown kind of recipient")
     }
 
     func testConsumeWithoutSettlementIsNotRead() throws {
-        XCTAssertEqual(try label(consumed(settlement: nil)), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: nil)), "Accepted")
+        XCTAssertEqual(try label(consumed(settlement: nil)), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: nil)), "Delivered")
     }
 
     func testMismatchedBindingBetweenSettlementAndConsumeIsNotRead() throws {
-        XCTAssertEqual(try label(consumed(consume: ["adapter": "unit-adapter-2"])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["session_id": "s_unit_2"])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["turn_id": "t_unit_2"])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["turn_id": nil])), "Accepted", "null against a turn")
+        XCTAssertEqual(try label(consumed(consume: ["adapter": "unit-adapter-2"])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["session_id": "s_unit_2"])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["turn_id": "t_unit_2"])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["turn_id": nil])), "Delivered", "null against a turn")
     }
 
     func testConsumeForAnotherMessageRecipientOrDeliveryIsNotRead() throws {
         for key in ["message_id", "recipient_agent_id", "delivery_id"] {
-            XCTAssertEqual(try label(consumed(consume: [key: "x_unit_other"])), "Accepted", "consume \(key)")
-            XCTAssertEqual(try label(consumed(settlement: [key: "x_unit_other"])), "Accepted", "settlement \(key)")
+            XCTAssertEqual(try label(consumed(consume: [key: "x_unit_other"])), "Delivered", "consume \(key)")
+            XCTAssertEqual(try label(consumed(settlement: [key: "x_unit_other"])), "Delivered", "settlement \(key)")
         }
         var noDeliveryID = consumed()
         noDeliveryID["id"] = nil
@@ -176,30 +176,30 @@ final class OutgoingReceiptTests: XCTestCase {
     }
 
     func testWrongKindIsNotRead() throws {
-        XCTAssertEqual(try label(consumed(consume: ["kind": "native_accepted"])), "Accepted")
-        XCTAssertEqual(try label(consumed(settlement: ["kind": "explicit_consume"])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["kind": "read"])), "Accepted")
+        XCTAssertEqual(try label(consumed(consume: ["kind": "native_accepted"])), "Delivered")
+        XCTAssertEqual(try label(consumed(settlement: ["kind": "explicit_consume"])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["kind": "read"])), "Delivered")
     }
 
     func testMissingOrMalformedProvenanceIsNotRead() throws {
         for key in ["session_id", "recorded_at", "observed_at", "evidence_id", "adapter", "message_id",
                     "delivery_id", "recipient_agent_id", "kind"] {
-            XCTAssertEqual(try label(consumed(consume: [key: nil])), "Accepted", "no \(key)")
-            XCTAssertEqual(try label(consumed(consume: [key: ""])), "Accepted", "empty \(key)")
+            XCTAssertEqual(try label(consumed(consume: [key: nil])), "Delivered", "no \(key)")
+            XCTAssertEqual(try label(consumed(consume: [key: ""])), "Delivered", "empty \(key)")
         }
-        XCTAssertEqual(try label(consumed(consume: ["recorded_at": "not a time"])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["session_id": 7])), "Accepted")
-        XCTAssertEqual(try label(consumed(consume: ["source_at": at])), "Accepted", "source_at without source_authority")
-        XCTAssertEqual(try label(consumed(consume: ["source_authority": "unit-authority"])), "Accepted", "authority without time")
-        XCTAssertEqual(try label(consumed(settlement: ["consume_turn_id": "t_unit"])), "Accepted", "consume field on settlement")
+        XCTAssertEqual(try label(consumed(consume: ["recorded_at": "not a time"])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["session_id": 7])), "Delivered")
+        XCTAssertEqual(try label(consumed(consume: ["source_at": at])), "Delivered", "source_at without source_authority")
+        XCTAssertEqual(try label(consumed(consume: ["source_authority": "unit-authority"])), "Delivered", "authority without time")
+        XCTAssertEqual(try label(consumed(settlement: ["consume_turn_id": "t_unit"])), "Delivered", "consume field on settlement")
         var notObject = consumed()
         notObject["explicit_consume"] = "explicit_consume"
-        XCTAssertEqual(try label(notObject), "Accepted")
+        XCTAssertEqual(try label(notObject), "Delivered")
     }
 
     func testLegacyConsumedAckedAndReadAtAreAcceptedNotRead() throws {
-        XCTAssertEqual(try label(row(state: "consumed", status: "acked", extra: ["acked_at": at, "read_at": at])), "Accepted")
-        XCTAssertEqual(try label(row(state: "replied", extra: ["replied_at": at, "read_at": at])), "Accepted")
+        XCTAssertEqual(try label(row(state: "consumed", status: "acked", extra: ["acked_at": at, "read_at": at])), "Delivered")
+        XCTAssertEqual(try label(row(state: "replied", extra: ["replied_at": at, "read_at": at])), "Delivered")
     }
 
     func testConsumeWithoutAcceptanceIsNeitherReadNorAccepted() throws {
@@ -224,6 +224,55 @@ final class OutgoingReceiptTests: XCTestCase {
 
     // MARK: Label
 
+    func testLabelShowsTimesOnlyFromEvidence() throws {
+        let readAt = atDate.addingTimeInterval(180)
+        let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(readAt)
+        let read = try decode(answer([consumed(consume: ["recorded_at": iso])]))
+        let time = { (date: Date) in date.formatted(.dateTime.hour().minute()) }
+        XCTAssertEqual(read.label(sendState: "Sent", sentAt: atDate), "Delivered \(time(atDate)) · Read \(time(readAt))")
+        let accepted = try decode(answer([row(extra: ["read_at": at])]))
+        XCTAssertEqual(accepted.label(sendState: "Sent", sentAt: atDate), "Delivered \(time(atDate))", "read_at is not a read")
+        XCTAssertEqual(OutgoingReceipt.unknown.label(sendState: "Sent"), "Sent · delivery unknown")
+        XCTAssertEqual(OutgoingReceipt(settlement: .unknown, legacyCursorAt: atDate).label(sendState: "Queued"), "Queued · delivery unknown")
+        XCTAssertEqual(OutgoingReceipt(settlement: .pending).label(sendState: "Sent"), "Sent")
+        XCTAssertEqual(OutgoingReceipt(settlement: .failed).label(sendState: "Sent"), "Could not deliver")
+        let earlier = atDate.addingTimeInterval(-3 * 86_400)
+        XCTAssertEqual(accepted.label(sendState: "Sent", sentAt: earlier),
+                       "Delivered \(atDate.formatted(.dateTime.month(.abbreviated).day())) \(time(atDate))")
+    }
+
+    func testRecheckDelayIsShortOnlyForAnHourAfterSending() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-60), now: now), 30)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-3_599), now: now), 30)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-3_600), now: now), 300)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: nil, now: now), 300, "no send time: treated as old")
+    }
+
+    func testTimeCarriesTheDateOnlyOnAnotherDay() {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let sameDay = sent.addingTimeInterval(60)
+        XCTAssertEqual(OutgoingReceipt.time(sameDay, sentAt: sent), sameDay.formatted(.dateTime.hour().minute()))
+        XCTAssertEqual(OutgoingReceipt.time(sameDay, sentAt: nil), sameDay.formatted(.dateTime.hour().minute()))
+        let nextDay = sent.addingTimeInterval(2 * 86_400)
+        XCTAssertEqual(OutgoingReceipt.time(nextDay, sentAt: sent),
+                       "\(nextDay.formatted(.dateTime.month(.abbreviated).day())) \(nextDay.formatted(.dateTime.hour().minute()))")
+    }
+
+    func testNamedTargetTakesTheRecipientsIDFromTheAnswer() throws {
+        let named = { (data: [String: Any]) in
+            OutgoingReceipt.applying(data, to: .named("unit-recipient", isAgent: true, message: "m_unit_1", in: data), kept: nil)
+        }
+        XCTAssertNotNil(named(answer([consumed()]))?.explicitConsume)
+        XCTAssertNil(named(answer([row(name: "someone-else")])), "no row for the recipient")
+        XCTAssertNil(named(answer([row(), row(id: "a_unit_B")])), "two agents under one name")
+        XCTAssertNil(named(answer([row(id: nil)])), "a row without an agent ID")
+        XCTAssertNil(named(answer([row()], message: "m_unit_2")), "an answer for another message")
+        let gone = answer([])
+        XCTAssertEqual(OutgoingReceipt.applying(gone, to: .named("unit-recipient", isAgent: true, message: "m_unit_1", in: gone),
+                                                kept: named(answer([consumed()])))?.settlement, .unknown, "a removed row withdraws it")
+    }
+
     func testLabelForEachState() throws {
         let proven = try XCTUnwrap(ExplicitConsume(
             settlement: try XCTUnwrap(RecordedDeliveryEvidence(evidence("native_accepted"))),
@@ -236,14 +285,14 @@ final class OutgoingReceiptTests: XCTestCase {
                                          "metadata": ["source": "relay-desktop", "cli": "claude", "mobile_handoff_enabled": true]]).sentStateLabel
         XCTAssertEqual([ordinary, continuing, handoff], ["Sent", "Queued", "Queued"])
         for sendState in [ordinary, continuing, handoff] {
-            XCTAssertEqual(OutgoingReceipt.unknown.label(sendState: sendState), sendState)
-            XCTAssertEqual(OutgoingReceipt(settlement: .pending).label(sendState: sendState), sendState)
-            XCTAssertEqual(OutgoingReceipt(settlement: .failed).label(sendState: sendState), "Could not deliver")
-            XCTAssertEqual(OutgoingReceipt(settlement: .accepted(at: atDate), legacyCursorAt: atDate).label(sendState: sendState), "Accepted")
-            XCTAssertEqual(OutgoingReceipt(settlement: .unknown, legacyCursorAt: atDate).label(sendState: sendState), sendState,
+            XCTAssertEqual(OutgoingReceipt.unknown.word(sendState: sendState), sendState)
+            XCTAssertEqual(OutgoingReceipt(settlement: .pending).word(sendState: sendState), sendState)
+            XCTAssertEqual(OutgoingReceipt(settlement: .failed).word(sendState: sendState), "Could not deliver")
+            XCTAssertEqual(OutgoingReceipt(settlement: .accepted(at: atDate), legacyCursorAt: atDate).word(sendState: sendState), "Delivered")
+            XCTAssertEqual(OutgoingReceipt(settlement: .unknown, legacyCursorAt: atDate).word(sendState: sendState), sendState,
                            "a read cursor alone is no receipt")
-            XCTAssertEqual(OutgoingReceipt(settlement: .accepted(at: atDate), explicitConsume: proven).label(sendState: sendState), "Read")
-            XCTAssertEqual(OutgoingReceipt(settlement: .pending, explicitConsume: proven).label(sendState: sendState), sendState,
+            XCTAssertEqual(OutgoingReceipt(settlement: .accepted(at: atDate), explicitConsume: proven).word(sendState: sendState), "Read")
+            XCTAssertEqual(OutgoingReceipt(settlement: .pending, explicitConsume: proven).word(sendState: sendState), sendState,
                            "no consume without acceptance")
         }
     }
@@ -356,7 +405,7 @@ final class OutgoingReceiptTests: XCTestCase {
         var noID = rowWith(id: "d_unit")
         noID["id"] = nil
         XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([noID]), for: bound), .unknown, "accepted_at but no id")
-        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([noID]), for: bound).label(sendState: "Sent"), "Sent")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([noID]), for: bound).word(sendState: "Sent"), "Sent")
         var emptyID = rowWith(id: "")
         XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([emptyID]), for: bound), .unknown, "an empty id")
         emptyID["id"] = 7
@@ -365,7 +414,7 @@ final class OutgoingReceiptTests: XCTestCase {
         var consumed = rowWith(id: "")
         consumed["settlement"] = evidence("native_accepted", ["delivery_id": ""])
         consumed["explicit_consume"] = evidence("explicit_consume", ["delivery_id": ""])
-        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([consumed]), for: bound).label(sendState: "Sent"), "Sent")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([consumed]), for: bound).word(sendState: "Sent"), "Sent")
         // A row with an id, pinned, is unaffected.
         XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one")]), for: bound, pinnedDelivery: "d_one")
                        .settlement, .accepted(at: atDate))
@@ -456,18 +505,18 @@ final class OutgoingReceiptTests: XCTestCase {
         var redacted = rowWith(id: "d_unit")
         redacted["explicit_consume"] = NSNull()
         let afterRedaction = try XCTUnwrap(OutgoingReceipt.applying(answer([redacted]), for: bound, kept: read))
-        XCTAssertEqual(afterRedaction.label(sendState: "Sent"), "Accepted")
+        XCTAssertEqual(afterRedaction.word(sendState: "Sent"), "Delivered")
         // accepted_at gone: the send state.
         let afterRemoval = try XCTUnwrap(OutgoingReceipt.applying(answer([rowWith(id: "d_unit", accepted: false)]), for: bound, kept: accepted))
         XCTAssertEqual(afterRemoval.settlement, .pending)
-        XCTAssertEqual(afterRemoval.label(sendState: "Sent"), "Sent")
+        XCTAssertEqual(afterRemoval.word(sendState: "Sent"), "Sent")
         // The pinned row gone, or another single row in its place: unknown,
         // the pin kept so the other row never takes over.
         for rows in [[], [rowWith(id: "d_other")], [rowWith(id: "d_unit"), rowWith(id: "d_unit")]] {
             let withdrawn = try XCTUnwrap(OutgoingReceipt.applying(answer(rows), for: bound, kept: accepted))
             XCTAssertEqual(withdrawn.settlement, .unknown)
             XCTAssertEqual(withdrawn.deliveryID, "d_unit")
-            XCTAssertEqual(withdrawn.label(sendState: "Sent"), "Sent")
+            XCTAssertEqual(withdrawn.word(sendState: "Sent"), "Sent")
             XCTAssertEqual(OutgoingReceipt.applying(answer([rowWith(id: "d_other")]), for: bound, kept: withdrawn)?.settlement,
                            .unknown, "still pinned")
         }
@@ -494,15 +543,15 @@ final class OutgoingReceiptTests: XCTestCase {
         stateless["state"] = nil
         var mystery = rowWith(id: "d_unit")
         mystery["state"] = "mystery"
-        let label = { (receipt: OutgoingReceipt?) in receipt?.label(sendState: "Sent") ?? "Sent" }
+        let label = { (receipt: OutgoingReceipt?) in receipt?.word(sendState: "Sent") ?? "Sent" }
 
-        XCTAssertEqual(label(OutgoingReceipt.applying(answer([stateless]), for: bound, kept: accepted)), "Accepted")
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([stateless]), for: bound, kept: accepted)), "Delivered")
         XCTAssertEqual(label(OutgoingReceipt.applying(answer([mystery]), for: bound, kept: read)), "Read")
         // A recognised update still withdraws.
         XCTAssertEqual(label(OutgoingReceipt.applying(answer([rowWith(id: "d_unit", accepted: false)]), for: bound, kept: accepted)), "Sent")
         var consumeRemoved = rowWith(id: "d_unit")
         consumeRemoved["explicit_consume"] = NSNull()
-        XCTAssertEqual(label(OutgoingReceipt.applying(answer([consumeRemoved]), for: bound, kept: read)), "Accepted")
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([consumeRemoved]), for: bound, kept: read)), "Delivered")
         // A first answer is never granted by it, accepted_at or not.
         XCTAssertNil(OutgoingReceipt.applying(answer([mystery]), for: bound, kept: nil))
         XCTAssertNil(OutgoingReceipt.applying(answer([stateless]), for: bound, kept: nil))
