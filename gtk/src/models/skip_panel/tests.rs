@@ -479,12 +479,39 @@ fn a_failed_first_summary_is_tried_again_on_a_backoff_or_a_change() {
 fn home_questions_follow_the_conversation() {
     let starters = home_questions(true, &[]);
     assert_eq!(
-        starters.iter().map(|q| q.0.as_str()).collect::<Vec<_>>(),
-        ["Summarize today", "Check other machines", "Find overlaps"]
+        starters
+            .iter()
+            .map(|q| q.label.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "What did my agents finish today?",
+            "What did the agents get done this week?",
+            "Where are agents stuck right now?",
+            "Which agents ran into each other?",
+            "What's running on my other machines?",
+        ]
     );
+    // Skip has no cost data, so spend is not offered.
+    assert!(!starters.iter().any(|q| q.label.contains("cost")));
+    let machines: Vec<_> = starters.iter().filter(|q| q.other_machines).collect();
+    assert_eq!(machines.len(), 1);
     assert_eq!(
-        home_questions(false, &["Which ones?".into()])[0].1,
+        machines[0].prompt,
+        crate::models::HOME_OTHER_MACHINES_PROMPT
+    );
+    assert!(starters
+        .iter()
+        .filter(|q| !q.other_machines)
+        .all(|q| q.prompt == q.label));
+    assert_eq!(
+        home_questions(false, &["Which ones?".into()])[0].prompt,
         "Which ones?"
     );
-    assert!(!home_questions(false, &[]).is_empty());
+    assert_eq!(
+        home_questions(false, &[])
+            .iter()
+            .map(|q| q.label.as_str())
+            .collect::<Vec<_>>(),
+        ["What needs me next?", "Where are agents stuck right now?"]
+    );
 }

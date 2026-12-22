@@ -7,25 +7,53 @@ use super::LocalSessionRow;
 use agent_relay_desktop_core::contract::skip_panel::{SkipAppAction, SkipAppActionKind, SkipTurn};
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
-pub fn home_questions(empty: bool, follow_ups: &[String]) -> Vec<(String, String)> {
+/// A Suggestions row on Home: its icon, what it says and what it asks
+/// Skip. The Mac's `HomeQuestion`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeQuestion {
+    pub icon: &'static str,
+    pub label: String,
+    pub prompt: String,
+    /// Sends the other machines' agent counts with the question.
+    pub other_machines: bool,
+}
+
+impl HomeQuestion {
+    fn new(icon: &'static str, label: &str) -> HomeQuestion {
+        HomeQuestion {
+            icon,
+            label: label.into(),
+            prompt: label.into(),
+            other_machines: false,
+        }
+    }
+}
+
+/// Before anything is asked, what Skip can answer from this computer's
+/// sessions, tasks and machines (spend isn't offered: Skip is given no cost
+/// data); afterwards, Skip's own follow-ups.
+pub fn home_questions(empty: bool, follow_ups: &[String]) -> Vec<HomeQuestion> {
     let prompts = super::HOME_SUGGESTIONS;
     if empty {
         return vec![
-            ("Summarize today".into(), prompts[0].into()),
-            ("Check other machines".into(), "Summarize the other machines and their agent counts. Do not infer task status from counts.".into()),
-            ("Find overlaps".into(), prompts[3].into()),
+            HomeQuestion::new("emblem-ok-symbolic", prompts[0]),
+            HomeQuestion::new("view-list-bullet-symbolic", prompts[1]),
+            HomeQuestion::new("dialog-warning-symbolic", prompts[2]),
+            HomeQuestion::new("media-playlist-shuffle-symbolic", prompts[3]),
+            HomeQuestion {
+                prompt: super::HOME_OTHER_MACHINES_PROMPT.into(),
+                other_machines: true,
+                ..HomeQuestion::new("computer-symbolic", super::HOME_OTHER_MACHINES)
+            },
         ];
     }
-    if follow_ups.is_empty() {
-        return [prompts[2], prompts[1]]
-            .into_iter()
-            .map(|q| (q.into(), q.into()))
-            .collect();
-    }
-    follow_ups
-        .iter()
-        .take(3)
-        .map(|q| (q.clone(), q.clone()))
+    let next: Vec<&str> = if follow_ups.is_empty() {
+        vec![prompts[4], prompts[2]]
+    } else {
+        follow_ups.iter().take(3).map(String::as_str).collect()
+    };
+    next.into_iter()
+        .map(|q| HomeQuestion::new("mail-reply-sender-symbolic", q))
         .collect()
 }
 

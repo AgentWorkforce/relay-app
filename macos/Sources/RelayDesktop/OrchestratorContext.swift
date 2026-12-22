@@ -1,133 +1,219 @@
 import RelayDesktopCore
 import SwiftUI
 
-/// The same context picker is used by + and by typing @. References remain
-/// readable and editable in the draft, including the qualified session id.
-struct OrchestratorContextButton: View {
-    @Environment(AppModel.self) private var model
-    @Binding var draft: String
-    @Binding var scopes: [OrchestratorScope]
-    @State private var showing = false
-    @State private var category: Kind?
-    @State private var search = ""
+/// Whether the + menu is open, and on which kind. Home owns it, so the
+/// + in the composer and the menu below it share it.
+struct AskTrayState: Equatable {
+    var open = false
+    var kind: AskContextKind?
+    var search = ""
+}
 
-    enum Kind: String, CaseIterable {
-        case task = "Task", person = "Person", agent = "Agent", session = "Session", time = "Time"
-        var detail: String {
-            switch self {
-            case .task: "One task and its agents"
-            case .person: "Only one person's agents"
-            case .agent: "One agent's sessions"
-            case .session: "One of the latest sessions"
-            case .time: "Today, this week or this month"
-            }
+/// What the + menu can narrow a question to. Each kind is backed by data
+/// this computer already has; see `AskContextTray.choices`.
+enum AskContextKind: String, CaseIterable {
+    case task = "Task", person = "Person", agent = "Agent", session = "Session", time = "Time"
+
+    var detail: String {
+        switch self {
+        case .task: "One task and its agents"
+        case .person: "Only one person's agents"
+        case .agent: "One agent's sessions"
+        case .session: "One of the latest sessions"
+        case .time: "Today, this week or this month"
         }
     }
+
+    var icon: String { Self.icon(forScope: rawValue) }
+
+    /// A chosen context's symbol, by its `OrchestratorScope.kind`.
+    static func icon(forScope kind: String) -> String {
+        switch kind {
+        case "Task": "checklist.unchecked"
+        case "Person": "person"
+        case "Agent": "cpu"
+        case "Session", "Sessions": "apple.terminal"
+        case "Time": "calendar"
+        case "Machines": "desktopcomputer"
+        default: "tag"
+        }
+    }
+}
+
+/// The + and @ menu, as a card under the composer: "Ask about" and the
+/// kinds, then one kind's options. A choice becomes a chip above the draft
+/// and its evidence goes with the next question; references stay readable
+/// and editable in the draft, including the qualified session id.
+/// `gtk/src/ui/skip_panel/context.rs` draws the same.
+struct AskContextTray: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.uiZoom) private var zoom
+    @Binding var tray: AskTrayState
+    @Binding var draft: String
+    @Binding var scopes: [OrchestratorScope]
+
     struct Choice: Identifiable {
         let id: String
         let title: String
+        /// Short words beside the name, as the menu shows them.
+        let hint: String
+        /// The evidence Skip is given with the question.
         let detail: String
         let reference: String
         var sessionIDs: Set<String> = []
     }
 
     var body: some View {
-        Button { category = nil; search = ""; showing.toggle() } label: {
-            Image(systemName: "plus").zoomFont(size: 18).zoomFrame(width: 30, height: 30)
-        }
-        .buttonStyle(NavButtonStyle(kind: .icon))
-        .accessibilityLabel("Add context")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                if let category {
-                    Button { self.category = nil; search = "" } label: {
-                        Label(category.rawValue, systemImage: "chevron.left")
-                    }.buttonStyle(CloudControlStyle(flat: true))
-                    TextField("Search \(category.rawValue.lowercased())", text: $search)
-                        .textFieldStyle(.roundedBorder)
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            let choices = choices(category).filter {
-                                search.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(search)
-                            }
-                            let owner = model.readIdentity
-                            let token = model.skipPanel.contextSelectionToken
-                            if choices.isEmpty {
-                                Text("No \(category.rawValue.lowercased()) context available.")
-                                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(8)
-                            }
-                            ForEach(choices) { choice in
-                                Button { insert(choice, kind: category, owner: owner, token: token) } label: {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(choice.title).zoomFont(size: 13).lineLimit(2)
-                                        if !choice.detail.isEmpty {
-                                            Text(choice.detail).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).lineLimit(2)
-                                        }
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(CloudControlStyle(flat: true, height: 48))
-                            }
+        VStack(alignment: .leading, spacing: 0) {
+            if let kind = tray.kind {
+                options(kind)
+            } else {
+                Text(HomeCopy.askAbout).zoomFont(size: 12, weight: .medium).foregroundStyle(CloudTheme.secondary)
+                    .zoomPadding(.horizontal, 10).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
+                ForEach(AskContextKind.allCases, id: \.self) { kind in
+                    Button { tray.kind = kind; tray.search = "" } label: {
+                        HStack(spacing: zoom.scale(10)) {
+                            Image(systemName: kind.icon).zoomFont(size: 14).zoomFrame(width: 16)
+                                .foregroundStyle(CloudTheme.secondary).accessibilityHidden(true)
+                            Text(kind.rawValue).zoomFont(size: 14).fixedSize()
+                            Text(kind.detail).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                         }
-                    }.zoomFrame(maxHeight: 300)
-                } else {
-                    Text("Ask about").zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-                    ForEach(Kind.allCases, id: \.self) { kind in
-                        Button { category = kind } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(kind.rawValue).zoomFont(size: 13)
-                                Text(kind.detail).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.buttonStyle(CloudControlStyle(flat: true, height: 48))
                     }
+                    .buttonStyle(AskRowStyle(minHeight: 36, horizontalPadding: 10, trailing: "chevron.right"))
+                    .accessibilityLabel("\(kind.rawValue): \(kind.detail)")
                 }
-            }.zoomPadding(14).zoomFrame(width: 320)
-        }
-        .onChange(of: draft) { _, text in
-            if text == "@" || text.hasSuffix(" @") || text.hasSuffix("\n@") {
-                category = nil; search = ""; showing = true
             }
         }
-        .onChange(of: model.readIdentity) { showing = false; category = nil; search = "" }
-        .task(id: showing) {
-            if showing { await model.refreshWorkGroups(); await model.relay.refresh(.roster) }
+        .zoomPadding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CloudTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CloudTheme.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: zoom.scale(20), y: zoom.scale(16))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(HomeCopy.askAbout)
+    }
+
+    @ViewBuilder private func options(_ kind: AskContextKind) -> some View {
+        let owner = model.readIdentity
+        let token = model.skipPanel.contextSelectionToken
+        let all = choices(kind)
+        let query = tray.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = all.filter { query.isEmpty || ($0.title + " " + $0.hint).localizedCaseInsensitiveContains(query) }
+        Button { tray.kind = nil; tray.search = "" } label: {
+            HStack(spacing: zoom.scale(4)) {
+                Image(systemName: "chevron.left").zoomFont(size: 11, weight: .medium)
+                Text(kind.rawValue).zoomFont(size: 12, weight: .medium)
+            }
+            .foregroundStyle(CloudTheme.secondary)
+            .zoomPadding(.leading, 4).zoomPadding(.trailing, 8).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).actionCursor()
+        .accessibilityLabel("Back to Ask about")
+        if all.count > 8 {
+            TextField("Search \(kind.rawValue.lowercased())", text: $tray.search)
+                .textFieldStyle(.plain).zoomFont(size: 13)
+                .zoomPadding(.horizontal, 10).zoomFrame(height: 30)
+                .background(CloudTheme.muted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .zoomPadding(.horizontal, 4).zoomPadding(.bottom, 4)
+        }
+        if shown.isEmpty {
+            Text(all.isEmpty ? "No \(kind.rawValue.lowercased()) context available." : "Nothing called “\(query)”")
+                .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(10)
+        } else {
+            // A short list sits in the card; a long one scrolls within it.
+            if shown.count > 8 {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { optionRows(shown, kind: kind, owner: owner, token: token) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .zoomFrame(height: 300)
+            } else {
+                optionRows(shown, kind: kind, owner: owner, token: token)
+            }
         }
     }
 
-    private func insert(_ choice: Choice, kind: Kind, owner: String, token: SkipPanelModel.ContextSelectionToken) {
+    @ViewBuilder private func optionRows(_ shown: [Choice], kind: AskContextKind, owner: String,
+                                         token: SkipPanelModel.ContextSelectionToken) -> some View {
+        ForEach(shown) { choice in
+            let picked = scopes.contains { $0.id == choice.reference }
+            Button { insert(choice, kind: kind, owner: owner, token: token) } label: {
+                HStack(spacing: zoom.scale(10)) {
+                    Text(verbatim: choice.title).zoomFont(size: 14).lineLimit(1).truncationMode(.tail)
+                        .layoutPriority(1)
+                    if !choice.hint.isEmpty {
+                        Text(verbatim: choice.hint).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(AskRowStyle(minHeight: 36, horizontalPadding: 10,
+                                     trailing: picked ? "checkmark" : nil, trailingColor: CloudTheme.ring))
+            .accessibilityAddTraits(picked ? .isSelected : [])
+        }
+    }
+
+    private func insert(_ choice: Choice, kind: AskContextKind, owner: String, token: SkipPanelModel.ContextSelectionToken) {
         guard model.isCoreConnected, owner == model.readIdentity,
               model.skipPanel.captureContext(reference: choice.reference, text: choice.detail, token: token, sessionIDs: choice.sessionIDs) else {
-            showing = false
+            tray = AskTrayState()
             return
         }
         if draft.hasSuffix("@") { draft.removeLast() }
         if !scopes.contains(where: { $0.id == choice.reference }) {
             scopes.append(OrchestratorScope(kind: kind.rawValue, title: choice.title, reference: choice.reference))
         }
-        showing = false
+        tray = AskTrayState()
     }
 
-    private func choices(_ kind: Kind) -> [Choice] {
+    private func choices(_ kind: AskContextKind) -> [Choice] {
         let visible = model.skipPanel.visibleSessions(owner: model.readIdentity).filter { !model.hiddenSessionIDs.contains($0.id) }
         let dependencies = Set(visible.map(\.id))
         switch kind {
         case .task:
             return (model.workGroupTopics ?? []).compactMap { topic in
                 guard let (scope, detail) = OrchestratorEvidence.task(topic, visible: visible) else { return nil }
-                return Choice(id: topic.id, title: scope.title, detail: detail, reference: scope.reference, sessionIDs: dependencies)
+                return Choice(id: topic.id, title: scope.title, hint: "", detail: detail, reference: scope.reference, sessionIDs: dependencies)
             }
         case .person, .agent:
             return model.relay.roster.filter { $0.kind == (kind == .person ? "human" : "agent") }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 .map { agent in Choice(id: agent.address ?? agent.name, title: agent.name,
+                    hint: kind == .agent ? (agent.provider ?? "") : "",
                     detail: agent.description + "\n" + OrchestratorEvidence.metadata(OrchestratorEvidence.rosterRows(agent, roster: model.relay.roster, visible: visible)),
                     reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]", sessionIDs: dependencies) }
         case .session:
             return visible.map {
-                Choice(id: $0.id, title: $0.title, detail: SkipPageDescriber.session($0, entries: model.skipPanel.transcript?.id == $0.id ? model.skipPanel.transcript?.entries ?? [] : []).text,
+                Choice(id: $0.id, title: $0.title,
+                       hint: [$0.source, $0.agentName.map { "@\($0)" }].compactMap { $0 }.joined(separator: " · "),
+                       detail: SkipPageDescriber.session($0, entries: model.skipPanel.transcript?.id == $0.id ? model.skipPanel.transcript?.entries ?? [] : []).text,
                        reference: "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]", sessionIDs: [$0.id])
             }
         case .time:
-            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, detail: OrchestratorEvidence.metadata(visible, period: $0), reference: "[Time: \($0)]", sessionIDs: dependencies) }
+            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, hint: "", detail: OrchestratorEvidence.metadata(visible, period: $0), reference: "[Time: \($0)]", sessionIDs: dependencies) }
         }
+    }
+}
+
+/// Opens the menu when @ is typed at the start of a word, closes it on a
+/// change of account, and reads tasks and the roster while it is open.
+struct AskTrayDriver: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var tray: AskTrayState
+    let draft: String
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: draft) { _, text in
+                if text == "@" || text.hasSuffix(" @") || text.hasSuffix("\n@") {
+                    tray = AskTrayState(open: true)
+                }
+            }
+            .onChange(of: model.readIdentity) { tray = AskTrayState() }
+            .onExitCommand { if tray.open { tray = AskTrayState() } }
+            .task(id: tray.open) {
+                if tray.open { await model.refreshWorkGroups(); await model.relay.refresh(.roster) }
+            }
     }
 }
 

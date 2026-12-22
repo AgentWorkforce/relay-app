@@ -19,22 +19,35 @@ enum HomeCopy {
     static let dismiss = "Dismiss"
     static let onThisCall = "On calls with the Orchestrator"
     static let suggestionsTitle = "Suggestions"
+    /// The heading's lead-in and the words that rotate after it.
+    static let headingLead = "Ask about your"
+    static let headingWords = ["agents", "sessions", "tasks", "overlaps", "team", "spend"]
+    static let addContext = "Add context"
+    static let askAbout = "Ask about"
+    static let openInbox = "Open Inbox"
     static let suggestions = [
-        "What did the agents get done today?",
+        "What did my agents finish today?",
+        "What did the agents get done this week?",
         "Where are agents stuck right now?",
+        "Which agents ran into each other?",
         "What needs me next?",
-        "Which agents are working on the same thing?",
     ]
-    static let starters = [
-        ("Summarize today", suggestions[0]),
-        ("Check other machines", "Summarize the other machines and their agent counts. Do not infer task status from counts."),
-        ("Find overlaps", suggestions[3]),
+    static let otherMachines = "What's running on my other machines?"
+    static let otherMachinesPrompt = "Summarize the other machines and their agent counts. Do not infer task status from counts."
+    /// What Skip can answer from this computer's sessions, tasks and
+    /// machines; spend isn't offered because Skip is given no cost data.
+    static let starters: [HomeQuestion] = [
+        HomeQuestion(icon: "checkmark.circle", label: suggestions[0]),
+        HomeQuestion(icon: "checklist", label: suggestions[1]),
+        HomeQuestion(icon: "exclamationmark.circle", label: suggestions[2]),
+        HomeQuestion(icon: "arrow.left.arrow.right", label: suggestions[3]),
+        HomeQuestion(icon: "desktopcomputer", label: otherMachines, prompt: otherMachinesPrompt, otherMachines: true),
     ]
 
-    static func questions(empty: Bool, followUps: [String]) -> [(String, String)] {
+    static func questions(empty: Bool, followUps: [String]) -> [HomeQuestion] {
         if empty { return starters }
-        let next = followUps.isEmpty ? [suggestions[2], suggestions[1]] : followUps
-        return next.prefix(3).map { ($0, $0) }
+        let next = followUps.isEmpty ? [suggestions[4], suggestions[2]] : followUps
+        return next.prefix(3).map { HomeQuestion(icon: "arrow.turn.down.right", label: $0) }
     }
 
     static let currentWork = "Current work"
@@ -43,6 +56,19 @@ enum HomeCopy {
     static let empty = "No current work yet. The Orchestrator groups your sessions into projects as your agents work."
     static let tryAgain = "Try again"
     static let notOnThisComputer = "That chat isn't on this computer."
+}
+
+/// A Suggestions row: what it says, and what it asks Skip.
+struct HomeQuestion: Equatable {
+    let icon: String
+    let label: String
+    var prompt: String
+    /// Sends the other machines' agent counts with the question.
+    var otherMachines = false
+
+    init(icon: String, label: String, prompt: String? = nil, otherMachines: Bool = false) {
+        self.icon = icon; self.label = label; self.prompt = prompt ?? label; self.otherMachines = otherMachines
+    }
 }
 
 /// Local-provider conversation, only mounted after capability verification.
@@ -84,24 +110,30 @@ private struct HomeConversation: View {
     @Bindable var panel: SkipPanelModel
     @Environment(\.uiZoom) private var zoom
     @FocusState private var composerFocused: Bool
+    @State private var tray = AskTrayState()
 
     var body: some View {
         let turns = panel.thread?.turns ?? []
+        let empty = turns.isEmpty
+        let idle = !panel.isAsking && !panel.conversation.isOnCall && !panel.dictation.isOn
         let ownsSpeech = panel.speechFeedbackIsCurrent(owner: model.readIdentity) && model.isCoreConnected
-        VStack(alignment: .leading, spacing: zoom.scale(16)) {
-            if turns.isEmpty {
-                HStack(spacing: zoom.scale(10)) {
-                    BrandMarkView(width: 28)
-                    Text(HomeCopy.heading).zoomFont(size: 24, weight: .medium)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, zoom.scale(24)).padding(.bottom, zoom.scale(12))
+        // Before anything is asked: the heading, the composer, then
+        // Suggestions (or the + menu over them), as in the design. Once a
+        // conversation starts, the composer stays last.
+        VStack(alignment: .leading, spacing: zoom.scale(empty ? 24 : 16)) {
+            if empty {
+                HomeRotatingHeading()
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, zoom.scale(24))
             }
             ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                 SkipTurnRow(turn: SkipTurn(content: turn.role == "user" ? OrchestratorDraft.visible(turn.content) : turn.content, role: turn.role))
             }
-            if !panel.isAsking && !panel.conversation.isOnCall && !panel.dictation.isOn {
-                shortcuts(answer: turns.last?.role == "assistant" ? turns.last?.content : nil, empty: turns.isEmpty)
+            if idle && !empty {
+                shortcuts(answer: turns.last?.role == "assistant" ? turns.last?.content : nil, empty: false)
+            }
+            if tray.open && !empty {
+                AskContextTray(tray: $tray, draft: $panel.draft, scopes: $panel.scopes)
             }
             if panel.isAsking {
                 HStack(spacing: 6) {
@@ -136,10 +168,18 @@ private struct HomeConversation: View {
             if ownsSpeech, let error = panel.conversation.error ?? panel.dictation.error {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
             }
-            composer
-            Text("Using \(panel.providerName) on this computer")
-                .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+            VStack(alignment: .leading, spacing: zoom.scale(8)) {
+                composer
+                Text("Using \(panel.providerName) on this computer")
+                    .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+            }
+            if empty && tray.open {
+                AskContextTray(tray: $tray, draft: $panel.draft, scopes: $panel.scopes)
+            } else if empty && idle {
+                shortcuts(answer: nil, empty: true)
+            }
         }
+        .modifier(AskTrayDriver(tray: $tray, draft: panel.draft))
         .onChange(of: panel.scopes) { composerFocused = true }
         .task(id: panel.contextSelectionToken) {
             panel.dictation.refreshAvailability()
@@ -161,13 +201,11 @@ private struct HomeConversation: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(panel.scopes) { scope in
-                            HStack(spacing: 6) {
-                                Text(scope.title).lineLimit(1)
-                                Button { panel.scopes.removeAll { $0.id == scope.id } } label: { Image(systemName: "xmark").zoomFont(size: 9) }
-                                    .buttonStyle(.plain).accessibilityLabel("Remove \(scope.kind.lowercased()) \(scope.title)")
-                            }.zoomFont(size: 12).zoomPadding(6).background(CloudTheme.muted, in: RoundedRectangle(cornerRadius: 5))
+                            AskContextChip(scope: OrchestratorScopeView(kind: scope.kind, title: scope.title)) {
+                                panel.scopes.removeAll { $0.id == scope.id }
+                            }
                         }
-                    }
+                    }.zoomPadding(1)
                 }
             }
             TextField(HomeCopy.placeholder, text: ownedDraft, axis: .vertical)
@@ -175,7 +213,7 @@ private struct HomeConversation: View {
                 .accessibilityLabel("Ask the Orchestrator").focused($composerFocused)
             HStack(spacing: zoom.scale(8)) {
                 let token = panel.contextSelectionToken
-                OrchestratorContextButton(draft: $panel.draft, scopes: $panel.scopes)
+                AskPlusButton(tray: $tray)
                 Spacer(minLength: 0)
                 Button { dictate(token: token) } label: {
                     Image(systemName: panel.dictation.isOn ? "mic.fill" : "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
@@ -221,21 +259,21 @@ private struct HomeConversation: View {
         let links = panel.visibleSessions(owner: owner).filter {
             !model.hiddenSessionIDs.contains($0.id) && answer?.contains("[id: \($0.id)]") == true
         }
-        return VStack(alignment: .leading, spacing: 8) {
-            ForEach(links.prefix(4), id: \.id) { row in
+        let row = AskRowStyle(trailing: "arrow.right", revealTrailing: true)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(links.prefix(4), id: \.id) { link in
                 Button {
                     guard owner == model.readIdentity, token == panel.contextSelectionToken,
-                          !model.hiddenSessionIDs.contains(row.id),
-                          let current = panel.visibleSessions(owner: owner).first(where: { $0.id == row.id }) else { return }
+                          !model.hiddenSessionIDs.contains(link.id),
+                          let current = panel.visibleSessions(owner: owner).first(where: { $0.id == link.id }) else { return }
                     model.page = .sessions
                     model.selectedLocalSession = current
-                } label: {
-                    Label { Text(verbatim: row.title).lineLimit(2) } icon: { Image(systemName: "arrow.up.forward.app") }
-                }
+                } label: { HomeSuggestionLabel(icon: "arrow.up.forward.app", text: link.title) }
+                    .buttonStyle(row)
             }
             let waiting = model.ownerInbox.list.shown.filter { !OwnerInbox.isExpired($0) }.prefix(3)
             if !waiting.isEmpty {
-                Text("Waiting for you").zoomFont(size: 12, weight: .medium).foregroundStyle(CloudTheme.secondary)
+                listTitle("Waiting for you")
                 ForEach(waiting, id: \.requestId) { item in
                     Button {
                         guard owner == model.readIdentity,
@@ -244,32 +282,46 @@ private struct HomeConversation: View {
                         if model.ownerInbox.list.open != item.requestId { model.ownerInbox.toggle(item.requestId) }
                         model.showOwnerInbox()
                     } label: {
-                        Text(verbatim: [OwnerInbox.requester(item), OwnerInbox.requestedAt(item)]
-                            .compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
+                        HomeSuggestionLabel(icon: "person.crop.circle.badge.questionmark", text: [OwnerInbox.requester(item), OwnerInbox.requestedAt(item)]
+                            .compactMap { $0 }.joined(separator: " · "))
                     }
+                    .buttonStyle(row)
                 }
             }
-            Button("Open Inbox") { model.showOwnerInbox() }
+            listTitle(HomeCopy.suggestionsTitle)
             ForEach(Array(questions.enumerated()), id: \.offset) { _, item in
-                Button {
-                    guard owner == model.readIdentity, token == panel.contextSelectionToken,
-                          panel.draft.isEmpty else { return }
-                    if empty && item.0 == "Check other machines" {
-                        let machines = model.machines.filter { $0.kind != .thisComputer }
-                        let detail = machines.isEmpty ? "No other machines listed." : machines.prefix(60).map {
-                            "\($0.name): \($0.count) agents on Relay"
-                        }.joined(separator: "\n")
-                        let scope = OrchestratorScope(kind: "Machines", title: "Other machines", reference: "workspace:other-machines")
-                        guard panel.captureContext(reference: scope.reference, text: detail, token: token, owner: owner, sessionIDs: []) else { return }
-                        if !panel.scopes.contains(scope) { panel.scopes.append(scope) }
-                    }
-                    panel.draft = item.1
-                    send()
-                } label: { Text(verbatim: item.0).multilineTextAlignment(.leading) }
-                .disabled(!panel.draft.isEmpty)
+                Button { ask(item, owner: owner, token: token) } label: { HomeSuggestionLabel(icon: item.icon, text: item.label) }
+                    .buttonStyle(row)
+                    .disabled(!panel.draft.isEmpty)
             }
+            Button { model.showOwnerInbox() } label: { HomeSuggestionLabel(icon: "questionmark.bubble", text: HomeCopy.openInbox) }
+                .buttonStyle(row)
         }
-        .buttonStyle(.link)
+    }
+
+    /// "Suggestions" and "Waiting for you": 12-point muted words over rows.
+    private func listTitle(_ title: String) -> some View {
+        Text(title).zoomFont(size: 12, weight: .medium).foregroundStyle(CloudTheme.secondary)
+            .zoomPadding(.horizontal, 12).zoomPadding(.top, 8).zoomPadding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// A Suggestions row asks its question at once, as in the design, with
+    /// any context already chosen; it never replaces a draft being typed.
+    private func ask(_ item: HomeQuestion, owner: String, token: SkipPanelModel.ContextSelectionToken) {
+        guard owner == model.readIdentity, token == panel.contextSelectionToken, panel.draft.isEmpty else { return }
+        if item.otherMachines {
+            let machines = model.machines.filter { $0.kind != .thisComputer }
+            let detail = machines.isEmpty ? "No other machines listed." : machines.prefix(60).map {
+                "\($0.name): \($0.count) agents on Relay"
+            }.joined(separator: "\n")
+            let scope = OrchestratorScope(kind: "Machines", title: "Other machines", reference: "workspace:other-machines")
+            guard panel.captureContext(reference: scope.reference, text: detail, token: token, owner: owner, sessionIDs: []) else { return }
+            if !panel.scopes.contains(scope) { panel.scopes.append(scope) }
+        }
+        tray = AskTrayState()
+        panel.draft = item.prompt
+        send()
     }
 
     private func send() {
