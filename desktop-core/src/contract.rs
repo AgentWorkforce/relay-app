@@ -154,6 +154,9 @@ methods! {
     SessionAccessGroupsDirectory = "sessions.access_groups.directory", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsAdd = "sessions.access_groups.add", SessionAccessGroupAddParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsRemove = "sessions.access_groups.remove", SessionAccessGroupRemoveParams => SessionAccessGroupsAnswer;
+    SessionsAudience = "sessions.audience", SessionAudienceParams => SessionAudienceAnswer;
+    SessionsAudienceChange = "sessions.audience.change", SessionAudienceChange => SessionAudienceAnswer;
+    SessionsAudienceLabels = "sessions.audience.labels", SessionAudienceLabelsParams => SessionAudienceLabels;
 
     // Settings › Account › Groups: the workspace's directory groups.
     DirectoryGroupsList = "directory_groups.list", NoParams => DirectoryGroupsAnswer;

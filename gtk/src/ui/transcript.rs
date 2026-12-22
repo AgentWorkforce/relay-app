@@ -35,6 +35,7 @@ use markdown::append_markdown;
 mod receive_feedback;
 use receive_feedback::sidebar_note;
 mod access_groups;
+mod audience;
 mod tags;
 mod controls;
 mod rename;
@@ -83,6 +84,8 @@ pub struct TranscriptPage {
     /// Bumped whenever another session is selected: an answer for the one
     /// before is not shown.
     pub(super) generation: Cell<u64>,
+    /// Who may read an uploaded session, and its owner's changes.
+    pub audience: audience::Audience,
     /// The groups an uploaded session is shared with.
     access_groups: access_groups::AccessGroups,
     tags: tags::Tags,
@@ -217,6 +220,7 @@ impl TranscriptPage {
         widgets::action_cursor(&save);
         uploading.append(&save);
         sharing.append(&uploading);
+        let audience = audience::Audience::build(&sharing, &identity);
         let access_groups = access_groups::AccessGroups::build(&sharing);
         let tags = tags::Tags::build(&sharing);
         sidebar.append(&sharing);
@@ -254,6 +258,7 @@ impl TranscriptPage {
             presence_badge,
             selected: RefCell::default(),
             generation: Cell::new(0),
+            audience,
             access_groups,
             tags,
         }
@@ -486,8 +491,7 @@ impl App {
             page.drawing.set(false);
         });
         self.render_spawn_join();
-        self.sync_access_groups();
-        self.sync_tags();
+        self.sync_sharing();
     }
 }
 

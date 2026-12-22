@@ -1529,6 +1529,55 @@ Actionable rows, buttons, menu triggers, and switches show a pointing-hand curso
 Disabled controls use the arrow cursor and suppress action hover feedback; cursor
 state follows sensitivity changes and is cleared when a hovered control disappears.
 
+### Who can read a session
+
+Sessions are private by default: only their owner, the owner's desktop and
+the agents it launched read them. Once a session has uploaded, the session
+details panel shows **Who can read** above the group chips (macOS
+`SessionAudienceView.swift`, GTK `gtk/src/ui/transcript/audience.rs`). The
+core's `sessions.audience` reads the control plane's session access card
+(`GET /workspaces/{ws}/sessions/{id}/access`, its `/groups` names and
+`GET /workspaces/{ws}/session-audience`) as the signed-in person, in the
+upload workspace like the chips, and returns the whole view, so both apps
+only draw it:
+
+- A summary line: **Private: only you and your agents can read this
+  session.**, or **Shared with** the teams (directory groups) and people
+  that read it, plus "others your workspace's policy allows" when the
+  installation's policy mode or a group outside the directory reads it.
+- For the owner: **Remove** beside each person, an email field and **Share**
+  for one person (`PATCH .../access` with the whole member list and
+  `expectedVersion`), **Share with the workspace** when team sync is on
+  (`PUT .../access/audience`), and **Make private** when anyone else reads it.
+  Teams are shared and unshared with the chips' **Add group** and remove
+  buttons; a change in either reads the other again.
+- An action the server would refuse is not offered. People are not offered
+  while a former member keeps a write grant, which the control plane takes
+  only by email.
+- Someone else's session shows **Only the session's owner can change who
+  can read it.** A server without session access (404
+  `session_access_not_configured`) hides the section.
+- A version conflict reads again and makes the change once more; a second
+  one says the access changed and shows it as it is now. A write whose
+  outcome is unknown says it may have applied and shows the access read
+  again.
+
+The sessions table shows the same audience as a short label under an
+uploaded session's name, and the session header shows it as a badge:
+**Private**, **Shared with Design**, **Shared with Design +2** (the first
+team or person, then how many more), or **Shared by workspace policy**.
+`sessions.audience.labels` reads them for the rows on screen (macOS asks as
+rows appear; GTK for the page shown), at most 50 a call and four at a time,
+two reads each. Each session is asked for once per account; one an outage
+left unread is asked for again when next shown. A change in **Who can read**
+replaces its label. The table is never held for them.
+
+Not offered yet, because the control plane has no route for it: sharing with
+one organization team while team sync is on (members can't list their own
+teams with ids), and labels for sessions shared *with* the person: the
+sessions table lists this computer's sessions, and Control's session list
+(`GET /workspaces/{ws}/sessions`) carries no owner or access fields.
+
 ### Cloud styling
 
 The desktop uses the effective Cloud workspace palette from

@@ -270,6 +270,11 @@ struct LocalSessionsView: View {
             .zoomPadding(.horizontal, 18).zoomFrame(height: 56)
             .background(selection.contains(row.id) || hoveredRow == row.id ? CloudTheme.tableHover : ((rowOrdinals[row.id] ?? 0).isMultiple(of: 2) ? CloudTheme.background : CloudTheme.tableStripe))
             .onHover { hoveredRow = $0 ? row.id : (hoveredRow == row.id ? nil : hoveredRow) }
+            .onAppear {
+                if let id = SessionAudienceLabelStore.sessionID(row) {
+                    model.sessionAudienceLabels.request(id, identity: model.readIdentity, client: model.client)
+                }
+            }
             .contentShape(Rectangle()).contextMenu {
                 Button("Open session") { model.selectedLocalSession = row }
                 Button(model.hiddenSessionIDs.contains(row.id) ? "Unhide" : "Hide") { Task { await model.setSessionsHidden(keys: [row.id], hidden: !model.hiddenSessionIDs.contains(row.id)) } }
@@ -287,6 +292,11 @@ struct LocalSessionsView: View {
                         if model.hiddenSessionIDs.contains(row.id) { Text("Hidden").zoomFont(size: 11).foregroundStyle(CloudTheme.secondary) }
                         Text([(row.relay?.registration?.name).map { "@" + $0 } ?? AgentIconView.name(for: row.source), row.project].filter { !$0.isEmpty }.joined(separator: " · "))
                             .zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary).lineLimit(1)
+                        if let id = SessionAudienceLabelStore.sessionID(row),
+                           let label = model.sessionAudienceLabels.label(id, identity: model.readIdentity) {
+                            Text(label).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).lineLimit(1).help(label)
+                                .accessibilityLabel("Who can read \(row.title): \(label)")
+                        }
                     }
                 }.zoomPadding(.leading, CGFloat(min(depth, 6) * 14)).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)

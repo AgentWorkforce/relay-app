@@ -58,6 +58,8 @@ mod pages;
 mod personal_work;
 #[path = "linux_app_gtk/session_queries.rs"]
 mod session_queries;
+#[path = "linux_app_gtk/session_audience.rs"]
+mod session_audience;
 #[path = "linux_app_gtk/skip_panel.rs"]
 mod skip_panel;
 #[path = "linux_app_gtk/skip_scopes.rs"]
@@ -7413,6 +7415,7 @@ fn main() -> ExitCode {
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
         .chain(session_table_resize::TESTS)
+        .chain(session_audience::TESTS)
         .chain(skip_panel::TESTS)
         .chain(skip_scopes::TESTS)
         .chain(work_group_topics::TESTS)

@@ -4,6 +4,7 @@ import RelayDesktopCore
 /// The session header's second line: the provider, the session's name on the
 /// relay, and its live presence. The Linux app's transcript heading matches it.
 struct SessionHeaderIdentity: View {
+    @Environment(AppModel.self) private var model
     let row: LocalSessionRow
     var relay: RelayModel
 
@@ -24,6 +25,19 @@ struct SessionHeaderIdentity: View {
                     .zoomPadding(.horizontal, 7).zoomPadding(.vertical, 1)
                     .background((presence == .online ? CloudTheme.success : CloudTheme.secondary).opacity(0.14), in: Capsule())
                     .help(presence.detail)
+            }
+            if let id = SessionAudienceLabelStore.sessionID(row),
+               let label = model.sessionAudienceLabels.label(id, identity: model.readIdentity) {
+                Text(label)
+                    .zoomFont(size: 10, weight: .semibold).foregroundStyle(CloudTheme.secondary).lineLimit(1)
+                    .zoomPadding(.horizontal, 7).zoomPadding(.vertical, 1)
+                    .background(CloudTheme.secondary.opacity(0.14), in: Capsule())
+                    .help(label).accessibilityLabel("Who can read: \(label)")
+            }
+        }
+        .task(id: SessionAudienceLabelStore.sessionID(row)) {
+            if let id = SessionAudienceLabelStore.sessionID(row) {
+                model.sessionAudienceLabels.request(id, identity: model.readIdentity, client: model.client)
             }
         }
     }

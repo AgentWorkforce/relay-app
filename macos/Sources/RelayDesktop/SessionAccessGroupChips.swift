@@ -5,6 +5,10 @@ import RelayDesktopCore
 struct SessionAccessGroupChips: View {
     @Environment(AppModel.self) private var model
     let sessionID: String
+    /// Bumped when the session's audience changed elsewhere: the groups are read again.
+    var revision = 0
+    /// After a group was added or removed: the audience section reads again.
+    var changed: () -> Void = {}
     @State private var groups: [SessionAccessGroup] = []
     @State private var directory: [SessionAccessGroup]?
     @State private var changing = false
@@ -13,7 +17,7 @@ struct SessionAccessGroupChips: View {
     @State private var directoryFailure: String?
     @State private var ticket = UUID()
 
-    private var key: String { [sessionID, model.accountID ?? ""].joined(separator: "\u{1f}") }
+    private var key: String { [sessionID, model.accountID ?? "", String(revision)].joined(separator: "\u{1f}") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -103,6 +107,7 @@ struct SessionAccessGroupChips: View {
             if let answer {
                 if let shown = SessionAccessGroups.after(answer, removing: true) { groups = shown }
                 message = answer.message
+                changed()
             } else {
                 message = adding ? SessionAccessGroups.addFailed : SessionAccessGroups.removeFailed
             }

@@ -12,6 +12,7 @@ struct LocalSessionSidebar: View {
     var compact = false
     @Environment(\.uiZoom) private var zoom
     @State private var confirmsDeletion = false
+    @State private var audience: SessionAudienceModel?
     @State private var deletionRevision = 0
     @State private var newName = ""
     @State private var renaming = false
@@ -25,6 +26,11 @@ struct LocalSessionSidebar: View {
 
     private var upload: UploadSession? {
         model.sessions.first { $0.id == row.id } ?? row.upload
+    }
+    /// The uploaded session whose audience the section shows, on the account shown.
+    private var audienceKey: String {
+        guard let upload, SessionAccessGroups.shows(upload) else { return "" }
+        return upload.sessionId + "\u{1f}" + model.readIdentity
     }
     private var session: LocalSession? {
         LocalSessionRow.relaySession(for: row.id, in: relay.sessions)
@@ -173,7 +179,12 @@ struct LocalSessionSidebar: View {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }
                                 .help("Keep this session from uploading. It stays on this machine.")
                         }
-                        if SessionAccessGroups.shows(upload) { SessionAccessGroupChips(sessionID: upload.sessionId) }
+                        if let audience, SessionAccessGroups.shows(upload) { SessionAudienceView(audience: audience) }
+                        if SessionAccessGroups.shows(upload) {
+                            SessionAccessGroupChips(sessionID: upload.sessionId,
+                                                    revision: model.sessionAudienceLabels.revision(upload.sessionId),
+                                                    changed: { Task { await audience?.reload() } })
+                        }
                     } else {
                         detail("Upload", SessionUploadState.discovering.iconTitle)
                     }
@@ -187,6 +198,11 @@ struct LocalSessionSidebar: View {
         }
         .background(CloudTheme.background)
         .onAppear { newName = agent?.displayName ?? "" }
+        .task(id: audienceKey) {
+            if audience == nil { audience = SessionAudienceModel(client: model.client, labels: model.sessionAudienceLabels) }
+            let shown = upload.flatMap { SessionAccessGroups.shows($0) ? $0.sessionId : nil }
+            await audience?.show(shown, identity: model.readIdentity)
+        }
         .onChange(of: agent?.displayName) {
             if !nameFocused { newName = $1 ?? "" }
         }

@@ -140,6 +140,12 @@ pub(super) fn session(app: &App, row: &LocalSessionRow, holder: &gtk::Box, depth
     if app.session_hidden(&row.key()) {
         words.append(&text("Hidden", &["caption", "secondary"]));
     }
+    if let Some(label) = super::labels::label(app, row) {
+        let audience = text(&label, &["caption", "secondary"]).ellipsized();
+        widgets::name(&audience, &format!("Who can read {}: {label}", row.title()));
+        audience.set_tooltip_text(Some(&label));
+        words.append(&audience);
+    }
     line.append(&words);
     open.set_child(Some(&line));
     let (app, row) = (app.clone(), row.clone());

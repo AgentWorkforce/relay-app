@@ -242,6 +242,8 @@ pub struct State {
     /// Service-caller requests waiting for the person's decision.
     pub caller_requests: CallerRequests,
     pub directory_groups: DirectoryGroupsUi,
+    /// The audience labels the sessions table and session header show.
+    pub audience_labels: crate::models::AudienceLabels,
     /// The screen shown and what it was drawn from; `None` before the first.
     pub view: Option<View>,
     pub view_key: ViewKey,

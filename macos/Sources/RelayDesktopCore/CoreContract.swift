@@ -134,6 +134,9 @@ public enum CoreMethod {
     public static let sessionsAccessGroupsDirectory = "sessions.access_groups.directory"
     public static let sessionsAccessGroupsAdd = "sessions.access_groups.add"
     public static let sessionsAccessGroupsRemove = "sessions.access_groups.remove"
+    public static let sessionsAudience = "sessions.audience"
+    public static let sessionsAudienceChange = "sessions.audience.change"
+    public static let sessionsAudienceLabels = "sessions.audience.labels"
     public static let directoryGroupsList = "directory_groups.list"
     public static let directoryGroupsCreate = "directory_groups.create"
     public static let directoryGroupsRename = "directory_groups.rename"
@@ -1111,6 +1114,45 @@ public struct ArchivedAgent: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.name, forKey: .name)
         try c.encode(self.target, forKey: .target)
         try c.encode(self.title, forKey: .title)
+    }
+}
+
+public struct AudiencePerson: Codable, Equatable, Hashable, Sendable {
+    public let email: String?
+    /// Their name, else their email, else "Former member".
+    public let label: String
+    /// Still a member of the workspace.
+    public let member: Bool
+    public let userId: String
+
+    public init(email: String? = nil, label: String, member: Bool, userId: String) {
+        self.email = email
+        self.label = label
+        self.member = member
+        self.userId = userId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case label
+        case member
+        case userId = "user_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.email = try c.decodeIfPresent(String.self, forKey: .email)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.member = try c.decode(Bool.self, forKey: .member)
+        self.userId = try c.decode(String.self, forKey: .userId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.email, forKey: .email)
+        try c.encode(self.label, forKey: .label)
+        try c.encode(self.member, forKey: .member)
+        try c.encode(self.userId, forKey: .userId)
     }
 }
 
@@ -9798,6 +9840,288 @@ public struct SessionAccessGroupsParams: Codable, Equatable, Hashable, Sendable 
     }
 }
 
+/// Who may read a session, ready to draw. The directory groups on it are the
+/// group chips' (`sessions.access_groups.*`); `summary` names them too.
+public struct SessionAudience: Codable, Equatable, Hashable, Sendable {
+    /// False while a former member holds more than a read: the people list
+    /// can't be sent back without losing it.
+    public let canEditPeople: Bool
+    public let canMakePrivate: Bool
+    public let canShareWorkspace: Bool
+    /// The short label the session's row and header show: "Private",
+    /// "Shared with Design", "Shared with Design +2" or "Shared by workspace
+    /// policy".
+    public let label: String
+    /// The people who may read it, in the card's order.
+    public let people: [AudiencePerson]
+    /// Readers the workspace's policy lets in beyond the named groups and
+    /// people (a mode bit, or a group the directory does not name).
+    public let policyReaders: Bool
+    /// No group, person or policy reader may read it.
+    public let `private`: Bool
+    /// One sentence: "Private: …" or "Shared with Design and Finn.".
+    public let summary: String
+    /// Whether the workspace's team sync is on; `None` when unknown.
+    public let teamSync: Bool?
+    /// The access card's version the view was read at.
+    public let version: Int
+
+    public init(canEditPeople: Bool, canMakePrivate: Bool, canShareWorkspace: Bool, label: String, people: [AudiencePerson], policyReaders: Bool, `private`: Bool, summary: String, teamSync: Bool? = nil, version: Int) {
+        self.canEditPeople = canEditPeople
+        self.canMakePrivate = canMakePrivate
+        self.canShareWorkspace = canShareWorkspace
+        self.label = label
+        self.people = people
+        self.policyReaders = policyReaders
+        self.private = `private`
+        self.summary = summary
+        self.teamSync = teamSync
+        self.version = version
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case canEditPeople = "can_edit_people"
+        case canMakePrivate = "can_make_private"
+        case canShareWorkspace = "can_share_workspace"
+        case label
+        case people
+        case policyReaders = "policy_readers"
+        case `private`
+        case summary
+        case teamSync = "team_sync"
+        case version
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.canEditPeople = try c.decode(Bool.self, forKey: .canEditPeople)
+        self.canMakePrivate = try c.decode(Bool.self, forKey: .canMakePrivate)
+        self.canShareWorkspace = try c.decode(Bool.self, forKey: .canShareWorkspace)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.people = try c.decode([AudiencePerson].self, forKey: .people)
+        self.policyReaders = try c.decode(Bool.self, forKey: .policyReaders)
+        self.private = try c.decode(Bool.self, forKey: .private)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.teamSync = try c.decodeIfPresent(Bool.self, forKey: .teamSync)
+        self.version = try c.decode(Int.self, forKey: .version)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.canEditPeople, forKey: .canEditPeople)
+        try c.encode(self.canMakePrivate, forKey: .canMakePrivate)
+        try c.encode(self.canShareWorkspace, forKey: .canShareWorkspace)
+        try c.encode(self.label, forKey: .label)
+        try c.encode(self.people, forKey: .people)
+        try c.encode(self.policyReaders, forKey: .policyReaders)
+        try c.encode(self.private, forKey: .private)
+        try c.encode(self.summary, forKey: .summary)
+        try c.encodeIfPresent(self.teamSync, forKey: .teamSync)
+        try c.encode(self.version, forKey: .version)
+    }
+}
+
+/// One change the session's owner makes to who may read it. Each is planned
+/// against a fresh read of the session's access.
+public enum SessionAudienceAction: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Only the owner and the owner's own agents read it: every group and
+    /// person is removed.
+    case makePrivate = "make_private"
+    /// Every internal member of the workspace reads it; offered only with
+    /// the workspace's team sync on.
+    case shareWorkspace = "share_workspace"
+    /// One current member, by `email`, reads it.
+    case addPerson = "add_person"
+    /// One person (`user_id`, as `people` named them) no longer reads it.
+    case removePerson = "remove_person"
+}
+
+/// `sessions.audience` and `sessions.audience.change`'s answer. `audience`
+/// is the session's access after the call; a failed change still carries
+/// it when it could be read again.
+public struct SessionAudienceAnswer: Codable, Equatable, Hashable, Sendable {
+    public let audience: SessionAudience?
+    /// A stable code when `ok` is false: `not_owner`, `changed`,
+    /// `unknown_member`, `not_configured`, `not_found`, `unavailable`,
+    /// `outcome_unknown`, `refused`, `sign_in_required` or
+    /// `invalid_request`.
+    public let code: String?
+    /// The sentence to show for `code`.
+    public let message: String?
+    public let ok: Bool
+
+    public init(audience: SessionAudience? = nil, code: String? = nil, message: String? = nil, ok: Bool) {
+        self.audience = audience
+        self.code = code
+        self.message = message
+        self.ok = ok
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case audience
+        case code
+        case message
+        case ok
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.audience = try c.decodeIfPresent(SessionAudience.self, forKey: .audience)
+        self.code = try c.decodeIfPresent(String.self, forKey: .code)
+        self.message = try c.decodeIfPresent(String.self, forKey: .message)
+        self.ok = try c.decode(Bool.self, forKey: .ok)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.audience, forKey: .audience)
+        try c.encodeIfPresent(self.code, forKey: .code)
+        try c.encodeIfPresent(self.message, forKey: .message)
+        try c.encode(self.ok, forKey: .ok)
+    }
+}
+
+/// `sessions.audience.change`'s parameters.
+public struct SessionAudienceChange: Codable, Equatable, Hashable, Sendable {
+    public let action: SessionAudienceAction
+    /// `add_person`'s email.
+    public let email: String?
+    public let sessionId: String
+    /// `remove_person`'s person.
+    public let userId: String?
+
+    public init(action: SessionAudienceAction, email: String? = nil, sessionId: String, userId: String? = nil) {
+        self.action = action
+        self.email = email
+        self.sessionId = sessionId
+        self.userId = userId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case email
+        case sessionId = "session_id"
+        case userId = "user_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.action = try c.decode(SessionAudienceAction.self, forKey: .action)
+        self.email = try c.decodeIfPresent(String.self, forKey: .email)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.userId = try c.decodeIfPresent(String.self, forKey: .userId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.action, forKey: .action)
+        try c.encodeIfPresent(self.email, forKey: .email)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(self.userId, forKey: .userId)
+    }
+}
+
+public struct SessionAudienceLabel: Codable, Equatable, Hashable, Sendable {
+    /// `SessionAudience.label`; `None` when the person may not see who
+    /// reads it (not theirs) or Cloud has no access list for it.
+    public let label: String?
+    public let sessionId: String
+
+    public init(label: String? = nil, sessionId: String) {
+        self.label = label
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.label = try c.decodeIfPresent(String.self, forKey: .label)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.label, forKey: .label)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+/// One label per session whose access was read. A session that could not
+/// be read for an outage is left out, so asking again later may label it.
+public struct SessionAudienceLabels: Codable, Equatable, Hashable, Sendable {
+    public let labels: [SessionAudienceLabel]
+
+    public init(labels: [SessionAudienceLabel]) {
+        self.labels = labels
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case labels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.labels = try c.decode([SessionAudienceLabel].self, forKey: .labels)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.labels, forKey: .labels)
+    }
+}
+
+/// `sessions.audience.labels`'s parameters: the uploaded sessions a list
+/// shows, at most 50.
+public struct SessionAudienceLabelsParams: Codable, Equatable, Hashable, Sendable {
+    public let sessionIds: [String]
+
+    public init(sessionIds: [String]) {
+        self.sessionIds = sessionIds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionIds = "session_ids"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionIds = try c.decode([String].self, forKey: .sessionIds)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionIds, forKey: .sessionIds)
+    }
+}
+
+/// `sessions.audience`'s parameters: who may read one uploaded session, in
+/// the workspace its upload was sent to.
+public struct SessionAudienceParams: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+
+    public init(sessionId: String) {
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
 /// Provider-native profile settings; desktop clients own rendering and motion.
 public struct SessionAvatar: Codable, Equatable, Hashable, Sendable {
     public let color: String?
@@ -16645,6 +16969,24 @@ extension CoreClient {
     @discardableResult
     public func sessionsAccessGroupsRemove(_ params: SessionAccessGroupRemoveParams) async throws -> SessionAccessGroupsAnswer {
         try await call(CoreMethod.sessionsAccessGroupsRemove, params)
+    }
+
+    /// `sessions.audience`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAudience(_ params: SessionAudienceParams) async throws -> SessionAudienceAnswer {
+        try await call(CoreMethod.sessionsAudience, params)
+    }
+
+    /// `sessions.audience.change`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAudienceChange(_ params: SessionAudienceChange) async throws -> SessionAudienceAnswer {
+        try await call(CoreMethod.sessionsAudienceChange, params)
+    }
+
+    /// `sessions.audience.labels`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAudienceLabels(_ params: SessionAudienceLabelsParams) async throws -> SessionAudienceLabels {
+        try await call(CoreMethod.sessionsAudienceLabels, params)
     }
 
     /// `directory_groups.list`; only a core built with an account answers it.

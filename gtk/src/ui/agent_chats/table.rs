@@ -1,6 +1,7 @@
 //! Sessions table and Display, matching LocalSessionsView.swift.
 mod appearance;
 mod display;
+mod labels;
 mod rows;
 use super::*;
 use crate::models::{
@@ -77,6 +78,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         crate::ui::zoom::current(),
         serde_json::to_string(&rows).unwrap_or_default()
     );
+    let signature = signature + &labels::sync(app, &rows);
     if *panel.drawn.borrow() == signature {
         return;
     }

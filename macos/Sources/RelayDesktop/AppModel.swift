@@ -23,6 +23,8 @@ final class AppModel {
     private(set) var sessionRowsRevision: UInt64 = 0
     private(set) var sessionSearchMetadataRevision: UInt64 = 0
     let sessionSearchSource = SessionSearchSourceCache()
+    /// Who can read each uploaded session, for its row and header.
+    let sessionAudienceLabels = SessionAudienceLabelStore()
 
     enum Phase: Equatable {
         /// Before the core's first snapshot.

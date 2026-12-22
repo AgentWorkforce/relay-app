@@ -13,6 +13,7 @@ impl State {
             account_health_error: None,
             caller_requests: Default::default(),
             directory_groups: Default::default(),
+            audience_labels: Default::default(),
             view: None,
             view_key: ViewKey::None,
             launch_recorded: false,

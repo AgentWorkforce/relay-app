@@ -436,6 +436,9 @@ pub async fn call(
     method: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
+    if let Some(answer) = audience::call(core, uploader, method, raw.clone()).await {
+        return Some(answer);
+    }
     let cloud = &*core.plugins.cloud;
     if !matches!(
         method,
@@ -535,5 +538,6 @@ pub async fn call(
     }
 }
 
+pub mod audience;
 #[cfg(test)]
 mod tests;

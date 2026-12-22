@@ -27,6 +27,7 @@
 //! | `session_query_pages` | The session query's pages joined: the first kept fresh above the older ones read on scroll |
 //! | `skip_direct` | Home's conversation with Skip: the person's direct messages with `skip`, and sends the relay does not list yet |
 //! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
+//! | `session_audience` | A session's "Who can read" section and the audience labels on its row and header |
 //! | `personal_work` | Your work: attested work groups, every member kept, a chat only where verifiably the person's |
 
 mod accounts;
@@ -62,6 +63,7 @@ mod relaycast_upgrade;
 mod saved_session_views;
 mod directory_groups;
 mod session_access_groups;
+mod session_audience;
 mod session_activity;
 mod session_columns;
 mod session_details;
@@ -115,6 +117,7 @@ pub use relaycast_upgrade::*;
 pub use saved_session_views::*;
 pub use directory_groups::*;
 pub use session_access_groups::*;
+pub use session_audience::*;
 pub use session_activity::*;
 pub use session_columns::*;
 pub use session_details::*;

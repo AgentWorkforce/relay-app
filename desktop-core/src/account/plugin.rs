@@ -285,9 +285,10 @@ impl MethodExtension for AccountMethods {
 /// request with the signed-in person's bearer, so, like the person's other
 /// controls, an agent session on this computer may not make them; it is
 /// refused before anything is sent. Reads are not listed.
-pub(crate) const PERSON_WRITES: [&str; 7] = [
+pub(crate) const PERSON_WRITES: [&str; 8] = [
     method::SessionAccessGroupsAdd::NAME,
     method::SessionAccessGroupsRemove::NAME,
+    method::SessionsAudienceChange::NAME,
     method::DirectoryGroupsCreate::NAME,
     method::DirectoryGroupsRename::NAME,
     method::DirectoryGroupsRetire::NAME,
@@ -801,6 +802,7 @@ mod tests {
         let writes = [
             "sessions.access_groups.add",
             "sessions.access_groups.remove",
+            "sessions.audience.change",
             "directory_groups.create",
             "directory_groups.rename",
             "directory_groups.retire",
@@ -818,6 +820,8 @@ mod tests {
         for read in [
             "sessions.access_groups.list",
             "sessions.access_groups.directory",
+            "sessions.audience",
+            "sessions.audience.labels",
             "directory_groups.list",
             "directory_groups.members",
         ] {

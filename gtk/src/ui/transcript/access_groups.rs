@@ -176,6 +176,15 @@ impl App {
         );
     }
 
+    /// Reads the shown session's groups again: a change to who may read it
+    /// may have added or removed some.
+    pub(super) fn reload_access_groups(&self) {
+        if let Some(shell) = self.shell() {
+            shell.pages.sessions.transcript.access_groups.shown_for.replace(None);
+        }
+        self.sync_access_groups();
+    }
+
     fn load_access_group_directory(&self, session_id: String, ticket: u64) {
         self.call::<desktop_method::SessionAccessGroupsDirectory>(
             SessionAccessGroupsParams { session_id },
@@ -249,6 +258,8 @@ impl App {
                 access.message.set_text(&message);
                 access.message.set_visible(!message.is_empty());
                 app.draw_access_groups();
+                // The audience section and labels name the groups too.
+                app.reload_session_audience();
             };
         if adding {
             self.call::<desktop_method::SessionAccessGroupsAdd>(
