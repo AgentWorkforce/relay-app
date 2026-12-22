@@ -141,7 +141,8 @@ struct AskContextChip: View {
         HStack(spacing: zoom.scale(6)) {
             Image(systemName: AskContextKind.icon(forScope: scope.kind)).zoomFont(size: 10)
                 .foregroundStyle(CloudTheme.secondary).accessibilityHidden(true)
-            Text(verbatim: scope.title).zoomFont(size: 12, weight: .medium).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: Self.short(scope.title)).zoomFont(size: 12, weight: .medium).lineLimit(1)
+                .help(scope.title)
             Button(action: remove) {
                 Image(systemName: "xmark").zoomFont(size: 8, weight: .semibold).zoomFrame(width: 16, height: 16)
                     .contentShape(Rectangle())
@@ -151,9 +152,15 @@ struct AskContextChip: View {
         }
         .zoomPadding(.leading, 8).zoomPadding(.trailing, 4)
         .zoomFrame(height: 24)
-        .zoomFrame(maxWidth: 240)
         .background(CloudTheme.muted, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(CloudTheme.border, lineWidth: 1))
+    }
+}
+
+extension AskContextChip {
+    /// A chip stays about 240 points wide at most, as in the design.
+    static func short(_ title: String) -> String {
+        title.count > 36 ? String(title.prefix(35)) + "…" : title
     }
 }
 

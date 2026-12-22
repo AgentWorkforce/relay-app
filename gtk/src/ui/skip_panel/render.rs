@@ -314,7 +314,11 @@ impl App {
             let icon = widgets::icon(super::context::kind_icon(&scope.kind), 12);
             icon.add_css_class("ask-muted");
             chip.append(&icon);
-            chip.append(&text(&scope.title, &["ask-chip-label"]).ellipsized());
+            let label = text(&scope.title, &["ask-chip-label"]).ellipsized();
+            // About 240 px at most, as in the design.
+            label.set_max_width_chars(36);
+            label.set_tooltip_text(Some(&scope.title));
+            chip.append(&label);
             let app = self.clone();
             let reference = scope.reference;
             let remove = widgets::icon_button(
