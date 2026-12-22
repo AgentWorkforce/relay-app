@@ -275,7 +275,17 @@ enum SessionEventsRequest {
         guard let identifier = notImplementedIdentifier(code: code, reason: reason) else { return .unknown }
         switch identifier {
         case "canonical_cursor_scope", "foreign_cursor": return .cursorLost
-        case "session_partial", "history_floor_unknown_session": return .transient
+        // A read that ran out of time, or whose data changed under it, can
+        // succeed when read again.
+        case "session_partial", "history_floor_unknown_session",
+             "events_canonical_deadline", "events_canonical_source_generation_changed":
+            return .transient
+        // The read API gives these for a passing state (a missing manifest,
+        // an index behind a newer write, an object the pipeline replays) and
+        // for a lasting one alike, so they are read slowly, final after a few.
+        case "events_canonical_canonical_projection_incomplete", "events_canonical_manifest_mismatch",
+             "events_canonical_object_missing":
+            return .unknown
         case "history_floor": return .permanent
         default: return identifier.hasPrefix("events_canonical_") ? .permanent : .unknown
         }

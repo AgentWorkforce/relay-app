@@ -522,7 +522,9 @@ final class SessionEventsTests: XCTestCase {
     }
 
     func testATransient501IsRetriedLikeA500() {
-        for reason in ["session_partial", "history_floor_unknown_session"] {
+        let reasons = ["session_partial", "history_floor_unknown_session",
+                       "events_canonical_deadline", "events_canonical_source_generation_changed"]
+        for reason in reasons {
             XCTAssertEqual(SessionEventsRequest.notImplemented(code: "unsupported_by_backend", reason: reason), .transient)
             for older in [false, true] {
                 var store = loadedStore()
@@ -574,7 +576,11 @@ final class SessionEventsTests: XCTestCase {
         }
     }
 
-    private let unknownAnswers = [("", ""), ("unsupported_by_backend", ""), ("unsupported_by_backend", "route")]
+    /// Includes the read API's reasons that name a passing or a lasting state alike.
+    private let unknownAnswers = [("", ""), ("unsupported_by_backend", ""), ("unsupported_by_backend", "route"),
+                                  ("unsupported_by_backend", "events_canonical_canonical_projection_incomplete"),
+                                  ("unsupported_by_backend", "events_canonical_manifest_mismatch"),
+                                  ("unsupported_by_backend", "events_canonical_object_missing")]
 
     func testAnUnknown501IsFinalAtTheThirdInARow() {
         // Age of the reference → the wait after an unknown 501.
