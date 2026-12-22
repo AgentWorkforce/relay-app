@@ -121,27 +121,35 @@ struct AskContextTray: View {
             Text(all.isEmpty ? "No \(kind.rawValue.lowercased()) context available." : "Nothing called “\(query)”")
                 .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(10)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown) { choice in
-                        let picked = scopes.contains { $0.id == choice.reference }
-                        Button { insert(choice, kind: kind, owner: owner, token: token) } label: {
-                            HStack(spacing: zoom.scale(10)) {
-                                Text(verbatim: choice.title).zoomFont(size: 14).lineLimit(1).truncationMode(.tail)
-                                    .layoutPriority(1)
-                                if !choice.hint.isEmpty {
-                                    Text(verbatim: choice.hint).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).lineLimit(1)
-                                }
-                            }
-                        }
-                        .buttonStyle(AskRowStyle(minHeight: 36, horizontalPadding: 10,
-                                                 trailing: picked ? "checkmark" : nil, trailingColor: CloudTheme.ring))
-                        .accessibilityAddTraits(picked ? .isSelected : [])
+            // A short list sits in the card; a long one scrolls within it.
+            if shown.count > 8 {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { optionRows(shown, kind: kind, owner: owner, token: token) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .zoomFrame(height: 300)
+            } else {
+                optionRows(shown, kind: kind, owner: owner, token: token)
+            }
+        }
+    }
+
+    @ViewBuilder private func optionRows(_ shown: [Choice], kind: AskContextKind, owner: String,
+                                         token: SkipPanelModel.ContextSelectionToken) -> some View {
+        ForEach(shown) { choice in
+            let picked = scopes.contains { $0.id == choice.reference }
+            Button { insert(choice, kind: kind, owner: owner, token: token) } label: {
+                HStack(spacing: zoom.scale(10)) {
+                    Text(verbatim: choice.title).zoomFont(size: 14).lineLimit(1).truncationMode(.tail)
+                        .layoutPriority(1)
+                    if !choice.hint.isEmpty {
+                        Text(verbatim: choice.hint).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                     }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .zoomFrame(maxHeight: 300)
+            .buttonStyle(AskRowStyle(minHeight: 36, horizontalPadding: 10,
+                                     trailing: picked ? "checkmark" : nil, trailingColor: CloudTheme.ring))
+            .accessibilityAddTraits(picked ? .isSelected : [])
         }
     }
 
