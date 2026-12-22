@@ -84,7 +84,6 @@ private struct HomeConversation: View {
     @Bindable var panel: SkipPanelModel
     @Environment(\.uiZoom) private var zoom
     @FocusState private var composerFocused: Bool
-    @State private var workspace = false
 
     var body: some View {
         let turns = panel.thread?.turns ?? []
@@ -138,9 +137,6 @@ private struct HomeConversation: View {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
             }
             composer
-            Button("Ask workspace") { workspace = true }
-                .sheet(isPresented: $workspace) { WorkspaceSkip(owner: model.readIdentity, initial: panel.draft).id(model.readIdentity) }
-                .onChange(of: model.readIdentity) { workspace = false }
             Text("Using \(panel.providerName) on this computer")
                 .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
         }

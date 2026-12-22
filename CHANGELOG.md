@@ -74,8 +74,6 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 
-- On macOS, Linux and Windows, choose Ask workspace in Skip to search shared history, open cited sessions and review messages before sending them to agents.
-
 - On macOS, Linux and Windows, Skip offers shortcuts to summarize today, check other machines and find overlaps. Open cited sessions or your Inbox, then return to ask a follow-up.
 - On macOS, Linux and Windows, type “open agent @name” or “open session ID” in Skip to jump to a matching session. Session headers have more space above and below the title.
 - On macOS, you can message a registered background agent directly from its session transcript.
