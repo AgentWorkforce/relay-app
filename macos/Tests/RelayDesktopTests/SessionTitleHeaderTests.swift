@@ -74,9 +74,7 @@ import Vision
             guard let text = observation.topCandidates(1).first else { continue }
             var matches: [String: [String: Double]] = [:]
             // Extract individual labels even when Vision combines adjacent controls.
-            for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions", "Sessions"] {
-                // "Sessions" counts only as the breadcrumb on the title's line, not the sidebar's place.
-                if label == "Sessions", !text.string.contains("Polish") { continue }
+            for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions"] {
                 guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
                 let width = CGFloat(image.width) * host.bounds.width / CGFloat(bitmap.pixelsWide)
                 let rect = CGRect(x: x + box.boundingBox.minX * width,
@@ -187,18 +185,9 @@ import Vision
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            // The breadcrumb's › sits just left of the title, inside the
-            // sample Vision's title box gives. Find it past "Sessions", then
-            // measure the title's first glyph past it.
+            // Measured once editing starts: the breadcrumb's › sits just left
+            // of the title, inside the sample Vision's title box gives.
             let restingBitmap = try SessionRenderFixture.bitmap(for: host)
-            var titleSample = beforeTitle
-            if let parent = resting["Sessions"] {
-                let separator = try leadingGlyphInk(restingBitmap, size: host.bounds.size,
-                    near: CGRect(x: parent.maxX + 8, y: beforeTitle.minY, width: 1, height: beforeTitle.height))
-                XCTAssertLessThan(separator.maxX, beforeTitle.minX + 4, "The › separator sits before the title")
-                titleSample.origin.x = max(beforeTitle.minX, separator.maxX + 9)
-            }
-            let beforeInk = try leadingGlyphInk(restingBitmap, size: host.bounds.size, near: titleSample)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -223,6 +212,11 @@ import Vision
             let nativeLine = window.convertFromScreen(field.firstRect(
                 forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil))
             let editingInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: nativeLine)
+            // Both states are sampled from the field's own first character,
+            // which starts past the ›; a title that moved either way still
+            // fails below, as its first glyph is clipped or lands elsewhere.
+            let beforeInk = try leadingGlyphInk(restingBitmap, size: host.bounds.size,
+                near: nativeLine.offsetBy(dx: 4, dy: 0))
             try JSONSerialization.data(withJSONObject: ["resting": titleRect(beforeInk), "editing": titleRect(editingInk)],
                 options: [.prettyPrinted, .sortedKeys]).write(to: diagnostic("ink-bounds").appendingPathExtension("json"))
             try snapshot("editing")

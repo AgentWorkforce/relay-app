@@ -72,7 +72,9 @@ import XCTest
         // recognize only its content column when counting content headings.
         let text = try recognize(host, excludingLeadingWidth: WorkspaceNavigation.width + 1)
             .compactMap { $0.topCandidates(1).first?.string }
-        XCTAssertEqual(text.filter { $0 == "Diagnostics" }.count, 1, "One content title, without a duplicate topbar heading")
+        // Vision may join the title with the Copy report button on its row.
+        XCTAssertEqual(text.filter { $0 == "Diagnostics" || $0.hasPrefix("Diagnostics ") }.count, 1,
+                       "One content title, without a duplicate topbar heading; saw \(text)")
         XCTAssertEqual(text.filter { $0.contains(SettingsPane.diagnostics.subtitle) }.count, 1)
     }
 

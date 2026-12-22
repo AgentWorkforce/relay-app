@@ -51,9 +51,10 @@ final class SessionReaderLayoutTests: XCTestCase {
                 XCTAssertFalse(lines.contains { $0.text.string.contains("Back to sessions") }, "The breadcrumb replaces the back button")
                 // The parent crumb: Sessions › title in the reader, Settings › General in Settings.
                 let parent = page.isSettings ? "Settings" : "Sessions"
-                let crumb = try XCTUnwrap(lines.first { $0.text.string.hasPrefix(parent) && $0.box.minY > 0.9 },
+                // Vision sometimes reads the crumb in lower case ("sessions ›").
+                let crumb = try XCTUnwrap(lines.first { $0.text.string.lowercased().hasPrefix(parent.lowercased()) && $0.box.minY > 0.9 },
                                           "Expected \(parent) in the title bar, saw \(lines.map(\.text.string))")
-                let range = try XCTUnwrap(crumb.text.string.range(of: parent))
+                let range = try XCTUnwrap(crumb.text.string.range(of: parent, options: .caseInsensitive))
                 let box = try XCTUnwrap(crumb.text.boundingBox(for: range)).boundingBox
                 positions.append(CGRect(x: box.minX * width, y: box.minY * 650, width: box.width * width, height: box.height * 650))
                 if page.isSettings {
