@@ -176,6 +176,8 @@ nix = { version = "=0.25.1", default-features = false, features = ["signal", "pr
 core-foundation = "0.10"
 security-framework = "3"
 security-framework-sys = "2"
+# Typed libproc pipe and FD queries for Antigravity's managed MCP channel.
+proc_pidinfo = "=0.1.4"
 # Received attachments are quarantined (src/relay/files/store.rs); tar
 # already links it.
 xattr = "1"
