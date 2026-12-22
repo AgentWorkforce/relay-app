@@ -49,14 +49,25 @@ struct ProductTakeover {
     /// product's core that comes back (launchd keeps its registration until
     /// its bundle leaves the Trash) is stopped again at the next launch.
     static let replacedKey = "AgentRelayProduct.replaced"
+    /// Set in this product's defaults when a product whose core started at
+    /// login was replaced: the app turns its own login item on once at its
+    /// next bootstrap, which then starts its core at login too. macOS gives
+    /// no way to carry another app's login item, and the core's login choice
+    /// follows the app's login item at every launch, so without this a site
+    /// build that replaced Agent Relay ran its core for the session only.
+    static let opensAtLoginKey = "AgentRelayProduct.opensAtLogin"
+    /// Products replaced in place whose data has not been carried over yet
+    /// (`setAsideInPlaceData`): once their core is booted out, launchd no
+    /// longer shows the replace, so this keeps a later launch finishing it.
+    static let inPlacePendingKey = "AgentRelayProduct.inPlacePending"
     /// Defaults a replaced product kept that describe that build, not the
     /// person: its registered core, its update cache from its own releases.
     static let uncarriedDefaults: Set<String> = [
-        AppModel.registeredCoreKey, replacedKey,
+        AppModel.registeredCoreKey, replacedKey, inPlacePendingKey,
         "cachedAppUpdateRelease", "cachedAppUpdateWriter", "cachedAppUpdateIncludesBeta", "lastAppUpdateCheck"
     ]
 
-    private static let logger = Logger(subsystem: AppInfo.subsystem, category: "takeover")
+    static let logger = Logger(subsystem: AppInfo.subsystem, category: "takeover")
 
     /// A running app, as `NSRunningApplication` reports it.
     struct RunningApp {
@@ -76,6 +87,8 @@ struct ProductTakeover {
         /// Every copy of an app LaunchServices knows by bundle id.
         var applicationURLs: (String) -> [URL]
         var removeItem: (URL) throws -> Void
+        /// Removes a directory only while it is empty (`removeEmptyDirectory`).
+        var removeEmptyDirectory: (URL) throws -> Void
         var trashItem: (URL) throws -> Void
         var moveItem: (URL, URL) throws -> Void
         var pause: (TimeInterval) -> Void
@@ -112,6 +125,7 @@ struct ProductTakeover {
                 },
                 applicationURLs: { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) },
                 removeItem: { try FileManager.default.removeItem(at: $0) },
+                removeEmptyDirectory: { try ProductTakeover.removeEmptyDirectory($0) },
                 trashItem: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
                 moveItem: { try FileManager.default.moveItem(at: $0, to: $1) },
                 pause: { Thread.sleep(forTimeInterval: $0) },
@@ -289,11 +303,11 @@ struct ProductTakeover {
         return id
     }
 
-    private func isOther(_ id: String) -> Bool {
+    func isOther(_ id: String) -> Bool {
         id != bundleIdentifier && Set(Self.labels(of: id)).isDisjoint(with: Self.labels(of: bundleIdentifier))
     }
 
-    private func canonicalPath(_ url: URL) -> String {
+    func canonicalPath(_ url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
@@ -467,7 +481,11 @@ struct ProductTakeover {
     }
 
     private func replaceOthers() -> [String] {
-        let found = detect()
+        var found = detect()
+        // A product this build was copied over in place has no bundle left
+        // to find; its core, running this bundle, is replaced like any other.
+        let inPlace = Set(inPlaceProducts().keys).union(pendingInPlace())
+        for id in inPlace where found[id] == nil { found[id] = Found() }
         let remembered = rememberedIDs()
         // A remembered product whose id an unmarked build now has is that
         // build's: it is not replaced and its settings stay pending.
@@ -501,9 +519,33 @@ struct ProductTakeover {
         if let busy = unsettled.first(where: { hasDataDirectory($0) }) {
             Self.logger.notice("\(busy, privacy: .public) still runs, stays installed or has its core loaded; its data is settled at a later launch")
         } else {
-            carryData(from: settled)
+            carryData(from: settled, inPlace: inPlace)
+        }
+        // A product replaced for the first time that started at login: this
+        // app opens at login instead, even when its data was kept and that
+        // product's settings stay behind (`opensAtLoginKey`). Only the first
+        // time, so turning it off later is never undone.
+        let firstTime = settled.filter { acted.contains($0) && !remembered.contains($0) }
+        if firstTime.contains(where: { system.readDefaults($0)?["\($0).core.startsAtLogin"] as? Bool == true }) {
+            var ours = system.readDefaults(bundleIdentifier) ?? [:]
+            ours[Self.opensAtLoginKey] = true
+            system.writeDefaults(ours, bundleIdentifier)
+            Self.logger.notice("a product replaced here started at login; this app turns its login item on at its next start")
         }
         remember(found.keys.sorted())
+        // Clients and hooks of a product replaced in this run would keep
+        // reaching its core, gone now, or this build under its paths.
+        // Only hooks that run a helper from where that product actually was:
+        // the bundles found for it, or this one when it was replaced in place.
+        for id in settled where acted.contains(id) {
+            retireSockets(of: id)
+            var bundles = (found[id]?.bundles ?? []) + (found[id]?.running.compactMap(\.bundleURL) ?? [])
+            if inPlace.contains(id) { bundles.append(bundleURL) }
+            retireHooks(of: id, bundles: bundles)
+        }
+        if !acted.isEmpty {
+            Self.logger.notice("takeover finished: replaced \(acted.joined(separator: ", "), privacy: .public)\(inPlace.isEmpty ? "" : " (in place: \(inPlace.sorted().joined(separator: ", ")))", privacy: .public)")
+        }
         return acted
     }
 
@@ -621,7 +663,7 @@ struct ProductTakeover {
         }
     }
 
-    private func isLoaded(_ label: String) -> Bool {
+    func isLoaded(_ label: String) -> Bool {
         system.launchctl(["print", "gui/\(getuid())/\(label)"]).success
     }
 
@@ -649,7 +691,7 @@ struct ProductTakeover {
     }
 
     /// True once none of the product's core labels is loaded.
-    private func waitForCore(_ id: String) -> Bool {
+    func waitForCore(_ id: String) -> Bool {
         for _ in 0..<120 {
             guard isAnyLoaded(id) else { return true }
             system.pause(0.05)
@@ -747,11 +789,26 @@ struct ProductTakeover {
     /// stay pending ahead of its own (and are remembered too) when the
     /// source had recorded them as replaced; then every pending product's
     /// settings follow at the next launch, newest first.
-    func carryData(from ids: [String]) {
+    func carryData(from ids: [String], inPlace: Set<String> = []) {
         let fileManager = FileManager.default
         let destination = supportDirectory.appendingPathComponent(bundleIdentifier, isDirectory: true)
         let marker = dataMarkerURL
-        guard !fileManager.fileExists(atPath: marker.path) else { return }
+        // A `kept` decision made while a product replaced in place still ran
+        // its core from this bundle was made by this build in that product's
+        // place, before it could take over: it is made again now
+        // (`setAsideInPlaceData`). Any other decision stands.
+        if fileManager.fileExists(atPath: marker.path) {
+            let decided = Self.readMarker(at: marker)
+            guard decided?.origin == "kept",
+                  ids.contains(where: { inPlace.contains($0) && hasDataDirectory($0) }) else {
+                // A carry interrupted after its move: the marker that moved
+                // with the data proves it arrived, and its settings follow
+                // from that marker (`finishCarryingSettings`).
+                if let origin = decided?.origin, pendingInPlace().contains(origin) { setPendingInPlace([]) }
+                return
+            }
+            Self.logger.notice("this build kept its own data while it ran in place of another product; deciding again")
+        }
         let candidates = ids.filter { Self.isProductID($0) && isOther($0) }
         let sources = candidates.compactMap { id -> (id: String, url: URL, modified: Date)? in
             guard hasDataDirectory(id) else { return nil }
@@ -767,13 +824,43 @@ struct ProductTakeover {
             let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
             return (id, url, modified)
         }
-        guard let source = sources.max(by: { $0.modified < $1.modified }) else { return }
+        guard let source = sources.max(by: { $0.modified < $1.modified }) else {
+            setPendingInPlace([])
+            return
+        }
+        // The source's own marker is rewritten when it moves, so it must be
+        // read first: a marker that exists but cannot be read stops the carry
+        // before anything moves, and only a missing one counts as none.
+        let sourceMarker = source.url.appendingPathComponent(Self.dataMarkerName)
+        let theirMarker: Data?
+        do {
+            theirMarker = try Data(contentsOf: sourceMarker)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            theirMarker = nil
+        } catch {
+            Self.logger.error("not carrying the data of \(source.id, privacy: .public) over: its marker cannot be read: \(error.localizedDescription, privacy: .public)")
+            if inPlace.contains(source.id) { setPendingInPlace([source.id]) }
+            return
+        }
         let existing = (try? fileManager.contentsOfDirectory(atPath: destination.path))?
             .filter { $0 != ".DS_Store" } ?? []
+        var setAside: URL?
         if !existing.isEmpty {
-            Self.logger.notice("keeping this product's data; \(source.id, privacy: .public)'s stays where it is")
-            try? Data("kept\n".utf8).write(to: marker)
-            return
+            // Data this build made while it ran in the replaced product's
+            // place is not the person's: theirs is carried over instead
+            // (`setAsideInPlaceData`). Any other data of this product's is
+            // kept.
+            if inPlace.contains(source.id) {
+                guard let aside = setAsideInPlaceData(destination, for: source.id) else {
+                    Self.logger.notice("the data of \(source.id, privacy: .public), replaced in place, is carried over at a later launch")
+                    return
+                }
+                setAside = aside
+            } else {
+                Self.logger.notice("keeping this product's data; \(source.id, privacy: .public)'s stays where it is")
+                try? Data("kept\n".utf8).write(to: marker)
+                return
+            }
         }
         // The directory may bring the marker of the source's own carry-over,
         // naming products whose settings it had not merged yet. They stay
@@ -792,21 +879,51 @@ struct ProductTakeover {
         // Remembered before anything moves, so a pending product is always
         // one this product replaced (`pendingSettingsSources`).
         remember(pending)
+        // The marker is written into the source before it moves, so the
+        // directory and its marker arrive together: a carry interrupted
+        // after the move still finishes its settings at the next launch.
+        let ourMarker = Data(Self.markerText(origin: source.id, pending: pending).utf8)
+        var markedSource = false
         do {
-            if fileManager.fileExists(atPath: destination.path) { try system.removeItem(destination) }
+            // Only an empty directory is replaced: anything written there
+            // since it was looked at is kept, and the carry waits.
+            if fileManager.fileExists(atPath: destination.path) { try system.removeEmptyDirectory(destination) }
             try fileManager.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+            try ourMarker.write(to: sourceMarker, options: .atomic)
+            markedSource = true
             try system.moveItem(source.url, destination)
-            try Data(Self.markerText(origin: source.id, pending: pending).utf8).write(to: marker)
             Self.logger.notice("carried the data of \(source.id, privacy: .public) over")
         } catch {
             Self.logger.error("could not carry the data of \(source.id, privacy: .public) over: \(error.localizedDescription, privacy: .public)")
+            // Only the marker this attempt wrote is undone, and only while it
+            // is still the one there.
+            if markedSource, (try? Data(contentsOf: sourceMarker)) == ourMarker {
+                if let theirMarker { try? theirMarker.write(to: sourceMarker, options: .atomic) } else { try? fileManager.removeItem(at: sourceMarker) }
+            }
+            restoreSetAside(setAside, to: destination)
             return
         }
+        setPendingInPlace([])
         guard inherited.isEmpty else {
             Self.logger.notice("the settings of \(source.id, privacy: .public) and the products it replaced follow at the next launch")
             return
         }
         carrySettings(from: source.id)
+    }
+
+    /// Removes a directory that holds nothing but Finder's `.DS_Store`,
+    /// never recursively. A listing that fails, or anything else in it,
+    /// refuses; `rmdir` refuses anything written after the listing.
+    static func removeEmptyDirectory(
+        _ url: URL,
+        listing: (URL) throws -> [String] = { try FileManager.default.contentsOfDirectory(atPath: $0.path) }
+    ) throws {
+        let names = try listing(url)
+        guard names.allSatisfy({ $0 == ".DS_Store" }) else { throw CocoaError(.fileWriteFileExists) }
+        if !names.isEmpty, unlink(url.appendingPathComponent(".DS_Store").path) != 0, errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard rmdir(url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     private func hasDataDirectory(_ id: String) -> Bool {
@@ -839,6 +956,10 @@ struct ProductTakeover {
         var ours = system.readDefaults(bundleIdentifier) ?? [:]
         for (key, value) in Self.carriedDefaults(theirs, from: other, to: bundleIdentifier) where ours[key] == nil {
             ours[key] = value
+        }
+        if theirs["\(other).core.startsAtLogin"] as? Bool == true {
+            ours[Self.opensAtLoginKey] = true
+            Self.logger.notice("\(other, privacy: .public) started at login; this app turns its login item on at its next start")
         }
         system.writeDefaults(ours, bundleIdentifier)
         system.removeDefaults(other)

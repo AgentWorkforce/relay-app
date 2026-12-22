@@ -1020,6 +1020,7 @@ final class AppModel {
         watchStartup()
         if manageSystemServices {
             loginItem.removeIfUnavailable()
+            Self.applyCarriedLoginChoice(defaults: defaults, loginItem: loginItem)
             launchAtLogin = loginItem.isEnabled
             loginItemNeedsApproval = loginItem.needsApproval
             do {
@@ -3110,6 +3111,16 @@ final class AppModel {
     func setKeepsAgentsConnectedAfterQuit(_ enabled: Bool) {
         keepsAgentsConnectedAfterQuit = enabled
         defaults.set(enabled, forKey: Self.keepsAgentsConnectedKey)
+    }
+
+    /// A product this one replaced started at login (`ProductTakeover`):
+    /// that choice carries over once, as this app's own login item, before
+    /// the core's login choice is read from it. A login item that could not
+    /// be turned on is tried again at the next launch.
+    static func applyCarriedLoginChoice(defaults: UserDefaults, loginItem: LoginItemManaging) {
+        guard defaults.bool(forKey: ProductTakeover.opensAtLoginKey) else { return }
+        guard loginItem.setEnabled(true) || loginItem.isEnabled || loginItem.needsApproval else { return }
+        defaults.removeObject(forKey: ProductTakeover.opensAtLoginKey)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

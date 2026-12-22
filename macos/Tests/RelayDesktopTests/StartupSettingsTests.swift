@@ -28,6 +28,45 @@ final class StartupSettingsTests: XCTestCase {
         XCTAssertNil(model.lastError)
     }
 
+    func testAReplacedProductsLoginChoiceTurnsThisAppsLoginItemOnOnce() {
+        let login = FakeLoginItem()
+        login.isEnabled = false
+        let suite = "startup-settings-test-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        AppModel.applyCarriedLoginChoice(defaults: defaults, loginItem: login)
+        XCTAssertFalse(login.isEnabled, "nothing was carried: the person's own choice stands")
+
+        defaults.set(true, forKey: ProductTakeover.opensAtLoginKey)
+        AppModel.applyCarriedLoginChoice(defaults: defaults, loginItem: login)
+        XCTAssertTrue(login.isEnabled)
+        XCTAssertNil(defaults.object(forKey: ProductTakeover.opensAtLoginKey))
+
+        login.isEnabled = false
+        AppModel.applyCarriedLoginChoice(defaults: defaults, loginItem: login)
+        XCTAssertFalse(login.isEnabled, "once: turning it off later is the person's choice")
+    }
+
+    func testACarriedLoginChoiceThatFailsIsTriedAgain() {
+        let login = FakeLoginItem()
+        login.isEnabled = false
+        login.refusesChange = true
+        let suite = "startup-settings-test-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(true, forKey: ProductTakeover.opensAtLoginKey)
+        AppModel.applyCarriedLoginChoice(defaults: defaults, loginItem: login)
+        XCTAssertFalse(login.isEnabled)
+        XCTAssertTrue(defaults.bool(forKey: ProductTakeover.opensAtLoginKey), "kept for the next launch")
+
+        login.refusesChange = false
+        AppModel.applyCarriedLoginChoice(defaults: defaults, loginItem: login)
+        XCTAssertTrue(login.isEnabled)
+        XCTAssertNil(defaults.object(forKey: ProductTakeover.opensAtLoginKey))
+    }
+
     func testServiceFailureRestoresTheGUIStartupChoice() {
         let service = FakeService(status: .enabled)
         service.startupError = NSError(domain: "startup-test", code: 1,

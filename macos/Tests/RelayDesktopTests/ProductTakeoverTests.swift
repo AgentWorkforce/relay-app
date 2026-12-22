@@ -834,6 +834,15 @@ final class ProductTakeoverTests: XCTestCase {
         var stuck: Set<String> = []
         /// Bundle names the Trash refuses.
         var trashFailures: Set<String> = []
+        /// Moves refused, by the name they move from.
+        var moveFailures: Set<String> = []
+        /// Runs before and after each move, as another process might.
+        var beforeMove: ((URL, URL) -> Void)?
+        var afterMove: ((URL, URL) -> Void)?
+        /// Listing a directory before removing it fails.
+        var listingFails = false
+        /// Runs between a directory's listing and its removal.
+        var afterListing: ((URL) -> Void)?
         /// Another process holds the takeover lock.
         var lockHeld = false
         /// The other process releases the lock while this one waits for it.
@@ -844,6 +853,8 @@ final class ProductTakeoverTests: XCTestCase {
         var lockWaits: [TimeInterval] = []
         var lockedPaths: [URL] = []
         var lockReleases = 0
+        /// The program each loaded label runs, as `launchctl print` says.
+        var programs: [String: String] = [:]
         /// Bundle names whose signature is not Agent Relay's.
         var unsigned: Set<String> = []
         /// Every signature check: "<bundle name> <claimed id>".
@@ -875,6 +886,15 @@ final class ProductTakeoverTests: XCTestCase {
                     self.events.append("remove \(url.lastPathComponent)")
                     try FileManager.default.removeItem(at: url)
                 },
+                removeEmptyDirectory: { url in
+                    self.events.append("remove-empty \(url.lastPathComponent)")
+                    try ProductTakeover.removeEmptyDirectory(url) { directory in
+                        if self.listingFails { throw CocoaError(.fileReadNoPermission) }
+                        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+                        self.afterListing?(directory)
+                        return names
+                    }
+                },
                 trashItem: { url in
                     self.events.append("trash \(url.lastPathComponent)")
                     if self.trashFailures.contains(url.lastPathComponent) { throw CocoaError(.fileWriteNoPermission) }
@@ -883,7 +903,10 @@ final class ProductTakeoverTests: XCTestCase {
                 },
                 moveItem: { from, to in
                     self.events.append("move \(from.lastPathComponent) \(to.lastPathComponent)")
+                    self.beforeMove?(from, to)
+                    if self.moveFailures.contains(from.lastPathComponent) { throw CocoaError(.fileWriteNoPermission) }
                     try FileManager.default.moveItem(at: from, to: to)
+                    self.afterMove?(from, to)
                 },
                 pause: { self.pausedFor += $0 },
                 readDefaults: { self.domains[$0] },
@@ -906,12 +929,17 @@ final class ProductTakeoverTests: XCTestCase {
         }
 
         func launchctl(_ arguments: [String]) -> (success: Bool, output: String) {
+            if arguments == ["list"] {
+                let lines = loaded.sorted().map { "123\t0\t\($0)" }
+                return (true, (["PID\tStatus\tLabel"] + lines).joined(separator: "\n"))
+            }
             guard arguments.count == 2, let label = arguments[1].split(separator: "/").last.map(String.init) else {
                 return (false, "unexpected command")
             }
             switch arguments[0] {
             case "print":
-                return (loaded.contains(label), "")
+                let program = programs[label].map { "\tpath = /x/\(label).plist\n\tprogram = \($0)\n" } ?? ""
+                return (loaded.contains(label), program)
             case "bootout":
                 events.append("bootout \(label)")
                 guard !stuck.contains(label) else { return (false, "Boot-out failed: 5: Input/output error") }
