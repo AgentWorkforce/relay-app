@@ -178,6 +178,77 @@ async fn first_codex_mcp_join_denies_the_tool_if_registration_fails() {
     assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
+fn unbound_spawn(harness: &str) -> agent_relay_node::relay::store::SpawnOrigin {
+    serde_json::from_value(json!({
+        "nodeID": "node-1", "nodeName": "test-desk",
+        "invocationID": "inv-1", "harness": harness,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_codex_spawn_without_launch_ownership_cannot_join_by_retrying() {
+    let f = fixture_with(|_| Arc::new(CodexJoinDirectory));
+    f.core
+        .store
+        .update(|store| {
+            let target = Target::new(SessionKind::Codex, FIRST_CODEX_JOIN);
+            let mut worker = registration("worker", target);
+            worker.spawn = Some(unbound_spawn("codex"));
+            assert!(store.add(worker, Secret::new("worker-token")));
+        })
+        .unwrap();
+    let result = crate::codex_join::route(
+        &f.outbound,
+        IN_REGISTERED,
+        agent_relay_node::relay::peer::current_uid(),
+        json!({"session_id": FIRST_CODEX_JOIN, "turn_id":"turn-first"}),
+    )
+    .await
+    .unwrap();
+    let output = &result["hookSpecificOutput"];
+    assert_eq!(output["permissionDecision"], "deny");
+    assert!(output["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .contains("not verified at launch"));
+}
+
+#[tokio::test]
+async fn a_spawned_claude_chat_gets_a_lasting_refusal_instead_of_a_stale_proof_retry() {
+    let f = fixture();
+    f.negotiate(json!({"claude_session_attestation":1})).await;
+    f.core
+        .store
+        .update(|store| {
+            let worker = store
+                .registrations
+                .iter_mut()
+                .find(|r| r.name == "claude-chat")
+                .unwrap();
+            worker.spawn = Some(unbound_spawn("claude"));
+        })
+        .unwrap();
+    for tool in [
+        "mcp__agent-relay__join_relay",
+        "mcp__agent-relay__relay_status",
+    ] {
+        let error = f
+            .ask(IN_REGISTERED, call(REGISTERED, tool))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "handoff_refused");
+        assert!(error.message.contains("spawned Claude"));
+    }
+    assert!(f
+        .cloud
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(method, _, _)| method == "GET"));
+}
+
 struct NoDirect;
 impl DirectDelivery for NoDirect {
     fn delivers_directly(&self) -> bool {

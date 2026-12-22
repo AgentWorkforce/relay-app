@@ -18,6 +18,11 @@ pub(super) struct SyncedSnapshot {
     generation: u64,
     payload: Payload,
     accepted_agents: BTreeSet<String>,
+    // Receipts without counts authorize only unversioned Claude senders.
+    legacy_claude_agents: BTreeSet<String>,
+    /// These rows were explicitly refused for a stable ownership or shape
+    /// reason. They remain unaccepted, but an unchanged PUT waits for REFRESH.
+    deferred_agents: BTreeSet<String>,
     at: Instant,
     refresh_needed: bool,
 }
@@ -36,11 +41,28 @@ impl DesktopIdentitySync {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
+            .is_some_and(|snapshot| snapshot.accepted(account, generation, source, identity))
+    }
+
+    pub(super) fn identity_synced_in_payload(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        current: &Payload,
+        identity: &Value,
+    ) -> bool {
+        let Some(source) = current.body["source_id"].as_str() else {
+            return false;
+        };
+        self.synced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
             .is_some_and(|snapshot| {
-                snapshot.account == *account
-                    && snapshot.generation == generation
-                    && snapshot.payload.body["source_id"] == source
-                    && snapshot.payload.body["identities"]
+                snapshot.accepted(account, generation, source, identity)
+                    && snapshot.payload.relay_workspace == current.relay_workspace
+                    && snapshot.payload.body["attestation_key"] == current.body["attestation_key"]
+                    && current.body["identities"]
                         .as_array()
                         .is_some_and(|identities| identities.contains(identity))
             })
@@ -67,12 +89,13 @@ impl DesktopIdentitySync {
                     && snapshot.payload.body["source_id"] == current.body["source_id"]
                     && snapshot.payload.body["attestation_key"] == current.body["attestation_key"]
                     && snapshot.payload.claude_senders.contains(sender)
-                    && snapshot.accepted_agents.contains(sender.agent_id())
+                    && (snapshot.accepted_agents.contains(sender.agent_id())
+                        || (!sender.binds_credential && snapshot.legacy_claude_agents.contains(sender.agent_id())))
             })
     }
 
-    /// Whether Cloud already holds exactly this snapshot, accepted less than
-    /// `REFRESH` ago.
+    /// Whether Cloud has recently handled this exact snapshot. An unchanged
+    /// transient skip retries soon; a stable refusal waits for refresh.
     pub(super) fn already_synced(
         &self,
         account: &CloudAccount,
@@ -89,11 +112,17 @@ impl DesktopIdentitySync {
                     && snapshot.payload == *payload
                     && snapshot.fresh()
                     && (snapshot.at.elapsed() < RETRY_SKIPPED
-                        || snapshot
-                            .payload
-                            .claude_senders
-                            .iter()
-                            .all(|sender| snapshot.accepted_agents.contains(sender.agent_id())))
+                        || snapshot.payload.body["identities"]
+                            .as_array()
+                            .is_some_and(|rows| {
+                                rows.iter().all(|row| {
+                                    row["agent_id"].as_str().is_some_and(|id| {
+                                        snapshot.accepted_agents.contains(id)
+                                            || snapshot.legacy_claude_agents.contains(id)
+                                            || snapshot.deferred_agents.contains(id)
+                                    })
+                                })
+                            }))
             })
     }
 
@@ -104,7 +133,11 @@ impl DesktopIdentitySync {
         payload: Payload,
         response: &Value,
     ) {
-        let accepted_agents = accepted_agents(&payload.body, response).unwrap_or_default();
+        let Receipt {
+            accepted_agents,
+            legacy_claude_agents,
+            deferred_agents,
+        } = parse_receipt(&payload.body, response).unwrap_or_default();
         *self
             .synced
             .lock()
@@ -113,6 +146,8 @@ impl DesktopIdentitySync {
             generation,
             payload,
             accepted_agents,
+            legacy_claude_agents,
+            deferred_agents,
             at: Instant::now(),
             refresh_needed: false,
         });
@@ -140,20 +175,48 @@ impl DesktopIdentitySync {
 }
 
 impl SyncedSnapshot {
+    fn accepted(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        source: &str,
+        identity: &Value,
+    ) -> bool {
+        self.account == *account
+            && self.generation == generation
+            && self.at.elapsed() < REFRESH
+            && self.payload.body["source_id"] == source
+            && self.payload.body["identities"]
+                .as_array()
+                .is_some_and(|identities| identities.contains(identity))
+            && identity["agent_id"]
+                .as_str()
+                .is_some_and(|id| self.accepted_agents.contains(id))
+    }
+
     fn fresh(&self) -> bool {
         !self.refresh_needed && self.at.elapsed() < REFRESH
     }
 }
 
+#[derive(Default)]
+struct Receipt {
+    accepted_agents: BTreeSet<String>,
+    legacy_claude_agents: BTreeSet<String>,
+    deferred_agents: BTreeSet<String>,
+}
+
 /// Cloud's PUT can succeed while skipping some or all agents. A versioned
 /// snapshot requires a receipt confirming both the version and accepted count.
-fn accepted_agents(body: &Value, response: &Value) -> Option<BTreeSet<String>> {
+fn parse_receipt(body: &Value, response: &Value) -> Option<Receipt> {
+    response.as_object()?;
     let version = body.get("claude_attestation_version");
     if version.is_some_and(|version| response.get("claude_attestation_version") != Some(version)) {
         return None;
     }
     let rows = body["identities"].as_array()?;
     let mut accepted = BTreeSet::new();
+    let mut deferred = BTreeSet::new();
     for row in rows {
         if !accepted.insert(row["agent_id"].as_str()?.to_owned()) {
             return None;
@@ -161,13 +224,75 @@ fn accepted_agents(body: &Value, response: &Value) -> Option<BTreeSet<String>> {
     }
     if let Some(skipped) = response.get("skipped") {
         for row in skipped.as_array()? {
-            if !accepted.remove(row["agent_id"].as_str()?) {
+            let id = row["agent_id"].as_str()?;
+            if !accepted.remove(id) {
                 return None;
+            }
+            if matches!(
+                row["reason"].as_str().unwrap_or_default(),
+                "not_owned" | "invalid_codex_sender"
+            ) {
+                deferred.insert(id.to_owned());
             }
         }
     }
-    if version.is_some() && response["synced"].as_u64()? != accepted.len() as u64 {
-        return None;
+    let mut receipt = Receipt {
+        deferred_agents: deferred,
+        ..Receipt::default()
+    };
+    match response.get("synced") {
+        Some(count) if count.as_u64() == Some(accepted.len() as u64) => {
+            receipt.accepted_agents = accepted
+        }
+        None | Some(Value::Bool(true)) if version.is_none() => {
+            receipt.legacy_claude_agents = rows
+                .iter()
+                .filter(|row| row["native_session"]["kind"] == "claude")
+                .filter_map(|row| row["agent_id"].as_str())
+                .filter(|id| accepted.contains(*id))
+                .map(str::to_owned)
+                .collect();
+        }
+        _ => return None,
     }
-    Some(accepted)
+    Some(receipt)
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn legacy_receipts_only_cover_unskipped_claude_rows() {
+        let mut body = json!({"identities": [
+            {"agent_id":"a","native_session":{"kind":"claude"}},
+            {"agent_id":"b","native_session":{"kind":"codex"}},
+            {"agent_id":"c","native_session":{"kind":"copilot"}}
+        ]});
+        for response in [json!({}), json!({"synced":true})] {
+            let receipt = parse_receipt(&body, &response).unwrap();
+            assert!(receipt.accepted_agents.is_empty());
+            assert_eq!(receipt.legacy_claude_agents, BTreeSet::from(["a".into()]));
+        }
+        let skipped = json!({"skipped":[{"agent_id":"a"}]});
+        assert!(parse_receipt(&body, &skipped)
+            .unwrap()
+            .legacy_claude_agents
+            .is_empty());
+        for invalid in [
+            json!(null),
+            json!({"synced":false}),
+            json!({"synced":1}),
+            json!({"skipped":null}),
+        ] {
+            assert!(parse_receipt(&body, &invalid).is_none());
+        }
+        body["claude_attestation_version"] = json!(2);
+        assert!(parse_receipt(
+            &body,
+            &json!({"claude_attestation_version":2,"synced":true})
+        )
+        .is_none());
+    }
 }

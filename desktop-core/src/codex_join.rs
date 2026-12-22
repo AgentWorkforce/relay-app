@@ -55,8 +55,26 @@ pub(crate) async fn route(
             "Agent Relay could not register this Codex chat. Check Agent Relay Sessions and retry.",
         ));
     }
-    Identities::new(outbound.core.clone())
-        .sync_desktop_identities()
-        .await;
+    let identities = Identities::new(outbound.core.clone());
+    identities.refresh_worker_receipt(&target).await;
+    identities.sync_desktop_identities().await;
+    if !identities.codex_identity_accepted(&target) {
+        // Roster credit can arrive after launch. It cannot supply the
+        // immutable owner binding required by the scoped identity sync.
+        let unbound = outbound.core.store.read(|store| {
+            store
+                .registration_for(&target)
+                .and_then(|registration| registration.spawn.as_ref())
+                .is_some_and(|spawn| spawn.owner.is_none())
+        });
+        if unbound {
+            return Ok(deny(
+                "Agent Relay cannot sync this spawned Codex chat because its owner was not verified at launch. Have the launching agent check the launch status, then retry after Desktop sync.",
+            ));
+        }
+        return Ok(deny(
+            "Agent Relay could not confirm this Codex chat was synced to your desktop account and workspace. Check Agent Relay Sessions and retry.",
+        ));
+    }
     Ok(json!({}))
 }
