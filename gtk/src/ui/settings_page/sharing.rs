@@ -1,7 +1,11 @@
-//! Session sharing: the upload policy rows and the upload details. The
-//! Mac's `GlobalSessionSharingSettings` matches it.
+//! Session sharing: the upload choices, and under More the explainer and
+//! the upload details. The Mac's `GlobalSessionSharingSettings` and
+//! `SharingDetailsSection` match it.
 
-use crate::models::{SharingModeText, StatusView, SHARING_DISPLAY_ORDER};
+use crate::models::{
+    sharing_row_note, sharing_row_title, upload_sessions_description, StatusView,
+    SHARING_DISPLAY_ORDER, UPLOAD_DETAILS, UPLOAD_DETAILS_SECTION, UPLOAD_SESSIONS_SECTION,
+};
 use crate::ui::app::App;
 use crate::ui::widgets::{
     self, hbox, icon, settings_divider, settings_row, settings_section, text, vbox, LabelStyle,
@@ -21,23 +25,10 @@ const UPLOAD_POLICY_WITHHELD: &str =
     "Uploads wait until your organization's upload policy can be checked.";
 
 impl App {
-    pub(super) fn sharing_pane(&self, column: &gtk::Box) {
-        let follows = self.with_state(|state| {
-            state
-                .status
-                .as_ref()
-                .and_then(|status| status.auto_connect_follows_upload_policy)
-        });
-        self.auto_connect_section(column, follows);
-        let details = gtk::Expander::new(Some("Upload details"));
-        details.set_expanded(self.with_state(|state| state.upload_details_open));
-        let weak = self.downgrade();
-        details.connect_expanded_notify(move |details| {
-            if let Some(app) = weak.upgrade() {
-                app.update_state(|state| state.upload_details_open = details.is_expanded());
-            }
-        });
-        details.set_child(Some(&self.stages_view()));
+    /// Sharing & privacy's Upload sessions: the three upload choices, locked
+    /// while uploads wait for the operator's policy, or the policy the
+    /// organization sets.
+    pub(super) fn upload_sessions_section(&self, column: &gtk::Box) {
         let (status, preparing, shown_mode, pending_mode) = self.with_state(|state| {
             (
                 state.status.clone().filter(|_| state.connected()),
@@ -47,7 +38,7 @@ impl App {
             )
         });
         let Some(status) = status else {
-            let (section, group) = settings_section("Upload policy", None);
+            let (section, group) = settings_section(UPLOAD_SESSIONS_SECTION, None);
             group.append(
                 &settings_row(
                     if preparing {
@@ -67,33 +58,20 @@ impl App {
                 .0,
             );
             column.append(&section);
-            column.append(&details);
             return;
         };
         let (section, group) = settings_section(
-            "Upload policy",
-            Some(upload_policy_description(
+            UPLOAD_SESSIONS_SECTION,
+            Some(upload_sessions_description(
                 status.auto_connect_follows_upload_policy.is_some(),
             )),
         );
-        // Said before the rows that make the choice, naming the policy in
-        // effect, as the Mac does.
-        let disclosure =
-            crate::ui::sharing_disclosure::disclosure(&crate::models::settings_disclosure_policy(
-                status.enforced_sharing,
-                shown_mode.unwrap_or(status.sharing_mode),
-                status.auto_connect_follows_upload_policy.is_some(),
-            ));
-        widgets::pad(&disclosure, 16, None, None);
-        group.append(&disclosure);
-        settings_divider(&group, 0);
         let lock = match upload_policy_shown(&status) {
             UploadPolicyShown::Managed(mode) => {
                 group.append(&enforced_policy_row(mode));
                 settings_divider(&group, 0);
                 group.append(&managed_line(16));
                 column.append(&section);
-                column.append(&details);
                 return;
             }
             UploadPolicyShown::Picker(lock) => lock,
@@ -128,8 +106,8 @@ impl App {
             content.append(&glyph);
             let words = vbox(4, &[]);
             words.set_hexpand(true);
-            words.append(&text(mode.title(), &["settings-row-title"]).wrapped());
-            words.append(&text(mode.explanation(), &["settings-row-detail"]).wrapped());
+            words.append(&text(sharing_row_title(mode), &["settings-row-title"]).wrapped());
+            words.append(&text(sharing_row_note(mode), &["settings-row-detail"]).wrapped());
             content.append(&words);
             if pending_mode == Some(mode) {
                 let spinner = gtk::Spinner::new();
@@ -157,7 +135,46 @@ impl App {
             group.append(&explanation);
         }
         column.append(&section);
-        column.append(&details);
+    }
+
+    /// Under Sharing & privacy's More: automatic relay connections, what
+    /// uploads send (said before the choices until the design moved it
+    /// here), and how far uploads have got.
+    pub(super) fn sharing_more(&self, more: &gtk::Box) {
+        let (follows, status, shown_mode) = self.with_state(|state| {
+            (
+                state
+                    .status
+                    .as_ref()
+                    .and_then(|status| status.auto_connect_follows_upload_policy),
+                state.status.clone().filter(|_| state.connected()),
+                state.sharing_mode(),
+            )
+        });
+        self.auto_connect_section(more, follows);
+        if let Some(status) = status {
+            let (section, group) = settings_section(UPLOAD_DETAILS_SECTION, None);
+            let disclosure = crate::ui::sharing_disclosure::disclosure(
+                &crate::models::settings_disclosure_policy(
+                    status.enforced_sharing,
+                    shown_mode.unwrap_or(status.sharing_mode),
+                    status.auto_connect_follows_upload_policy.is_some(),
+                ),
+            );
+            widgets::pad(&disclosure, 16, None, None);
+            group.append(&disclosure);
+            more.append(&section);
+        }
+        let details = gtk::Expander::new(Some(UPLOAD_DETAILS));
+        details.set_expanded(self.with_state(|state| state.upload_details_open));
+        let weak = self.downgrade();
+        details.connect_expanded_notify(move |details| {
+            if let Some(app) = weak.upgrade() {
+                app.update_state(|state| state.upload_details_open = details.is_expanded());
+            }
+        });
+        details.set_child(Some(&self.stages_view()));
+        more.append(&details);
     }
 }
 
@@ -192,8 +209,8 @@ fn enforced_policy_row(mode: SharingMode) -> gtk::Box {
     content.append(&glyph);
     let words = vbox(4, &[]);
     words.set_hexpand(true);
-    words.append(&text(mode.title(), &["settings-row-title"]).wrapped());
-    words.append(&text(mode.explanation(), &["settings-row-detail"]).wrapped());
+    words.append(&text(sharing_row_title(mode), &["settings-row-title"]).wrapped());
+    words.append(&text(sharing_row_note(mode), &["settings-row-detail"]).wrapped());
     content.append(&words);
     content
 }
@@ -206,12 +223,4 @@ pub(crate) fn managed_line(padding: i32) -> gtk::Label {
         widgets::pad(&line, padding, None, None);
     }
     line
-}
-
-fn upload_policy_description(independent: bool) -> &'static str {
-    if independent {
-        "Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."
-    } else {
-        "Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history."
-    }
 }

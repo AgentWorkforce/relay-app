@@ -1,4 +1,4 @@
-//! The window's left panel outside Settings: Skip, Sessions, Needs your input,
+//! The window's left panel outside Settings: Orchestrator, Inbox, Sessions
 //! and Saved views. The Mac's `WorkspaceNavigation.swift` is the
 //! reference, word for word.
 
@@ -19,7 +19,7 @@ use gtk4 as gtk;
 const SAVED_VIEWS_OPEN: &str = "workspaceNavigation.savedViewsOpen";
 
 impl App {
-    /// Draws local Skip, Sessions, Agents, Needs your input and Saved views into `rows`.
+    /// Draws Orchestrator, Inbox, Sessions, Agents and Saved views into `rows`.
     pub(super) fn render_navigation(&self, rows: &gtk::Box) {
         let page = self.page();
         let views = self.saved_session_views();
@@ -34,28 +34,45 @@ impl App {
             })
             .flatten();
         if self.skip_enabled() {
+            // The Orchestrator's mark is bundled too, like the Mac's
+            // `point.3.connected.trianglepath.dotted`: three agents, linked.
+            let home = page == Page::Home;
             rows.append(&sidebar_row(
                 SIDEBAR_HOME,
                 RowExtras {
-                    icon: Some("go-home-symbolic"),
-                    selected: page == Page::Home,
+                    leading: Some(widgets::glyph(
+                        "point.3.connected.trianglepath.dotted",
+                        16,
+                        if home { "accent" } else { "secondary" },
+                    )),
+                    selected: home,
                     ..Default::default()
                 },
                 self.on(|app| app.go(Page::Home)),
             ));
         }
-        let total = self.with_state(|state| {
-            state
-                .status
-                .as_ref()
-                .map(|status| status.total_sessions as usize)
-        });
+        // No counts beside the items: the sidebar is a plain list of places.
+        // Inbox's tray is bundled, like the Mac's `tray`: icon themes have no
+        // inbox glyph everywhere, and a question mark reads as help.
+        let inbox = page == Page::OwnerInbox;
+        rows.append(&sidebar_row(
+            OWNER_INBOX_TITLE,
+            RowExtras {
+                leading: Some(widgets::glyph(
+                    "tray",
+                    16,
+                    if inbox { "accent" } else { "secondary" },
+                )),
+                selected: inbox,
+                ..Default::default()
+            },
+            self.on(|app| app.go(Page::OwnerInbox)),
+        ));
         rows.append(&sidebar_row(
             SIDEBAR_SESSIONS,
             RowExtras {
                 icon: Some("view-list-symbolic"),
                 selected: page == Page::Sessions && current.is_none(),
-                count: total,
                 ..Default::default()
             },
             self.on(|app| {
@@ -71,17 +88,6 @@ impl App {
                 ..Default::default()
             },
             self.on(|app| app.go(Page::Agents)),
-        ));
-        let needs = self.with_state(|state| state.owner_inbox.count());
-        rows.append(&sidebar_row(
-            OWNER_INBOX_TITLE,
-            RowExtras {
-                icon: Some("dialog-question-symbolic"),
-                selected: page == Page::OwnerInbox,
-                count: Some(needs),
-                ..Default::default()
-            },
-            self.on(|app| app.go(Page::OwnerInbox)),
         ));
 
         let saved_open = self
@@ -146,7 +152,7 @@ impl App {
             10,
         ));
         button.set_child(Some(&content));
-        crate::ui::zoom::margins(&button, 14, 0, 0, 0);
+        crate::ui::zoom::margins(&button, 22, 0, 0, 0);
         widgets::name(
             &button,
             &format!("{title}, {}", if open { "Expanded" } else { "Collapsed" }),

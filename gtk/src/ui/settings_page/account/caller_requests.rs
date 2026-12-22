@@ -9,7 +9,7 @@ use agent_relay_desktop_core::contract::service_callers::{
     CallerDecideParams, CallerListParams, CallerState, CallerSummary,
 };
 
-pub(crate) const TITLE: &str = "Caller requests";
+pub(crate) const TITLE: &str = "Waiting for your approval";
 pub(crate) const DESCRIPTION: &str =
     "Apps that ask to start agents on this computer wait here until you approve or deny them.";
 pub(crate) const LOADING: &str = "Checking for requests…";
@@ -56,8 +56,8 @@ fn waiting(caller: &CallerSummary) -> bool {
 }
 
 impl App {
-    /// The requests below Account health, as on the Mac.
-    pub(super) fn caller_requests_section(&self, column: &gtk::Box) {
+    /// The requests, last on Starting agents, as on the Mac.
+    pub(in crate::ui) fn caller_requests_section(&self, column: &gtk::Box) {
         let (section, group) = settings_section(TITLE, Some(DESCRIPTION));
         let (signed_in, core_connected, requests) = self.with_state(|state| {
             (

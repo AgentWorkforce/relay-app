@@ -23,6 +23,13 @@ final class OwnerInboxModel {
     /// Local read ordering, independent of the core's per-process revision.
     private var readGeneration = 0
 
+    /// The request a session was opened from, for that session's
+    /// "Back to the approval in Inbox".
+    var sessionOrigin: String?
+
+    /// How long a decision waits for Undo; tests shorten it.
+    var undoWindow: Duration = OwnerInbox.undoWindow
+
     init(client: CoreClient) { self.client = client }
 
     /// What the sidebar row counts.
@@ -60,9 +67,121 @@ final class OwnerInboxModel {
         keepAnswer()
     }
 
-    func toggleEarlier() { list.showEarlier.toggle() }
+    /// Selects a listed request in the detail.
+    func select(_ id: String) {
+        list.open = id
+        keepAnswer()
+    }
 
-    func setFilter(_ filter: OwnerInboxFilter) { list.filter = filter }
+    /// The next or previous request (J/K, the arrow keys).
+    func step(_ offset: Int) {
+        list.step(offset)
+        keepAnswer()
+    }
+
+    func setFilter(_ filter: OwnerInboxFilter) {
+        list.filter = filter
+        keepAnswer()
+    }
+
+    func setSearch(_ text: String) {
+        list.search = text
+        keepAnswer()
+    }
+
+    func setTab(_ tab: OwnerInboxTab) {
+        list.tab = tab
+        list.open = nil
+        keepAnswer()
+    }
+
+    /// Approves or denies after the Undo window (A, D, the decision bar).
+    func hold(_ id: String, _ decision: OwnerInboxDecision) {
+        guard let item = list.item(id), item.kind == .approval, !OwnerInbox.isExpired(item) else { return }
+        sendHeldNow()
+        guard let staged = list.hold(id, decision == .approve ? .approved : .denied) else { return }
+        schedule(staged)
+    }
+
+    /// Sends the typed answer after the Undo window.
+    func holdAnswer(_ id: String) {
+        let text = answer
+        guard OwnerInbox.answerOK(text), let item = list.item(id), item.kind == .question else { return }
+        sendHeldNow()
+        guard let staged = list.hold(id, .answered, answer: text) else { return }
+        if answerFor == id { answer = "" }
+        keepAnswer()
+        schedule(staged)
+    }
+
+    /// Takes back the held decision (Undo, ⌘Z); an answer comes back too.
+    func undo() {
+        guard let held = list.held, list.undo() != nil else { return }
+        answerFor = held.item.requestId
+        answer = held.answer ?? ""
+    }
+
+    private func schedule(_ staged: OwnerInboxHeld) {
+        let current = generation
+        let window = undoWindow
+        Task { [weak self] in
+            try? await Task.sleep(for: window)
+            await self?.commit(staged.token, generation: current)
+        }
+    }
+
+    /// The next decision ends the earlier one's Undo window and sends it,
+    /// as on iOS, so a list can be worked through without waiting.
+    private func sendHeldNow() {
+        guard let token = list.held?.token, let held = list.release(token) else { return }
+        let current = generation
+        Task { await send(held, generation: current) }
+    }
+
+    /// Sends a held decision once its window has passed.
+    private func commit(_ token: Int, generation current: Int) async {
+        guard current == generation, let held = list.release(token) else { return }
+        await send(held, generation: current)
+    }
+
+    /// Sends a released decision if the request is still the one shown.
+    private func send(_ held: OwnerInboxHeld, generation current: Int) async {
+        // One send at a time: a decision made while another is on its way
+        // waits for it.
+        while list.sending != nil, current == generation { try? await Task.sleep(for: .milliseconds(50)) }
+        guard current == generation else { return }
+        let id = held.item.requestId
+        guard OwnerInbox.stillAsShown(held.item, current: list.item(id)) else {
+            if list.item(id) != nil {
+                list.open = id
+                list.notice = OwnerInbox.isExpired(held.item) ? OwnerInboxCopy.expired : OwnerInboxCardCopy.changed
+            }
+            return
+        }
+        guard start(id) else { return }
+        do {
+            let state: OwnerInboxState
+            if let text = held.answer {
+                state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: text, requestId: id))
+            } else {
+                let decision: OwnerInboxDecision = held.outcome == .approved ? .approve : .deny
+                state = try await client.ownerInboxDecide(OwnerInboxDecideParams(decision: decision, requestId: id)).state
+            }
+            guard current == generation else { return }
+            readGeneration += 1
+            list.record(held)
+            list.apply(state)
+            keepAnswer()
+        } catch {
+            guard current == generation else { return }
+            await failed(id, error)
+            // A refusal keeps the request: it is selected again, with its answer.
+            if list.item(id) != nil {
+                list.open = id
+                if let text = held.answer { answerFor = id; answer = text }
+            }
+        }
+    }
 
     /// Sends the open question's answer.
     func sendAnswer(_ id: String) async {
@@ -131,9 +250,16 @@ final class OwnerInboxModel {
 
     /// An answer belongs to one item: opening another starts empty.
     private func keepAnswer() {
-        guard answerFor != list.open else { return }
+        guard answerFor != list.selected else { return }
         answer = ""
-        answerFor = list.open
+        answerFor = list.selected
+    }
+
+    /// Typing pins the selected request, so a new arrival above it does not
+    /// take the draft away.
+    func pinSelection() {
+        if list.open == nil { list.open = list.selected }
+        answerFor = list.selected
     }
 }
 
@@ -157,13 +283,39 @@ extension AppModel {
     }
 
     /// Opens the session of the agent that asked, in Chat.
-    func openOwnerInboxSession(_ requester: String) {
+    /// Opens the session of the agent that asked: its Session view when it
+    /// runs here, otherwise its conversation in Chat.
+    /// The title of the session `requester` runs in on this computer, as
+    /// the app shows it; nil when it isn't one of them.
+    func ownerInboxSessionTitle(_ requester: String) -> String? {
+        let wanted = requester.lowercased()
+        guard let row = chatSessionRows.first(where: { $0.relay?.registration?.name.lowercased() == wanted }) else { return nil }
+        let title = relay.displayedTitle(for: row).trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? nil : title
+    }
+
+    func openOwnerInboxSession(_ requester: String, from requestId: String? = nil) {
+        let wanted = requester.lowercased()
+        if let row = chatSessionRows.first(where: { $0.relay?.registration?.name.lowercased() == wanted }) {
+            ownerInbox.sessionOrigin = requestId
+            page = .sessions
+            selectedLocalSession = row
+            return
+        }
         let rows = chatSessionRows.map { $0.withTitle(relay.displayedTitle(for: $0)) }
         let agents = ChatAgent.list(rows: rows, roster: relay.roster, localAgents: relay.agents,
                                     summaries: relay.titleOverviews.mapValues(\.description), now: currentTimeMs())
-        let wanted = requester.lowercased()
         selectedChatAgent = agents.first { $0.relayNames.contains { $0.lowercased() == wanted } }?.id
         selectedLocalSession = nil
         page = .chat
+    }
+
+    /// Opens the Inbox with this request selected (a session's request
+    /// card: Back, Details, Answer in Inbox).
+    func backToOwnerInbox(_ requestId: String) {
+        ownerInbox.sessionOrigin = nil
+        ownerInbox.setTab(.waiting)
+        ownerInbox.select(requestId)
+        page = .ownerInbox
     }
 }

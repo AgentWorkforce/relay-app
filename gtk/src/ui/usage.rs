@@ -144,12 +144,16 @@ impl App {
     }
 
     pub(super) fn open_message_composer(&self) {
+        self.record_message_composer();
+        self.go(Page::Messages);
+    }
+
+    pub(super) fn record_message_composer(&self) {
         self.record_surface(
             TelemetryOperation::MessageComposer,
             TelemetryOutcome::Started,
             TelemetrySurface::Messages,
         );
-        self.go(Page::Messages);
     }
 }
 
@@ -169,7 +173,6 @@ impl Page {
                 Pane::Relay | Pane::Starting => Surface::SettingsRelay,
                 Pane::Sharing => Surface::SettingsSharing,
                 Pane::Account => Surface::SettingsAccount,
-                Pane::About => Surface::SettingsAbout,
                 Pane::Diagnostics => Surface::SettingsDiagnostics,
             },
         }

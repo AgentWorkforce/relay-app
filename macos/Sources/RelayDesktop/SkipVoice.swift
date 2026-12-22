@@ -4,26 +4,26 @@ import OSLog
 /// The words a call with Skip shows; `gtk/src/models/skip_panel.rs` has the
 /// same.
 enum SkipVoiceCopy {
-    static let call = "Call Skip"
+    static let call = "Call the Orchestrator"
     static let hangUp = "Hang up"
-    static let connecting = "Connecting to Skip…"
+    static let connecting = "Connecting to the Orchestrator…"
     static let microphone = "Waiting for microphone access…"
-    static let listening = "On a call with Skip. Ask about this page."
-    static let answering = "Skip is answering…"
+    static let listening = "On a call with the Orchestrator. Ask about this page."
+    static let answering = "The Orchestrator is answering…"
     static let microphoneDenied = "Allow Agent Relay to use the microphone in System Settings › Privacy & Security › Microphone."
     static let couldNotHear = "I couldn't hear that. Please ask again."
-    static let busy = "Skip is still answering your last question."
+    static let busy = "The Orchestrator is still answering your last question."
     static let lost = "The call ended: the connection was lost."
     static let identityChanged = "The call ended: the account or workspace changed."
-    static let pageGone = "The call ended: no page is open for Skip to talk about."
-    static let confirmTitle = "Ask Skip this?"
+    static let pageGone = "The call ended: no page is open for the Orchestrator to talk about."
+    static let confirmTitle = "Ask the Orchestrator this?"
     static let confirm = "Ask"
     static let cancel = "Don't ask"
-    static let confirmCancelled = "I won't ask Skip that."
-    static let asking = "Asking Skip now."
+    static let confirmCancelled = "I won't ask the Orchestrator that."
+    static let asking = "Asking the Orchestrator now."
     static let okay = "Okay."
     /// What Skip says when the answer is longer than a call should speak.
-    static let restInPanel = "The rest is in the Skip panel."
+    static let restInPanel = "The rest is in the Orchestrator panel."
     /// Shown under a spoken question in the conversation.
     static let spokenMark = "🎙"
 }
@@ -187,7 +187,7 @@ enum SkipVoiceRisk {
 
     enum Reply { case yes, no }
 
-    /// A spoken answer to "Ask Skip this?": yes, no, or neither.
+    /// A spoken answer to "Ask the Orchestrator this?": yes, no, or neither.
     static func reply(_ text: String) -> Reply? {
         let words = text.lowercased()
             .components(separatedBy: CharacterSet.letters.union(.whitespaces).inverted)

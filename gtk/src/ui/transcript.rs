@@ -49,6 +49,8 @@ pub struct TranscriptPage {
     pub refresh: gtk::Button,
     pub more: gtk::MenuButton,
     pub hide_details: gtk::Button,
+    /// Opens the session's Ask the Orchestrator field, as on the Mac.
+    pub ask_toggle: gtk::ToggleButton,
     properties: gtk::Box,
     name_edit: RefCell<Option<crate::models::SessionAgentNameEdit>>,
     pub copy_name: gtk::Button,
@@ -93,6 +95,9 @@ impl TranscriptPage {
         let identity = hbox(8, &[]);
         identity.append(&subtitle);
         identity.append(&presence_badge);
+        // The title sits alone in the 40-point title bar's breadcrumbs, as
+        // on the Mac; this line would stack under it and overflow the bar.
+        identity.set_visible(false);
         let title_group = vbox(3, &[]);
         title_group.append(&title);
         title_group.append(&identity);
@@ -130,6 +135,15 @@ impl TranscriptPage {
         primary.append(&open);
         join.actions.remove(&join.take_over);
         primary.append(&join.take_over);
+        let ask_toggle = gtk::ToggleButton::new();
+        ask_toggle.set_child(Some(&widgets::glyph("point.3.connected.trianglepath.dotted", 16, "secondary")));
+        ask_toggle.add_css_class("flat");
+        ask_toggle.add_css_class("session-ask-toggle");
+        ask_toggle.set_tooltip_text(Some("Ask the Orchestrator about this session"));
+        widgets::name(&ask_toggle, "Ask the Orchestrator about this session");
+        widgets::action_cursor(&ask_toggle);
+        ask_toggle.set_visible(false);
+        primary.append(&ask_toggle);
         let more = gtk::MenuButton::new();
         more.set_icon_name("view-more-symbolic");
         more.add_css_class("session-details-menu");
@@ -220,6 +234,7 @@ impl TranscriptPage {
             refresh,
             more,
             hide_details,
+            ask_toggle,
             properties,
             name_edit: RefCell::default(),
             copy_name,

@@ -46,7 +46,7 @@ struct ToolsList: View {
                     }
                     AgentIconView(source: tool.id, size: 28).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(tool.name).zoomFont(size: 13, weight: .semibold)
+                        Text(tool.name).zoomFont(size: 13, weight: .medium)
                             .zoomFrame(height: 28, alignment: .leading)
                         Text(tool.onboardingDetail(account: model.account)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +81,7 @@ struct ChooseToolsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Choose your providers").zoomFont(size: 25, weight: .bold)
+            Text("Choose your providers").zoomFont(size: 25, weight: .medium)
             Text("Choose where to enable Agent Relay. Running chats may need a reload or a new session.")
                 .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -161,7 +161,7 @@ row shows its transcript, address, ids, folder and upload. An
 Code delivery settings live in **Settings › Messages**.
 
 The default is **Only sessions I choose**. In **My sessions** (also the upload
-status in the window's status bar or the menu-bar panel), check the rows you want
+status in the menu-bar panel), check the rows you want
 and click **Upload selected**. Checking a row alone does not start an upload.
 Selected sessions continue uploading changes; other existing and newly discovered
 sessions stay local. **Settings › Session sharing** is where automatic uploads
@@ -189,7 +189,7 @@ Disconnected services mark their retained snapshot as stale. Account also lets
 you log out.
 Quitting the app leaves the relay core running: agents keep receiving messages
 and uploads continue. Reopen the app from the Dock or Applications. Turn off
-**Settings › General › Keep agents connected after quitting** to have quitting
+**Settings › General › Keep agents connected after you quit** to have quitting
 stop the core until the app opens again.
 
 ### First run
@@ -247,7 +247,7 @@ Helper (Sessions)**. The collector reads local sessions, lists them for *My
 sessions* and uploads the ones being shared; it runs as a background process,
 so it yields to everything else. When macOS asks for approval,
 Settings and the sign-in screen open **System Settings › General › Login
-Items**. With **Keep agents connected after quitting** off, quitting
+Items**. With **Keep agents connected after you quit** off, quitting
 unregisters the LaunchAgent, which stops the core until Agent Relay opens again. Agent Relay Dev has its own label
 (`com.agentrelay.desktop.dev.core`), socket (`core.dev.sock`) and data directory
 (`com.agentrelay.desktop.dev`), and a build with any other bundle id
@@ -479,7 +479,7 @@ The source stays in this repository. Each release contains these assets:
 
 Installed builds check the public repository's latest stable release once per
 day by default. When an update is available, the app shows a blue update button
-and asks before quitting to install it. **Settings → Software updates** also
+and asks before quitting to install it. **Settings → General → Updates** also
 provides an immediate check and an **Include beta releases** toggle on macOS
 and Linux. Beta is off by default, including when installing a beta manually.
 Opted-in users receive the highest available beta or stable version, including

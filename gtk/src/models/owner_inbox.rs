@@ -11,7 +11,13 @@ use agent_relay_desktop_core::contract::owner_inbox::{
 use agent_relay_node::relay::protocol::ErrorKind;
 use chrono::{DateTime, Utc};
 
-pub const OWNER_INBOX_TITLE: &str = "Needs your input";
+mod items;
+mod time;
+
+pub use items::*;
+pub use time::*;
+
+pub const OWNER_INBOX_TITLE: &str = super::SIDEBAR_INBOX;
 pub const OWNER_INBOX_SUBTITLE: &str = "Questions and approval requests from your agents.";
 pub const OWNER_INBOX_ALL: &str = "All";
 pub const OWNER_INBOX_QUESTIONS: &str = "Questions";
@@ -26,6 +32,8 @@ pub const OWNER_INBOX_SIGN_IN_AGAIN: &str =
 pub const OWNER_INBOX_UNAVAILABLE: &str = "Your workspace doesn't have an inbox yet.";
 pub const OWNER_INBOX_TRUNCATED: &str = "There are more than these. Answer some to see the rest.";
 pub const OWNER_INBOX_EXPIRED: &str = "Request expired";
+/// An urgent approval past its expiry, in the list.
+pub const OWNER_INBOX_LIST_EXPIRED: &str = "Expired";
 pub const OWNER_INBOX_ANSWER_PLACEHOLDER: &str = "Your answer";
 pub const OWNER_INBOX_SEND: &str = "Send answer";
 pub const OWNER_INBOX_APPROVE: &str = "Approve";
@@ -39,6 +47,52 @@ pub const OWNER_INBOX_APPROVAL: &str = "Approval";
 pub const OWNER_INBOX_UNKNOWN_AGENT: &str = "An agent";
 pub const OWNER_INBOX_ACTIONS: &str = "Wants to run";
 pub const OWNER_INBOX_SINGLE_USE: &str = "Approval covers one use.";
+
+// The Inbox card from the desktop design (Part B §1), drawn from what a
+// request carries today; the Mac's `OwnerInboxCardCopy`.
+pub const OWNER_INBOX_SEARCH: &str = "Search requests";
+pub const OWNER_INBOX_CLEAR_SEARCH: &str = "Clear search";
+pub const OWNER_INBOX_WAITING: &str = "Waiting";
+pub const OWNER_INBOX_DONE: &str = "Done";
+pub const OWNER_INBOX_NOTHING_WAITING: &str = "Nothing waiting on you";
+pub const OWNER_INBOX_NOTHING_WAITING_DETAIL: &str =
+    "To see what you decided, pick Done in the filter.";
+pub const OWNER_INBOX_NOTHING_DECIDED: &str = "Nothing decided yet";
+pub const OWNER_INBOX_COUNTS_AS_DENY: &str = "Counts as Deny when time runs out";
+pub const OWNER_INBOX_SEE_IN_SESSION: &str = "See it in the session";
+pub const OWNER_INBOX_WANTS_TO: &str = "Wants to";
+pub const OWNER_INBOX_DETAILS: &str = "Details";
+pub const OWNER_INBOX_ASKED: &str = "Asked";
+pub const OWNER_INBOX_COVERS: &str = "Covers";
+pub const OWNER_INBOX_ONE_USE: &str = "One use";
+pub const OWNER_INBOX_REQUEST: &str = "Request";
+pub const OWNER_INBOX_RAW_REQUEST: &str = "Raw request";
+pub const OWNER_INBOX_SHOW: &str = "Show";
+pub const OWNER_INBOX_HIDE: &str = "Hide";
+pub const OWNER_INBOX_YOUR_ANSWER: &str = "Your answer";
+pub const OWNER_INBOX_TYPE_ANSWER: &str = "Type your answer";
+pub const OWNER_INBOX_SEND_SHORT: &str = "Send";
+pub const OWNER_INBOX_APPROVED: &str = "Approved";
+pub const OWNER_INBOX_DENIED: &str = "Denied";
+pub const OWNER_INBOX_ANSWERED: &str = "Answered";
+pub const OWNER_INBOX_UNDO: &str = "Undo";
+pub const OWNER_INBOX_CHANGED: &str =
+    "This request changed before your decision was sent. Read it again before deciding.";
+pub const OWNER_INBOX_FILTER: &str = "Show";
+/// How long a decision waits for Undo before it is sent (Part B §1.7).
+pub const OWNER_INBOX_UNDO_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub fn owner_inbox_no_matches(query: &str) -> String {
+    format!("No matches for \u{201C}{query}\u{201D}")
+}
+
+pub fn owner_inbox_expires(clock: &str) -> String {
+    format!("Expires {clock}")
+}
+
+pub fn owner_inbox_minutes_left(minutes: i64) -> String {
+    format!("{minutes} min left")
+}
 
 /// The link a notification opens an item with; desktop-core's
 /// `owner_inbox::LINK`.
@@ -92,6 +146,89 @@ pub enum OwnerInboxOutcome {
     Failed(String),
 }
 
+/// Waiting shows the open requests, Done what was decided in this window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OwnerInboxTab {
+    #[default]
+    Waiting,
+    Done,
+}
+
+impl OwnerInboxTab {
+    pub const ALL: [OwnerInboxTab; 2] = [OwnerInboxTab::Waiting, OwnerInboxTab::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OwnerInboxTab::Waiting => OWNER_INBOX_WAITING,
+            OwnerInboxTab::Done => OWNER_INBOX_DONE,
+        }
+    }
+}
+
+/// What a decision was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerInboxOutcomeWord {
+    Approved,
+    Denied,
+    Answered,
+}
+
+impl OwnerInboxOutcomeWord {
+    pub fn label(self) -> &'static str {
+        match self {
+            OwnerInboxOutcomeWord::Approved => OWNER_INBOX_APPROVED,
+            OwnerInboxOutcomeWord::Denied => OWNER_INBOX_DENIED,
+            OwnerInboxOutcomeWord::Answered => OWNER_INBOX_ANSWERED,
+        }
+    }
+}
+
+/// A decision held for the Undo window before it is sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnerInboxHeld {
+    /// The request as it was shown when decided.
+    pub item: OwnerInboxItem,
+    pub outcome: OwnerInboxOutcomeWord,
+    pub answer: Option<String>,
+    /// Tells one hold from the next, so a stale timer sends nothing.
+    pub token: u64,
+}
+
+/// The request card at the top of a session (spec Part B §2), as
+/// `SessionRequestBanner` in OwnerInboxCard.swift.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnerInboxBanner {
+    /// The one the session was opened from while it waits, otherwise the
+    /// session's first open request.
+    pub item: OwnerInboxItem,
+    /// The session's other open requests.
+    pub more: usize,
+    /// The session was opened from this request in the Inbox.
+    pub from_inbox: bool,
+}
+
+pub const SESSION_REQUEST_WAITING_APPROVAL: &str = "Waiting for your approval";
+pub const SESSION_REQUEST_WAITING_ANSWER: &str = "Waiting for your answer";
+pub const SESSION_REQUEST_URGENT: &str = "Urgent";
+pub const SESSION_REQUEST_DETAILS: &str = "Details";
+pub const SESSION_REQUEST_ANSWER_IN_INBOX: &str = "Answer in Inbox";
+pub const SESSION_REQUEST_BACK: &str = "Back to the approval in Inbox";
+
+/// `+{n} more in Inbox`.
+pub fn session_request_more(count: usize) -> String {
+    format!("+{count} more in Inbox")
+}
+
+/// A decision sent from this window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnerInboxDone {
+    pub item: OwnerInboxItem,
+    pub outcome: OwnerInboxOutcomeWord,
+    pub answer: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+
 /// What the window knows of the inbox, for the account shown now.
 #[derive(Clone, Debug, Default)]
 pub struct OwnerInboxData {
@@ -103,8 +240,18 @@ pub struct OwnerInboxData {
     revision: Option<u64>,
     // Local action/read ordering; a core restart can reset its revision.
     read_epoch: u64,
+    // Changes only with the account: a held decision from before is dropped.
+    owner_epoch: u64,
     pub filter: OwnerInboxFilter,
-    pub show_earlier: bool,
+    /// Search requests: the agent's name or the title, any case.
+    pub search: String,
+    /// Waiting or Done.
+    pub tab: OwnerInboxTab,
+    /// A decision waiting out the Undo window; its request leaves Waiting.
+    held: Option<OwnerInboxHeld>,
+    /// What this window decided, newest first.
+    done: Vec<OwnerInboxDone>,
+    holds: u64,
     /// The item opened in place.
     pub open: Option<String>,
     /// An item to open with the next listing (a notification's).
@@ -158,10 +305,17 @@ impl OwnerInboxData {
     /// Forgets everything: sign-out, or another account or workspace.
     pub fn clear(&mut self) {
         let read_epoch = self.read_epoch.wrapping_add(1);
+        let owner_epoch = self.owner_epoch.wrapping_add(1);
         *self = OwnerInboxData {
             read_epoch,
+            owner_epoch,
             ..OwnerInboxData::default()
         };
+    }
+
+    /// Bumped by `clear`: a held decision from before it is not sent.
+    pub fn owner_epoch(&self) -> u64 {
+        self.owner_epoch
     }
 
     /// Captured by a status read; settling an action or clearing invalidates it.
@@ -179,53 +333,210 @@ impl OwnerInboxData {
         self.count
     }
 
-    /// The listed items the filter shows: most severe first, then oldest.
+    /// Waiting: urgent first, then oldest, each agent's requests together;
+    /// the kind filter and search apply, and a held or sending request is
+    /// left out.
     pub fn shown(&self) -> Vec<&OwnerInboxItem> {
-        let folded = if self.show_earlier {
-            Default::default()
-        } else {
-            self.earlier()
-        };
-        self.items
-            .iter()
+        self.waiting(self.filter)
+    }
+
+    fn waiting(&self, kind: OwnerInboxFilter) -> Vec<&OwnerInboxItem> {
+        let held = self.held.as_ref().map(|held| held.item.request_id.as_str());
+        let sending = self.sending.as_deref();
+        ordered(&self.items)
+            .into_iter()
             .filter(|item| {
-                self.filter.shows(item.kind) && !folded.contains(item.request_id.as_str())
+                let id = Some(item.request_id.as_str());
+                kind.shows(item.kind) && held != id && sending != id && self.matches(item)
             })
             .collect()
     }
 
-    pub fn earlier_count(&self) -> usize {
-        self.earlier().len()
+    /// Done, newest first, with the same filter and search.
+    pub fn decided(&self) -> Vec<&OwnerInboxDone> {
+        self.done_of(self.filter)
     }
 
-    // Fold only in the list. Keep pending counts, notification targets and drafts.
-    fn earlier(&self) -> std::collections::HashSet<&str> {
-        let mut ids = std::collections::HashSet::new();
-        if !self.filter.shows(OwnerInboxKind::Question) {
-            return ids;
-        }
-        let mut latest = std::collections::BTreeMap::new();
-        for item in self
-            .items
+    fn done_of(&self, kind: OwnerInboxFilter) -> Vec<&OwnerInboxDone> {
+        self.done
             .iter()
-            .rev()
-            .filter(|i| i.kind == OwnerInboxKind::Question)
-        {
-            let Some(agent) = item.requester_agent_id.as_deref().filter(|s| !s.is_empty()) else {
-                continue;
-            };
-            let time = latest
-                .entry((item.severity, agent))
-                .or_insert(item.created_at.as_str());
-            let id = item.request_id.as_str();
-            if *time > item.created_at.as_str()
-                && self.open.as_deref() != Some(id)
-                && self.sending.as_deref() != Some(id)
-            {
-                ids.insert(id);
-            }
+            .filter(|done| kind.shows(done.item.kind) && self.matches(&done.item))
+            .collect()
+    }
+
+    /// How many a tab holds for a kind, for the filter menu.
+    pub fn tab_count(&self, tab: OwnerInboxTab, kind: OwnerInboxFilter) -> usize {
+        match tab {
+            OwnerInboxTab::Waiting => self.waiting(kind).len(),
+            OwnerInboxTab::Done => self.done_of(kind).len(),
         }
-        ids
+    }
+
+    fn matches(&self, item: &OwnerInboxItem) -> bool {
+        let query = self.search.trim().to_lowercase();
+        query.is_empty()
+            || owner_inbox_requester(item).to_lowercase().contains(&query)
+            || owner_inbox_title(item).to_lowercase().contains(&query)
+    }
+
+    pub fn held(&self) -> Option<&OwnerInboxHeld> {
+        self.held.as_ref()
+    }
+
+    /// A session's open requests (spec Part B §2), in Inbox order, whatever
+    /// the Inbox's own search and filter; a held, sending or expired request
+    /// is left out. Matched by the agent's relay name, any case.
+    pub fn waiting_from(&self, agent: Option<&str>, now: DateTime<Utc>) -> Vec<&OwnerInboxItem> {
+        let Some(name) = agent.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Vec::new();
+        };
+        let held = self.held.as_ref().map(|held| held.item.request_id.as_str());
+        let sending = self.sending.as_deref();
+        ordered(&self.items)
+            .into_iter()
+            .filter(|item| {
+                let id = Some(item.request_id.as_str());
+                held != id
+                    && sending != id
+                    && item
+                        .requester_name
+                        .as_deref()
+                        .is_some_and(|requester| requester.eq_ignore_ascii_case(name))
+                    && !owner_inbox_expired(item, now)
+            })
+            .collect()
+    }
+
+    /// What a session's request card shows, or none when nothing waits.
+    pub fn banner(
+        &self,
+        agent: Option<&str>,
+        origin: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Option<OwnerInboxBanner> {
+        let open = self.waiting_from(agent, now);
+        let came = origin.and_then(|id| open.iter().find(|item| item.request_id == id));
+        let item = came.or(open.first())?;
+        Some(OwnerInboxBanner {
+            item: (*item).clone(),
+            more: open.len() - 1,
+            from_inbox: came.is_some(),
+        })
+    }
+
+    /// The decision held for one of a session's requests, for the
+    /// just-decided row with Undo.
+    pub fn held_decision(&self, agent: Option<&str>) -> Option<&OwnerInboxHeld> {
+        let name = agent?;
+        self.held.as_ref().filter(|held| {
+            held.item
+                .requester_name
+                .as_deref()
+                .is_some_and(|requester| requester.eq_ignore_ascii_case(name))
+        })
+    }
+
+    /// The request the detail shows: the one opened, or the first listed.
+    pub fn selected(&self) -> Option<String> {
+        let ids = self.ids();
+        self.open
+            .clone()
+            .filter(|open| ids.contains(open))
+            .or_else(|| ids.first().cloned())
+    }
+
+    fn ids(&self) -> Vec<String> {
+        match self.tab {
+            OwnerInboxTab::Waiting => self.shown().iter().map(|i| i.request_id.clone()).collect(),
+            OwnerInboxTab::Done => self
+                .decided()
+                .iter()
+                .map(|d| d.item.request_id.clone())
+                .collect(),
+        }
+    }
+
+    /// Moves the selection one row down or up the list shown.
+    pub fn step(&mut self, offset: isize) {
+        let ids = self.ids();
+        if ids.is_empty() {
+            return;
+        }
+        let index = self
+            .selected()
+            .and_then(|id| ids.iter().position(|other| *other == id))
+            .unwrap_or(0) as isize;
+        let next = (index + offset).clamp(0, ids.len() as isize - 1) as usize;
+        self.open = Some(ids[next].clone());
+    }
+
+    /// Holds a decision for the Undo window and selects the next request,
+    /// or the previous one after the last. `None` while another is held (the
+    /// controller sends that one first), while this one is sending, or when
+    /// the request is not listed.
+    pub fn hold(
+        &mut self,
+        request_id: &str,
+        outcome: OwnerInboxOutcomeWord,
+        answer: Option<String>,
+    ) -> Option<OwnerInboxHeld> {
+        if self.held.is_some() || self.sending.as_deref() == Some(request_id) {
+            return None;
+        }
+        let item = self.item(request_id)?.clone();
+        let ids: Vec<String> = self.shown().iter().map(|i| i.request_id.clone()).collect();
+        let index = ids.iter().position(|id| id == request_id);
+        self.holds += 1;
+        let held = OwnerInboxHeld {
+            item,
+            outcome,
+            answer,
+            token: self.holds,
+        };
+        self.held = Some(held.clone());
+        self.notice = None;
+        if let Some(index) = index {
+            let rest: Vec<&String> = ids.iter().filter(|id| *id != request_id).collect();
+            self.open = (!rest.is_empty()).then(|| rest[index.min(rest.len() - 1)].clone());
+        }
+        Some(held)
+    }
+
+    /// Takes back the held decision; its request is listed and selected
+    /// again.
+    pub fn undo(&mut self) -> Option<OwnerInboxHeld> {
+        let held = self.held.take()?;
+        self.tab = OwnerInboxTab::Waiting;
+        self.open = Some(held.item.request_id.clone());
+        Some(held)
+    }
+
+    /// The held decision leaves the hold to be sent.
+    pub fn release(&mut self, token: u64) -> Option<OwnerInboxHeld> {
+        if self.held.as_ref().is_some_and(|held| held.token == token) {
+            self.held.take()
+        } else {
+            None
+        }
+    }
+
+    /// A sent decision goes to Done.
+    pub fn record(&mut self, held: OwnerInboxHeld, at: DateTime<Utc>) {
+        self.settle(&held.item.request_id);
+        self.done.insert(
+            0,
+            OwnerInboxDone {
+                item: held.item,
+                outcome: held.outcome,
+                answer: held.answer,
+                at,
+            },
+        );
+    }
+
+    /// Every listed request, as the core sorted them.
+    pub fn items(&self) -> &[OwnerInboxItem] {
+        &self.items
     }
 
     pub fn item(&self, request_id: &str) -> Option<&OwnerInboxItem> {
@@ -241,6 +552,7 @@ impl OwnerInboxData {
         if !self.filter.shows(kind) {
             self.filter = OwnerInboxFilter::All;
         }
+        self.tab = OwnerInboxTab::Waiting;
         self.open = Some(request_id.to_string());
         self.notice = None;
         true
@@ -293,23 +605,6 @@ impl OwnerInboxData {
     }
 }
 
-/// Most severe first, then oldest, then by id; the core sends them so.
-pub fn sort(items: &mut [OwnerInboxItem]) {
-    items.sort_by(|a, b| {
-        (a.severity, &a.created_at, &a.request_id).cmp(&(b.severity, &b.created_at, &b.request_id))
-    });
-}
-
-/// The item a notification's link opens.
-pub fn owner_inbox_link_item(link: &str) -> Option<&str> {
-    let id = link.strip_prefix(OWNER_INBOX_LINK)?;
-    let (prefix, rest) = id.split_at_checked(4)?;
-    let known = matches!(prefix, "huq_" | "apq_");
-    let well_formed =
-        (8..=64).contains(&rest.len()) && rest.chars().all(|c| c.is_ascii_alphanumeric());
-    (known && well_formed).then_some(id)
-}
-
 /// What a failed answer or decision means.
 pub fn outcome(error: &CoreError) -> OwnerInboxOutcome {
     match error.failure {
@@ -319,50 +614,6 @@ pub fn outcome(error: &CoreError) -> OwnerInboxOutcome {
         Failure::Core(ErrorKind::Conflict | ErrorKind::NotFound) => OwnerInboxOutcome::Leave,
         _ => OwnerInboxOutcome::Failed(error.message.clone()),
     }
-}
-
-/// Whether the item's own expiry has passed; `None` never expires.
-pub fn owner_inbox_expired(item: &OwnerInboxItem, now: DateTime<Utc>) -> bool {
-    item.expires_at
-        .as_deref()
-        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .is_some_and(|at| at <= now)
-}
-
-/// Local creation time for a question or approval, independent of expiry.
-pub fn owner_inbox_requested_at<Tz: chrono::TimeZone>(
-    item: &OwnerInboxItem,
-    zone: &Tz,
-) -> Option<String>
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let at = DateTime::parse_from_rfc3339(&item.created_at).ok()?;
-    super::time::dated_clock(Some(at.timestamp_millis()), zone)
-}
-
-/// An approval request's action, as words.
-pub fn owner_inbox_action_text(action: &serde_json::Value) -> String {
-    match action {
-        serde_json::Value::String(text) => text.clone(),
-        other => ["summary", "description", "label", "command"]
-            .iter()
-            .find_map(|key| other.get(key).and_then(|value| value.as_str()))
-            .map(str::to_string)
-            .unwrap_or_else(|| other.to_string()),
-    }
-}
-
-/// Who asked.
-pub fn owner_inbox_requester(item: &OwnerInboxItem) -> &str {
-    item.requester_name
-        .as_deref()
-        .unwrap_or(OWNER_INBOX_UNKNOWN_AGENT)
-}
-
-/// Whether an answer can be sent: 1 to 4000 characters, not only spaces.
-pub fn owner_inbox_answer_ok(answer: &str) -> bool {
-    !answer.trim().is_empty() && answer.chars().count() <= OWNER_INBOX_MAX_ANSWER
 }
 
 #[cfg(test)]

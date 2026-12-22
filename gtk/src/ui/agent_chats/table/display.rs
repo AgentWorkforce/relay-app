@@ -67,10 +67,17 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     watch_table_width(app, panel);
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
-    ask.set_placeholder_text(Some("Ask Skip about these sessions…"));
+    ask.set_placeholder_text(Some("Ask the Orchestrator about these sessions…"));
+    widgets::name(&ask, "Ask the Orchestrator about these sessions");
     let draft_owner = track_ask_owner(app, &ask);
+    let card = crate::ui::orchestrator_ask::InlineCard::build();
+    app.connect_inline_card(&card);
+    let area = widgets::vbox(8, &[]);
+    area.set_hexpand(true);
+    area.append(&ask);
+    area.append(&card.root);
     let send = std::rc::Rc::new(app.on({
-        let ask = ask.clone();
+        let (ask, card) = (ask.clone(), card.clone());
         move |app| {
             if draft_owner.borrow().as_ref()
                 != Some(&(
@@ -81,65 +88,67 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
                 ask.set_text("");
                 return;
             }
-            if ask.text().trim().is_empty() || !app.skip_enabled() {
+            let question = ask.text().trim().to_string();
+            if question.is_empty() || !app.skip_enabled() {
                 return;
             }
             let filter = app.with_state(|state| state.session_search.clone());
-            let title = if filter.is_empty() {
-                "All sessions"
-            } else {
-                &filter
-            };
+            let title = if filter.is_empty() { "All sessions".to_string() } else { filter.clone() };
             let scope = crate::models::OrchestratorScope {
                 kind: "Sessions".into(),
-                title: title.into(),
+                title: title.clone(),
                 reference: format!("[Sessions filter: {title}]"),
             };
-            if let Some(shell) = app.shell() {
-                let visible = shell.agent_chats.keys.borrow().clone();
-                let rows: Vec<_> = app
-                    .session_rows()
-                    .into_iter()
-                    .filter(|row| visible.contains(&row.key()) && !app.session_hidden(&row.key()))
-                    .take(60)
-                    .collect();
-                shell.skip.captured_context.borrow_mut().insert(
-                    scope.reference.clone(),
-                    crate::models::skip_sessions_page(
-                        &rows,
-                        &filter,
-                        chrono::Utc::now().timestamp_millis(),
-                    )
-                    .text,
-                );
-                shell.skip.captured_session_keys.borrow_mut().insert(
-                    scope.reference.clone(),
-                    rows.iter().map(|row| row.key()).collect(),
-                );
-                {
-                    let mut scopes = shell.skip.scopes.borrow_mut();
-                    if !scopes.contains(&scope) {
-                        scopes.push(scope);
-                    }
-                }
-                shell
-                    .skip
-                    .entry
-                    .set_text(&crate::models::skip_direct_restored(
-                        &ask.text(),
-                        &shell.skip.entry.text(),
-                    ));
+            let Some(shell) = app.shell() else {
+                return;
+            };
+            let visible = shell.agent_chats.keys.borrow().clone();
+            let rows: Vec<_> = app
+                .session_rows()
+                .into_iter()
+                .filter(|row| visible.contains(&row.key()) && !app.session_hidden(&row.key()))
+                .take(60)
+                .collect();
+            let context = crate::models::skip_sessions_page(&rows, &filter, chrono::Utc::now().timestamp_millis()).text;
+            shell
+                .skip
+                .captured_session_keys
+                .borrow_mut()
+                .insert(scope.reference.clone(), rows.iter().map(|row| row.key()).collect());
+            let asked = app.ask_inline(&card, crate::ui::orchestrator_ask::InlineQuestion {
+                question: &question,
+                subtitle: title,
+                scope,
+                context,
+                about: String::new(),
+                thinking: "Looking at these sessions…",
+            });
+            if asked {
+                ask.set_text("");
             }
-            app.go(crate::ui::state::Page::Home);
-            ask.set_text("");
         }
     }));
     let action = send.clone();
     ask.connect_activate(move |_| action());
-    panel.toolbar.append(&ask);
-    panel
-        .toolbar
-        .append(&widgets::button("Ask", &["flat"], move || send()));
+    panel.toolbar.append(&area);
+    panel.search_controls.append(&filter_menu(app, panel));
+    // The Orchestrator, between Filter and Display, opens the question.
+    let toggle = panel.ask_toggle.clone();
+    toggle.set_child(Some(&widgets::glyph("point.3.connected.trianglepath.dotted", 14, "secondary")));
+    toggle.add_css_class("flat");
+    toggle.set_tooltip_text(Some("Ask the Orchestrator about these sessions"));
+    widgets::name(&toggle, "Ask the Orchestrator about these sessions");
+    widgets::action_cursor(&toggle);
+    let (toolbar, field, card) = (panel.toolbar.clone(), ask.clone(), card.clone());
+    toggle.connect_toggled(move |toggle| {
+        toolbar.set_visible(toggle.is_active());
+        if toggle.is_active() {
+            field.grab_focus();
+        } else {
+            crate::ui::orchestrator_ask::dismiss_inline(&card);
+        }
+    });
+    panel.search_controls.append(&toggle);
     let display = gtk::MenuButton::new();
     display.set_label("Display");
     display.add_css_class("flat");
@@ -173,6 +182,81 @@ fn track_ask_owner(app: &App, ask: &gtk::Entry) -> AskOwner {
         }
     });
     draft_owner
+}
+
+/// Filter beside the search, as the Mac's `SessionFilterMenu`: each entry
+/// toggles its tag in the search, and a badge counts the ones on.
+fn filter_menu(app: &App, panel: &AgentChatsPanel) -> gtk::MenuButton {
+    use crate::models::SESSIONS_FILTER;
+    let menu = gtk::MenuButton::new();
+    menu.add_css_class("flat");
+    menu.set_widget_name("session-filter-menu");
+    let label = hbox(6, &[]);
+    label.append(&widgets::icon("view-list-symbolic", 14));
+    label.append(&text(SESSIONS_FILTER, &[]));
+    panel.filter_count.set_visible(false);
+    label.append(&panel.filter_count);
+    menu.set_child(Some(&label));
+    widgets::name(&menu, SESSIONS_FILTER);
+    let pop = gtk::Popover::new();
+    menu.set_popover(Some(&pop));
+    let weak = app.downgrade();
+    pop.connect_show(move |pop| {
+        if let Some(app) = weak.upgrade() {
+            filter_options(&app, pop);
+        }
+    });
+    menu
+}
+
+fn filter_options(app: &App, pop: &gtk::Popover) {
+    use crate::models::{LocalSessionQuery, SESSION_QUICK_FILTERS};
+    let root = vbox(0, &["session-filter-options"]);
+    widgets::pad(&root, 4, Some(4), None);
+    crate::ui::zoom::size(&root, 220, -1);
+    let search = app.with_state(|state| state.session_search.clone());
+    let query = LocalSessionQuery::new(&search);
+    for (title, field, value) in SESSION_QUICK_FILTERS {
+        let weak = app.downgrade();
+        let popover = pop.downgrade();
+        let row = widgets::button("", &["session-filter-option"], move || {
+            let (Some(app), Some(pop)) = (weak.upgrade(), popover.upgrade()) else {
+                return;
+            };
+            let next = app.with_state(|state| {
+                LocalSessionQuery::suggesting(&state.session_search, field, value)
+            });
+            app.set_session_search(&next);
+            filter_options(&app, &pop);
+        });
+        widgets::name(&row, title);
+        let line = hbox(9, &[]);
+        crate::ui::zoom::size(&line, -1, 31);
+        let marker: gtk::Widget = match value {
+            "active" => {
+                let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                dot.add_css_class("dot");
+                dot.add_css_class("dot-green");
+                dot.set_valign(gtk::Align::Center);
+                dot.set_halign(gtk::Align::Center);
+                dot.upcast()
+            }
+            "on-relay" => widgets::icon("network-wireless-symbolic", 12).upcast(),
+            _ => widgets::icon("computer-symbolic", 12).upcast(),
+        };
+        crate::ui::zoom::size(&marker, 16, -1);
+        line.append(&marker);
+        let name = text(title, &[]);
+        name.set_hexpand(true);
+        name.set_xalign(0.0);
+        line.append(&name);
+        let check = widgets::icon("object-select-symbolic", 12);
+        check.set_opacity(if query.contains_selection(field, value) { 1.0 } else { 0.0 });
+        line.append(&check);
+        row.set_child(Some(&line));
+        root.append(&row);
+    }
+    pop.set_child(Some(&root));
 }
 
 fn display_options(app: &App, pop: &gtk::Popover) {

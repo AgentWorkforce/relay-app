@@ -24,17 +24,41 @@ impl SessionSearchTerm {
             }
             return self.raw.clone();
         }
-        if self.field.as_deref() == Some("is")
-            && ["on-relay", "off-relay"].contains(&self.value.to_lowercase().as_str())
-        {
-            if self.value.eq_ignore_ascii_case("on-relay") != self.excluded {
-                "Receives messages"
-            } else {
-                "Does not receive messages"
+        let value = self.value.to_lowercase();
+        let title = match (self.field.as_deref(), value.as_str()) {
+            (Some("is"), "on-relay" | "off-relay") => {
+                return if (value == "on-relay") != self.excluded {
+                    "On the relay"
+                } else {
+                    "Not on the relay"
+                }
+                .to_string();
             }
-            .to_string()
+            // Filters as the search suggestions name them, as the Mac's
+            // `LocalSessionQuery.Term.titles`.
+            (Some("is"), "active") => "Active",
+            (Some("is"), "inactive") => "Inactive",
+            (Some("upload"), "uploaded") => "Uploaded",
+            (Some("upload"), "in-progress") => "Waiting to upload",
+            (Some("upload"), "local") => "Local only",
+            (Some("upload"), "discovering") => "Indexing",
+            // Agent tools by name, as the Mac's `HarnessName`.
+            (Some("harness" | "source"), _) => {
+                let name = super::source_name(&self.value);
+                return if self.excluded {
+                    format!("Not {name}")
+                } else {
+                    name
+                };
+            }
+            _ => return self.raw.clone(),
+        };
+        if self.excluded {
+            let mut chars = title.chars();
+            let first = chars.next().map(|c| c.to_lowercase().to_string());
+            format!("Not {}{}", first.unwrap_or_default(), chars.as_str())
         } else {
-            self.raw.clone()
+            title.to_string()
         }
     }
 }
@@ -762,6 +786,29 @@ mod tests {
             .unwrap()
             .matches(&["x"]));
         assert_eq!(LocalSessionQuery::new("fix").agent_filter(), None);
+    }
+    /// As the Mac's `SessionSearchProjectionTests`: tags carry the names the
+    /// suggestions give them, and a leading `-` reads Not.
+    #[test]
+    fn tags_carry_the_filter_names() {
+        let query = LocalSessionQuery::new(
+            "is:on-relay -is:on-relay is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex -source:claude-code",
+        );
+        let titles: Vec<String> = query.terms.iter().map(|t| t.display_title()).collect();
+        assert_eq!(
+            titles,
+            [
+                "On the relay",
+                "Not on the relay",
+                "Active",
+                "Not inactive",
+                "Waiting to upload",
+                "Not local only",
+                "Indexing",
+                "Codex",
+                "Not Claude Code",
+            ]
+        );
     }
     #[test]
     fn agent_chips_carry_the_agent_field() {

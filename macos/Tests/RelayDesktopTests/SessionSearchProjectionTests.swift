@@ -47,8 +47,25 @@ final class SessionSearchProjectionTests: XCTestCase {
         let query = LocalSessionQuery.suggesting("is:active is:on-relay ", field: "is", value: "off-relay")
         XCTAssertEqual(query, "is:active is:off-relay ")
         XCTAssertEqual(snapshot(query).results().rows.map(\.title), ["One"])
-        XCTAssertEqual(LocalSessionQuery("is:off-relay").terms.first?.displayTitle, "Does not receive messages")
-        XCTAssertEqual(LocalSessionQuery("-is:off-relay").terms.first?.displayTitle, "Receives messages")
+        XCTAssertEqual(LocalSessionQuery("is:off-relay").terms.first?.displayTitle, "Not on the relay")
+        XCTAssertEqual(LocalSessionQuery("-is:off-relay").terms.first?.displayTitle, "On the relay")
+        // Tags carry the names the suggestions give them; a leading - reads Not.
+        let titles = LocalSessionQuery("is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex -source:claude-code")
+            .terms.map(\.displayTitle)
+        XCTAssertEqual(titles, ["Active", "Not inactive", "Waiting to upload", "Not local only", "Indexing", "Codex", "Not Claude Code"])
+    }
+
+    func testFilterMenuTogglesItsTagsAndCountsThem() {
+        XCTAssertEqual(SessionQuickFilter.all.map(\.title), ["Active", "On the relay", "Local only"])
+        var search = "fix "
+        for filter in SessionQuickFilter.all {
+            search = LocalSessionQuery.suggesting(search, field: filter.field, value: filter.value)
+        }
+        XCTAssertEqual(search, "fix is:active is:on-relay upload:local ")
+        XCTAssertEqual(SessionQuickFilter.selectedCount(in: search), 3)
+        search = LocalSessionQuery.suggesting(search, field: "is", value: "on-relay")
+        XCTAssertEqual(SessionQuickFilter.selectedCount(in: search), 2)
+        XCTAssertEqual(SessionQuickFilter.selectedCount(in: "-is:active is:off-relay"), 0, "Opposites and exclusions are not on")
     }
 
     func testLiveRelayShortcutExcludesOfflineRegistrations() {

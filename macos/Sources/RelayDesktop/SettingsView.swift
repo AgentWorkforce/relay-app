@@ -37,20 +37,17 @@ struct SettingsPaneView: View {
                                 SettingsUnavailableRow(title: "Starting agents is unavailable", detail: "This background service does not report support for starting agents here.")
                             }
                         }
+                        CallerRequestsSection()
                     case .account:
                         AccountSettingsSection()
-                    case .about:
-                        SettingsSection(
-                            title: "Software updates",
-                            description: "Check for new signed and notarized Agent Relay releases."
-                        ) {
-                            SoftwareUpdateSettingsRow(updater: updater)
-                        }
-                        BuildIdentitySection()
                     case .diagnostics:
+                        SettingsSection(title: "") { CopyReportRow() }
                         RequestDiagnosticsView()
-                        TroubleshootingSettingsSection()
-                        AboutDiagnosticsView()
+                        SettingsMoreDisclosure {
+                            TroubleshootingSettingsSection()
+                            BuildIdentitySection()
+                            AboutDiagnosticsView()
+                        }
                     }
                 }
                 .zoomFrame(maxWidth: 640, alignment: .leading)
@@ -79,7 +76,7 @@ struct SettingsPaneView: View {
                 if LoginItem.isAvailable {
                     SettingsToggleRow(
                         title: "Open at login",
-                        detail: "Start Agent Relay in the menu bar and its background service when you log in. When off, neither starts at login.",
+                        detail: "Starts Agent Relay and its background service when you log in.",
                         systemImage: "power",
                         notice: model.loginItemNeedsApproval
                             ? "Allow Agent Relay in System Settings › General › Login Items."
@@ -93,8 +90,8 @@ struct SettingsPaneView: View {
                 }
 
                 SettingsToggleRow(
-                    title: "Keep agents connected after quitting",
-                    detail: "When off, quitting Agent Relay disconnects your agents and stops uploads until you open it again.",
+                    title: "Keep agents connected after you quit",
+                    detail: "Off: quitting takes your agents off the relay and pauses uploads until you open the app again.",
                     systemImage: "bolt.horizontal.circle",
                     isOn: Binding(
                         get: { model.keepsAgentsConnectedAfterQuit },
@@ -114,23 +111,7 @@ struct SettingsPaneView: View {
     }
 
     @ViewBuilder private var sharing: some View {
-        AutoConnectSettings()
         GlobalSessionSharingSettings()
-        SettingsSection(title: "Privacy") {
-            SettingsToggleRow(
-                    title: "Share diagnostics",
-                    detail: "Send feature usage and error categories, linked to your Agent Relay account after sign-in. They never contain message or session text, searches, paths, URLs, credentials or raw errors. Turning this off stops all of it.",
-                    systemImage: "waveform.path.ecg",
-                    notice: model.settingErrors["analytics_enabled"],
-                    isPending: model.isSettingPending("analytics_enabled"),
-                    organization: OrganizationPolicyCopy.note(model.settings?.organizationPolicy, "analytics_enabled"),
-                    locked: OrganizationPolicyCopy.isLocked(model.settings?.organizationPolicy, "analytics_enabled"),
-                    isOn: Binding(
-                        get: { model.analyticsEnabled },
-                        set: { model.setAnalyticsEnabled($0) }
-                    )
-                )
-        }
         if let days = model.settings?.historyRetentionDays {
             SettingsSection(title: HistoryRetentionCopy.section) {
                 HistoryRetentionRow(
@@ -141,6 +122,26 @@ struct SettingsPaneView: View {
                     set: { value in Task { await model.setSetting(SettingsChange(historyRetentionDays: value)) } }
                 )
             }
+        }
+        SettingsSection(title: ReportsCopy.section) {
+            SettingsToggleRow(
+                    title: ReportsCopy.title,
+                    detail: ReportsCopy.detail,
+                    systemImage: "waveform.path.ecg",
+                    notice: model.settingErrors["analytics_enabled"],
+                    isPending: model.isSettingPending("analytics_enabled"),
+                    organization: OrganizationPolicyCopy.note(model.settings?.organizationPolicy, "analytics_enabled"),
+                    locked: OrganizationPolicyCopy.isLocked(model.settings?.organizationPolicy, "analytics_enabled"),
+                    isOn: Binding(
+                        get: { model.analyticsEnabled },
+                        set: { model.setAnalyticsEnabled($0) }
+                    )
+                )
+                .help(ReportsCopy.more)
+        }
+        SettingsMoreDisclosure {
+            AutoConnectSettings()
+            SharingDetailsSection()
         }
     }
 
@@ -772,8 +773,8 @@ private struct SoftwareUpdateSettingsRow: View {
             SettingsDivider()
 
             SettingsToggleRow(
-                title: "Automatically check for updates",
-                detail: "Check once a day while Agent Relay is running. You choose when to install an available update.",
+                title: "Check for updates automatically",
+                detail: "Once a day. You choose when to install.",
                 systemImage: "clock.arrow.circlepath",
                 isOn: $updater.automaticallyChecksForUpdates
             )
@@ -885,15 +886,20 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .zoomFont(size: 14, weight: .medium)
-                    .accessibilityAddTraits(.isHeader)
-                if let description {
-                    Text(description)
-                        .zoomFont(.footnote)
-                        .foregroundStyle(CloudTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            // An untitled section is a card alone, as the design draws it.
+            if !title.isEmpty || description != nil {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !title.isEmpty {
+                        Text(title)
+                            .zoomFont(size: 14, weight: .medium)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if let description {
+                        Text(description)
+                            .zoomFont(.footnote)
+                            .foregroundStyle(CloudTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -901,6 +907,48 @@ struct SettingsSection<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(CloudTheme.card)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
+/// "More" at the bottom of a Settings page: a plain row with a chevron,
+/// collapsed until clicked, with what the design leaves out of the page
+/// below it. GTK's `settings_more` draws the same.
+struct SettingsMoreDisclosure<Content: View>: View {
+    @State private var isExpanded: Bool
+    let content: Content
+
+    init(expanded: Bool = false, @ViewBuilder content: () -> Content) {
+        _isExpanded = State(initialValue: expanded)
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(SettingsMoreCopy.title)
+                        .zoomFont(size: 14, weight: .medium)
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .zoomFont(size: 11, weight: .semibold)
+                        .foregroundStyle(CloudTheme.secondary)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(CloudTheme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .zoomFrame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .actionCursor()
+            .accessibilityLabel(SettingsMoreCopy.title)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("settings-more")
+            if isExpanded {
+                content
+            }
         }
     }
 }
@@ -1008,10 +1056,10 @@ struct UploadPolicyRow: View {
                 .zoomFrame(width: 24, height: 24)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(mode.title)
+                    Text(mode.rowTitle)
                         .zoomFont(.body, weight: .medium)
                         .foregroundStyle(CloudTheme.foreground)
-                    Text(mode.explanation)
+                    Text(mode.rowNote)
                         .zoomFont(.footnote)
                         .foregroundStyle(CloudTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1971,7 +2019,7 @@ private struct BackgroundServiceRow: View {
 /// The wording of the caller requests section; GTK's
 /// `settings_page/caller_requests.rs` uses the same sentences.
 enum CallerRequestsCopy {
-    static let title = "Caller requests"
+    static let title = "Waiting for your approval"
     static let description = "Apps that ask to start agents on this computer wait here until you approve or deny them."
     static let loading = "Checking for requests…"
     static let empty = "No caller is waiting for a decision."
@@ -2090,88 +2138,35 @@ private struct CallerRequestsSection: View {
 
 // MARK: - Account
 
-/// Who is signed in, the workspace, and logging out.
+/// Who is signed in, the workspace with its sign-in health, and logging
+/// out; the plan's details and Manage plan under More.
 private struct AccountSettingsSection: View {
     @Environment(AppModel.self) private var model
     @State private var isConfirmingLogOut = false
 
     var body: some View {
-        SettingsSection(title: "Profile") {
-            VStack(alignment: .leading, spacing: 16) {
+        SettingsSection(title: "") {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 14) {
                     PersonAvatar(name: model.accountName ?? model.accountEmail ?? "?",
-                                 url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 44)
-                    VStack(alignment: .leading, spacing: 5) {
+                                 url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 36)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(model.accountName ?? model.accountEmail ?? "Not signed in")
-                            .zoomFont(size: 15, weight: .semibold)
+                            .zoomFont(.body, weight: .medium)
                             .fixedSize(horizontal: false, vertical: true)
                         if model.accountName != nil, let email = model.accountEmail {
-                            Text(email).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                            Text(email).zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Log out…") { isConfirmingLogOut = true }
+                    Button("Log out…", role: .destructive) { isConfirmingLogOut = true }
                         .disabled(!model.canLogOut)
                 }
-                Text("Logging out stops uploads and disconnects this app. Local sessions stay where they are.")
-                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                Text(AccountPageCopy.logOutNote)
+                    .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }.zoomPadding(20)
-        }
-        SettingsSection(title: "Account health") {
-            let health = AccountHealthPresentation(model.account)
-            VStack(alignment: .leading, spacing: 12) {
-                Text(model.isCheckingAccountHealth ? "Checking sign-in" : model.accountHealthError != nil ? "Health check failed" : health.label)
-                    .zoomFont(size: 13, weight: .medium)
-                Text(model.isCheckingAccountHealth ? "Checking your account and workspace access." : model.accountHealthError ?? health.detail)
-                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button(model.isCheckingAccountHealth ? "Checking…" : "Check health") {
-                        Task { await model.checkAccountHealth() }
-                    }
-                    .disabled(!model.isCoreConnected || model.isCheckingAccountHealth)
-                    if model.account.authHealth == "sign_in_required" {
-                        Button("Sign in again") { model.renewSignIn() }
-                            .buttonStyle(AgentRelayPrimaryButtonStyle())
-                            .disabled(model.renewingSignIn)
-                    }
-                }
-                if let error = model.signInError {
-                    Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }.zoomPadding(20)
-        }
-        CallerRequestsSection()
-        SettingsSection(title: "Workspace") {
-            HStack(alignment: .top, spacing: 14) {
-                SettingsIcon(systemImage: "square.stack.3d.up")
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.workspaceName).zoomFont(size: 13, weight: .medium)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Shared sessions belong to this workspace. Log out and sign in again to switch workspaces.")
-                        .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.zoomPadding(20)
-            if let plan = model.workspacePlan {
-                SettingsDivider()
-                HStack(alignment: .top, spacing: 14) {
-                    SettingsIcon(systemImage: "creditcard")
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(WorkspacePlanPresentation.title(plan)).zoomFont(size: 13, weight: .medium)
-                            .accessibilityIdentifier("workspace-plan-title")
-                        Text(WorkspacePlanPresentation.summary(plan, usage: model.workspaceUsage))
-                            .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("workspace-plan-summary")
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Button(WorkspacePlanPresentation.manageAction) { model.openPlan() }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle())
-                        .help("Open your plan in Agent Relay")
-                }.zoomPadding(20)
             }
+            .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
         }
         .confirmationDialog(
             "Log out of Agent Relay?",
@@ -2188,6 +2183,88 @@ private struct AccountSettingsSection: View {
         } message: {
             Text("Uploads stop and you will need to sign in again to reconnect.")
         }
+        SettingsSection(title: AccountPageCopy.workspaceSection) {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.workspaceName).zoomFont(.body, weight: .medium)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(AccountPageCopy.workspaceNote)
+                            .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if let plan = model.workspacePlan {
+                        Text(WorkspacePlanPresentation.title(plan))
+                            .zoomFont(.body).foregroundStyle(CloudTheme.secondary)
+                            .accessibilityIdentifier("workspace-plan-title")
+                    }
+                }
+                .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+                SettingsDivider()
+                AccountHealthRow()
+            }
+        }
+        if let plan = model.workspacePlan {
+            SettingsMoreDisclosure {
+                SettingsSection(title: "Plan") {
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(WorkspacePlanPresentation.title(plan)).zoomFont(.body, weight: .medium)
+                            Text(WorkspacePlanPresentation.summary(plan, usage: model.workspaceUsage))
+                                .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("workspace-plan-summary")
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Button(WorkspacePlanPresentation.manageAction) { model.openPlan() }
+                            .buttonStyle(AgentRelayPrimaryButtonStyle())
+                            .help("Open your plan in Agent Relay")
+                    }
+                    .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+                }
+            }
+        }
+    }
+}
+
+/// The sign-in's health in Account's Workspace section: its state, what is
+/// wrong when something is, Check now, and Sign in again when needed.
+private struct AccountHealthRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let health = AccountHealthPresentation(model.account)
+        let checking = model.isCheckingAccountHealth
+        let failed = model.accountHealthError != nil
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(health.isHealthy && !failed && !checking ? CloudTheme.success : CloudTheme.warning)
+                        .zoomFrame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(checking ? "Checking sign-in" : failed ? "Health check failed" : health.label)
+                        .zoomFont(.body, weight: .medium)
+                }
+                Text(checking ? "Checking your account and workspace access."
+                     : model.accountHealthError ?? (health.isHealthy ? AccountPageCopy.healthNote : health.detail))
+                    .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error = model.signInError {
+                    Text(error).zoomFont(.footnote).foregroundStyle(CloudTheme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if model.account.authHealth == "sign_in_required" {
+                Button("Sign in again") { model.renewSignIn() }
+                    .buttonStyle(AgentRelayPrimaryButtonStyle())
+                    .disabled(model.renewingSignIn)
+            }
+            Button(checking ? AccountPageCopy.checking : AccountPageCopy.checkNow) {
+                Task { await model.checkAccountHealth() }
+            }
+            .disabled(!model.isCoreConnected || checking)
+        }
+        .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
     }
 }
 
@@ -2268,7 +2345,7 @@ struct ClaudeDeliverySettings: View {
             }
         } label: {
             Text(approvals.title)
-                .zoomFont(size: 13, weight: .semibold)
+                .zoomFont(size: 13, weight: .medium)
                 .accessibilityAddTraits(.isHeader)
         }
         .task { await delivery.refresh() }

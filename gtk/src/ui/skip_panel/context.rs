@@ -1,126 +1,252 @@
-//! The Orchestrator + and @ context picker. References stay visible and
-//! editable in the draft and use source-qualified session identities.
+//! The Orchestrator + and @ context menu: a card under the composer with
+//! "Ask about" and the kinds, then one kind's options. A choice becomes a
+//! chip above the draft; references stay visible and editable in the draft
+//! and use source-qualified session identities. The Mac's `AskContextTray`
+//! (`OrchestratorContext.swift`).
 use super::input::Input;
+use crate::models::{HOME_ADD_CONTEXT, HOME_ASK_ABOUT};
 use crate::ui::{
     app::App,
-    widgets::{self, text, vbox, LabelStyle},
+    widgets::{self, clear, hbox, text, vbox, LabelStyle},
 };
 use gtk4::{self as gtk, prelude::*};
 
-pub(super) fn button(app: &App, entry: &Input) -> gtk::MenuButton {
-    let button = gtk::MenuButton::new();
-    button.add_css_class("flat");
-    button.set_always_show_arrow(false);
-    button.set_child(Some(&widgets::icon("list-add-symbolic", 18)));
-    widgets::name(&button, "Add context");
-    let popover = gtk::Popover::new();
-    button.set_popover(Some(&popover));
+/// What the menu can narrow a question to, with what each means.
+pub(super) const KINDS: [(&str, &str); 5] = [
+    ("Task", "One task and its agents"),
+    ("Person", "Only one person's agents"),
+    ("Agent", "One agent's sessions"),
+    ("Session", "One of the latest sessions"),
+    ("Time", "Today, this week or this month"),
+];
+
+/// A chosen context's icon, by its `OrchestratorScope::kind`. The Mac's
+/// `AskContextKind.icon(forScope:)`.
+pub(super) fn kind_icon(kind: &str) -> &'static str {
+    match kind {
+        "Task" => "view-list-symbolic",
+        "Person" => "avatar-default-symbolic",
+        "Agent" => "system-run-symbolic",
+        "Session" | "Sessions" => "utilities-terminal-symbolic",
+        "Time" => "x-office-calendar-symbolic",
+        "Machines" => "computer-symbolic",
+        _ => "starred-symbolic",
+    }
+}
+
+/// The + (an × while the menu is open) and the menu it opens. The panel
+/// places the menu: under the composer before anything is asked, over it
+/// once a conversation has started.
+pub(super) fn build(app: &App, entry: &Input) -> (gtk::Button, gtk::Box) {
+    let tray = vbox(0, &["ask-tray"]);
+    tray.set_visible(false);
+    widgets::name(&tray, HOME_ASK_ABOUT);
+    let plus = widgets::icon_button(
+        "list-add-symbolic",
+        HOME_ADD_CONTEXT,
+        &["flat", "ask-plus"],
+        || {},
+    );
+    plus.set_child(Some(&widgets::icon("list-add-symbolic", 16)));
+    widgets::expanded(&plus, false);
     let weak = app.downgrade();
-    let input = entry.clone();
-    popover.connect_show(move |pop| {
+    let (menu, input) = (tray.clone(), entry.clone());
+    plus.connect_clicked(move |plus| {
         if let Some(app) = weak.upgrade() {
-            if !app.skip_enabled() {
-                pop.popdown();
-                return;
+            if menu.is_visible() {
+                close(&app, &menu, plus);
+            } else {
+                open(&app, &menu, plus, &input);
             }
-            categories(&app, pop, &input);
-            app.refresh_work_groups();
         }
     });
-    let pop = popover.clone();
+    let weak = app.downgrade();
+    let (menu, button) = (tray.clone(), plus.clone());
     entry.connect_changed(move |entry| {
         let value = entry.text();
         if value == "@" || value.ends_with(" @") || value.ends_with("\n@") {
-            pop.popup();
+            if let Some(app) = weak.upgrade() {
+                open(&app, &menu, &button, entry);
+            }
         }
     });
+    // Escape closes the menu, from the draft or from the menu itself.
+    for widget in [
+        entry.view.clone().upcast::<gtk::Widget>(),
+        tray.clone().upcast(),
+    ] {
+        let keys = gtk::EventControllerKey::new();
+        let weak = app.downgrade();
+        let (menu, button) = (tray.clone(), plus.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape && menu.is_visible() {
+                if let Some(app) = weak.upgrade() {
+                    close(&app, &menu, &button);
+                }
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        widget.add_controller(keys);
+    }
+    (plus, tray)
+}
+
+fn open(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input) {
+    if !app.skip_enabled() {
+        return;
+    }
+    categories(app, tray, plus, entry);
+    tray.set_visible(true);
+    plus.add_css_class("open");
+    widgets::expanded(plus, true);
+    app.place_skip_tray();
+    app.refresh_work_groups();
+}
+
+pub(super) fn close(app: &App, tray: &gtk::Box, plus: &gtk::Button) {
+    tray.set_visible(false);
+    clear(tray);
+    plus.remove_css_class("open");
+    widgets::expanded(plus, false);
+    app.place_skip_tray();
+}
+
+/// A menu row: `icon` (if any), the name, a muted hint, and `trailing`.
+fn row(icon: Option<&str>, name: &str, hint: &str, trailing: Option<&str>) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("ask-row");
+    widgets::action_cursor(&button);
+    let content = hbox(10, &[]);
+    if let Some(icon) = icon {
+        let image = widgets::icon(icon, 16);
+        image.add_css_class("ask-muted");
+        content.append(&image);
+    }
+    content.append(&text(name, &["ask-row-name"]).ellipsized());
+    let hint = text(hint, &["ask-row-hint"]).ellipsized();
+    hint.set_hexpand(true);
+    hint.set_xalign(0.0);
+    content.append(&hint);
+    if let Some(trailing) = trailing {
+        let image = widgets::icon(trailing, 14);
+        image.add_css_class(if trailing == "object-select-symbolic" {
+            "ask-check"
+        } else {
+            "ask-muted"
+        });
+        content.append(&image);
+    }
+    button.set_child(Some(&content));
+    let spoken = if hint.text().is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}: {}", hint.text())
+    };
+    widgets::name(&button, &spoken);
     button
 }
 
-fn categories(app: &App, pop: &gtk::Popover, entry: &Input) {
+fn categories(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input) {
     let identity = app.projects_identity();
     let generation = app.with_state(|state| state.generation);
-    let content = vbox(6, &[]);
-    widgets::pad(&content, 14, None, None);
-    crate::ui::zoom::size(&content, 300, -1);
-    content.append(&text("Ask about", &["caption", "secondary"]));
-    for (kind, detail) in [
-        ("Task", "One task and its agents"),
-        ("Person", "Only one person's agents"),
-        ("Agent", "One agent's sessions"),
-        ("Session", "One of the latest sessions"),
-        ("Time", "Today, this week or this month"),
-    ] {
-        let choice = gtk::Button::new();
-        choice.add_css_class("flat");
-        let words = vbox(3, &[]);
-        words.append(&text(kind, &["row-title"]));
-        words.append(&text(detail, &["caption", "secondary"]));
-        choice.set_child(Some(&words));
-        let (app, pop, entry) = (app.clone(), pop.clone(), entry.clone());
+    clear(tray);
+    let title = text(HOME_ASK_ABOUT, &["ask-tray-title"]);
+    title.set_xalign(0.0);
+    tray.append(&title);
+    for (kind, detail) in KINDS {
+        let choice = row(
+            Some(kind_icon(kind)),
+            kind,
+            detail,
+            Some("go-next-symbolic"),
+        );
+        tray.append(&choice);
+        let (app, tray, plus, entry) = (app.clone(), tray.clone(), plus.clone(), entry.clone());
         let identity = identity.clone();
         choice.connect_clicked(move |_| {
             if current(&app, &identity, generation) {
-                choices(&app, &pop, &entry, kind);
+                choices(&app, &tray, &plus, &entry, kind);
             } else {
-                pop.popdown();
+                close(&app, &tray, &plus);
             }
         });
-        content.append(&choice);
     }
-    pop.set_child(Some(&content));
 }
 
-fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
+fn choices(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input, kind: &'static str) {
     let identity = app.projects_identity();
     let generation = app.with_state(|state| state.generation);
-    let content = vbox(10, &[]);
-    widgets::pad(&content, 14, None, None);
-    crate::ui::zoom::size(&content, 300, -1);
-    let back = widgets::button(&format!("‹ {kind}"), &["flat"], {
-        let (app, pop, entry) = (app.clone(), pop.clone(), entry.clone());
+    clear(tray);
+    let back = gtk::Button::new();
+    back.add_css_class("flat");
+    back.add_css_class("ask-back");
+    widgets::action_cursor(&back);
+    let words = hbox(4, &[]);
+    words.append(&widgets::icon("go-previous-symbolic", 12));
+    words.append(&text(kind, &[]));
+    back.set_child(Some(&words));
+    back.set_halign(gtk::Align::Start);
+    widgets::name(&back, "Back to Ask about");
+    {
+        let (app, tray, plus, entry) = (app.clone(), tray.clone(), plus.clone(), entry.clone());
         let identity = identity.clone();
-        move || {
+        back.connect_clicked(move |_| {
             if current(&app, &identity, generation) {
-                categories(&app, &pop, &entry)
+                categories(&app, &tray, &plus, &entry)
             } else {
-                pop.popdown()
+                close(&app, &tray, &plus)
             }
-        }
-    });
-    content.append(&back);
-    let search = gtk::SearchEntry::new();
-    search.set_placeholder_text(Some(&format!("Search {}", kind.to_lowercase())));
-    content.append(&search);
-    let list = vbox(4, &[]);
-    let scroll = widgets::scrolled(&list);
-    scroll.set_min_content_height(120);
-    scroll.set_max_content_height(300);
-    content.append(&scroll);
-    let values = references(app, kind);
-    let evidence_keys: Vec<_> = visible_sessions(app).iter().map(|row| row.key()).collect();
-    if values.is_empty() {
-        list.append(&text(
-            &format!("No {} context available.", kind.to_lowercase()),
-            &["caption", "secondary"],
-        ));
+        });
     }
-    for (title, detail, reference) in values {
-        let choice = gtk::Button::new();
-        choice.add_css_class("flat");
-        let words = vbox(3, &[]);
-        words.append(&text(&title, &["row-title"]).ellipsized());
-        if !detail.is_empty() {
-            words.append(&text(&detail, &["caption", "secondary"]).ellipsized());
-        }
-        choice.set_child(Some(&words));
-        let (entry, pop, app) = (entry.clone(), pop.clone(), app.clone());
+    tray.append(&back);
+    let values = references(app, kind);
+    let search = gtk::SearchEntry::new();
+    search.add_css_class("ask-search");
+    search.set_placeholder_text(Some(&format!("Search {}", kind.to_lowercase())));
+    // Only long lists get a search field, as on the Mac.
+    search.set_visible(values.len() > 8);
+    tray.append(&search);
+    let list = vbox(0, &[]);
+    let scroll = widgets::scrolled(&list);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(300);
+    tray.append(&scroll);
+    let empty = text(
+        &format!("No {} context available.", kind.to_lowercase()),
+        &["ask-tray-empty"],
+    );
+    empty.set_xalign(0.0);
+    empty.set_visible(values.is_empty());
+    list.append(&empty);
+    let picked: Vec<String> = app
+        .shell()
+        .map(|shell| {
+            shell
+                .skip
+                .scopes
+                .borrow()
+                .iter()
+                .map(|s| s.reference.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut rows = Vec::new();
+    for (title, hint, detail, reference, evidence_keys) in values {
+        let chosen = picked.contains(&reference);
+        let choice = row(
+            None,
+            &title,
+            &hint,
+            chosen.then_some("object-select-symbolic"),
+        );
+        let (entry, tray, plus, app) = (entry.clone(), tray.clone(), plus.clone(), app.clone());
         let identity = identity.clone();
-        let label = format!("{title} {detail}").to_lowercase();
-        let evidence_keys = evidence_keys.clone();
+        let label = format!("{title} {hint}").to_lowercase();
         choice.connect_clicked(move |_| {
             if !current(&app, &identity, generation) {
-                pop.popdown();
+                close(&app, &tray, &plus);
                 return;
             }
             if entry.text().ends_with('@') {
@@ -148,17 +274,28 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
                     });
                 }
             }
+            close(&app, &tray, &plus);
             app.render_skip_composer();
-            pop.popdown();
             entry.grab_focus();
         });
-        let button = choice.clone();
-        search.connect_search_changed(move |search| {
-            button.set_visible(label.contains(&search.text().to_lowercase()))
-        });
         list.append(&choice);
+        rows.push((choice, label));
     }
-    pop.set_child(Some(&content));
+    let nothing = text("", &["ask-tray-empty"]);
+    nothing.set_xalign(0.0);
+    nothing.set_visible(false);
+    list.append(&nothing);
+    search.connect_search_changed(move |search| {
+        let query = search.text().trim().to_lowercase();
+        let mut any = false;
+        for (button, label) in &rows {
+            let shown = label.contains(&query);
+            button.set_visible(shown);
+            any |= shown;
+        }
+        nothing.set_text(&format!("Nothing called “{}”", search.text().trim()));
+        nothing.set_visible(!rows.is_empty() && !any);
+    });
 }
 
 fn current(app: &App, identity: &str, generation: u64) -> bool {
@@ -167,7 +304,10 @@ fn current(app: &App, identity: &str, generation: u64) -> bool {
         && app.with_state(|state| state.generation == generation)
 }
 
-fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
+/// Each option's name, its short hint, the evidence Skip is given, its
+/// reference and the sessions that evidence names (none for a period or a
+/// task, whose text is read again when the question is sent).
+fn references(app: &App, kind: &str) -> Vec<(String, String, String, String, Vec<String>)> {
     let visible = visible_sessions(app);
     let now = chrono::Utc::now();
     match kind {
@@ -178,7 +318,7 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
                     .filter_map(|group| {
                         crate::models::orchestrator_task_evidence(group, &visible, now)
                     })
-                    .map(|(scope, detail)| (scope.title, detail, scope.reference))
+                    .map(|(scope, detail)| (scope.title, String::new(), detail, scope.reference, Vec::new()))
                     .collect();
             }
             Vec::new()
@@ -193,25 +333,25 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
             agents
                 .into_iter()
                 .map(|agent| {
+                    let rows =
+                        crate::models::orchestrator_roster_rows(agent, &state.roster, &visible);
                     (
                         agent.name.clone(),
+                        if kind == "Agent" {
+                            agent.provider.clone().unwrap_or_default()
+                        } else {
+                            String::new()
+                        },
                         format!(
                             "{}\n{}",
                             agent.description,
-                            crate::models::orchestrator_metadata(
-                                &crate::models::orchestrator_roster_rows(
-                                    agent,
-                                    &state.roster,
-                                    &visible
-                                ),
-                                None,
-                                now
-                            )
+                            crate::models::orchestrator_metadata(&rows, None, now)
                         ),
                         format!(
                             "[{kind}: @{}]",
                             agent.address.as_ref().unwrap_or(&agent.name)
                         ),
+                        rows.iter().map(|row| row.key()).collect(),
                     )
                 })
                 .collect()
@@ -226,10 +366,30 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
                     row.source(),
                     row.session_id()
                 );
+                let agent = row
+                    .relay
+                    .as_ref()
+                    .and_then(|relay| relay.registration.as_ref())
+                    .map(|registration| {
+                        format!(
+                            "@{}",
+                            crate::models::agent_display_name(
+                                &registration.name,
+                                registration.alias.as_deref()
+                            )
+                        )
+                    });
+                let hint = [Some(row.source().to_string()), agent]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 (
                     title,
+                    hint,
                     crate::models::skip_session_page(&row, &[]).text,
                     reference,
+                    vec![row.key()],
                 )
             })
             .collect(),
@@ -238,8 +398,10 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
             .map(|time| {
                 (
                     time.into(),
+                    String::new(),
                     crate::models::orchestrator_metadata(&visible, Some(time), now),
                     format!("[Time: {time}]"),
+                    Vec::new(),
                 )
             })
             .collect(),

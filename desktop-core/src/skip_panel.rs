@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod answers;
+pub mod evidence;
 pub mod local;
 #[cfg(test)]
 mod tests;
@@ -39,7 +40,9 @@ pub const ENVIRONMENT_KEY: &str = "AGENT_RELAY_SKIP_CHAT";
 /// `<app data>/skip-panel.json`: `{"enabled": bool}`.
 pub const SETTING_FILE: &str = "skip-panel.json";
 /// Characters of the page used.
-pub const PAGE_CHARS: usize = 10_000;
+/// Enough for a page or a chosen context plus Skip's session evidence
+/// (`evidence::TEXT_CHARS`), which the app sends last so it is kept whole.
+pub const PAGE_CHARS: usize = 32_000;
 pub const TITLE_CHARS: usize = 300;
 pub const QUESTION_CHARS: usize = 2_000;
 /// Earlier turns sent with a question.
@@ -56,7 +59,7 @@ pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay des
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
 
 /// Added to each question for an answer-only reply with optional next questions.
-pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. When referring to a listed session, cite its exact [id: ...] from the page so the person can open it. Never invent an ID. If it helps, end with a SUGGESTIONS: line as before.)";
+pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. When referring to a session, cite its handle in square brackets exactly as the page gives it, such as [S3], or its exact [id: ...] where the page lists ids, so the person can open it. Never invent a handle or an ID. If it helps, end with a SUGGESTIONS: line as before.)";
 
 /// Added instead to a question spoken on a call: the answer is said aloud,
 /// so it is asked for in a sentence or two rather than as a panel answer.
@@ -157,7 +160,7 @@ impl SkipPanel {
     /// question is one it takes.
     pub fn turns_for(&self, params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcError> {
         if !self.is_enabled() {
-            return Err(RpcError::new(ErrorKind::Refused, "The Skip panel is turned off."));
+            return Err(RpcError::new(ErrorKind::Refused, "The Orchestrator is turned off."));
         }
         turns_for(params)
     }
@@ -169,7 +172,7 @@ impl SkipPanel {
             Some(status) => Ok(status.clone()),
             None => Err(availability
                 .unavailable()
-                .unwrap_or_else(|| RpcError::new(ErrorKind::Refused, "Skip is unavailable."))),
+                .unwrap_or_else(|| RpcError::new(ErrorKind::Refused, "The Orchestrator is unavailable."))),
         }
     }
 
@@ -384,6 +387,43 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::rename(&temporary, path)
 }
 
+/// Most entries a list in `SkipEvidenceParams` may carry.
+const EVIDENCE_ENTRIES: usize = 20_000;
+
+/// Skip's evidence for a question about work in a period, read from the
+/// session index; refused while the panel is off.
+async fn gather(
+    core: &Arc<Core>,
+    panel: &SkipPanel,
+    uploader: &Arc<crate::history::uploader::Uploader>,
+    params: SkipEvidenceParams,
+) -> Result<SkipEvidence, RpcError> {
+    if !panel.is_enabled() {
+        return Err(RpcError::new(ErrorKind::Refused, "The Orchestrator is turned off."));
+    }
+    let too_many = params.hidden.len() > EVIDENCE_ENTRIES
+        || params.keys.as_ref().is_some_and(|k| k.len() > EVIDENCE_ENTRIES)
+        || params.handles.len() > EVIDENCE_ENTRIES
+        || params.titles.len() > EVIDENCE_ENTRIES
+        || params.tasks.len() > 200;
+    if too_many || params.period.chars().count() > 80 {
+        return Err(RpcError::invalid_params("That evidence request is too large."));
+    }
+    let started = std::time::Instant::now();
+    let home = core.config().home.clone();
+    let (local, digests) = tokio::join!(
+        agent_relay_node::relay::local_methods::sessions_list(core),
+        uploader.skip_digests(home, params.since_ms, params.until_ms)
+    );
+    let running = local
+        .sessions
+        .iter()
+        .filter(|session| session.live && session.running != Some(false))
+        .filter_map(|session| session.upload_key())
+        .collect();
+    Ok(evidence::evidence(&params, digests?, &running, started))
+}
+
 /// The panel for `core`, as its account keeps it.
 pub(crate) fn for_core(core: &Arc<Core>) -> SkipPanel {
     let config = core.config();
@@ -393,7 +433,12 @@ pub(crate) fn for_core(core: &Arc<Core>) -> SkipPanel {
 
 /// The methods that run the person's provider, on their sign-in: the app
 /// asks them, never an agent session.
-const ASKS: [&str; 2] = [method::SkipPanelAsk::NAME, method::SkipPanelAskStream::NAME];
+const ASKS: [&str; 3] = [
+    method::SkipPanelAsk::NAME,
+    method::SkipPanelAskStream::NAME,
+    // The person's session outcomes are theirs to read in the app.
+    method::SkipPanelEvidence::NAME,
+];
 
 /// Refuses a question from inside an agent session on this computer, as the
 /// core refuses the person's other controls (`person_guard`): an agent
@@ -406,7 +451,7 @@ async fn admit_person(core: &Arc<Core>, context: &CallContext) -> Result<(), Rpc
         .map_err(|_| {
             RpcError::new(
                 ErrorKind::Refused,
-                "Skip answers the person in the Agent Relay app. This call comes from inside an agent session on this computer, so it is refused.",
+                "The Orchestrator answers the person in the Agent Relay app. This call comes from inside an agent session on this computer, so it is refused.",
             )
         })
 }
@@ -417,6 +462,7 @@ pub(crate) async fn call(
     context: &CallContext,
     owner: answers::Owner,
     panel: &SkipPanel,
+    uploader: &Arc<crate::history::uploader::Uploader>,
     method_name: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
@@ -457,6 +503,12 @@ pub(crate) async fn call(
         method::SkipPanelAskCancel::NAME => {
             answer::<method::SkipPanelAskCancel, _>(raw, |p: SkipAskCancelParams| async move {
                 Ok(answers::cancel(owner, &p))
+            })
+            .await
+        }
+        method::SkipPanelEvidence::NAME => {
+            answer::<method::SkipPanelEvidence, _>(raw, |p: SkipEvidenceParams| async move {
+                gather(core, panel, uploader, p).await
             })
             .await
         }

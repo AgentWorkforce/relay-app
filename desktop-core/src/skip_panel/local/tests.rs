@@ -41,10 +41,10 @@ fn the_prompt_is_the_brief_then_the_conversation_in_order() {
     let prompt = prompt(&turns());
     assert!(prompt.starts_with(BRIEF));
     let person = prompt.find("=== Person ===\nPage: Sessions").unwrap();
-    let skip = prompt.find("=== Skip ===\nOne session.").unwrap();
+    let skip = prompt.find("=== Orchestrator ===\nOne session.").unwrap();
     let question = prompt.find("=== Person ===\nWho is stuck?").unwrap();
     assert!(person < skip && skip < question);
-    assert!(prompt.ends_with("=== Skip ===\n"));
+    assert!(prompt.ends_with("=== Orchestrator ===\n"));
 }
 
 #[test]
@@ -346,7 +346,7 @@ printf '%s\n' '{"loggedIn": true}'"#,
         assert!(!claude.usable);
         assert_eq!(
             claude.reason.as_deref(),
-            Some("Claude Code on this computer is too old for Skip (it has no --tools, --settings): update it.")
+            Some("Claude Code on this computer is too old for the Orchestrator (it has no --tools, --settings): update it.")
         );
         // A help that cannot be read is no better.
         let broken = tempfile::tempdir().unwrap();

@@ -19,7 +19,6 @@ enum DesktopPage: Hashable {
             case .relay, .starting: return .settingsRelay
             case .sharing: return .settingsSharing
             case .account: return .settingsAccount
-            case .about: return .settingsAbout
             case .diagnostics: return .settingsDiagnostics
             }
         }
@@ -71,9 +70,16 @@ enum DesktopPage: Hashable {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, tools, opening, relay, starting, sharing, account, about, diagnostics
+    case general, tools, opening, relay, starting, sharing, account, diagnostics
 
     var id: String { rawValue }
+
+    /// The pane by the name the core and Find a setting use. Updates had
+    /// its own pane, `about`, until it moved into General: that name
+    /// opens General.
+    static func named(_ name: String) -> SettingsPane? {
+        name == "about" ? .general : SettingsPane(rawValue: name)
+    }
 
     var destination: SettingsPane {
         switch self {
@@ -91,7 +97,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .starting: return "Starting agents"
         case .sharing: return "Sharing & privacy"
         case .account: return "Account"
-        case .about: return "Updates"
         case .diagnostics: return "Diagnostics"
         }
     }
@@ -105,9 +110,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .relay: return "How messages between you, your teammates and your agents get through."
         case .starting: return "Whether agents can be started on this Mac — by your agents, by you from elsewhere, or by teammates."
         case .sharing: return "What leaves this Mac, and what stays."
-        case .account: return "Your profile and connected workspace."
-        case .about: return "Keep Agent Relay up to date."
-        case .diagnostics: return "Troubleshoot connections and collect a diagnostic report."
+        case .account: return "Who you're signed in as, and where your sessions go."
+        case .diagnostics: return "When something isn't working: what the app sent, and what came back."
         }
     }
 
@@ -120,7 +124,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .starting: return "sparkles.rectangle.stack"
         case .sharing: return "arrow.up.circle"
         case .account: return "person.crop.circle"
-        case .about: return "arrow.down.circle"
         case .diagnostics: return "questionmark.circle"
         }
     }
@@ -130,7 +133,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         ("", [.general]),
         ("Agents", []),
         ("Relay", [.relay, .starting]),
-        ("Account & app", [.sharing, .account, .about, .diagnostics]),
+        ("Account & app", [.sharing, .account, .diagnostics]),
     ]
 }
 
@@ -279,7 +282,7 @@ struct PersonAvatar: View {
 
     private var fallback: some View {
         Text(initials)
-            .zoomFont(size: size * 0.38, weight: .semibold)
+            .zoomFont(size: size * 0.38, weight: .medium)
             .foregroundStyle(Color.accentColor)
     }
 }

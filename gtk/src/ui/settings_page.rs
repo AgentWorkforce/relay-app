@@ -1,5 +1,6 @@
 //! Settings grouped by task: Preferences, Sessions, and Account & app.
-//! Updates, diagnostic reports, and session data each have one home.
+//! Updates (in General), diagnostic reports, and session data each have one
+//! home; what the design leaves out of a page is under its More.
 
 mod account_health;
 mod appearance;
@@ -19,8 +20,9 @@ use super::widgets::{
     text, vbox, LabelStyle, Tone,
 };
 use crate::models::{
-    managed_inbound_detail, DiagnosticsSection, SharingModeText, WORKSPACE_FOUND_DETAIL,
-    WORKSPACE_MISSING_DETAIL,
+    managed_inbound_detail, DiagnosticsSection, SharingModeText, DIAGNOSTICS_COPY_REPORT,
+    DIAGNOSTICS_REPORT_FOOTNOTE, DIAGNOSTICS_REPORT_NOTE, DIAGNOSTICS_REPORT_TITLE,
+    WORKSPACE_FOUND_DETAIL, WORKSPACE_MISSING_DETAIL,
 };
 use crate::prefs::{Appearance, SessionOpenPreference};
 use agent_relay_desktop_core::contract::account::SharingMode;
@@ -42,6 +44,8 @@ pub(super) const UPLOADER_BUSY: &str =
 
 mod layout;
 pub use layout::SettingsPage;
+mod more;
+pub use more::{MORE_KEY_PREFIX, MORE_NAME};
 mod setting_row;
 pub use setting_row::SettingRow;
 
@@ -132,9 +136,11 @@ impl App {
             Pane::General => self.general_pane(column),
             Pane::Tools => self.tools_pane(column),
             Pane::Opening => self.provider_opening_preferences(column, None),
-            Pane::About => self.about_and_identity(column),
             Pane::Relay => self.relay_pane(column),
-            Pane::Starting => self.starting_agents_pane(column),
+            Pane::Starting => {
+                self.starting_agents_pane(column);
+                self.caller_requests_section(column);
+            }
             Pane::Sharing => {
                 self.sharing_privacy_pane(column);
             }
@@ -150,7 +156,7 @@ impl App {
         self.restore_settings_scroll(column, adjustment, position);
     }
 
-    // Software updates.
+    // Software updates, in General.
 
     pub(super) fn about_pane(&self, column: &gtk::Box) {
         let (section, group) = settings_section("Updates", None);
@@ -220,8 +226,8 @@ impl App {
         settings_divider(&group, 62);
         let weak = self.downgrade();
         group.append(&toggle_row(
-            "Automatically check for updates",
-            "Check once a day while Agent Relay is running. You choose when to install an available update.",
+            "Check for updates automatically",
+            "Once a day. You choose when to install.",
             "alarm-symbolic",
             self.prefs().automatically_checks_for_updates(),
             true,
@@ -251,32 +257,11 @@ impl App {
         self.with_state(|state| state.diagnostics(&platform()))
     }
 
+    /// The report's Build, Connections and Workspace sections, under
+    /// Diagnostics' More; Copy report at the top of the page copies them.
     fn diagnostics_view(&self) -> gtk::Box {
         let outer = vbox(20, &[]);
-        let words = vbox(5, &[]);
-        words.set_hexpand(true);
-        words.append(&text("Diagnostic report", &["settings-section-title"]));
-        words.append(&text("Build, connection and workspace details.", &["secondary"]).wrapped());
-        let copy = gtk::Button::with_label("Copy diagnostics");
-        crate::ui::widgets::action_cursor(&copy);
-        let weak = self.downgrade();
-        copy.connect_clicked(move |copy| {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            widgets::copy_to_clipboard(&crate::models::diagnostics_report(&app.diagnostics()));
-            copy.set_label("Copied");
-            let copy = copy.downgrade();
-            glib::timeout_add_local_once(Duration::from_secs(2), move || {
-                if let Some(copy) = copy.upgrade() {
-                    copy.set_label("Copy diagnostics");
-                }
-            });
-        });
-        copy.set_valign(gtk::Align::Center);
-        // The button goes under the heading when the pane is narrow.
-        let row = widgets::Reflow::new(&words, &copy, 12, 10, widgets::ROW_TEXT_WIDTH);
-        outer.append(&row);
+        outer.append(&text("Diagnostic report", &["settings-section-title"]));
         if !self.with_state(|state| state.core_connected) {
             outer.append(&notice(
                 "Service offline. Build and workspace details below are from the last received snapshot.",
@@ -316,13 +301,7 @@ impl App {
             disclosure.add_css_class("diagnostic-disclosure");
             outer.append(&disclosure);
         }
-        outer.append(
-            &text(
-                "Includes workspace and account IDs. No credentials, session content, or logs are copied.",
-                &["caption"],
-            )
-            .wrapped(),
-        );
+        outer.append(&text(DIAGNOSTICS_REPORT_FOOTNOTE, &["caption"]).wrapped());
         outer
     }
 
@@ -517,153 +496,67 @@ impl App {
         });
     }
 
-    /// Grok's `[cli] use_leader`. A plain Grok session opens no route in;
-    /// one on the shared leader can be listed and messaged like a Claude
-    /// Code or Codex session.
-    pub(in crate::ui) fn grok_leader_row(&self) -> gtk::Box {
-        let (enabled, error) = self.with_state(|state| {
-            (
-                state
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| settings.grok_leader)
-                    == Some(true),
-                state.grok_leader_error.clone(),
-            )
-        });
-        let (detail, accessory) = if enabled {
-            let off = button(
-                "Turn Off",
-                &[],
-                self.on(|app| {
-                    app.set_setting(
-                        SettingsChange {
-                            grok_leader: Some(false),
-                            ..SettingsChange::default()
-                        },
-                        SettingRow::GrokLeader,
-                    )
-                }),
-            );
-            off.set_tooltip_text(Some("Set use_leader = false in your Grok config"));
-            ("Grok runs its sessions on a shared leader: use_leader is true in your Grok config. Sessions you open in Grok appear here and can be messaged.", off)
-        } else {
-            ("A plain Grok session has no way in. Turn on leader mode so sessions you open in Grok appear here and can be messaged, the way Claude Code and Codex sessions are.",
-             button("Turn On Leader Mode…", &[], self.on(App::confirm_grok_leader)))
-        };
-        let extra: Vec<gtk::Widget> = error
-            .iter()
-            .map(|error| notice(error, Tone::Error))
-            .collect();
-        settings_row(
-            "Grok sessions",
-            detail,
-            if enabled {
-                "emblem-ok-symbolic"
-            } else {
-                "network-transmit-receive-symbolic"
-            },
-            Some(accessory.upcast_ref()),
-            &extra,
-        )
-        .0
-    }
-
-    /// Agent Relay's OpenCode plugin. A plain OpenCode session opens no
-    /// port; with the plugin, each OpenCode window can be listed and
-    /// messaged like a Claude Code or Codex session.
-    pub(in crate::ui) fn opencode_plugin_row(&self) -> gtk::Box {
-        let (enabled, error) = self.with_state(|state| {
-            (
-                state
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| settings.opencode_plugin)
-                    == Some(true),
-                state.opencode_plugin_error.clone(),
-            )
-        });
-        let set = |enabled: bool| {
-            self.on(move |app| {
-                app.set_setting(
-                    SettingsChange {
-                        opencode_plugin: Some(enabled),
-                        ..SettingsChange::default()
-                    },
-                    SettingRow::OpenCodePlugin,
-                )
-            })
-        };
-        let (detail, accessory) = if enabled {
-            let off = button("Turn Off", &[], set(false));
-            off.set_tooltip_text(Some("Remove Agent Relay's plugin from OpenCode"));
-            ("Agent Relay's plugin is in ~/.config/opencode/plugins/agent-relay.js. OpenCode sessions you open appear here and can be messaged. Restart OpenCode windows that were open before it was on.", off)
-        } else {
-            let on = button("Turn On", &[], set(true));
-            on.set_tooltip_text(Some("Add Agent Relay's plugin to OpenCode"));
-            ("A plain OpenCode session has no way in. Turn this on to add Agent Relay's plugin, so sessions you open in OpenCode appear here and can be messaged, the way Claude Code and Codex sessions are.", on)
-        };
-        let extra: Vec<gtk::Widget> = error
-            .iter()
-            .map(|error| notice(error, Tone::Error))
-            .collect();
-        settings_row(
-            "OpenCode sessions",
-            detail,
-            if enabled {
-                "emblem-ok-symbolic"
-            } else {
-                "network-transmit-receive-symbolic"
-            },
-            Some(accessory.upcast_ref()),
-            &extra,
-        )
-        .0
-    }
-
-    pub fn confirm_grok_leader(&self) {
-        let answer = self.confirm(Confirmation::new(
-            "Run Grok sessions on a shared leader?",
-            "This sets use_leader = true under [cli] in ~/.grok/config.toml. Grok sessions you open afterwards run on a shared grok agent leader process, which stays running after you close Grok and is what Agent Relay delivers through. Sessions already open are not affected until you restart them. Grok refuses leader mode when a sandbox profile is on. Your current file is kept as config.toml.relay-desktop-backup.",
-            "Turn on leader mode",
-        ));
-        let weak = self.downgrade();
-        glib::spawn_future_local(async move {
-            if let (true, Some(app)) = (answer.await, weak.upgrade()) {
-                app.set_setting(
-                    SettingsChange {
-                        grok_leader: Some(true),
-                        ..SettingsChange::default()
-                    },
-                    SettingRow::GrokLeader,
-                );
-            }
-        });
-    }
-
+    /// Copy a report for support, the recent requests, and under More the
+    /// log file, the build identity and the report's sections.
     fn diagnostics_pane(&self, column: &gtk::Box) {
-        self.request_log_view(column);
-        let (section, group) = settings_section("Support", None);
-        let logs = button("Open log file", &[], self.on(App::open_logs));
-        logs.set_sensitive(self.with_state(|state| {
-            state
-                .status
-                .as_ref()
-                .and_then(|s| s.directory.as_ref())
-                .is_some()
-        }));
-        group.append(
-            &settings_row(
-                "Log file",
-                "What the background service recorded, for a bug report.",
-                "text-x-generic-symbolic",
-                Some(logs.upcast_ref()),
-                &[],
-            )
-            .0,
-        );
+        let (section, group) = settings_section("", None);
+        group.append(&self.copy_report_row());
         column.append(&section);
-        column.append(&self.diagnostics_view());
+        self.request_log_view(column);
+        self.settings_more(column, Pane::Diagnostics, |more| {
+            let (section, group) = settings_section("Support", None);
+            let logs = button("Open log file", &[], self.on(App::open_logs));
+            logs.set_sensitive(self.with_state(|state| {
+                state
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.directory.as_ref())
+                    .is_some()
+            }));
+            group.append(
+                &settings_row(
+                    "Log file",
+                    "What the background service recorded, for a bug report.",
+                    "text-x-generic-symbolic",
+                    Some(logs.upcast_ref()),
+                    &[],
+                )
+                .0,
+            );
+            more.append(&section);
+            crate::ui::settings_build_identity::append_build_identity(more);
+            more.append(&self.diagnostics_view());
+        });
+    }
+
+    /// Copies the allowlisted report for support.
+    fn copy_report_row(&self) -> gtk::Box {
+        let copy = gtk::Button::with_label(DIAGNOSTICS_COPY_REPORT);
+        crate::ui::widgets::action_cursor(&copy);
+        copy.set_tooltip_text(Some(DIAGNOSTICS_REPORT_FOOTNOTE));
+        copy.set_valign(gtk::Align::Center);
+        let weak = self.downgrade();
+        copy.connect_clicked(move |copy| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            widgets::copy_to_clipboard(&crate::models::diagnostics_report(&app.diagnostics()));
+            copy.set_label("Copied");
+            let copy = copy.downgrade();
+            glib::timeout_add_local_once(Duration::from_secs(2), move || {
+                if let Some(copy) = copy.upgrade() {
+                    copy.set_label(DIAGNOSTICS_COPY_REPORT);
+                }
+            });
+        });
+        settings_row(
+            DIAGNOSTICS_REPORT_TITLE,
+            DIAGNOSTICS_REPORT_NOTE,
+            "edit-copy-symbolic",
+            Some(copy.upcast_ref()),
+            &[],
+        )
+        .0
     }
 
     fn open_logs(&self) {
@@ -746,3 +639,4 @@ mod background_service;
 mod gateway_rows;
 mod general;
 mod hook_rows;
+mod session_rows;

@@ -64,9 +64,26 @@ struct SessionTableSwitchStyle: ToggleStyle {
 
 struct SessionDisplayButtonStyle: ButtonStyle {
     var height: CGFloat = 32
+    /// Flat controls (Filter, the Orchestrator and Display above the table)
+    /// show a fill only on hover or while on, as in the design.
+    var flat = false
+    var on = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.zoomPadding(.horizontal, 12).zoomFrame(height: height)
-            .foregroundStyle(CloudTheme.foreground)
-            .background(configuration.isPressed ? CloudTheme.hover : CloudTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        Control(configuration: configuration, height: height, flat: flat, on: on)
+    }
+    private struct Control: View {
+        let configuration: Configuration
+        let height: CGFloat
+        let flat: Bool
+        let on: Bool
+        @State private var hovered = false
+        var body: some View {
+            let fill = configuration.isPressed || (flat && (hovered || on)) ? CloudTheme.hover
+                : flat ? Color.clear : CloudTheme.card
+            configuration.label.zoomPadding(.horizontal, 12).zoomFrame(height: height)
+                .foregroundStyle(CloudTheme.foreground)
+                .background(fill, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle()).onHover { hovered = $0 }
+        }
     }
 }

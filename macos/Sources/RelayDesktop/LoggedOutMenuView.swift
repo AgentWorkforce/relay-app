@@ -50,7 +50,7 @@ struct LoggedOutMenuView: View {
                         Image(systemName: "arrow.right")
                     }
                 }
-                .buttonStyle(AgentRelayPrimaryButtonStyle(height: 44, horizontalPadding: 20, fontSize: 13))
+                .buttonStyle(AgentRelayPrimaryButtonStyle(height: 44, horizontalPadding: 20, fontSize: 13, brand: true))
                 .help("Open Agent Relay to sign in")
             }
             .zoomPadding(.top, 19)

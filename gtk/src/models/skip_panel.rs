@@ -7,55 +7,105 @@ use super::LocalSessionRow;
 use agent_relay_desktop_core::contract::skip_panel::{SkipAppAction, SkipAppActionKind, SkipTurn};
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
-pub fn home_questions(empty: bool, follow_ups: &[String]) -> Vec<(String, String)> {
+/// A Suggestions row on Home: its icon, what it says and what it asks
+/// Skip. The Mac's `HomeQuestion`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeQuestion {
+    pub icon: &'static str,
+    pub label: String,
+    pub prompt: String,
+    /// Sends the other machines' agent counts with the question.
+    pub other_machines: bool,
+}
+
+impl HomeQuestion {
+    fn new(icon: &'static str, label: &str) -> HomeQuestion {
+        HomeQuestion {
+            icon,
+            label: label.into(),
+            prompt: label.into(),
+            other_machines: false,
+        }
+    }
+}
+
+/// Before anything is asked, what Skip can answer from this computer's
+/// sessions, tasks and machines (spend isn't offered: Skip is given no cost
+/// data); afterwards, Skip's own follow-ups.
+pub fn home_questions(empty: bool, follow_ups: &[String]) -> Vec<HomeQuestion> {
     let prompts = super::HOME_SUGGESTIONS;
     if empty {
         return vec![
-            ("Summarize today".into(), prompts[0].into()),
-            ("Check other machines".into(), "Summarize the other machines and their agent counts. Do not infer task status from counts.".into()),
-            ("Find overlaps".into(), prompts[3].into()),
+            HomeQuestion::new("emblem-ok-symbolic", prompts[0]),
+            HomeQuestion::new("view-list-bullet-symbolic", prompts[1]),
+            HomeQuestion::new("dialog-warning-symbolic", prompts[2]),
+            HomeQuestion::new("media-playlist-shuffle-symbolic", prompts[3]),
+            HomeQuestion {
+                prompt: super::HOME_OTHER_MACHINES_PROMPT.into(),
+                other_machines: true,
+                ..HomeQuestion::new("computer-symbolic", super::HOME_OTHER_MACHINES)
+            },
         ];
     }
-    if follow_ups.is_empty() {
-        return [prompts[2], prompts[1]]
-            .into_iter()
-            .map(|q| (q.into(), q.into()))
-            .collect();
-    }
-    follow_ups
-        .iter()
-        .take(3)
-        .map(|q| (q.clone(), q.clone()))
+    let next: Vec<&str> = if follow_ups.is_empty() {
+        vec![prompts[4], prompts[2]]
+    } else {
+        follow_ups.iter().take(3).map(String::as_str).collect()
+    };
+    next.into_iter()
+        .map(|q| HomeQuestion::new("mail-reply-sender-symbolic", q))
         .collect()
 }
 
-pub const SKIP_TITLE: &str = "Skip";
-pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
+pub const SKIP_TITLE: &str = "Orchestrator";
+pub const SKIP_SETTING_TITLE: &str = "Orchestrator panel (preview)";
 pub const SKIP_SETTING_DETAIL: &str = "Ask about the context you choose using Claude or Codex signed in on this computer. Conversations stay in this window and use your local provider account.";
 pub const SKIP_ENVIRONMENT_ON: &str = "Turned on by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_ENVIRONMENT_OFF: &str = "Turned off by AGENT_RELAY_SKIP_CHAT.";
-pub const SKIP_COLLAPSE: &str = "Collapse Skip";
-pub const SKIP_EXPAND: &str = "Open Skip";
+pub const SKIP_COLLAPSE: &str = "Collapse the Orchestrator";
+pub const SKIP_EXPAND: &str = "Open the Orchestrator";
 pub const SKIP_FULL_WINDOW: &str = "Fill the window";
 pub const SKIP_EXIT_FULL_WINDOW: &str = "Back beside the page";
 pub const SKIP_REFRESH: &str = "Summarize this page again";
 /// The call button; GTK has no voice connection, so it shows the core's
 /// reason instead (`skip_panel.voice_state`). The Mac's `SkipVoiceCopy`.
-pub const SKIP_CALL: &str = "Call Skip";
-pub const SKIP_PLACEHOLDER: &str = "Ask Skip about this page";
+pub const SKIP_CALL: &str = "Call the Orchestrator";
+pub const SKIP_PLACEHOLDER: &str = "Ask the Orchestrator about this page";
 pub const SKIP_SEND: &str = "Ask";
 pub const SKIP_ON_THIS_PAGE: &str = "On this page";
-pub const SKIP_READING: &str = "Skip is reading this page…";
-pub const SKIP_THINKING: &str = "Skip is thinking…";
-pub const SKIP_NO_PAGE: &str = "Open a page and Skip will summarize it here.";
+pub const SKIP_READING: &str = "The Orchestrator is reading this page…";
+pub const SKIP_THINKING: &str = "The Orchestrator is thinking…";
+pub const ORCHESTRATOR_THINKING: &str = "Thinking";
+
+/// A duration as the design writes it: 4s, 1m 05s, 1h 02m, 2d 3h.
+pub fn orchestrator_duration(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    if total < 60 {
+        return format!("{total}s");
+    }
+    let minutes = total / 60;
+    if minutes < 60 {
+        return format!("{minutes}m {:02}s", total % 60);
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return format!("{hours}h {:02}m", minutes % 60);
+    }
+    format!("{}d {}h", hours / 24, hours % 24)
+}
+
+pub fn orchestrator_worked_for(ms: i64) -> String {
+    format!("Worked for {}", orchestrator_duration(ms))
+}
+pub const SKIP_NO_PAGE: &str = "Open a page and the Orchestrator will summarize it here.";
 pub const SKIP_YOU: &str = "You";
 pub const SKIP_SUGGESTIONS_TITLE: &str = "Ask next";
-pub const SKIP_ACTIONS_TITLE: &str = "Skip can open";
-pub const SKIP_NOT_FOUND: &str = "Skip could not find that session here.";
-pub const SKIP_ABOUT: &str = "About Skip";
-pub const SKIP_ABOUT_TITLE: &str = "Meet Skip";
+pub const SKIP_ACTIONS_TITLE: &str = "The Orchestrator can open";
+pub const SKIP_NOT_FOUND: &str = "The Orchestrator could not find that session here.";
+pub const SKIP_ABOUT: &str = "About the Orchestrator";
+pub const SKIP_ABOUT_TITLE: &str = "Meet the Orchestrator";
 pub const SKIP_ABOUT_BODY: &str = "Your local assistant, powered by Claude or Codex on this computer. It answers questions about the context you choose.";
-pub const SKIP_ABILITIES_TITLE: &str = "What Skip can do";
+pub const SKIP_ABILITIES_TITLE: &str = "What the Orchestrator can do";
 pub const SKIP_EXAMPLES_TITLE: &str = "Try asking";
 
 /// Read-only help from the context the person chooses.
@@ -143,9 +193,9 @@ pub fn skip_action_label(
         }
         .into(),
         SkipAppActionKind::Panel => match action.layout.as_deref() {
-            Some("collapsed") => "Collapse Skip",
-            Some("full_window") => "Fill the window with Skip",
-            _ => "Show Skip beside the page",
+            Some("collapsed") => "Collapse the Orchestrator",
+            Some("full_window") => "Fill the window with the Orchestrator",
+            _ => "Show the Orchestrator beside the page",
         }
         .into(),
     }
@@ -153,7 +203,7 @@ pub fn skip_action_label(
 
 /// The line left in the conversation after Skip did something.
 pub fn skip_action_done(label: &str) -> String {
-    format!("Skip: {label}")
+    format!("Orchestrator: {label}")
 }
 
 /// A Skip reply as text: a trailing `SKIP_APP_TASK` line is task-card data,
@@ -213,6 +263,16 @@ pub struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     pub done: Vec<String>,
     pub asking: bool,
+    /// When the question being answered was asked, and how long the last
+    /// answer took, in milliseconds: "Thinking 3s", then "Worked for 4s".
+    pub asked_at_ms: Option<i64>,
+    pub worked_for_ms: Option<i64>,
+    /// The sessions Skip's `[S3]` citations name in this conversation, by
+    /// handle; a session keeps its handle for the whole conversation.
+    pub references: std::collections::BTreeMap<
+        String,
+        agent_relay_desktop_core::contract::skip_panel::SkipEvidenceReference,
+    >,
     pub error: Option<String>,
     /// First summaries that failed in a row, and when the last one did:
     /// a failed first summary is tried again on a backoff.
@@ -487,6 +547,8 @@ fn relative(at_ms: i64, now_ms: i64) -> String {
 
 mod data;
 pub use data::*;
+mod evidence;
+pub use evidence::*;
 
 #[cfg(test)]
 mod tests;

@@ -10,28 +10,30 @@ enum SkipPanelLayout: String, CaseIterable {
 
 /// The words the Skip panel shows; `gtk/src/models/skip_panel.rs` has the same.
 enum SkipPanelCopy {
-    static let title = "Skip"
-    static let settingTitle = "Skip panel (preview)"
+    static let title = "Orchestrator"
+    static let settingTitle = "Orchestrator panel (preview)"
     static let settingDetail = "Ask about the context you choose using Claude or Codex signed in on this computer. Conversations stay in this window and use your local provider account."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
-    static let collapse = "Collapse Skip"
-    static let expand = "Open Skip"
+    static let collapse = "Collapse the Orchestrator"
+    static let expand = "Open the Orchestrator"
     static let fullWindow = "Fill the window"
     static let exitFullWindow = "Back beside the page"
     static let refresh = "Summarize this page again"
-    static let placeholder = "Ask Skip about this page"
+    static let placeholder = "Ask the Orchestrator about this page"
     static let send = "Ask"
     static let onThisPage = "On this page"
-    static let reading = "Skip is reading this page…"
-    static let thinking = "Skip is thinking…"
-    static let noPage = "Open a page and Skip will summarize it here."
+    static let reading = "The Orchestrator is reading this page…"
+    static let thinking = "The Orchestrator is thinking…"
+    static let noPage = "Open a page and the Orchestrator will summarize it here."
     static let you = "You"
-    static let skip = "Skip"
+    static let inlineOff = "Turn on the Orchestrator in Settings to ask about this."
+    static let inlineChanged = "The connection or account changed before the Orchestrator answered. Ask again."
+    static let skip = "Orchestrator"
     static let suggestionsTitle = "Ask next"
-    static let actionsTitle = "Skip can open"
-    static let notFound = "Skip could not find that session here."
+    static let actionsTitle = "The Orchestrator can open"
+    static let notFound = "The Orchestrator could not find that session here."
 
     /// What a button for `action` says, when Skip gave no words.
     static func label(_ action: SkipAppAction) -> String {
@@ -41,24 +43,24 @@ enum SkipPanelCopy {
         case .openSession: return "Open the session"
         case .searchSessions: return "Search sessions for “\(action.query ?? "")”"
         case .openSettings:
-            return "Open Settings › \(action.pane.flatMap(SettingsPane.init(rawValue:))?.title ?? "")"
+            return "Open Settings › \(action.pane.flatMap(SettingsPane.named)?.title ?? "")"
         case .sessionDetails: return action.show == false ? "Hide session details" : "Show session details"
         case .panel:
             switch action.layout {
-            case "collapsed": return "Collapse Skip"
-            case "full_window": return "Fill the window with Skip"
-            default: return "Show Skip beside the page"
+            case "collapsed": return "Collapse the Orchestrator"
+            case "full_window": return "Fill the window with the Orchestrator"
+            default: return "Show the Orchestrator beside the page"
             }
         }
     }
 
     /// The line left in the conversation after Skip did `action`.
-    static func done(_ action: SkipAppAction) -> String { "Skip: \(label(action))" }
+    static func done(_ action: SkipAppAction) -> String { "Orchestrator: \(label(action))" }
 
-    static let about = "About Skip"
-    static let aboutTitle = "Meet Skip"
+    static let about = "About the Orchestrator"
+    static let aboutTitle = "Meet the Orchestrator"
     static let aboutBody = "Your local assistant, powered by Claude or Codex on this computer. It answers questions about the context you choose."
-    static let abilitiesTitle = "What Skip can do"
+    static let abilitiesTitle = "What the Orchestrator can do"
     static let examplesTitle = "Try asking"
 
     /// Read-only help from the context the person chooses.
@@ -108,6 +110,13 @@ struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     var done: [String] = []
     var asking = false
+    /// When the question being answered was asked, and how long the last
+    /// answer took: shown as "Thinking 3s", then "Worked for 4s".
+    var askedAt: Date?
+    var workedFor: TimeInterval?
+    /// The sessions Skip's `[S3]` citations name in this conversation, by
+    /// handle; a session keeps its handle for the whole conversation.
+    var references: [String: SkipEvidenceReference] = [:]
     var preservesInterruptedTurn = false
     var error: String?
     /// First summaries that failed in a row, and when the last one did:
@@ -448,7 +457,7 @@ final class SkipPanelModel {
     /// `partial`: told the answer so far as Skip writes it.
     private func send(
         _ text: String, context: String? = nil, spoken: Bool = false, preserveInterrupted: Bool = false,
-        partial: (@MainActor (String) -> Void)? = nil
+        evidence: SkipEvidence? = nil, partial: (@MainActor (String) -> Void)? = nil
     ) async throws -> SkipAnswer {
         guard isEnabled, let page else { throw SkipCallError(SkipPanelCopy.noPage) }
         let identity = self.identity
@@ -458,6 +467,8 @@ final class SkipPanelModel {
         thread.turns.append(SkipTurn(content: text, role: "user"))
         thread.suggestions = []
         thread.asking = true
+        thread.askedAt = Date()
+        thread.workedFor = nil
         thread.preservesInterruptedTurn = preserveInterrupted
         thread.error = nil
         threads[page.key] = thread
@@ -465,14 +476,14 @@ final class SkipPanelModel {
             let params = SkipAskParams(
                 page: SkipPage(text: context ?? page.text, title: page.title), question: OrchestratorDraft.parse(text).text, spoken: spoken, turns: earlier
             )
-            let answer = try await client.localAssistantAnswer(params) { text in
-                await partial?(text)
-            }
+            let answer = try await answer(params, evidence: evidence, partial: partial)
             // A call hung up while Skip answered: nothing is added or run.
             try Task.checkCancellation()
             guard generation == self.generation else { throw SkipCallError(SkipVoiceCopy.lost) }
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
+            let worked = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+            threads[page.key]?.workedFor = worked
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
             threads[page.key]?.asking = false
@@ -482,6 +493,21 @@ final class SkipPanelModel {
             for action in answer.actions { run(action, from: page.key) }
             return answer
         } catch {
+            // The local assistant failed or wrote nothing in time: the
+            // session index's own list answers instead, said as such.
+            if let evidence, !spoken, !(error is CancellationError) || error is SkipSlowAnswer,
+               !Task.isCancelled, identity == self.identity, generation == self.generation {
+                let reason = error is SkipSlowAnswer
+                    ? "\(providerName) took too long to start answering"
+                    : "\(providerName) couldn't answer (\(error.localizedDescription))"
+                let fallback = SkipAnswer(actions: [], message: "\(reason), so here is what the session index shows.\n\n\(evidence.fallback)", suggestions: [])
+                threads[page.key]?.turns.append(SkipTurn(content: fallback.message, role: "assistant"))
+                let worked = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+                threads[page.key]?.workedFor = worked
+                threads[page.key]?.asking = false
+                threads[page.key]?.preservesInterruptedTurn = false
+                return fallback
+            }
             // A changed connection already took the question back.
             if identity == self.identity, generation == self.generation {
                 if !preserveInterrupted { threads[page.key]?.turns.removeLast() }
@@ -492,6 +518,92 @@ final class SkipPanelModel {
             }
             throw error
         }
+    }
+
+    /// Answers one question about `context` where it was asked, such as a
+    /// session: the page stays put, nothing joins the Orchestrator's
+    /// conversation and no action runs until the person picks it.
+    /// `partial` is told the answer so far.
+    func answerInline(_ question: String, title: String, context: String,
+                      partial: @escaping @MainActor (String) -> Void = { _ in }) async throws -> SkipAnswer {
+        guard isEnabled else { throw SkipCallError(SkipPanelCopy.inlineOff) }
+        let identity = self.identity
+        let generation = self.generation
+        let params = SkipAskParams(page: SkipPage(text: context, title: title), question: OrchestratorDraft.parse(question).text)
+        let answer = try await client.localAssistantAnswer(params) { text in await partial(text) }
+        try Task.checkCancellation()
+        guard generation == self.generation, identity == self.identity else {
+            throw SkipCallError(SkipPanelCopy.inlineChanged)
+        }
+        return answer
+    }
+
+    /// Carries an answer given in place into the Orchestrator's own
+    /// conversation, question first, so it can be followed up there.
+    func carryInline(_ question: String, scope: OrchestratorScope, answer: String, owner: String) {
+        guard isEnabled, owner == identity else { return }
+        let key = "local-assistant"
+        var thread = threads[key] ?? SkipPageThread(text: visiblePage(owner: owner).text)
+        thread.turns.append(SkipTurn(content: OrchestratorDraft.message(question, scopes: [scope]), role: "user"))
+        thread.turns.append(SkipTurn(content: answer, role: "assistant"))
+        thread.suggestions = []
+        thread.error = nil
+        threads[key] = thread
+    }
+
+    /// The local assistant's answer to `params`. With `evidence`, an answer
+    /// that has written nothing after `SkipEvidenceRequest.fallbackAfter`
+    /// is stopped and `SkipSlowAnswer` thrown, so the index's list answers.
+    private func answer(
+        _ params: SkipAskParams, evidence: SkipEvidence?, partial: (@MainActor (String) -> Void)?
+    ) async throws -> SkipAnswer {
+        let watch = SkipAnswerWatch()
+        let client = self.client
+        let request = Task { @MainActor in
+            try await client.localAssistantAnswer(params) { text in
+                await MainActor.run { watch.wrote = true }
+                await partial?(text)
+            }
+        }
+        let watchdog = evidence == nil ? nil : Task { @MainActor in
+            try? await Task.sleep(for: SkipEvidenceRequest.fallbackAfter)
+            guard !Task.isCancelled, !watch.wrote else { return }
+            watch.slow = true
+            request.cancel()
+        }
+        defer { watchdog?.cancel() }
+        do {
+            return try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
+        } catch {
+            if watch.slow && !Task.isCancelled { throw SkipSlowAnswer() }
+            throw error
+        }
+    }
+
+    /// Asks the core's session index for Home's evidence; nil when the core
+    /// has no index to read (an older core, history not set up), so the
+    /// question goes with the page as before.
+    private func evidence(
+        scopes: [OrchestratorScope], hidden: Set<String>, taskTopics: [WorkGroupTopic]?
+    ) async -> SkipEvidence? {
+        guard page?.key == "local-assistant", client.offers(CoreMethod.skipPanelEvidence) else { return nil }
+        let params = SkipEvidenceRequest.params(
+            scopes: scopes, captured: capturedSessionIDs, hidden: hidden,
+            rows: visibleSessionRows, topics: taskTopics, references: thread?.references ?? [:]
+        )
+        return try? await client.skipPanelEvidence(params)
+    }
+
+    /// The context sent for a Home question: chosen scopes first, the
+    /// session evidence last so the core keeps it whole.
+    private func combined(_ context: String?, _ evidence: SkipEvidence?) -> String? {
+        guard let evidence else { return context }
+        return [context, evidence.text].compactMap { $0 }.joined(separator: "\n\n")
+    }
+
+    private func remember(_ evidence: SkipEvidence?, on key: String) {
+        guard let evidence else { return }
+        for reference in evidence.references { threads[key, default: SkipPageThread(text: "")].references[reference.handle] = reference }
     }
 
     /// Runs one of Skip's actions, from a button or an answer.
@@ -537,10 +649,18 @@ final class SkipPanelModel {
         pendingDraft = (text, context)
         draft = ""
         scopes = []
+        let hiddenNow = hidden
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                _ = try await self.send(OrchestratorDraft.message(text, scopes: context), context: requestContext)
+                let evidence = await self.evidence(scopes: context, hidden: hiddenNow, taskTopics: taskTopics)
+                guard self.identity == owner, self.generation == requestGeneration, let key = self.page?.key else {
+                    throw CancellationError()
+                }
+                self.remember(evidence, on: key)
+                _ = try await self.send(OrchestratorDraft.message(text, scopes: context),
+                                        context: self.combined(requestContext, evidence),
+                                        evidence: evidence)
                 guard self.identity == owner, self.generation == requestGeneration else { return }
                 self.pendingDraft = nil
             } catch {
@@ -557,7 +677,11 @@ final class SkipPanelModel {
     private func preparedLocalContext(taskTopics: [WorkGroupTopic]?, hidden: Set<String> = []) -> ([OrchestratorScope], String?) {
         if !hidden.isEmpty, page?.key == "local-assistant" { show(visiblePage(owner: identity, hidden: hidden)) }
         let visible = visibleSessionRows.filter { !hidden.contains($0.id) }
-        let context = scopes.filter { capturedSessionIDs[$0.id, default: []].isDisjoint(with: hidden) }.map { scope -> OrchestratorScope in
+        let context = scopes.filter { SkipEvidenceRequest.applies($0, captured: capturedSessionIDs, hidden: hidden) }.map { scope -> OrchestratorScope in
+            if scope.kind == "Time" {
+                capturedContext[scope.id] = OrchestratorEvidence.metadata(visible, period: scope.title)
+                return scope
+            }
             guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
             let id = String(scope.reference.dropFirst("work-group:".count))
             if let group = taskTopics?.first(where: { $0.id == id }),
@@ -587,7 +711,10 @@ final class SkipPanelModel {
             guard let self, current(), token == self.contextSelectionToken, self.isEnabled, !self.isAsking else { throw CancellationError() }
             let (scopes, context) = self.preparedLocalContext(taskTopics: taskTopics(), hidden: hidden())
             do {
-                return try await self.send(OrchestratorDraft.message(text, scopes: scopes), context: context,
+                let evidence = await self.evidence(scopes: scopes, hidden: hidden(), taskTopics: taskTopics())
+                guard current(), token == self.contextSelectionToken, let key = self.page?.key else { throw CancellationError() }
+                self.remember(evidence, on: key)
+                return try await self.send(OrchestratorDraft.message(text, scopes: scopes), context: self.combined(context, evidence),
                                            spoken: true, preserveInterrupted: true, partial: partial).message
             } catch {
                 if !Task.isCancelled { await self.refreshState() }
@@ -631,7 +758,7 @@ final class SkipPanelModel {
     func visiblePage(owner: String, hidden: Set<String> = []) -> SkipPageSnapshot {
         let rows = visibleSessions(owner: owner).filter { !hidden.contains($0.id) }
         let sessions = SkipPageDescriber.sessions(rows, search: "")
-        return SkipPageSnapshot(key: "local-assistant", title: "Skip", text: sessions.text, basis: sessions.basis)
+        return SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: sessions.text, basis: sessions.basis)
     }
 
     @discardableResult
@@ -690,6 +817,16 @@ final class SkipPanelModel {
         }
     }
 }
+
+/// Whether a local answer has written anything yet.
+@MainActor
+private final class SkipAnswerWatch {
+    var wrote = false
+    var slow = false
+}
+
+/// A local answer that wrote nothing in time.
+struct SkipSlowAnswer: Error {}
 
 /// A call's failure, in words for the person.
 struct SkipCallError: LocalizedError {

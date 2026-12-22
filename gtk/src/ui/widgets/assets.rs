@@ -113,7 +113,7 @@ pub const AGENT_MARKS: [(&str, &[u8]); 21] = [
 ];
 /// Single-color glyphs drawn in `currentColor`, named for the SF Symbols
 /// the Mac draws in their place.
-pub const GLYPHS: [(&str, &[u8]); 18] = [
+pub const GLYPHS: [(&str, &[u8]); 20] = [
     (
         "checkmark.circle",
         include_bytes!("../../../resources/linux/glyphs/checkmark.circle.svg"),
@@ -153,6 +153,14 @@ pub const GLYPHS: [(&str, &[u8]); 18] = [
     (
         "desktopcomputer",
         include_bytes!("../../../resources/linux/glyphs/desktopcomputer.svg"),
+    ),
+    (
+        "tray",
+        include_bytes!("../../../resources/linux/glyphs/tray.svg"),
+    ),
+    (
+        "point.3.connected.trianglepath.dotted",
+        include_bytes!("../../../resources/linux/glyphs/point.3.connected.trianglepath.dotted.svg"),
     ),
     (
         "tray.and.arrow.up",

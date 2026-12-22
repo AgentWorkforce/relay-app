@@ -19,7 +19,7 @@ mod reflow;
 mod sidebar_row;
 pub use sidebar_row::{sidebar_row, RowExtras};
 mod accessibility;
-pub use accessibility::{name, separator_range};
+pub use accessibility::{expanded, hidden, name, separator_range};
 mod settings;
 pub use settings::{settings_section, settings_divider, settings_icon, settings_row};
 mod upload_activity;

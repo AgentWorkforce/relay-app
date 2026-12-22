@@ -27,7 +27,7 @@ final class SkipConversationLayoutTests: XCTestCase {
         defer { running.cancel() }
         _ = await eventually { panel.isEnabled }
         XCTAssertTrue(panel.isEnabled)
-        panel.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Session metadata"))
+        panel.show(SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: "Session metadata"))
         panel.draft = "Summarize this week's sessions."
         await panel.sendLocal()
         XCTAssertEqual(panel.thread?.turns.last?.content, reply)

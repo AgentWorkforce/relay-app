@@ -1,42 +1,75 @@
 import AppKit
 import SwiftUI
 
-/// Cloud's effective workspace palette, not its marketing/airframe fallback.
-/// Source: cloud/packages/web/app/dashboard/_components/workspace-chrome.module.css.
-/// Session spacing and grouping: dashboard/sessions/sessions.module.css.
+/// The desktop design's palette (relay-web `tools/design/desktop/spec`,
+/// Part A §1.1). Tints the design gives as ink or blue at an alpha are
+/// mixed here over the surface they sit on, so they stay opaque.
 /// Dynamic NSColors preserve the existing Light / Dark / Match system setting.
+/// Keep these paired with `LIGHT` and `DARK` in `gtk/src/ui/theme.rs`.
 enum CloudTheme {
-    static let background = color(0xf9fafb, 0x121b28)
-    static let foreground = color(0x111827, 0xeef4fa)
-    static let card = color(0xffffff, 0x1b2430)
-    static let tableStripe = color(0xf3f6f9, 0x1b2430)
-    static let tableHover = color(0xe7eff7, 0x1d2633)
-    static let sidebar = color(0xffffff, 0x101b29)
-    static let muted = color(0xf3f4f6, 0x1c2a39)
-    static let secondary = color(0x4b5563, 0xabb7c6)
-    static let placeholder = color(0x64748b, 0x768292)
-    static let primary = color(0x2d6a9c, 0x83b6de)
-    static let hover = color(0xe7eff7, 0x1d3042)
-    static let selectedText = color(0x26557e, 0x99c2e0)
-    static let border = color(0x4a90c2, 0xabb7c6, lightAlpha: 0.16, darkAlpha: 0.13)
-    static let input = color(0xc9ddee, 0x84b8dc, darkAlpha: 0.32)
-    static let ring = color(0x4a90c2, 0x84b8dc)
-    static let messageConnecting = color(0xaa7d12, 0xe5bf55)
+    /// The main content surface.
+    static let background = color(0xffffff, 0x0f1b29)
+    /// Ink: primary text and icons.
+    static let foreground = color(0x20282e, 0xedf4fb)
+    /// Cards and grouped rows: ink 3.5% over the main surface.
+    static let card = color(0xf7f8f8, 0x172330)
+    /// Zebra rows: ink 4% over the main surface.
+    static let tableStripe = color(0xf6f6f7, 0x182431)
+    /// Row hover: ink 5% over the main surface.
+    static let tableHover = color(0xf4f4f5, 0x1a2633)
+    /// Popovers, menus and dialogs.
+    static let popover = color(0xffffff, 0x182a3e)
+    /// The sidebar and title bar: the window material without its blur.
+    static let sidebar = color(0xf6f9fc, 0x0a1520)
+    /// Fields and secondary buttons: ink 5% over the main surface.
+    static let muted = color(0xf4f4f5, 0x1a2633)
+    /// Muted: secondary text. Light is darker than the design's #606b73,
+    /// which reads at 5.1:1 on cards; settings text must reach 7:1.
+    static let secondary = color(0x4a555c, 0xa8b8c8)
+    /// Faint: tertiary text, column headers, labels and placeholders.
+    static let placeholder = color(0x8d9ca7, 0x738394)
+    /// Blue: the accent for focus, links, unread dots and send buttons.
+    static let primary = color(0x4a90c2, 0x74b8e2)
+    /// Selected rows: blue 11% (10% in dark) over the surface.
+    static let hover = color(0xebf3f8, 0x192b3c)
+    static let selectedText = color(0x161d22, 0xedf4fb)
+    static let border = color(0x4a90c2, 0x74b8e2, lightAlpha: 0.16, darkAlpha: 0.16)
+    /// The strong hairline: control outlines and key caps.
+    static let input = color(0x4a90c2, 0x74b8e2, lightAlpha: 0.30, darkAlpha: 0.28)
+    static let ring = color(0x4a90c2, 0x74b8e2)
+    static let messageConnecting = color(0xb27a00, 0xe8a200)
     static let success = color(0x1d9f73, 0x63d18b)
     static let warning = Color(nsColor: warningColor)
-    /// The warning orange for AppKit drawing, such as the menu bar icon.
-    static let warningColor = dynamic(0xc1674b, 0xce9178)
-    static let danger = color(0xd95b63, 0xf0727f)
-    // Toggle tracks retain contrast with the light thumb in both appearances.
-    static let settingsAction = color(0x245580, 0x245580)
+    /// The amber for waiting and attention, also for AppKit drawing such as
+    /// the menu bar icon. Light uses the darker text amber so it reads on white.
+    static let warningColor = dynamic(0xb27a00, 0xe8a200)
+    /// Deny and other destructive text (prototype 5a6f995: light #c2414a).
+    static let danger = color(0xc2414a, 0xe5767d)
+    /// A switch's "on" track.
+    static let settingsAction = color(0x2f7bb0, 0x2f7bb0)
+    /// Destructive text in Settings, held at 7:1 on the surface.
     static let settingsDanger = color(0x9b2335, 0xffa8b2)
     static let codeBackground = Color(nsColor: rgb(0x0d1723))
     static let codeForeground = Color(nsColor: rgb(0xdbe5f0))
     static let codeMuted = Color(nsColor: rgb(0x7c8a9b))
+    /// Ink 8 %: hairlines and 1 px inner rings (Part B §0, `--v2-line`).
+    static let hairline = color(0xedeeee, 0x212c3a)
+    /// The Approval tag: blue text on blue 16 %.
+    static let approvalFill = color(0xe2edf5, 0x1f3447)
+    /// The Question tag and dot: purple text on purple 16 %.
+    static let question = color(0x7a4fd0, 0xb893f9)
+    static let questionFill = color(0xf0e8fe, 0x27294a)
+    /// Deny and Denied: red 16 %, 24 % on hover.
+    static let dangerFill = color(0xf9e5e6, 0x2f2532)
+    static let dangerFillHover = color(0xf6d8da, 0x3f2a37)
+    /// Approved and Answered: green 16 %.
+    static let successFill = color(0xdbf0e9, 0x1c3839)
+    /// Amber 12 % over the fill: the request card at the top of a session.
+    static let warningFill = color(0xece6d8, 0x2f3129)
 
-    static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x111c28 : 0xf9fafb)) }
-    static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1c2a39 : 0xf3f4f6)) }
-    static func previewBorder(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x39434d : 0xdde9f2)) }
+    static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x0f1b29 : 0xffffff)) }
+    static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1a2633 : 0xf4f4f5)) }
+    static func previewBorder(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1f3447 : 0xe2edf5)) }
 
     private static func color(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
         Color(nsColor: dynamic(light, dark, lightAlpha: lightAlpha, darkAlpha: darkAlpha))

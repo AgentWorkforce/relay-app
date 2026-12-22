@@ -73,7 +73,7 @@ fn codex_feature_overrides() -> impl Iterator<Item = String> {
 }
 
 /// What Skip is told before the conversation.
-pub const BRIEF: &str = "You are Skip, the assistant in the Agent Relay desktop app, answering on this person's own computer. You have no tools: don't try to run commands, read or change files, or look anything up. Answer only from the page and the conversation below, in the format the latest message asks for.";
+pub const BRIEF: &str = "You are the Orchestrator, the assistant in the Agent Relay desktop app, answering on this person's own computer. You have no tools: don't try to run commands, read or change files, or look anything up. Answer only from the page and the conversation below, in the format the latest message asks for.";
 
 /// Something Skip did while answering.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,7 +234,7 @@ impl Availability {
         Some(RpcError::new(
             ErrorKind::Refused,
             format!(
-                "Skip answers with your own Claude Code or Codex, and neither is ready on this computer. {}",
+                "The Orchestrator answers with your own Claude Code or Codex, and neither is ready on this computer. {}",
                 reasons.join(" ")
             )
             .trim_end()
@@ -409,17 +409,17 @@ impl Local {
 /// What a run is given to read: Skip's brief, then the conversation.
 pub fn prompt(turns: &[(String, String)]) -> String {
     let mut prompt = format!(
-        "{BRIEF}\n\nThe conversation so far, oldest first. Write Skip's reply to the person's last message, and nothing else.\n"
+        "{BRIEF}\n\nThe conversation so far, oldest first. Write the Orchestrator's reply to the person's last message, and nothing else.\n"
     );
     for (role, content) in turns {
         let who = if role == "assistant" {
-            "Skip"
+            "Orchestrator"
         } else {
             "Person"
         };
         prompt.push_str(&format!("\n=== {who} ===\n{content}\n"));
     }
-    prompt.push_str("\n=== Skip ===\n");
+    prompt.push_str("\n=== Orchestrator ===\n");
     prompt
 }
 

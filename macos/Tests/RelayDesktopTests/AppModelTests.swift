@@ -163,7 +163,7 @@ final class AppModelTests: XCTestCase {
         }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.localSessionCountText, "Counting sessions…")
+        XCTAssertNil(model.localSessionTotal)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -171,11 +171,11 @@ final class AppModelTests: XCTestCase {
         await model.refreshStatus()
         await model.refreshSessions()
         XCTAssertEqual(model.sessions.count, 2)
-        XCTAssertEqual(model.localSessionCountText, "12345 sessions on this machine")
+        XCTAssertEqual(model.localSessionTotal, 12345)
         model.sessionSearch = "no matching sessions"
         await model.setSessionsHidden(keys: ["claude:b"], hidden: true)
         model.page = .settings(.general)
-        XCTAssertEqual(model.localSessionCountText, "12345 sessions on this machine")
+        XCTAssertEqual(model.localSessionTotal, 12345)
     }
 
     func testRevealRequestsRelayRowsWithoutWaitingForHistory() async throws {
@@ -856,12 +856,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ready)
         await model.connectionRefresh?.value
 
-        let views = ["WorkspaceStatusBar", "HeaderAccountButton", "MenuBarLabel", "LocalSessionsView"]
+        let views = ["HeaderAccountButton", "MenuBarLabel", "LocalSessionsView"]
         let host = NSHostingView(rootView: VStack {
             HeaderAccountButton(relay: model.relay, updater: AppUpdater.shared)
             MenuBarLabel(relay: model.relay)
             LocalSessionsView(relay: model.relay).frame(height: 300)
-            WorkspaceStatusBar(relay: model.relay)
         }.environment(model))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -894,14 +893,13 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(BodyEvaluations.count(view), before[view], "\(view) re-rendered for a change it does not show")
         }
 
-        // Related: a session goes on the relay; the footer counts it.
-        let footer = BodyEvaluations.count("WorkspaceStatusBar")
+        // A session going on the relay does not redraw the menu bar icon,
+        // which shows no session count.
         let icon = BodyEvaluations.count("MenuBarLabel")
         registered.value = true
         try await model.relay.loadSessions()
         XCTAssertEqual(model.relay.liveOnRelayCount, 1)
         try await settle()
-        XCTAssertGreaterThan(BodyEvaluations.count("WorkspaceStatusBar"), footer)
         XCTAssertEqual(BodyEvaluations.count("MenuBarLabel"), icon, "the icon shows no session count")
     }
 
@@ -919,7 +917,7 @@ final class AppModelTests: XCTestCase {
 
         let phase = ObservationProbe { model.phase }
         let problem = ObservationProbe { model.relayProblem }
-        let count = ObservationProbe { model.localSessionCountText }
+        let count = ObservationProbe { model.localSessionTotal }
         let listed = ObservationProbe { model.relay.liveOnRelayCount }
         defer { phase.stop(); problem.stop(); count.stop(); listed.stop() }
         core.setStatus(FakeCore.snapshot(revision: 3, account: FakeCore.signedIn))
@@ -1037,7 +1035,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
         XCTAssertTrue(ready)
-        model.showSettingsWindow(.about)
+        model.showSettingsWindow(.diagnostics)
 
         core.setStatus(FakeCore.snapshot(revision: 3, account: ["state": "pending_approval", "phase": "waiting_for_browser"]))
         let waiting = await eventually { model.phase == .waitingForBrowser }
@@ -4118,7 +4116,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testMessageSheetWiresDraftRecoveryOnAppearAndAccountChange() async {
-        await assertHostedComposerDraft(endpoint: "@bot", placeholder: "Message") { model in
+        await assertHostedComposerDraft(endpoint: "@bot", placeholder: MessagePickCopy.placeholder("bot")) { model in
             AnyView(MessageSheet(relay: model.relay).environment(model))
         }
     }
@@ -4288,7 +4286,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testRemountedMessageSheetObservesItsLateFailedSend() async {
-        await assertHostedLateFailure(endpoint: "@bot", placeholder: "Message") { model in
+        await assertHostedLateFailure(endpoint: "@bot", placeholder: MessagePickCopy.placeholder("bot")) { model in
             AnyView(MessageSheet(relay: model.relay).environment(model))
         }
     }

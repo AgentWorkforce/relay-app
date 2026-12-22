@@ -41,6 +41,20 @@ impl App {
 
     /// Opens the conversation or session Skip named by `id`: the row's
     /// key, its session id, or `source:session_id`.
+    /// Opens the session a Skip citation names, unless it was hidden since;
+    /// one not listed here yet is searched for on Sessions. The Mac's
+    /// `AppModel.openSkipCitation` does the same.
+    pub(in crate::ui) fn open_skip_citation(&self, key: &str) {
+        if self.session_hidden(key) {
+            return;
+        }
+        if !self.open_skip_session(Some(key)) {
+            let session_id = key.split_once(':').map_or(key, |(_, id)| id);
+            self.go(Page::Sessions);
+            self.set_session_search(session_id);
+        }
+    }
+
     pub(in crate::ui) fn open_skip_session(&self, id: Option<&str>) -> bool {
         let Some(id) = id else {
             return false;
@@ -114,7 +128,8 @@ fn pane_named(name: &str) -> Option<Pane> {
         "starting" => Pane::Starting,
         "sharing" => Pane::Sharing,
         "account" => Pane::Account,
-        "about" => Pane::About,
+        // Updates had its own pane until it moved into General.
+        "about" => Pane::General,
         "diagnostics" => Pane::Diagnostics,
         _ => return None,
     })
@@ -130,7 +145,6 @@ fn pane_name(pane: Pane) -> &'static str {
         Pane::Starting => "starting",
         Pane::Sharing => "sharing",
         Pane::Account => "account",
-        Pane::About => "about",
         Pane::Diagnostics => "diagnostics",
     }
 }
@@ -148,12 +162,12 @@ mod tests {
             Pane::Relay,
             Pane::Sharing,
             Pane::Account,
-            Pane::About,
             Pane::Diagnostics,
         ] {
             assert_eq!(pane_named(pane_name(pane)), Some(pane));
         }
         assert_eq!(pane_named("secrets"), None);
+        assert_eq!(pane_named("about"), Some(Pane::General));
         assert_eq!(pane_named("relay").map(Pane::title), Some("Messages"));
     }
 }

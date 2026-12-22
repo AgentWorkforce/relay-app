@@ -178,6 +178,11 @@ final class AppModel {
             if selectedLocalSession != nil { showsSessionSearch = false }
         }
     }
+    /// The session's Ask the Orchestrator field, opened from the Orchestrator
+    /// button beside Open in Terminal or with /.
+    var showsSessionAsk = false
+    /// The Sessions table's Ask the Orchestrator field, from its toolbar.
+    var showsSessionsAsk = false
     var showsSessionDetails = true {
         didSet {
             if !sessionDetailsNarrow { defaults.set(showsSessionDetails, forKey: SessionDetailsLayout.openKey) }
@@ -252,6 +257,13 @@ final class AppModel {
     func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
 
     var showsSessionSearch = false
+    /// The ⌘K command menu is open (desktop design Part A §2.7).
+    var showsCommandMenu = false
+    /// The New session dialog is open (desktop design Part A §6.2).
+    var showsNewSession = false
+    /// A short confirmation at the bottom of the window, such as "Started
+    /// <Tool> on <Machine>" or "Sent to @agent"; it goes after a few seconds.
+    var toast: String?
     var sessionSort = LocalSessionSort() { didSet { if oldValue != sessionSort { sessionQueryChanged() } } }
     var savedSessionViews = SavedSessionViews() {
         didSet { defaults.set(savedSessionViews.data, forKey: SavedSessionViews.preferenceKey) }
@@ -713,7 +725,8 @@ final class AppModel {
             }
         }
         relay.model = self
-        savedSessionViews = SavedSessionViews(data: defaults.data(forKey: SavedSessionViews.preferenceKey))
+        savedSessionViews = defaults.data(forKey: SavedSessionViews.preferenceKey).map { SavedSessionViews(data: $0) }
+            ?? .starting(grouping: sessionGrouping, sort: sessionSort, columns: sessionColumns)
         if let view = savedSessionViews.defaultView { applySessionView(view) }
         sessionResultsFeed = ModelReaction(read: { [unowned self] in sessionResultsInput }, apply: { [unowned self] in scheduleSessionResults($0) })
     }
@@ -773,9 +786,9 @@ final class AppModel {
     /// and when the organization has none.
     var workspacePlan: WorkspacePlan? { core?.workspace.plan }
     var workspaceUsage: WorkspaceUsage? { core?.workspace.usage }
-    /// The full indexed history, independent of loaded rows, filters and hidden sessions.
-    private(set) var localSessionCountText = "Counting sessions…"
-    /// Sessions on this machine, as Your machines counts them; nil while counting.
+    /// Sessions on this machine, as Your machines counts them: the full
+    /// indexed history, independent of loaded rows, filters and hidden
+    /// sessions; nil while counting.
     private(set) var localSessionTotal: Int?
     /// The uploader's status as the window and panel show it.
     private(set) var statusViewModel: StatusViewModel? { didSet { updateRelayProblem() } }
@@ -795,16 +808,8 @@ final class AppModel {
     /// assigned only when it changed, so a status whose counters alone
     /// moved re-renders only what shows them.
     private func updateDerivedStatus() {
-        let text: String
-        if let status, !status.upgrading, phase != .preparingSessions {
-            let count = status.sessions.total
-            text = "\(count) \(count == 1 ? "session" : "sessions") on this machine"
-            if localSessionTotal != count { localSessionTotal = count }
-        } else {
-            text = "Counting sessions…"
-            if localSessionTotal != nil { localSessionTotal = nil }
-        }
-        if localSessionCountText != text { localSessionCountText = text }
+        let total = status.flatMap { !$0.upgrading && phase != .preparingSessions ? $0.sessions.total : nil }
+        if localSessionTotal != total { localSessionTotal = total }
         let shown = status.map(StatusViewModel.init(status:))
         if statusViewModel != shown { statusViewModel = shown }
         let gate = UploaderGate(status: status)
@@ -1879,7 +1884,7 @@ final class AppModel {
             guard let query = action.query else { return false }
             showLocalSessions(search: query)
         case .openSettings:
-            guard let pane = action.pane.flatMap(SettingsPane.init(rawValue:)) else { return false }
+            guard let pane = action.pane.flatMap(SettingsPane.named) else { return false }
             page = .settings(pane.destination)
         case .sessionDetails:
             guard selectedLocalSession != nil, let show = action.show else { return false }
@@ -2103,6 +2108,16 @@ final class AppModel {
     func showAgents() {
         selectedLocalSession = nil
         page = .agents
+    }
+
+    /// Opens the session a Skip citation names, unless it was hidden since;
+    /// one not listed here yet is searched for on Sessions.
+    func openSkipCitation(_ key: String) {
+        guard !hiddenSessionIDs.contains(key) else { return }
+        let sessionID = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? key
+        if !performSkipAction(SkipAppAction(kind: .openSession, sessionId: key)) {
+            showLocalSessions(search: sessionID)
+        }
     }
 
     func showLocalSessions(search: String? = nil) {

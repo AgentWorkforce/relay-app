@@ -91,7 +91,7 @@ import Vision
     try recognize(full, height: host.bounds.height)
     // Vision can join the title and Rename button into one misspelled line.
     // Retry exact labels in the header, retaining full-frame matches and click coordinates.
-    if result["Rename title"] == nil || result["Codex"] == nil || result["Polish session titles"] == nil {
+    if result["Rename title"] == nil || result["Polish session titles"] == nil {
         let pixels = ceil(80 * CGFloat(full.height) / host.bounds.height)
         let strip = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(full.width), height: pixels)))
         let height = pixels * host.bounds.height / CGFloat(full.height)
@@ -180,12 +180,14 @@ import Vision
             XCTAssertEqual(app.relay.titleState(for: row).generatedTitle, "Polish the session title editor")
             let resting = try titleText(in: host, diagnostics: diagnostic("resting-ocr"))
             let rename = try XCTUnwrap(resting["Rename title"])
-            XCTAssertNotNil(resting["Back to sessions"])
-            XCTAssertNotNil(resting["Codex"])
+            // Sessions › title: no back button, and no icon or provider line beside the title.
+            XCTAssertNil(resting["Back to sessions"])
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
+            // Measured once editing starts: the breadcrumb's › sits just left
+            // of the title, inside the sample Vision's title box gives.
+            let restingBitmap = try SessionRenderFixture.bitmap(for: host)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -210,6 +212,11 @@ import Vision
             let nativeLine = window.convertFromScreen(field.firstRect(
                 forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil))
             let editingInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: nativeLine)
+            // Both states are sampled from the field's own first character,
+            // which starts past the ›; a title that moved either way still
+            // fails below, as its first glyph is clipped or lands elsewhere.
+            let beforeInk = try leadingGlyphInk(restingBitmap, size: host.bounds.size,
+                near: nativeLine.offsetBy(dx: 4, dy: 0))
             try JSONSerialization.data(withJSONObject: ["resting": titleRect(beforeInk), "editing": titleRect(editingInk)],
                 options: [.prettyPrinted, .sortedKeys]).write(to: diagnostic("ink-bounds").appendingPathExtension("json"))
             try snapshot("editing")
@@ -238,7 +245,6 @@ import Vision
                 try snapshot("long-title")
                 let labels = try titleText(in: host)
                 XCTAssertNotNil(labels["Rename title"], "Long titles must leave the edit control visible")
-                XCTAssertNotNil(labels["Codex"], "The subtitle remains visible below a truncated title")
             }
         }
         XCTAssertEqual(core.callCount("sessions.title.set"), 0)

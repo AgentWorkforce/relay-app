@@ -230,33 +230,216 @@ fn expiry_is_optional_and_answers_are_bounded() {
 }
 
 #[test]
-fn earlier_questions_fold_by_agent_and_severity_without_settling() {
+fn each_agents_requests_stay_together_as_separate_rows() {
+    use OwnerInboxKind::*;
+    use OwnerInboxSeverity::*;
+    let question = |id: &str, agent: &str, second: u32, severity| {
+        let mut row = item(id, Question, severity, &format!("2026-12-01T00:00:0{second}Z"));
+        row.requester_agent_id = Some(agent.into());
+        row
+    };
     let mut data = OwnerInboxData::default();
-    let mut rows = mixed();
-    for row in &mut rows {
-        row.requester_agent_id = Some("a".into());
-    }
-    let mut old = rows.iter().find(|i| i.request_id == Q_NEW).unwrap().clone();
-    old.request_id = "huq_earlier01".into();
-    old.created_at = "2026-12-01T00:00:01Z".into();
-    let mut other = old.clone();
-    other.request_id = "huq_other0001".into();
-    other.requester_agent_id = Some("b".into());
-    rows.extend([old, other]);
-    data.apply(state(rows, 1));
+    data.apply(state(
+        vec![
+            question("old", "a", 1, Blocking),
+            question("new", "a", 5, Blocking),
+            question("other", "b", 2, Blocking),
+            question("normal", "a", 0, Normal),
+            item(P_URGENT, Approval, Urgent, "2026-12-01T00:00:02Z"),
+        ],
+        1,
+    ));
     assert_eq!(data.count(), 5);
-    assert_eq!(ids(&data), ["huq_other0001", Q_NEW, P_URGENT, Q_OLD]);
-    assert_eq!(data.earlier_count(), 1);
+    assert_eq!(ids(&data), ["old", "new", "normal", "other", P_URGENT]);
     data.filter = OwnerInboxFilter::Approvals;
-    assert_eq!(data.earlier_count(), 0);
     assert_eq!(ids(&data), [P_URGENT]);
+}
+
+#[test]
+fn a_held_decision_is_sent_only_for_the_request_as_shown() {
+    let mut shown = item(
+        P_URGENT,
+        OwnerInboxKind::Approval,
+        OwnerInboxSeverity::Urgent,
+        "2026-12-01T00:00:00Z",
+    );
+    shown.actions = vec![serde_json::json!({
+        "summary": "Publish change",
+        "command": "git push origin test",
+        "conditions": {"head_sha": "0".repeat(40)},
+    })];
+    shown.expires_at = Some("2026-12-02T00:00:00Z".into());
+    let before = DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap().to_utc();
+    let after = DateTime::parse_from_rfc3339("2026-12-03T00:00:00Z").unwrap().to_utc();
+    assert!(owner_inbox_still_as_shown(&shown, Some(&shown), before));
+    let mut notified = shown.clone();
+    notified.alerted = true;
+    assert!(
+        owner_inbox_still_as_shown(&shown, Some(&notified), before),
+        "Notification delivery does not change the actions"
+    );
+    let mut changed = notified.clone();
+    changed.actions = vec![serde_json::json!("Changed action")];
+    assert!(!owner_inbox_still_as_shown(&shown, Some(&changed), before));
+    assert!(!owner_inbox_still_as_shown(&shown, None, before));
+    assert!(!owner_inbox_still_as_shown(&shown, Some(&shown), after));
+    let raw = owner_inbox_raw(&shown);
+    assert!(raw.contains("git push origin test") && raw.contains("head_sha"));
+}
+
+#[test]
+fn the_card_reads_agent_relay_actions_and_falls_back_to_their_words() {
+    use serde_json::json;
+    let push = json!({"class": "push", "target": "acme/web:fix@abc123", "conditions": {"head_sha": "abc123"}});
+    let parsed = OwnerInboxAction::new(&push);
+    assert_eq!(parsed.verb, "Push");
+    assert_eq!(parsed.target, "acme/web:fix@abc123");
+    assert_eq!(parsed.note.as_deref(), Some("head_sha: abc123"));
+    assert_eq!(
+        OwnerInboxAction::new(&json!({"class": "secret_write", "target": "API_KEY"})).sentence(),
+        "Secret write API_KEY"
+    );
+    assert_eq!(
+        OwnerInboxAction::new(&json!({"kind": "command", "command": "make test"})).sentence(),
+        "Command make test"
+    );
+    assert_eq!(OwnerInboxAction::new(&json!("deploy")).sentence(), "deploy");
+    let mut approval = item(
+        P_URGENT,
+        OwnerInboxKind::Approval,
+        OwnerInboxSeverity::Normal,
+        "2026-12-01T00:00:00Z",
+    );
+    approval.actions = vec![push];
+    assert_eq!(owner_inbox_title(&approval), "Push acme/web:fix@abc123");
+    let question = item(Q_OLD, OwnerInboxKind::Question, OwnerInboxSeverity::Normal, "2026-12-01T00:00:00Z");
+    assert_eq!(owner_inbox_title(&question), "Synthetic question?");
+    let now = DateTime::parse_from_rfc3339("2026-12-01T01:30:00Z").unwrap().to_utc();
+    assert_eq!(owner_inbox_ago(&approval, now), "1h");
+    assert_eq!(owner_inbox_ago(&approval, now - chrono::Duration::seconds(5390)), "now");
+    let mut expiring = approval.clone();
+    expiring.severity = OwnerInboxSeverity::Urgent;
+    expiring.expires_at = Some("2026-12-01T01:41:10Z".into());
+    assert_eq!(owner_inbox_minutes_until(&expiring, now), Some(12));
+    assert_eq!(owner_inbox_expires_clock(&expiring, &Utc).as_deref(), Some("01:41"));
+    assert!(owner_inbox_urgent(&expiring));
+    assert_eq!(owner_inbox_no_matches("deploy"), "No matches for \u{201C}deploy\u{201D}");
+}
+
+#[test]
+fn holding_selects_the_next_and_undo_brings_it_back() {
+    let mut data = OwnerInboxData::default();
+    data.apply(state(mixed(), 1));
+    assert_eq!(data.selected().as_deref(), Some(Q_NEW), "The first row is selected");
+    data.step(1);
+    assert_eq!(data.selected().as_deref(), Some(P_URGENT));
+    assert!(data.hold(P_URGENT, OwnerInboxOutcomeWord::Approved, None).is_some());
+    assert!(
+        data.hold(Q_OLD, OwnerInboxOutcomeWord::Answered, Some("no".into())).is_none(),
+        "One decision is held at a time"
+    );
+    assert_eq!(ids(&data), [Q_NEW, Q_OLD]);
+    assert_eq!(data.selected().as_deref(), Some(Q_OLD), "The next request is selected");
+    assert_eq!(data.tab_count(OwnerInboxTab::Waiting, OwnerInboxFilter::All), 2);
+    assert_eq!(data.undo().map(|held| held.item.request_id), Some(P_URGENT.to_string()));
+    assert_eq!(data.selected().as_deref(), Some(P_URGENT));
+    assert_eq!(ids(&data).len(), 3);
+
+    let last = data
+        .hold(Q_OLD, OwnerInboxOutcomeWord::Answered, Some("Use main.".into()))
+        .unwrap();
+    assert_eq!(data.selected().as_deref(), Some(P_URGENT), "After the last, the previous one");
+    assert!(data.release(last.token + 1).is_none());
+    let sent = data.release(last.token).unwrap();
+    data.record(sent, DateTime::UNIX_EPOCH);
+    assert_eq!(data.count(), 2);
+    assert_eq!(data.tab_count(OwnerInboxTab::Done, OwnerInboxFilter::All), 1);
+    data.tab = OwnerInboxTab::Done;
+    let decided: Vec<_> = data.decided().iter().map(|done| done.outcome).collect();
+    assert_eq!(decided, [OwnerInboxOutcomeWord::Answered]);
+    assert_eq!(data.decided()[0].answer.as_deref(), Some("Use main."));
+    assert_eq!(data.selected().as_deref(), Some(Q_OLD));
+    data.filter = OwnerInboxFilter::Approvals;
+    assert!(data.decided().is_empty());
+}
+
+#[test]
+fn search_matches_the_agent_or_the_title() {
+    let mut data = OwnerInboxData::default();
+    let mut other = item(
+        "huq_region0001",
+        OwnerInboxKind::Question,
+        OwnerInboxSeverity::Normal,
+        "2026-12-01T00:00:09Z",
+    );
+    other.question = Some("Which region?".into());
+    other.requester_name = Some("Reviewer".into());
+    let mut rows = mixed();
+    rows.push(other);
+    data.apply(state(rows, 1));
+    data.search = "REGION".into();
+    assert_eq!(ids(&data), ["huq_region0001"]);
+    data.search = "reviewer".into();
+    assert_eq!(ids(&data), ["huq_region0001"]);
+    data.search = "builder".into();
+    assert_eq!(ids(&data).len(), 3);
+    data.search = "nothing like it".into();
+    assert!(ids(&data).is_empty());
+    assert_eq!(data.selected(), None);
+}
+
+/// A session's request card (Part B §2) shows that agent's requests
+/// whatever the Inbox's search and filter: the one the session was opened
+/// from while it waits, otherwise the first; held ones leave it.
+#[test]
+fn a_session_shows_its_agents_requests_and_the_one_it_came_from() {
+    let mut data = OwnerInboxData::default();
+    let mut other = item(
+        "apq_other000001",
+        OwnerInboxKind::Approval,
+        OwnerInboxSeverity::Normal,
+        "2026-12-01T00:00:01Z",
+    );
+    other.requester_name = Some("reviewer".into());
+    let mut items = mixed();
+    items.push(other.clone());
+    data.apply(state(items, 1));
+    data.search = "nothing matches this".into();
     data.filter = OwnerInboxFilter::Questions;
-    data.show_earlier = true;
-    assert_eq!(ids(&data).len(), 4);
-    data.show_earlier = false;
-    assert!(data.open_item("huq_earlier01"));
-    assert_eq!(ids(&data).len(), 4);
-    data.open = None;
-    data.settle(Q_NEW);
-    assert!(ids(&data).contains(&"huq_earlier01"));
+    let now = Utc::now();
+    let waiting: Vec<_> = data
+        .waiting_from(Some("Builder"), now)
+        .iter()
+        .map(|item| item.request_id.as_str())
+        .collect();
+    assert_eq!(waiting, [Q_NEW, P_URGENT, Q_OLD]);
+    assert!(data.banner(None, None, now).is_none());
+    assert!(data.banner(Some("nobody"), None, now).is_none());
+    let first = data.banner(Some("builder"), None, now).unwrap();
+    assert_eq!(first.item.request_id, Q_NEW);
+    assert_eq!(first.more, 2);
+    assert!(!first.from_inbox);
+    let came = data.banner(Some("builder"), Some(Q_OLD), now).unwrap();
+    assert_eq!(came.item.request_id, Q_OLD);
+    assert!(came.from_inbox);
+    assert!(
+        !data
+            .banner(Some("builder"), Some(&other.request_id), now)
+            .unwrap()
+            .from_inbox,
+        "another agent's request is not this session's"
+    );
+    data.search.clear();
+    data.filter = OwnerInboxFilter::All;
+    assert!(data
+        .hold(Q_NEW, OwnerInboxOutcomeWord::Answered, Some("Yes.".into()))
+        .is_some());
+    assert_eq!(
+        data.held_decision(Some("BUILDER")).map(|held| held.item.request_id.as_str()),
+        Some(Q_NEW)
+    );
+    assert!(data.held_decision(Some("reviewer")).is_none());
+    let next = data.banner(Some("builder"), None, now).unwrap();
+    assert_eq!(next.item.request_id, P_URGENT);
+    assert_eq!(next.more, 1);
 }

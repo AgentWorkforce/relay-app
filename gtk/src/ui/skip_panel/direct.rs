@@ -1,13 +1,19 @@
 //! Local-provider questions. No Relay DM or hosted assistant fallback.
 use super::{STATE_TICKS, TICK};
-use crate::models::{skip_direct_restored, SkipAsked, SkipPageSnapshot};
+use crate::models::{skip_direct_restored, OrchestratorScope, SkipAsked, SkipPageSnapshot};
 use crate::ui::app::App;
+use crate::ui::shell::Shell;
 use crate::ui::state::Page;
 use agent_relay_desktop_core::contract::method;
-use agent_relay_desktop_core::contract::skip_panel::{SkipAnswer, SkipAskParams, SkipPage};
+use agent_relay_desktop_core::contract::skip_panel::{
+    SkipAnswer, SkipAskParams, SkipEvidence, SkipEvidenceParams, SkipPage,
+};
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
+
+mod inline;
+mod scopes;
 
 #[derive(Clone)]
 struct Request {
@@ -15,6 +21,11 @@ struct Request {
     generation: u64,
     serial: u64,
     asked: SkipAsked,
+    /// The session index's evidence sent with the question; its list
+    /// answers when the local assistant cannot.
+    evidence: Option<SkipEvidence>,
+    /// Chosen scopes' context is the page text.
+    scoped: bool,
 }
 
 impl App {
@@ -108,7 +119,7 @@ impl App {
         let rows = super::context::visible_sessions(self);
         let page =
             crate::models::skip_sessions_page(&rows, "", chrono::Utc::now().timestamp_millis());
-        SkipPageSnapshot::new("local-assistant".into(), "Skip".into(), page.text)
+        SkipPageSnapshot::new("local-assistant".into(), "Orchestrator".into(), page.text)
     }
 
     pub fn send_skip_message(&self) {
@@ -124,137 +135,169 @@ impl App {
             return;
         }
         if let Some(target) = crate::models::session_open_target(&typed) {
-            let scopes = shell.skip.scopes.borrow().clone();
-            if scopes.is_empty() || (scopes.len() == 1 && scopes[0].kind == "Sessions") {
-                if self.with_state(|s| s.skip.thread().is_some_and(|t| t.asking)) {
-                    return;
-                }
-                let allowed = scopes.first().map(|scope| {
-                    shell
-                        .skip
-                        .captured_session_keys
-                        .borrow()
-                        .get(&scope.reference)
-                        .cloned()
-                        .unwrap_or_default()
-                });
-                let visible: Vec<_> = self
-                    .local_session_rows()
-                    .into_iter()
-                    .filter(|row| {
-                        !self.session_hidden(&row.key())
-                            && allowed
-                                .as_ref()
-                                .is_none_or(|keys| keys.contains(&row.key()))
-                    })
-                    .collect();
-                let matches = self.with_state(|state| {
-                    crate::models::matching_sessions(&target, &visible, &state.roster)
-                });
-                let page = self.local_assistant_page();
-                self.update_state(|state| {
-                    state
-                        .skip
-                        .threads
-                        .entry(page.key.clone())
-                        .or_default()
-                        .error = match matches.len() {
-                        0 => Some("No matching session here. Check the name or session ID.".into()),
-                        1 => None,
-                        _ => Some("More than one session matches. Use the full session ID.".into()),
-                    };
-                    state.skip.page = Some(page);
-                });
-                if let [row] = matches.as_slice() {
-                    shell.skip.entry.set_text("");
-                    shell.skip.scopes.borrow_mut().clear();
-                    self.show_chat_page(Some(&crate::models::chat_key(row)));
-                }
-                self.render_skip_panel();
+            if self.open_typed_session(&shell, &target) {
                 return;
             }
         }
-        let scopes = shell
-            .skip
-            .scopes
-            .borrow()
-            .iter()
-            .filter(|scope| {
-                !shell
-                    .skip
-                    .captured_session_keys
-                    .borrow()
-                    .get(&scope.reference)
-                    .is_some_and(|keys| keys.iter().any(|key| self.session_hidden(key)))
-            })
-            .map(|scope| {
-                if scope.kind == "Task" {
-                    let (current, detail) = super::context::task_evidence(self, scope);
-                    shell
-                        .skip
-                        .captured_context
-                        .borrow_mut()
-                        .insert(current.reference.clone(), detail);
-                    current
-                } else {
-                    scope.clone()
-                }
-            })
-            .collect::<Vec<_>>();
+        let scopes = self.chosen_skip_scopes(&shell);
         let text = crate::models::orchestrator_message(&typed, &scopes);
         let mut page = self.local_assistant_page();
         if !scopes.is_empty() {
-            page.text = scopes
-                .iter()
-                .map(|scope| {
-                    format!(
-                        "{}: {}\nReference: {}\n{}",
-                        scope.kind,
-                        scope.title,
-                        scope.reference,
-                        shell
-                            .skip
-                            .captured_context
-                            .borrow()
-                            .get(&scope.reference)
-                            .map(String::as_str)
-                            .unwrap_or(
-                                "Only the reference is available; no transcript has been read."
-                            )
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            page.text = scopes::scoped_page_text(&shell, &scopes);
         }
-        let started = self.update_state(|state| {
-            state.skip.page = Some(page);
-            let asked = state.skip.begin_question(&text)?;
-            state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
-            state.skip.pending_draft = Some((typed, scopes));
-            state.skip.partial.clear();
-            Some(Request {
-                owner,
-                generation: state.generation,
-                serial: state.skip.request_serial,
-                asked,
-            })
-        });
+        let started = self.begin_local_request(page, &text, typed, &scopes, owner);
         let Some(request) = started else {
             return;
         };
         shell.skip.entry.set_text("");
         shell.skip.scopes.borrow_mut().clear();
         self.render_skip_panel();
-        let params = SkipAskParams {
-            page: SkipPage {
-                title: request.asked.page.title.clone(),
-                text: request.asked.page.text.clone(),
-            },
-            question: Some(typed_question(&text)),
-            turns: request.asked.turns.clone(),
-            spoken: false,
+        let question = typed_question(&text);
+        let Some(evidence) = self.skip_evidence_params(&scopes) else {
+            let params = ask_params(&request, None, question);
+            self.ask_owned_local_answer(request, params);
+            return;
         };
-        self.ask_owned_local_answer(request, params);
+        self.ask_with_evidence(request, evidence, question);
+    }
+
+    /// A typed session name or ID opens that session when no scope, or one
+    /// Sessions scope, is chosen; false when it goes on as a question.
+    fn open_typed_session(&self, shell: &Shell, target: &str) -> bool {
+        let scopes = shell.skip.scopes.borrow().clone();
+        if !(scopes.is_empty() || (scopes.len() == 1 && scopes[0].kind == "Sessions")) {
+            return false;
+        }
+        if self.with_state(|s| s.skip.thread().is_some_and(|t| t.asking)) {
+            return true;
+        }
+        let allowed = scopes.first().map(|scope| {
+            shell
+                .skip
+                .captured_session_keys
+                .borrow()
+                .get(&scope.reference)
+                .cloned()
+                .unwrap_or_default()
+        });
+        let visible: Vec<_> = self
+            .local_session_rows()
+            .into_iter()
+            .filter(|row| {
+                !self.session_hidden(&row.key())
+                    && allowed
+                        .as_ref()
+                        .is_none_or(|keys| keys.contains(&row.key()))
+            })
+            .collect();
+        let matches = self.with_state(|state| {
+            crate::models::matching_sessions(target, &visible, &state.roster)
+        });
+        let page = self.local_assistant_page();
+        self.update_state(|state| {
+            state
+                .skip
+                .threads
+                .entry(page.key.clone())
+                .or_default()
+                .error = match matches.len() {
+                0 => Some("No matching session here. Check the name or session ID.".into()),
+                1 => None,
+                _ => Some("More than one session matches. Use the full session ID.".into()),
+            };
+            state.skip.page = Some(page);
+        });
+        if let [row] = matches.as_slice() {
+            shell.skip.entry.set_text("");
+            shell.skip.scopes.borrow_mut().clear();
+            self.show_chat_page(Some(&crate::models::chat_key(row)));
+        }
+        self.render_skip_panel();
+        true
+    }
+
+    /// Starts the question on `page`, keeping the draft to restore if it
+    /// fails; `None` when one is already being asked.
+    fn begin_local_request(
+        &self,
+        page: SkipPageSnapshot,
+        text: &str,
+        typed: String,
+        scopes: &[OrchestratorScope],
+        owner: String,
+    ) -> Option<Request> {
+        self.update_state(|state| {
+            state.skip.page = Some(page);
+            let asked = state.skip.begin_question(text)?;
+            if let Some(thread) = state.skip.threads.get_mut(&asked.page.key) {
+                thread.asked_at_ms = Some(crate::ui::now_ms());
+                thread.worked_for_ms = None;
+            }
+            state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
+            state.skip.pending_draft = Some((typed, scopes.to_vec()));
+            state.skip.partial.clear();
+            Some(Request {
+                owner,
+                generation: state.generation,
+                serial: state.skip.request_serial,
+                asked,
+                evidence: None,
+                scoped: !scopes.is_empty(),
+            })
+        })
+    }
+
+    /// Reads the session index's evidence, then asks with it.
+    fn ask_with_evidence(&self, request: Request, evidence: SkipEvidenceParams, question: String) {
+        let bridge = self.bridge().clone();
+        let task = self
+            .inner
+            .runtime
+            .spawn(async move { bridge.call::<method::SkipPanelEvidence>(evidence).await });
+        let app = self.downgrade();
+        glib::spawn_future_local(async move {
+            // Without an index to read (an older core, history not set up)
+            // the question goes with the page, as before.
+            let evidence = task.await.ok().and_then(Result::ok);
+            let Some(app) = app
+                .upgrade()
+                .filter(|app| app.local_request_current(&request))
+            else {
+                return;
+            };
+            let mut request = request;
+            if let Some(evidence) = &evidence {
+                app.update_state(|state| {
+                    if let Some(thread) = state.skip.threads.get_mut(&request.asked.page.key) {
+                        for reference in &evidence.references {
+                            thread
+                                .references
+                                .insert(reference.handle.clone(), reference.clone());
+                        }
+                    }
+                });
+            }
+            request.evidence = evidence;
+            let params = ask_params(&request, request.evidence.as_ref(), question);
+            app.ask_owned_local_answer(request, params);
+        });
+    }
+
+    /// "Claude" or "Codex", whichever answers Skip.
+    fn skip_provider_name(&self) -> &'static str {
+        let claude = self.with_state(|state| {
+            state
+                .skip
+                .state
+                .as_ref()
+                .and_then(|s| s.provider.as_deref())
+                == Some("claude")
+        });
+        if claude {
+            "Claude"
+        } else {
+            "Codex"
+        }
     }
 
     fn ask_owned_local_answer(&self, request: Request, params: SkipAskParams) {
@@ -270,19 +313,31 @@ impl App {
                 .await
         });
         let app = self.downgrade();
+        let watchdog = self.with_state(|state| state.skip.request_cancel.clone());
         glib::spawn_future_local(async move {
             let mut watching = true;
+            let mut wrote = false;
+            let mut slow = false;
+            // With evidence, an answer that has written nothing in time is
+            // stopped and the index's list answers instead.
+            let mut deadline = Box::pin(glib::timeout_future(crate::models::SKIP_FALLBACK_AFTER));
+            let timed = request.evidence.is_some();
             loop {
                 tokio::select! {
                     result = &mut task => {
                         if let Some(app) = app.upgrade() {
                             let result = result.unwrap_or_else(|_| Err(crate::bridge::CoreError::interrupted()));
-                            app.local_answered(&request, result.map_err(|error| error.message));
+                            app.local_answered(&request, result.map_err(|error| error.message), slow);
                         }
                         return;
                     }
+                    _ = &mut deadline, if timed && !wrote && !slow => {
+                        slow = true;
+                        if let Some(cancel) = &watchdog { cancel.cancel(); }
+                    }
                     changed = updates.changed(), if watching => {
                         if changed.is_err() { watching = false; continue; }
+                        wrote = true;
                         if let Some(app) = app.upgrade().filter(|app| app.local_request_current(&request)) {
                             app.update_state(|state| state.skip.partial = updates.borrow().clone());
                             app.render_skip_panel();
@@ -302,17 +357,43 @@ impl App {
             })
     }
 
-    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>) {
+    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>, slow: bool) {
         if !self.local_request_current(request) {
             return;
         }
+        // The local assistant failed or wrote nothing in time: the session
+        // index's own list answers, said as such.
+        let result = match (result, &request.evidence) {
+            (Err(error), Some(evidence)) => {
+                let name = self.skip_provider_name();
+                let reason = if slow {
+                    format!("{name} took too long to start answering")
+                } else {
+                    format!("{name} couldn't answer ({error})")
+                };
+                Ok(SkipAnswer {
+                    message: crate::models::skip_fallback_answer(&reason, &evidence.fallback),
+                    suggestions: Vec::new(),
+                    actions: Vec::new(),
+                })
+            }
+            (result, _) => result,
+        };
         let failed = result.is_err();
         let actions = self.update_state(|state| {
             state.skip.request_cancel = None;
             state.skip.partial.clear();
-            state
+            let actions = state
                 .skip
-                .question_answered(&request.owner, &request.asked, result)
+                .question_answered(&request.owner, &request.asked, result);
+            if !failed {
+                if let Some(thread) = state.skip.threads.get_mut(&request.asked.page.key) {
+                    thread.worked_for_ms = thread
+                        .asked_at_ms
+                        .map(|at| crate::ui::now_ms().saturating_sub(at));
+                }
+            }
+            actions
         });
         if failed {
             self.restore_local_draft();
@@ -367,6 +448,30 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// The question for `request`: chosen scopes' context first, the session
+/// evidence last so the core keeps it whole.
+fn ask_params(
+    request: &Request,
+    evidence: Option<&SkipEvidence>,
+    question: String,
+) -> SkipAskParams {
+    let page = &request.asked.page;
+    let text = match evidence {
+        Some(evidence) if page.text.trim().is_empty() || !request.scoped => evidence.text.clone(),
+        Some(evidence) => format!("{}\n\n{}", page.text, evidence.text),
+        None => page.text.clone(),
+    };
+    SkipAskParams {
+        page: SkipPage {
+            title: page.title.clone(),
+            text,
+        },
+        question: Some(question),
+        turns: request.asked.turns.clone(),
+        spoken: false,
     }
 }
 

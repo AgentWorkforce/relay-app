@@ -52,9 +52,19 @@ struct WorkspaceShell<Content: View>: View {
 
     var body: some View {
         let _ = BodyEvaluations.record("WorkspaceShell")
-        VStack(spacing: 0) {
+        @Bindable var model = model
+        return VStack(spacing: 0) {
             globalHeader
-            Divider().hidden().overlay(CloudTheme.border)
+            // The sidebar runs up through the title bar; only the main part
+            // has a hairline, and the Orchestrator's has none (spec Part A §2.2).
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    CloudTheme.sidebar.zoomFrame(width: WorkspaceNavigation.width)
+                    CloudTheme.border.frame(width: 1)
+                }
+                model.page == .home ? CloudTheme.background : CloudTheme.border
+            }
+            .frame(height: 1)
             if model.needsSignIn {
                 signInAgainBanner
                 Divider().hidden().overlay(CloudTheme.border)
@@ -70,14 +80,24 @@ struct WorkspaceShell<Content: View>: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if model.page.isSettings {
-                Divider().hidden().overlay(CloudTheme.border)
-                WorkspaceStatusBar(relay: relay)
-            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: destination, initial: true) { remember() }
         .onChange(of: model.readIdentity) { history = []; historyIndex = -1; remember() }
+        .sheet(isPresented: $model.showsNewSession) { NewSessionDialog() }
+        .overlay { if model.showsCommandMenu { CommandMenuView() } }
+        .overlay(alignment: .bottom) {
+            if let notice = model.toast {
+                Text(notice).zoomFont(size: 13)
+                    .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 8)
+                    .background(Capsule().fill(.regularMaterial).shadow(radius: 6))
+                    .zoomPadding(.bottom, 24)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if model.toast == notice { model.toast = nil }
+                    }
+            }
+        }
         .alert("Could not change Receive messages", isPresented: Binding(
             get: { relay.receiveMessagesError != nil },
             set: { if !$0 { relay.receiveMessagesError = nil } }
@@ -120,7 +140,7 @@ struct WorkspaceShell<Content: View>: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Agent Relay needs you to sign in again.")
-                    .zoomFont(size: 12, weight: .semibold)
+                    .zoomFont(size: 12, weight: .medium)
                 Text("Messages, session summaries and subscriptions wait until you do.")
                     .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
             }
@@ -151,62 +171,58 @@ struct WorkspaceShell<Content: View>: View {
                 Button { navigate(historyIndex + 1) } label: { Image(systemName: "arrow.right").zoomFrame(width: 28) }
                     .disabled(historyIndex + 1 >= history.count).accessibilityLabel("Forward").keyboardShortcut("]", modifiers: .command)
                 Spacer(minLength: 0)
-                Button { model.showLocalSessions(); model.showsSessionSearch = true } label: { Image(systemName: "magnifyingglass").zoomFrame(width: 28) }
-                    .accessibilityLabel("Search sessions").keyboardShortcut("k", modifiers: .command)
+                Button { model.showsCommandMenu = true } label: { Image(systemName: "magnifyingglass").zoomFrame(width: 28) }
+                    .help("Search ⌘K").accessibilityLabel("Search").keyboardShortcut("k", modifiers: .command)
             }
             .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 0))
             .zoomPadding(.leading, 58).zoomPadding(.trailing, 12)
             .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 18 : 230)
-            if model.page == .home || model.page.isMachine || model.page == .ownerInbox || model.page == .agents {
-                Text(model.page.title).zoomFont(size: 14, weight: .medium).lineLimit(1)
+            if model.page == .home || model.page == .ownerInbox {
+                // The Orchestrator's and the Inbox's title bars have no
+                // title: the Orchestrator names itself, and the Inbox's
+                // search and filter head its list (spec Part B §1.1).
                 Spacer(minLength: 0)
+            } else if model.page.isMachine || model.page == .agents {
+                Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             } else if model.page == .chat {
                 Button("Sessions") { model.showLocalSessions() }
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
             } else if model.page == .sessions && model.selectedLocalSession == nil {
-                Text("Sessions").zoomFont(size: 14, weight: .medium)
-                Spacer(minLength: 0)
+                Breadcrumbs { BreadcrumbCurrent(title: WorkspaceSidebarCopy.sessions) }
             } else if !model.page.isSettings, let row = model.selectedLocalSession {
-                HStack(spacing: 12) {
-                    backToSessionsButton
-                    Divider().zoomFrame(height: 28).overlay(CloudTheme.border)
-                    AgentIconView(source: row.iconSource, size: 26)
-                    VStack(alignment: .leading, spacing: 5) {
-                        SessionTitleEditor(state: relay.titleState(for: currentTitleRow(row)),
-                            preload: { relay.preloadTitle(row) },
-                            save: { title in Task { await relay.setSessionTitle(title, for: currentTitleRow(row)) } })
-                            .id(row.id)
-                        SessionHeaderIdentity(row: row, relay: relay)
-                    }
-                    Spacer(minLength: 0)
-                    Button { model.showsSessionDetails.toggle() } label: {
-                        Label("Details", systemImage: "sidebar.right")
-                    }
-                    .buttonStyle(CloudControlStyle(flat: true, height: 32))
-                    .accessibilityValue(model.showsSessionDetails ? "Expanded" : "Collapsed")
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                .zoomPadding(.vertical, 12)
+                // Sessions › the editable session title. The provider, the
+                // agent's name and presence sit in the details panel.
+                Breadcrumbs {
+                    BreadcrumbParent(title: WorkspaceSidebarCopy.sessions) { model.showLocalSessions() }
+                    BreadcrumbSeparator()
+                    SessionTitleEditor(state: relay.titleState(for: currentTitleRow(row)),
+                        preload: { relay.preloadTitle(row) },
+                        save: { title in Task { await relay.setSessionTitle(title, for: currentTitleRow(row)) } })
+                        .id(row.id)
+                }
+            } else if case .settings(let pane) = model.page {
+                Breadcrumbs {
+                    BreadcrumbParent(title: WorkspaceSidebarCopy.settings) { model.page = .settings(.general) }
+                    BreadcrumbSeparator()
+                    BreadcrumbCurrent(title: pane.title)
+                }
             } else {
-                backToSessionsButton
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 6) {
-                if model.page.isSettings { HeaderAccountButton(relay: relay, updater: updater) }
+                Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             }
         }
-        .zoomPadding(.horizontal, 18)
-        // Keep Back to sessions aligned across the reader and Settings.
-        .zoomFrame(minHeight: model.page.isSettings || (model.page == .sessions && model.selectedLocalSession != nil) ? 68 : 40)
-        .background(CloudTheme.sidebar)
-    }
-
-    private var backToSessionsButton: some View {
-        Button { model.showLocalSessions() } label: {
-            Label("Back to sessions", systemImage: "chevron.left")
+        .zoomPadding(.leading, 18).zoomPadding(.trailing, 12)
+        .zoomFrame(height: 40)
+        .background(alignment: .leading) {
+            // Two tones: the sidebar's part, then the main surface's.
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    CloudTheme.sidebar.zoomFrame(width: WorkspaceNavigation.width)
+                    CloudTheme.border.frame(width: 1)
+                }
+                CloudTheme.background
+            }
         }
-        .buttonStyle(CloudControlStyle(flat: true, height: 32))
-        .fixedSize().help("Back to sessions")
     }
 
     // MARK: Sidebar
@@ -215,10 +231,15 @@ struct WorkspaceShell<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    sidebarRow(WorkspaceSidebarCopy.backToApp, symbol: "arrow.left") { model.showLocalSessions() }
+                        .zoomPadding(.bottom, 8)
                     settingsSidebar
                 }
                 .zoomPadding(10)
             }
+            // The account stays at the foot of the panel in Settings too.
+            Divider().overlay(CloudTheme.border)
+            HeaderAccountButton(relay: relay, updater: updater, expanded: true).zoomPadding(.horizontal, 16).zoomPadding(.vertical, 4)
         }
         .zoomFrame(width: WorkspaceNavigation.width)
         .background(CloudTheme.sidebar)
@@ -229,7 +250,7 @@ struct WorkspaceShell<Content: View>: View {
             if !group.title.isEmpty { sectionTitle(group.title).zoomPadding(.top, index == 0 ? 0 : 14) }
             ForEach(group.panes) { pane in
                 sidebarRow(pane.title, symbol: pane.symbol, selected: model.page == .settings(pane),
-                           badge: pane == .about && updater.state.isAvailable ? "Update" : nil) {
+                           badge: pane == .general && updater.state.isAvailable ? "Update" : nil) {
                     model.page = .settings(pane)
                 }
             }
@@ -253,39 +274,6 @@ struct WorkspaceShell<Content: View>: View {
         SidebarRow(title: title, symbol: symbol, icon: icon, selected: selected, count: count, live: live,
                    badge: badge, action: action)
     }
-}
-
-/// The window's footer: the machine's session count and live agents. Its
-/// own view, so a count changing re-renders only it.
-struct WorkspaceStatusBar: View {
-    @Environment(AppModel.self) private var model
-    var relay: RelayModel
-
-    var body: some View {
-        let _ = BodyEvaluations.record("WorkspaceStatusBar")
-        HStack(spacing: 4) {
-            Text(model.localSessionCountText)
-                .foregroundStyle(CloudTheme.secondary)
-                .zoomPadding(.horizontal, 8)
-            Spacer(minLength: 8)
-            Button { model.showLocalSessions(search: "is:active is:on-relay") } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(liveRelayCount > 0 ? CloudTheme.success : CloudTheme.secondary)
-                        .zoomFrame(width: 6, height: 6).accessibilityHidden(true)
-                    Text("Live Agents on Relay: \(liveRelayCount)")
-                }
-                .zoomPadding(.horizontal, 8).zoomFrame(height: 22)
-            }
-            .buttonStyle(NavButtonStyle(kind: .icon))
-            .help("Show live sessions on the relay")
-
-        }
-        .zoomFont(size: 11)
-        .zoomPadding(.horizontal, 6).zoomFrame(height: 28)
-        .background(CloudTheme.card)
-    }
-
-    private var liveRelayCount: Int { relay.liveOnRelayCount }
 }
 
 /// Whether messages and uploads can flow, shown by the header's account dot.
@@ -404,7 +392,7 @@ struct HeaderAccountMenu: View {
             HStack(spacing: 10) {
                 PersonAvatar(name: name, url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    if model.accountName != nil { Text(name).zoomFont(.callout, weight: .semibold) }
+                    if model.accountName != nil { Text(name).zoomFont(.callout, weight: .medium) }
                     Text(email).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).textSelection(.enabled)
                 }
             }
@@ -438,7 +426,7 @@ struct HeaderAccountMenu: View {
             if updater.state.isAvailable {
                 Button {
                     isShowingMenu = false
-                    model.page = .settings(.about)
+                    model.page = .settings(.general)
                 } label: {
                     Label("Update available", systemImage: "arrow.down.circle")
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -2,18 +2,12 @@
 use super::skip_panel::{local, open, send};
 use super::*;
 
-fn picker(case: &Case) -> gtk::Popover {
+fn picker(case: &Case) -> gtk::Box {
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
     shell.skip.entry.set_text("@");
-    let popover = menus[0].popover().unwrap();
-    case.pump(|_| popover.is_visible());
-    popover
+    let tray = shell.skip.tray.clone();
+    case.pump(|_| tray.is_visible());
+    tray
 }
 
 fn context(case: &Case) -> String {
@@ -179,7 +173,7 @@ fn retired_table_ask_draft_cannot_cross_workspace_owners(runtime: &tokio::runtim
     let mut fields = Vec::new();
     walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
         if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
-            if entry.placeholder_text().as_deref() == Some("Ask Skip about these sessions…") {
+            if entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
                 fields.push(entry.clone());
             }
         }

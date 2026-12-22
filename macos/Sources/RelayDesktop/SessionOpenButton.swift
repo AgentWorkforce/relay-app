@@ -19,7 +19,7 @@ struct SessionOpenActionLabel: View {
             Text(title)
             if showsArrow && !terminal {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10, weight: .medium))
             }
         }.frame(maxWidth: .infinity)
     }
@@ -210,7 +210,7 @@ struct SessionOpenButton: View {
                         AgentIconView(source: row.source, size: 18)
                         Text(title)
                         Image(systemName: "arrow.up.right")
-                            .zoomFont(size: 10, weight: .semibold)
+                            .zoomFont(size: 10, weight: .medium)
                     } else {
                         Label(title, systemImage: destination == .terminal ? "terminal" : "arrow.up.right")
                     }
@@ -270,6 +270,11 @@ struct SessionOpenButton: View {
         guard let command = action.command else {
             return "Install Codex to open this session. Its working directory is unavailable for terminal resume."
         }
+        return await openInTerminal(command)
+    }
+
+    /// Runs `command` in a new Terminal window; why it failed, if it did.
+    @MainActor static func openInTerminal(_ command: String) async -> String? {
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             return "Terminal is unavailable. Check your session-opening preferences in Settings."
         }

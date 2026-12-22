@@ -10,7 +10,7 @@ use super::app::App;
 use super::state::Page;
 use super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    chat_agents, chat_elsewhere_agents, chat_filter_choices, merge_local_sessions, ChatAgent,
+    chat_filter_choices, ChatAgent,
     CHAT_DETAILS, CHAT_EMPTY_DETAIL, CHAT_EMPTY_TITLE, CHAT_HIDE_LIST, CHAT_SEARCH, CHAT_SHOW_LIST,
     CHAT_TITLE,
 };
@@ -18,7 +18,10 @@ use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
+mod agents;
 mod ask;
+mod inline;
+mod request;
 mod composer;
 mod controls;
 mod filters;
@@ -68,12 +71,19 @@ pub struct ChatPage {
     pub thread: Thread,
     ask: gtk::Entry,
     ask_root: widgets::Column,
+    ask_card: crate::ui::orchestrator_ask::InlineCard,
+    /// The request waiting on you from this session (spec Part B §2).
+    pub request: gtk::Box,
+    pub(super) request_drawn: RefCell<String>,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
     /// The agent shown (`Target::key`).
     pub selected: RefCell<Option<String>>,
     /// What the list last drew, so a redraw with nothing new keeps it.
     drawn: RefCell<Vec<String>>,
+    /// The agent shown is a session on this machine, whose title is the
+    /// title bar's last crumb.
+    pub local_session: Cell<bool>,
     pub sending: Cell<bool>,
     /// The last send dropped its files (see `send.rs`).
     pub unsent_files: Cell<bool>,
@@ -178,6 +188,9 @@ impl ChatPage {
         let thread = Thread::build();
         let ask = ask::SessionAsk::build();
         conversation.append(&ask.root);
+        let request = vbox(0, &[]);
+        request.set_visible(false);
+        conversation.append(&request);
         conversation.append(&thread.view);
 
         let composer = composer::Composer::build();
@@ -209,9 +222,13 @@ impl ChatPage {
             thread,
             ask: ask.entry,
             ask_root: ask.root,
+            ask_card: ask.card,
+            request,
+            request_drawn: RefCell::default(),
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
+            local_session: Cell::default(),
             sending: Cell::new(false),
             unsent_files: Cell::new(false),
             inbox: RefCell::default(),
@@ -222,54 +239,7 @@ impl ChatPage {
 impl App {
     /// Connects the page's own controls; built once with the shell.
     pub(super) fn connect_chat_page(&self, page: &ChatPage) {
-        let question = page.ask.clone();
-        let app = self.clone();
-        page.ask.connect_activate(move |_| {
-            let text = question.text().trim().to_string();
-            if text.is_empty() || !app.skip_enabled() {
-                return;
-            }
-            if let (Some(agent), Some(shell)) = (app.shown_chat_agent(), app.shell()) {
-                if let Some(row) = agent.row() {
-                    if app.session_hidden(&row.key()) {
-                        return;
-                    }
-                    let scope = crate::models::OrchestratorScope {
-                        kind: "Session".into(),
-                        title: row.title(),
-                        reference: format!("{}:{}", row.source(), row.session_id()),
-                    };
-                    shell.skip.captured_context.borrow_mut().insert(
-                        scope.reference.clone(),
-                        crate::models::skip_session_page(
-                            row,
-                            &shell.pages.chat.thread.latest_entries(40),
-                        )
-                        .text,
-                    );
-                    shell
-                        .skip
-                        .captured_session_keys
-                        .borrow_mut()
-                        .insert(scope.reference.clone(), vec![row.key()]);
-                    {
-                        let mut scopes = shell.skip.scopes.borrow_mut();
-                        if !scopes.contains(&scope) {
-                            scopes.push(scope);
-                        }
-                    }
-                    shell
-                        .skip
-                        .entry
-                        .set_text(&crate::models::skip_direct_restored(
-                            &text,
-                            &shell.skip.entry.text(),
-                        ));
-                }
-            }
-            question.set_text("");
-            app.go(Page::Home);
-        });
+        self.connect_session_ask(&page.ask, &page.ask_card);
         page.filters.connect_changed(self.on(App::render_chat));
         self.connect_chat_composer(&page.composer);
         let send = self.on(App::send_chat_message);
@@ -296,73 +266,6 @@ impl App {
 
     /// Every agent on this computer, then your agents elsewhere, as the
     /// page lists them now.
-    pub(super) fn chat_agents(&self) -> Vec<ChatAgent> {
-        self.chat_agents_with_unlisted(false)
-    }
-
-    /// Links can open an agent before search, unread state, or selection
-    /// makes it visible in the sidebar.
-    pub(super) fn chat_agents_with_unlisted(&self, include_unlisted: bool) -> Vec<ChatAgent> {
-        // Someone else's agent is listed when the search finds it, while
-        // it is the one shown, and whenever it sent you a message you have
-        // not opened.
-        let (query, shown) = self
-            .with_chat(|page| (page.filters.read().query, page.selected.borrow().clone()))
-            .unwrap_or_default();
-        // Workspace agents have no special assistant admission. In
-        // particular, the workspace's Skip is never a local-provider fallback.
-        let others = |agent: &ChatAgent| {
-            include_unlisted
-                || (!query.trim().is_empty() && agent.matches(&query))
-                || shown.as_deref() == Some(agent.key().as_str())
-                || self.chat_unread(&agent.relay_names()) > 0
-        };
-        self.with_state(|state| {
-            // Every session here, whatever the sessions list's search shows
-            // (Chat has its own search); sessions that search found beyond
-            // them are kept, so one opened from its results is listed.
-            let mut local = state.local_sessions.clone();
-            for found in state.session_query.local_sessions.iter().flatten() {
-                if !local.iter().any(|s| s.target.key() == found.target.key()) {
-                    local.push(found.clone());
-                }
-            }
-            let rows = merge_local_sessions(&state.sessions, &local);
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            chat_agents(
-                &rows,
-                |session| {
-                    let name = session.registration.as_ref()?.name.clone();
-                    state
-                        .local_agents
-                        .iter()
-                        .find(|agent| agent.name == name)
-                        .and_then(|agent| agent.spawn.as_ref())
-                        .map(|spawn| spawn.work.state.clone())
-                },
-                |row| {
-                    state.title_overviews.get(&row.key()).map(|overview| {
-                        if overview.description.trim().is_empty() {
-                            overview.title.clone()
-                        } else {
-                            overview.description.clone()
-                        }
-                    })
-                },
-                now_ms,
-            )
-            .into_iter()
-            .chain(chat_elsewhere_agents(&state.roster, &rows, now_ms, &others))
-            .collect()
-        })
-    }
-
-    pub(super) fn chat_agent(&self, key: &str) -> Option<ChatAgent> {
-        self.chat_agents()
-            .into_iter()
-            .find(|agent| agent.key() == key)
-    }
-
     /// Opens the Chat page, on `key` when given.
     pub fn show_chat_page(&self, key: Option<&str>) {
         // The agent is chosen before the page shows, so its first drawing
@@ -414,10 +317,13 @@ impl App {
             return;
         };
         let page = &shell.pages.chat;
-        page.ask_root.set_visible(self.skip_enabled());
+        let toggle = &shell.pages.sessions.transcript.ask_toggle;
+        toggle.set_visible(self.skip_enabled());
+        page.ask_root.set_visible(self.skip_enabled() && toggle.is_active());
+        self.keep_session_ask_current(&page.ask_card);
         super::zoom::margins(
             &page.thread.view,
-            if self.skip_enabled() { 0 } else { 40 },
+            if page.ask_root.is_visible() { 0 } else { 40 },
             0,
             0,
             0,
@@ -464,9 +370,14 @@ impl App {
             Some(agent) => {
                 page.stack.set_visible_child_name(THREAD);
                 self.render_chat_header(page, &agent);
+                self.render_breadcrumbs();
+                self.render_session_request_for(page, Some(&agent));
             }
             None => {
+                self.render_session_request_for(page, None);
                 page.stack.set_visible_child_name(EMPTY);
+                page.local_session.set(false);
+                self.render_breadcrumbs();
                 self.render_chat_controls(&page.controls, None);
             }
         }
@@ -477,6 +388,9 @@ impl App {
         page.header_badge.append(&agent_badge(agent, 32));
         self.render_chat_controls(&page.controls, Some(agent));
         let local = agent.row().is_some();
+        page.local_session.set(local);
+        // A session's title and agent are in the title bar and details.
+        page.header_badge.set_visible(!local);
         page.session_heading.set_visible(local);
         page.header_title_line.set_visible(!local);
         page.header_meta.set_visible(!local);

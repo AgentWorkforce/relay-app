@@ -27,7 +27,7 @@ pub(super) fn build(app: &App) -> (gtk::Box, (gtk::Label, gtk::Label)) {
         if let Some(url) = url {
             app.open_url(&url);
             app.update_state(|state| state.relaycast_upgrade = None);
-            app.render_status_bar();
+            app.render_status_notices();
         }
     });
     upgrade.connect_clicked(move |_| open_billing());
@@ -35,7 +35,7 @@ pub(super) fn build(app: &App) -> (gtk::Box, (gtk::Label, gtk::Label)) {
     let dismiss = gtk::Button::with_label("Dismiss upgrade notice");
     let close_notice = app.on(|app| {
         app.update_state(|state| state.relaycast_upgrade = None);
-        app.render_status_bar();
+        app.render_status_notices();
     });
     dismiss.connect_clicked(move |_| close_notice());
     actions.append(&dismiss);

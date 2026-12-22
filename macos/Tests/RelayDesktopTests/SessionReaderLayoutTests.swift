@@ -7,7 +7,7 @@ import Vision
 
 @MainActor
 final class SessionReaderLayoutTests: XCTestCase {
-    func testSettingsBackButtonMatchesSessionHeaderPosition() async throws {
+    func testSettingsBreadcrumbMatchesSessionBreadcrumbPosition() async throws {
         let core = FakeCore()
         defer { core.stop() }
         let suite = "settings-back-layout-\(UUID())"
@@ -44,19 +44,28 @@ final class SessionReaderLayoutTests: XCTestCase {
                 request.recognitionLevel = .accurate
                 request.recognitionLanguages = ["en-US"]
                 try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
-                let matches = (request.results ?? []).filter {
-                    $0.topCandidates(1).first?.string.contains("Back to sessions") == true
+                // Each line with where Vision found it.
+                let lines = (request.results ?? []).compactMap { observation in
+                    observation.topCandidates(1).first.map { (text: $0, box: observation.boundingBox) }
                 }
-                XCTAssertEqual(matches.count, 1, "Show exactly one back button")
-                let match = try XCTUnwrap(matches.first)
-                let candidate = try XCTUnwrap(match.topCandidates(1).first)
-                let range = try XCTUnwrap(candidate.string.range(of: "Back to sessions"))
-                let textRegion = try XCTUnwrap(candidate.boundingBox(for: range)).boundingBox
-                positions.append(try renderedBackButtonFrame(bitmap, region: textRegion, viewSize: host.bounds.size))
+                XCTAssertFalse(lines.contains { $0.text.string.contains("Back to sessions") }, "The breadcrumb replaces the back button")
+                // The parent crumb: Sessions › title in the reader, Settings › General in Settings.
+                let parent = page.isSettings ? "Settings" : "Sessions"
+                // Vision sometimes reads the crumb in lower case ("sessions ›").
+                let crumb = try XCTUnwrap(lines.first { $0.text.string.lowercased().hasPrefix(parent.lowercased()) && $0.box.minY > 0.9 },
+                                          "Expected \(parent) in the title bar, saw \(lines.map(\.text.string))")
+                let range = try XCTUnwrap(crumb.text.string.range(of: parent, options: .caseInsensitive))
+                let box = try XCTUnwrap(crumb.text.boundingBox(for: range)).boundingBox
+                positions.append(CGRect(x: box.minX * width, y: box.minY * 650, width: box.width * width, height: box.height * 650))
+                if page.isSettings {
+                    let back = try XCTUnwrap(lines.first { $0.text.string.contains("Back to app") }, "Settings' panel starts with Back to app")
+                    XCTAssertLessThan(back.box.maxX * width, WorkspaceNavigation.width, "Back to app belongs in the left panel")
+                    XCTAssertTrue(lines.contains { $0.text.string.contains("General") && $0.box.minY > 0.9 }, "Settings › the open page")
+                }
             }
-            XCTAssertGreaterThan(positions[1].minY, 650 * 0.9, "Settings back belongs in the global header")
-            XCTAssertEqual(positions[0].minX, positions[1].minX, accuracy: 2)
-            XCTAssertEqual(positions[0].midY, positions[1].midY, accuracy: 2)
+            XCTAssertGreaterThan(positions[1].minY, 650 * 0.9, "Settings' breadcrumb belongs in the title bar")
+            XCTAssertEqual(positions[0].minX, positions[1].minX, accuracy: 3)
+            XCTAssertEqual(positions[0].midY, positions[1].midY, accuracy: 3)
         }
     }
 
@@ -160,15 +169,18 @@ final class SessionReaderLayoutTests: XCTestCase {
             let titles = words.filter { $0.0.contains(row.title) }
             XCTAssertEqual(titles.count, 1, "Render the session title once")
             let title = try XCTUnwrap(titles.first)
-            let back = try XCTUnwrap(words.first { $0.0.contains("Back to sessions") })
+            XCTAssertFalse(words.contains { $0.0.contains("Back to sessions") }, "The breadcrumb replaces the back button")
             // Vision uses normalized coordinates with the origin at the bottom left.
-            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the shared header")
+            // Sessions › title; Vision may read both crumbs as one line.
+            let crumb = try XCTUnwrap(words.first { $0.0.hasPrefix("Sessions") && $0.1.minY > 0.9 }, "Sessions leads the breadcrumb")
+            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the title bar")
             XCTAssertGreaterThan((1 - title.1.maxY) * host.bounds.height, 7, "Leave space above the title")
-            XCTAssertGreaterThan(back.1.minY, 0.9, "Back belongs in the shared header")
-            XCTAssertLessThan(back.1.maxX, title.1.minX, "Back precedes the session icon and title")
-            XCTAssertGreaterThan(back.1.minX, 0.15, "Back follows the wordmark")
+            XCTAssertLessThanOrEqual(crumb.1.minX, title.1.minX, "Sessions precedes the session title")
+            XCTAssertGreaterThan(crumb.1.minX, WorkspaceNavigation.width / host.bounds.width, "The breadcrumb follows the sidebar's part of the title bar")
             let sharing = try XCTUnwrap(words.first { $0.0 == "Sharing" })
-            let messages = try XCTUnwrap(words.first { $0.0 == "Messages" })
+            // Vision may join the label with its value ("Messages Offline");
+            // only the row's vertical position is used.
+            let messages = try XCTUnwrap(words.first { $0.0 == "Messages" || $0.0.hasPrefix("Messages ") })
             let upload = try XCTUnwrap(words.first { $0.0 == "Upload" })
             let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
             XCTAssertLessThan(sharing.1.maxX, detailsEnd, "Sharing belongs in the left details pane")
@@ -197,7 +209,7 @@ final class SessionReaderLayoutTests: XCTestCase {
                 XCTAssertFalse(words.contains { $0.0.contains("session-helper") && $0.1.minY < 0.9 }, "No editable agent name without messaging")
                 continue
             }
-            XCTAssertTrue(words.contains { $0.0.contains("@session-helper") && $0.1.minY > 0.88 }, "The shared header names the agent")
+            XCTAssertFalse(words.contains { $0.0.contains("session-helper") && $0.1.minY > 0.9 }, "The agent's name lives in details, not the title bar")
             let agentName = try XCTUnwrap(words.first { $0.0.contains("session-helper") && $0.1.minY < 0.88 }, "The inline name remains visible without scrolling")
             XCTAssertLessThan(agentName.1.maxX, detailsEnd)
             XCTAssertEqual(agentName.1.midY, messages.1.midY, accuracy: 0.02, "Name editing shares the Messages row")

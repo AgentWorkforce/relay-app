@@ -204,7 +204,7 @@ struct SignInView: View {
         if model.account.action == .createWorkspace {
             HStack(spacing: 12) {
                 Button("Open dashboard") { model.openWorkspaceSettings() }
-                    .buttonStyle(AgentRelayPrimaryButtonStyle(height: 38, fontSize: 13))
+                    .buttonStyle(AgentRelayPrimaryButtonStyle(height: 38, fontSize: 13, brand: true))
                 Button("Try again") { model.signIn() }
                     .buttonStyle(MenuPanelButtonStyle(kind: .secondary, controlHeight: 38))
                     .disabled(model.core == nil || model.startingSignIn)
@@ -263,10 +263,10 @@ struct SignInView: View {
                         Button("Open Applications") {
                             NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications", isDirectory: true))
                         }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle(height: 44, expands: true))
+                        .buttonStyle(AgentRelayPrimaryButtonStyle(height: 44, expands: true, brand: true))
                     } else if model.coreNeedsApproval {
                         Button("Open Login Items") { model.openLoginItemsSettings() }
-                            .buttonStyle(MenuPanelButtonStyle(kind: .primary, controlHeight: 44))
+                            .buttonStyle(MenuPanelButtonStyle(kind: .primary, controlHeight: 44, brand: true))
                     }
                     if !model.coreNeedsInstallation {
                         Button {
@@ -352,7 +352,7 @@ struct SignInProgressView: View {
                     Button(action: openBrowser) {
                         Label("Open browser", systemImage: "arrow.up.right")
                     }
-                    .buttonStyle(MenuPanelButtonStyle(kind: .primary, controlHeight: 44))
+                    .buttonStyle(MenuPanelButtonStyle(kind: .primary, controlHeight: 44, brand: true))
                     .disabled(!canOpenBrowser)
                 }
             }

@@ -1,5 +1,28 @@
 import Foundation
 
+/// One entry of Sessions' Filter menu: a search tag it toggles.
+public struct SessionQuickFilter: Identifiable, Equatable {
+    public let title: String
+    public let field: String
+    public let value: String
+    public var id: String { field + ":" + value }
+
+    /// The spec's Filter menu, as far as this computer's sessions can answer
+    /// it: no read state or other machines yet, so no Unread or machines.
+    public static let all = [
+        SessionQuickFilter(title: "Active", field: "is", value: "active"),
+        SessionQuickFilter(title: "On the relay", field: "is", value: "on-relay"),
+        SessionQuickFilter(title: "Local only", field: "upload", value: "local"),
+    ]
+    public static let menuTitle = "Filter"
+
+    /// How many of these the search has on, for the Filter button's badge.
+    public static func selectedCount(in search: String) -> Int {
+        let query = LocalSessionQuery(search)
+        return all.filter { query.containsSelection($0.field, value: $0.value) }.count
+    }
+}
+
 /// A small, local-only search language. Menu choices edit this same query.
 public struct LocalSessionQuery {
     public struct Term {
@@ -11,10 +34,23 @@ public struct LocalSessionQuery {
             if field == "agent", !excluded {
                 return AgentFilter(value).tooShort ? raw + " (too short)" : raw
             }
-            guard field == "is", ["on-relay", "off-relay"].contains(value.lowercased()) else { return raw }
-            let receives = (value.lowercased() == "on-relay") != excluded
-            return receives ? "Receives messages" : "Does not receive messages"
+            let value = value.lowercased()
+            if field == "is", ["on-relay", "off-relay"].contains(value) {
+                return (value == "on-relay") != excluded ? "On the relay" : "Not on the relay"
+            }
+            if field == "harness" || field == "source" {
+                let name = HarnessName.of(self.value)
+                return excluded ? "Not " + name : name
+            }
+            guard let field, let title = Self.titles[field]?[value] else { return raw }
+            return excluded ? "Not " + title.prefix(1).lowercased() + title.dropFirst() : title
         }
+        /// Filters as the search suggestions name them, shown in the tag.
+        static let titles: [String: [String: String]] = [
+            "is": ["active": "Active", "inactive": "Inactive"],
+            "upload": ["uploaded": "Uploaded", "in-progress": "Waiting to upload",
+                       "local": "Local only", "discovering": "Indexing"],
+        ]
         fileprivate let dates: (Date, Date)?
     }
     public let terms: [Term]

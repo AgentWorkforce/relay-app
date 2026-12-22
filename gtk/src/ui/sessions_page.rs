@@ -38,8 +38,6 @@ pub struct SessionsPage {
     pub(super) grouping: Cell<u32>,
     /// The order the sessions are read in.
     pub(super) sort: Cell<LocalSessionSort>,
-    /// "N sessions on this machine", in the status bar.
-    pub count: gtk::Label,
 }
 
 impl SessionsPage {
@@ -76,7 +74,6 @@ impl SessionsPage {
         search.set_width_chars(36);
         search.set_max_width_chars(60);
         widgets::name(&search, "Search sessions");
-        let count = text("", &["caption"]);
         SessionsPage {
             transcript,
             toolbar: RefCell::default(),
@@ -86,7 +83,6 @@ impl SessionsPage {
             syncing_search: Cell::new(false),
             grouping: Cell::new(5),
             sort: Cell::new(LocalSessionSort::default()),
-            count,
         }
     }
 }
@@ -242,8 +238,6 @@ impl App {
         self.render_session_controls(page);
         self.reconcile_native_session_titles();
         self.refresh_session_title_cells();
-        page.count
-            .set_text(&self.with_state(|state| state.local_session_count_text()));
         if self.page() == super::state::Page::Sessions {
             self.render_agent_chats();
         }
@@ -293,6 +287,11 @@ impl App {
             page.syncing_search.set(false);
         }
         let query = LocalSessionQuery::new(&search);
+        if let Some(shell) = self.shell() {
+            let on = crate::models::session_quick_filters_on(&search);
+            shell.agent_chats.filter_count.set_label(&on.to_string());
+            shell.agent_chats.filter_count.set_visible(on > 0);
+        }
         if page.toolbar.borrow().is_none() {
             let toolbar = SessionControls::build(self, &page.search);
             if let Some(shell) = self.shell() {
@@ -334,8 +333,13 @@ impl App {
         let (title, detail) = if keys.len() == 1 {
             ("Delete cloud copy?", "This removes the uploaded copy of this session and its subagents from Cloud and stops future uploads. Your local history stays on this machine. This session also leaves Agent Relay, including if you put it on the relay yourself. Turn Upload on again to upload a new copy.")
         } else {
-            ("Delete cloud copies?", "This removes the selected cloud copies and stops future uploads. Your local history stays on this machine. The selected sessions also leave Agent Relay, including sessions you put on the relay yourself.")
+            ("Delete the Cloud copies?", "")
         };
+        let many = format!(
+            "Turning uploads off deletes these {} sessions from Cloud. They stay on this machine and leave the relay.",
+            keys.len()
+        );
+        let detail = if detail.is_empty() { many.as_str() } else { detail };
         let answer =
             self.confirm(Confirmation::new(title, detail, "Delete from Cloud").destructive());
         let weak = self.downgrade();

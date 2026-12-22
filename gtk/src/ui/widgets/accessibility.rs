@@ -9,6 +9,54 @@ extern "C" {
         properties: *mut gtk::ffi::GtkAccessibleProperty,
         values: *const glib::gobject_ffi::GValue,
     );
+    /// GTK 4.0 API; gtk4-rs binds it only for GTK 4.10 and later.
+    fn gtk_accessible_update_state_value(
+        accessible: *mut gtk::ffi::GtkWidget,
+        n_states: std::ffi::c_int,
+        states: *mut gtk::ffi::GtkAccessibleState,
+        values: *const glib::gobject_ffi::GValue,
+    );
+}
+
+/// Whether the menu or list `widget` controls is open, for assistive
+/// technology.
+pub fn expanded(widget: &impl IsA<gtk::Widget>, value: bool) {
+    // Expanded may also be undefined, so GTK reads it as an int.
+    accessible_state(
+        widget,
+        gtk::ffi::GTK_ACCESSIBLE_STATE_EXPANDED,
+        (value as i32).to_value(),
+    );
+}
+
+/// Hides `widget` and its children from assistive technology, when a parent
+/// names what they show.
+pub fn hidden(widget: &impl IsA<gtk::Widget>, value: bool) {
+    accessible_state(
+        widget,
+        gtk::ffi::GTK_ACCESSIBLE_STATE_HIDDEN,
+        value.to_value(),
+    );
+}
+
+fn accessible_state(
+    widget: &impl IsA<gtk::Widget>,
+    state: gtk::ffi::GtkAccessibleState,
+    value: glib::Value,
+) {
+    use glib::translate::ToGlibPtr;
+    let mut states = [state];
+    // SAFETY: every widget is a GtkAccessible. Hidden takes a boolean and
+    // expanded an int (it may be undefined); the owned value and one-element state
+    // array live through this GTK call.
+    unsafe {
+        gtk_accessible_update_state_value(
+            widget.as_ref().to_glib_none().0,
+            1,
+            states.as_mut_ptr(),
+            value.to_glib_none().0,
+        );
+    }
 }
 
 /// Names `widget` for assistive technology.

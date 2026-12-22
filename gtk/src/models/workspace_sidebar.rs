@@ -1,4 +1,4 @@
-//! The window's left panel: Home, Sessions, Agents, Your machines and Saved views,
+//! The window's left panel: Orchestrator, Inbox, Sessions, Agents and Saved views,
 //! and what Home shows. The Mac's `WorkspaceSidebar.swift`
 //! (`RelayDesktopCore`) has the same rows in the same words.
 
@@ -9,13 +9,42 @@ use agent_relay_node::relay::people::{RosterAgent, RosterWhere};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SIDEBAR_HOME: &str = "Skip";
+pub const SIDEBAR_HOME: &str = "Orchestrator";
+pub const SIDEBAR_INBOX: &str = "Inbox";
+pub const SIDEBAR_SETTINGS: &str = "Settings";
+pub const SIDEBAR_BACK_TO_APP: &str = "Back to app";
+/// The saved views a first run starts with.
+pub const SAVED_VIEW_ON_THE_RELAY: &str = "On the relay";
+pub const SAVED_VIEW_NOT_UPLOADED: &str = "Not uploaded";
+/// Sessions when there are none, and when nothing matches.
+pub const SESSIONS_EMPTY: &str = "No sessions yet";
+pub const SESSIONS_EMPTY_DETAIL: &str =
+    "Sessions show up here as soon as you start Claude Code, Codex or another agent on this computer.";
+pub const SESSIONS_NO_MATCHES: &str = "No sessions match";
+pub const SESSIONS_CLEAR_SEARCH: &str = "Clear search and filters";
+/// Sessions' Filter menu, as the Mac's `SessionQuickFilter`: each entry
+/// (title, field, value) toggles its tag in the search. No Unread or
+/// machines until sessions have read state and come from other machines.
+pub const SESSIONS_FILTER: &str = "Filter";
+pub const SESSION_QUICK_FILTERS: [(&str, &str, &str); 3] = [
+    ("Active", "is", "active"),
+    ("On the relay", "is", "on-relay"),
+    ("Local only", "upload", "local"),
+];
+/// How many Filter entries the search has on, for the button's badge.
+pub fn session_quick_filters_on(search: &str) -> usize {
+    let query = super::LocalSessionQuery::new(search);
+    SESSION_QUICK_FILTERS
+        .iter()
+        .filter(|(_, field, value)| query.contains_selection(field, value))
+        .count()
+}
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 /// Orchestrators, the agents they spawned and their tasks.
 pub const SIDEBAR_AGENTS: &str = "Agents";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
-pub const SIDEBAR_NO_SAVED_VIEWS: &str = "Save a search on Sessions to keep it here.";
+pub const SIDEBAR_NO_SAVED_VIEWS: &str = "Change the list, then choose Save view.";
 pub const SIDEBAR_THIS_COMPUTER: &str = "This computer";
 /// The one row for every cloud server (an AWS private host name such as
 /// `ip-192-0-2-4`) with agents on the relay.
@@ -32,27 +61,38 @@ pub const HOME_SCOPE: &str = "Uses Claude or Codex signed in on this computer.";
 pub const HOME_DICTATE: &str = "Dictate";
 pub const HOME_DICTATION_UNAVAILABLE: &str = "Dictation isn't available on this computer.";
 pub const HOME_SEND: &str = "Send";
-pub const HOME_TURN_ON: &str = "Turn on Skip";
-pub const HOME_OFF: &str = "Skip is off. Turn it on to ask about your agents.";
-pub const HOME_LOADING: &str = "Reading your conversation with Skip…";
+pub const HOME_TURN_ON: &str = "Turn on the Orchestrator";
+pub const HOME_OFF: &str = "The Orchestrator is off. Turn it on to ask about your agents.";
+pub const HOME_LOADING: &str = "Reading your conversation with the Orchestrator…";
 pub const HOME_SENDING: &str = "Sending…";
-pub const HOME_AWAITING_REPLY: &str = "Sent. Skip's reply shows here.";
+pub const HOME_AWAITING_REPLY: &str = "Sent. The Orchestrator's reply shows here.";
 pub const HOME_UNCONFIRMED: &str =
-    "Not confirmed: this may have reached Skip. Check the conversation before you send it again.";
+    "Not confirmed: this may have reached the Orchestrator. Check the conversation before you send it again.";
 pub const HOME_SEND_AGAIN: &str = "Edit and send again";
 pub const HOME_DISMISS: &str = "Dismiss";
 pub const HOME_SUGGESTIONS_TITLE: &str = "Suggestions";
-pub const HOME_SUGGESTIONS: [&str; 4] = [
-    "What did the agents get done today?",
+pub const HOME_SUGGESTIONS: [&str; 5] = [
+    "What did my agents finish today?",
+    "What did the agents get done this week?",
     "Where are agents stuck right now?",
+    "Which agents ran into each other?",
     "What needs me next?",
-    "Which agents are working on the same thing?",
 ];
+/// The heading's lead-in and the words that rotate after it.
+pub const HOME_HEADING_LEAD: &str = "Ask about your";
+pub const HOME_HEADING_WORDS: [&str; 6] =
+    ["agents", "sessions", "tasks", "overlaps", "team", "spend"];
+pub const HOME_ADD_CONTEXT: &str = "Add context";
+pub const HOME_ASK_ABOUT: &str = "Ask about";
+pub const HOME_OPEN_INBOX: &str = "Open Inbox";
+pub const HOME_OTHER_MACHINES: &str = "What's running on my other machines?";
+pub const HOME_OTHER_MACHINES_PROMPT: &str =
+    "Summarize the other machines and their agent counts. Do not infer task status from counts.";
 pub const HOME_CURRENT_WORK: &str = "Current work";
 pub const HOME_REFRESH: &str = "Refresh";
 pub const HOME_READING: &str = "Reading your current work…";
 pub const HOME_EMPTY: &str =
-    "No current work yet. Skip groups your sessions into projects as your agents work.";
+    "No current work yet. The Orchestrator groups your sessions into projects as your agents work.";
 pub const HOME_TRY_AGAIN: &str = "Try again";
 pub const HOME_NOT_ON_THIS_COMPUTER: &str = "That chat isn't on this computer.";
 
@@ -67,16 +107,18 @@ pub const AGENT_CHATS_PICK: &str = "Pick a chat to read it.";
 pub const AGENT_CHATS_SHOW_HIDDEN: &str = "Show hidden";
 pub const AGENT_CHATS_HIDDEN: &str = "Hidden";
 pub const AGENT_CHATS_UNHIDE: &str = "Unhide";
-pub const TOPICS_GROUPING: &str = "Skip is grouping your chats into topics…";
+pub const TOPICS_GROUPING: &str = "The Orchestrator is grouping your chats into topics…";
 pub const TOPICS_EMPTY: &str =
-    "No topics yet. Skip groups your chats into topics as your agents work.";
+    "No topics yet. The Orchestrator groups your chats into topics as your agents work.";
 pub const TOPICS_GROUP: &str = "Group my chats";
 
 // Saved views' menu, as the Mac's `WorkspaceNavigation`.
-pub const SAVED_VIEW_DEFAULT: &str = "Default";
-pub const SAVED_VIEW_OPEN_BY_DEFAULT: &str = "Open by default";
-pub const SAVED_VIEW_NOT_BY_DEFAULT: &str = "Don't open by default";
-pub const SAVED_VIEW_DELETE: &str = "Delete";
+/// The tag on the view that opens at start.
+pub const SAVED_VIEW_DEFAULT: &str = "Start";
+pub const SAVED_VIEW_OPEN_BY_DEFAULT: &str = "Open at start";
+/// The same menu item while the view opens at start.
+pub const SAVED_VIEW_NOT_BY_DEFAULT: &str = "Opens at start";
+pub const SAVED_VIEW_DELETE: &str = "Delete view";
 
 // A machine's page, as the Mac's `MachinePage` and `RemoteSessionView`.
 pub const MACHINE_EMPTY: &str = "No agents from this computer are on the relay right now.";

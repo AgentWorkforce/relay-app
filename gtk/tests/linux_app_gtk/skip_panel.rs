@@ -1,7 +1,7 @@
 //! Local-provider assistant: unavailable and legacy cores expose no entry;
 //! available cores answer through local ask RPCs and never message Skip.
 use super::*;
-use agent_relay_app::models::{OrchestratorScope, SKIP_SETTING_TITLE};
+use agent_relay_app::models::{OrchestratorScope, SIDEBAR_HOME, SKIP_SETTING_TITLE};
 
 pub(super) fn local(core: &FakeCore) {
     core.answer("skip_panel.state", json!({"enabled":true,"enabled_by_environment":false,"available":true,"backend":"local_provider","provider":"codex"}));
@@ -53,7 +53,7 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
         assert_eq!(case.app.page(), Page::Sessions);
         let shell = case.app.shell().unwrap();
         assert!(!shell.skip.root.is_visible());
-        assert!(buttons(&shell.sidebar, "Skip").is_empty());
+        assert!(buttons(&shell.sidebar, SIDEBAR_HOME).is_empty());
         case.app.go(Page::Settings(Pane::Relay));
         assert!(!case
             .settings_labels()
@@ -65,7 +65,8 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
 fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) {
     fn find(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
         if let Some(button) = root.downcast_ref::<gtk::Button>() {
-            if button.label().as_deref() == Some(label) {
+            if button.label().as_deref() == Some(label) || labels(button).iter().any(|l| l == label)
+            {
                 return Some(button.clone());
             }
         }
@@ -88,14 +89,57 @@ fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) 
     open(&case);
     let shell = case.app.shell().unwrap();
     let button = |label: &str| find(shell.skip.root.upcast_ref(), label).unwrap();
+    // Before anything is asked, Suggestions sit under the composer.
+    let root = shell.skip.root.clone();
+    let position = |widget: &gtk::Widget| {
+        let mut index = 0;
+        let mut child = root.first_child();
+        while let Some(current) = child {
+            if &current == widget {
+                return index;
+            }
+            index += 1;
+            child = current.next_sibling();
+        }
+        usize::MAX
+    };
+    assert!(shell.skip.suggestions.is_visible());
+    assert!(
+        position(shell.skip.suggestions.upcast_ref()) > position(shell.skip.composer.upcast_ref()),
+        "Suggestions at {}, composer at {}, heading shown: {}",
+        position(shell.skip.suggestions.upcast_ref()),
+        position(shell.skip.composer.upcast_ref()),
+        case.app.with_state(|state| state.skip.thread().map_or(0, |t| t.turns.len()))
+    );
+    // The + menu opens over Suggestions with its five kinds, and closes.
+    shell.skip.plus.emit_clicked();
+    assert!(shell.skip.tray.is_visible());
+    assert!(!shell.skip.suggestions.is_visible());
+    let tray = labels(&shell.skip.tray);
+    for kind in ["Ask about", "Task", "Person", "Agent", "Session", "Time"] {
+        assert!(tray.contains(&kind.to_string()), "{kind}");
+    }
+    assert!(tray.contains(&"One task and its agents".to_string()));
+    button("Time").emit_clicked();
+    button("This week").emit_clicked();
+    assert!(!shell.skip.tray.is_visible());
+    assert!(shell.skip.suggestions.is_visible());
+    assert_eq!(shell.skip.scopes.borrow()[0].reference, "[Time: This week]");
+    shell.skip.scopes.borrow_mut().clear();
+    // Spend is not offered: Skip is given no cost data.
+    assert!(find(
+        shell.skip.root.upcast_ref(),
+        "What did the agents cost this week?"
+    )
+    .is_none());
     shell.skip.entry.set_text("Unsent");
-    assert!(!button("Summarize today").is_sensitive());
+    assert!(!button("What did my agents finish today?").is_sensitive());
     shell.skip.entry.set_text("");
-    button("Summarize today").emit_clicked();
+    button("What did my agents finish today?").emit_clicked();
     case.pump(|c| says(c, "Today's summary"));
     assert_eq!(
         case.called("skip_panel.ask")[0]["question"],
-        "What did the agents get done today?"
+        "What did my agents finish today?"
     );
     button("Open Inbox").emit_clicked();
     assert_eq!(case.app.page(), Page::OwnerInbox);
@@ -371,13 +415,7 @@ fn multiline_context_picker_preserves_draft_and_does_not_submit(runtime: &tokio:
     let case = Case::with(runtime, local);
     open(&case);
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
-    let popover = menus[0].popover().unwrap();
+    let popover = shell.skip.tray.clone();
     shell.skip.entry.set_text("A question\n@");
     case.pump(|_| popover.is_visible());
     buttons(&popover, "Session")[0].emit_clicked();
@@ -421,10 +459,24 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     assert_eq!(visible.len(), 10);
     let reads = case.called("uploader.sessions.list").len();
     let shell = case.app.shell().unwrap();
+    // The Orchestrator button, between Filter and Display, opens the question.
+    let mut toggles = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
+            if toggle.tooltip_text().as_deref() == Some("Ask the Orchestrator about these sessions") {
+                toggles.push(toggle.clone());
+            }
+        }
+    });
+    assert_eq!(toggles.len(), 1);
+    assert!(toggles[0].is_visible());
+    toggles[0].emit_clicked();
+    assert!(toggles[0].is_active());
+    case.settle();
     let mut fields = Vec::new();
     walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
         if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
-            if entry.placeholder_text().as_deref() == Some("Ask Skip about these sessions…") {
+            if gtk::prelude::WidgetExt::is_visible(entry) && entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
                 fields.push(entry.clone());
             }
         }
@@ -432,9 +484,33 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     assert_eq!(fields.len(), 1);
     fields[0].set_text("What needs me?");
     fields[0].emit_activate();
+    // The answer opens in place, under the question; the page stays put.
+    case.pump(|case| {
+        labels(&case.app.shell().unwrap().agent_chats.root)
+            .iter()
+            .any(|line| line.contains("Two sessions need you."))
+    });
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert!(!says(&case, "Two sessions need you."), "Nothing joins the Orchestrator until Continue");
+    // Continue shows once the answer is finished.
+    let continue_buttons = |root: &gtk::Widget| {
+        let mut more = Vec::new();
+        walk(root, &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.has_css_class("session-ask-card-more") && button.is_visible() {
+                    more.push(button.clone());
+                }
+            }
+        });
+        more
+    };
+    case.pump(|_| continue_buttons(shell.agent_chats.root.upcast_ref()).len() == 1);
+    let more = continue_buttons(shell.agent_chats.root.upcast_ref());
+    assert_eq!(more.len(), 1);
+    more[0].emit_clicked();
     assert_eq!(case.app.page(), Page::Home);
-    shell.skip.entry.emit_activate();
     case.pump(|case| says(case, "Two sessions need you."));
+    case.pump(|case| says(case, "What needs me?"));
     let asked = &case.called("skip_panel.ask")[0];
     let context = asked["page"]["text"].as_str().unwrap();
     assert!(context.contains("title:Scoped"));
@@ -458,13 +534,7 @@ fn old_context_choice_cannot_cross_a_workspace_switch(runtime: &tokio::runtime::
     let case = Case::with(runtime, local);
     open(&case);
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
-    let popover = menus[0].popover().unwrap();
+    let popover = shell.skip.tray.clone();
     shell.skip.entry.set_text("@");
     case.pump(|_| popover.is_visible());
     buttons(&popover, "Session")[0].emit_clicked();
@@ -569,7 +639,101 @@ fn hidden_captured_session_is_dropped_before_send(runtime: &tokio::runtime::Runt
     no_skip_messages(&case);
 }
 
+fn hiding_an_unrelated_session_keeps_a_period(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let reference = "[Time: This week]".to_string();
+    shell.skip.scopes.borrow_mut().push(OrchestratorScope {
+        kind: "Time".into(),
+        title: "This week".into(),
+        reference: reference.clone(),
+    });
+    shell
+        .skip
+        .captured_context
+        .borrow_mut()
+        .insert(reference.clone(), "Stale period text".into());
+    shell
+        .skip
+        .captured_session_keys
+        .borrow_mut()
+        .insert(reference, Vec::new());
+    case.app.set_sessions_hidden(vec!["codex:noisy".into()], true);
+    send(&case, "What now?");
+    case.pump(|case| says(case, "Two sessions need you."));
+    let payload = case.called("skip_panel.ask")[0].to_string();
+    assert!(payload.contains("[Time: This week]"));
+    assert!(!payload.contains("Stale period text"));
+    no_skip_messages(&case);
+}
+
+/// With `PARITY_CAPTURE_DIR` set, saves the Orchestrator, a Sessions
+/// question answered in place, the Orchestrator after Continue, and
+/// Settings, as `capture_parity` does.
+fn capture_orchestrator_parity(runtime: &tokio::runtime::Runtime) {
+    if std::env::var("PARITY_CAPTURE_DIR").is_err() {
+        return;
+    }
+    let case = Case::with(runtime, local);
+    open(&case);
+    capture_parity(&case, "gtk-orchestrator");
+    case.app.go(Page::Sessions);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let mut toggles = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
+            if toggle.tooltip_text().as_deref() == Some("Ask the Orchestrator about these sessions") {
+                toggles.push(toggle.clone());
+            }
+        }
+    });
+    toggles[0].emit_clicked();
+    case.settle();
+    let mut fields = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            if entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
+                fields.push(entry.clone());
+            }
+        }
+    });
+    fields[0].set_text("What needs me?");
+    fields[0].emit_activate();
+    let more = |root: &gtk::Widget| {
+        let mut found = Vec::new();
+        walk(root, &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.has_css_class("session-ask-card-more") && button.is_visible() {
+                    found.push(button.clone());
+                }
+            }
+        });
+        found
+    };
+    case.pump(|_| more(shell.agent_chats.root.upcast_ref()).len() == 1);
+    capture_parity(&case, "gtk-sessions-ask");
+    more(shell.agent_chats.root.upcast_ref())[0].emit_clicked();
+    case.pump(|case| says(case, "Two sessions need you."));
+    capture_parity(&case, "gtk-orchestrator-continued");
+    case.app.go(Page::Settings(Pane::General));
+    case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
+    capture_parity(&case, "gtk-settings");
+    for (pane, name) in [
+        (Pane::Starting, "gtk-settings-starting"),
+        (Pane::Sharing, "gtk-settings-sharing"),
+        (Pane::Account, "gtk-settings-account"),
+        (Pane::Diagnostics, "gtk-settings-diagnostics"),
+    ] {
+        case.app.go(Page::Settings(pane));
+        case.settle();
+        capture_parity(&case, name);
+    }
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    ("capture_orchestrator_parity", capture_orchestrator_parity),
     (
         "failed_status_read_keeps_inflight_answer_until_explicit_unavailable",
         failed_status_read_keeps_inflight_answer_until_explicit_unavailable,
@@ -577,6 +741,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "hidden_captured_session_is_dropped_before_send",
         hidden_captured_session_is_dropped_before_send,
+    ),
+    (
+        "hiding_an_unrelated_session_keeps_a_period",
+        hiding_an_unrelated_session_keeps_a_period,
     ),
     (
         "table_ask_captures_only_the_filtered_visible_page",

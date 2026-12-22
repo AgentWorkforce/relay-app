@@ -89,9 +89,9 @@ fn the_copy_matches_the_mac_word_for_word() {
         "Open the session",
         "Hide session details",
         "Show session details",
-        "Collapse Skip",
-        "Fill the window with Skip",
-        "Show Skip beside the page",
+        "Collapse the Orchestrator",
+        "Fill the window with the Orchestrator",
+        "Show the Orchestrator beside the page",
     ] {
         assert!(MAC.contains(&format!("\"{label}\"")), "{label}");
     }
@@ -136,7 +136,7 @@ fn an_action_says_what_it_opens() {
     );
     assert_eq!(
         skip_action_label(&action(SkipAppActionKind::Panel, None), pane),
-        "Fill the window with Skip"
+        "Fill the window with the Orchestrator"
     );
     assert_eq!(
         skip_action_label(
@@ -145,7 +145,7 @@ fn an_action_says_what_it_opens() {
         ),
         "Open fix-ci"
     );
-    assert_eq!(skip_action_done("Open fix-ci"), "Skip: Open fix-ci");
+    assert_eq!(skip_action_done("Open fix-ci"), "Orchestrator: Open fix-ci");
 }
 
 #[test]
@@ -421,7 +421,7 @@ fn a_failed_question_is_taken_back_and_actions_are_noted() {
         &action,
         Some(skip_action_done("Open sessions")),
     );
-    assert_eq!(panel.thread().unwrap().done[1], "Skip: Open sessions");
+    assert_eq!(panel.thread().unwrap().done[1], "Orchestrator: Open sessions");
     assert!(panel.thread().unwrap().actions.is_empty());
 }
 
@@ -479,12 +479,49 @@ fn a_failed_first_summary_is_tried_again_on_a_backoff_or_a_change() {
 fn home_questions_follow_the_conversation() {
     let starters = home_questions(true, &[]);
     assert_eq!(
-        starters.iter().map(|q| q.0.as_str()).collect::<Vec<_>>(),
-        ["Summarize today", "Check other machines", "Find overlaps"]
+        starters
+            .iter()
+            .map(|q| q.label.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "What did my agents finish today?",
+            "What did the agents get done this week?",
+            "Where are agents stuck right now?",
+            "Which agents ran into each other?",
+            "What's running on my other machines?",
+        ]
     );
+    // Skip has no cost data, so spend is not offered.
+    assert!(!starters.iter().any(|q| q.label.contains("cost")));
+    let machines: Vec<_> = starters.iter().filter(|q| q.other_machines).collect();
+    assert_eq!(machines.len(), 1);
     assert_eq!(
-        home_questions(false, &["Which ones?".into()])[0].1,
+        machines[0].prompt,
+        crate::models::HOME_OTHER_MACHINES_PROMPT
+    );
+    assert!(starters
+        .iter()
+        .filter(|q| !q.other_machines)
+        .all(|q| q.prompt == q.label));
+    assert_eq!(
+        home_questions(false, &["Which ones?".into()])[0].prompt,
         "Which ones?"
     );
-    assert!(!home_questions(false, &[]).is_empty());
+    assert_eq!(
+        home_questions(false, &[])
+            .iter()
+            .map(|q| q.label.as_str())
+            .collect::<Vec<_>>(),
+        ["What needs me next?", "Where are agents stuck right now?"]
+    );
+}
+
+#[test]
+fn orchestrator_durations_read_like_the_mac() {
+    assert_eq!(orchestrator_duration(0), "0s");
+    assert_eq!(orchestrator_duration(4_900), "4s");
+    assert_eq!(orchestrator_duration(65_000), "1m 05s");
+    assert_eq!(orchestrator_duration(3_725_000), "1h 02m");
+    assert_eq!(orchestrator_duration(-3_000), "0s");
+    assert_eq!(orchestrator_worked_for(12_000), "Worked for 12s");
 }

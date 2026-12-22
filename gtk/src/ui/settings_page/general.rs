@@ -1,10 +1,12 @@
-//! General: startup, privacy and how long session history is kept. The
-//! Mac's `SettingsPaneView.general` and `HistoryRetentionRow` match it.
+//! General (startup and updates) and Sharing & privacy (uploads, how long
+//! session history is kept, reports). The Mac's `SettingsPaneView.general`,
+//! `sharing` and `HistoryRetentionRow` match it.
 
 use super::{toggle_row, SettingRow};
 use crate::models::{
     history_retention_choices, history_retention_warning, HISTORY_RETENTION_DETAIL,
-    HISTORY_RETENTION_SECTION, HISTORY_RETENTION_TITLE,
+    HISTORY_RETENTION_SECTION, HISTORY_RETENTION_TITLE, REPORTS_DETAIL, REPORTS_MORE,
+    REPORTS_SECTION, REPORTS_TITLE,
 };
 use crate::ui::app::App;
 use crate::ui::state::{Page, Pane, State};
@@ -34,7 +36,7 @@ impl App {
         let weak = self.downgrade();
         group.append(&toggle_row(
             "Open at login",
-            "Start Agent Relay in the system tray and its background service when you log in. When off, neither starts at login.",
+            "Starts Agent Relay and its background service when you log in.",
             "system-shutdown-symbolic",
             login_item.unwrap_or(false),
             login_item.is_some(),
@@ -47,8 +49,8 @@ impl App {
         settings_divider(&group, 54);
         let weak = self.downgrade();
         group.append(&toggle_row(
-            "Keep agents connected after quitting",
-            "When off, quitting Agent Relay disconnects your agents and stops uploads until you open it again.",
+            "Keep agents connected after you quit",
+            "Off: quitting takes your agents off the relay and pauses uploads until you open the app again.",
             "system-run-symbolic",
             self.prefs().keeps_agents_connected_after_quit(),
             true,
@@ -71,6 +73,12 @@ impl App {
     }
 
     pub(super) fn sharing_privacy_pane(&self, column: &gtk::Box) {
+        self.tagged_uploads(column);
+    }
+
+    /// Sharing & privacy as the design lays it out: Upload sessions, On
+    /// this computer, Reports, then More.
+    fn sharing_privacy_body(&self, column: &gtk::Box) {
         let (analytics, analytics_pending) = self.with_state(|state| {
             (
                 state
@@ -81,12 +89,17 @@ impl App {
                 state.setting_pending("analytics_enabled"),
             )
         });
-        self.tagged_uploads(column);
-        let (section, group) = settings_section("Privacy", None);
+        self.upload_sessions_section(column);
+        if let Some(row) = self.history_retention_row() {
+            let (section, group) = settings_section(HISTORY_RETENTION_SECTION, None);
+            group.append(&row);
+            column.append(&section);
+        }
+        let (section, group) = settings_section(REPORTS_SECTION, None);
         let weak = self.downgrade();
-        group.append(&crate::ui::settings_organization::organization_toggle_row(
-            "Share diagnostics",
-            "Send feature usage and error categories, linked to your Agent Relay account after sign-in. They never contain message or session text, searches, paths, URLs, credentials or raw errors. Turning this off stops all of it.",
+        let reports = crate::ui::settings_organization::organization_toggle_row(
+            REPORTS_TITLE,
+            REPORTS_DETAIL,
             "utilities-system-monitor-symbolic",
             analytics,
             analytics_pending,
@@ -102,13 +115,11 @@ impl App {
                     );
                 }
             },
-        ));
+        );
+        reports.set_tooltip_text(Some(REPORTS_MORE));
+        group.append(&reports);
         column.append(&section);
-        if let Some(row) = self.history_retention_row() {
-            let (section, group) = settings_section(HISTORY_RETENTION_SECTION, None);
-            group.append(&row);
-            column.append(&section);
-        }
+        self.settings_more(column, Pane::Sharing, |more| self.sharing_more(more));
     }
 
     /// How long this computer keeps local session history, with the note
@@ -226,11 +237,11 @@ impl App {
         shown != wanted
     }
 
-    /// The upload policy and progress, with the last row tagged by a digest
-    /// of everything they show.
+    /// Sharing & privacy, with the last widget tagged by a digest of
+    /// everything it shows.
     fn tagged_uploads(&self, column: &gtk::Box) {
         let before = column.last_child();
-        self.sharing_pane(column);
+        self.sharing_privacy_body(column);
         let mut next = before.map_or_else(|| column.first_child(), |widget| widget.next_sibling());
         let mut digest = DefaultHasher::new();
         let mut last = None;

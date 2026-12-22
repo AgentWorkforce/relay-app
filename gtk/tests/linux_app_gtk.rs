@@ -1228,7 +1228,9 @@ fn navigation_cancels_pending_search_usage_even_after_returning(runtime: &tokio:
     case.app.go(Page::Settings(Pane::General));
     case.app.go(Page::Sessions); // Returning must not revive the cancelled debounce.
     case.app.set_session_search("private composer transition");
-    case.app.show_message_composer("");
+    // A conversation opened to an address leaves Sessions for Messages; the
+    // empty New message dialog stays over the page.
+    case.app.show_message_composer("web@desk");
     case.app.go(Page::Sessions);
     let deadline = Instant::now() + Duration::from_millis(650);
     case.pump(|_| Instant::now() >= deadline);
@@ -1722,7 +1724,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     let all = case.chats();
     assert!(all.contains(&"codex:thread-1".into()));
     // Exercise actual menu choices, not a second hidden scope.
-    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "On the relay")[0].emit_clicked();
     case.settle();
     let enabled = case.chats();
     assert_eq!(
@@ -1737,7 +1739,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     );
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();
@@ -1754,19 +1756,19 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     // Toggling the selected choice off restores the complete list and sort.
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();
     assert_eq!(case.chats(), all);
     case.app.set_session_search("title:API is:active ");
     case.settle();
-    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "On the relay")[0].emit_clicked();
     case.settle();
     assert!(case.chats().is_empty());
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();
@@ -1890,12 +1892,20 @@ fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
         "Settings owns its content heading"
     );
     assert!(!shell.topbar_separator.is_visible());
+    // Settings › General in the title bar; Back to app heads the left panel.
     assert!(shell.settings_back.is_visible());
-    assert!(shell.settings_back.is_ancestor(&shell.header));
-    assert!(buttons(&shell.sidebar, "Back to sessions").is_empty());
+    assert!(shell.settings_back.is_ancestor(&shell.sidebar_rows));
+    assert!(!shell.settings_back.is_ancestor(&shell.header));
+    assert_eq!(labels(&shell.sidebar_rows).first().map(String::as_str), Some("Back to app"));
+    assert!(buttons(&shell.header, "Back to sessions").is_empty());
+    assert!(shell.breadcrumb_parent.is_visible());
+    assert_eq!(shell.breadcrumb_parent.label().unwrap(), "Settings");
+    assert_eq!(shell.header_title.text(), "General");
     shell.settings_back.emit_clicked();
-    assert!(!shell.settings_back.is_visible());
+    assert!(!shell.settings_back.is_ancestor(&shell.sidebar_rows));
     assert_eq!(case.app.page(), Page::Sessions);
+    assert!(!shell.breadcrumb_parent.is_visible());
+    assert_eq!(shell.header_title.text(), "Sessions");
     // Outside Settings the left panel is Home, Sessions, Your machines and
     // Saved views.
     assert!(shell.sidebar.is_visible());
@@ -1930,36 +1940,20 @@ fn paired_reads_asked_again_mid_read_each_read_once_more(runtime: &tokio::runtim
     }
 }
 
-fn footer_totals_ignore_pagination_and_the_core_invalidating_refreshes(
-    runtime: &tokio::runtime::Runtime,
-) {
+/// The window has no status bar (desktop design Part A §7), and the core
+/// invalidating the uploader reads its status again.
+fn no_status_bar_and_the_core_invalidating_refreshes(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
-    let mut status = uploader();
-    status["sessions"]["total"] = json!(12345);
-    case.answer(
-        "uploader.status",
-        check::<agent_relay_desktop_core::contract::method::UploaderStatus>(status),
-    );
     case.sign_in();
     case.pump(|case| !case.app.with_state(|state| state.busy));
     let shell = case.app.shell().unwrap();
-    case.app.set_session_search("no matching sessions");
-    case.settle();
-    case.app.render_status_bar();
-    assert_eq!(
-        shell.pages.sessions.count.text(),
-        "12345 sessions on this machine"
-    );
-    let bar = shell.session_summary.parent().unwrap();
-    walk(&bar, &mut |widget| {
-        assert_ne!(widget.widget_name(), "app-status");
-        assert_ne!(widget.widget_name(), "status-update");
-    });
-    assert!(buttons(&bar, "Pause messages and uploads").is_empty());
-    assert!(shell.relay_count_dot.widget.has_css_class("dot-green"));
-    case.app.update_state(|state| state.local_sessions.clear());
-    case.app.render_status_bar();
-    assert!(shell.relay_count_dot.widget.has_css_class("dot-grey"));
+    for page in [Page::Sessions, Page::Settings(Pane::Account)] {
+        case.app.go(page);
+        case.settle();
+        assert!(!labels(&shell.root)
+            .iter()
+            .any(|label| label.starts_with("Live Agents on Relay") || label.ends_with("on this machine")));
+    }
     case.settle();
     let before = case.called("uploader.status").len();
     case.emit("invalidated", json!({"what": "uploader"}));
@@ -1972,7 +1966,7 @@ fn an_unchanged_uploader_poll_keeps_general_in_place(runtime: &tokio::runtime::R
     let case = Case::new(runtime);
     case.sign_in();
     case.app.go(Page::Settings(Pane::Sharing));
-    case.pump(|case| case.settings_labels().contains(&"Upload policy".into()));
+    case.pump(|case| case.settings_labels().contains(&"Upload sessions".into()));
     // Opening General reads settings and uploads, and each answer draws the
     // pane again; on a slow runner some land after one settle. Wait until a
     // settle passes with the same sections drawn.
@@ -2487,10 +2481,10 @@ fn session_history_retention_is_chosen_and_warns(runtime: &tokio::runtime::Runti
     let held = history_retention_warning(30, true).unwrap();
     let labels = case.settings_labels();
     assert!(
-        labels.contains(&"Session history".to_string()),
+        labels.contains(&"On this computer".to_string()),
         "{labels:?}"
     );
-    assert!(labels.contains(&"Keep session history".to_string()));
+    assert!(labels.contains(&"Keep session history for".to_string()));
     assert!(!labels.contains(&warning));
     assert!(
         !labels.contains(&held),
@@ -2563,6 +2557,31 @@ fn session_history_retention_is_chosen_and_warns(runtime: &tokio::runtime::Runti
     assert!(!case.settings_labels().contains(&warning));
 }
 
+/// With `PARITY_CAPTURE_DIR` set, saves the window at 1280×800 as
+/// `<name>.png`, for comparing with the desktop design
+/// (`docs/design/prototype-parity.md`); true when it saved.
+pub fn capture_parity(case: &Case, name: &str) -> bool {
+    let Ok(dir) = std::env::var("PARITY_CAPTURE_DIR") else {
+        return false;
+    };
+    case.app.show_window();
+    case.app.window().set_default_size(1280, 800);
+    case.settle();
+    std::fs::create_dir_all(&dir).unwrap();
+    let window = case.app.window();
+    let paintable = gtk::WidgetPaintable::new(Some(window));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+    let node = snapshot.to_node().expect("The mapped shell has a render node");
+    window
+        .renderer()
+        .unwrap()
+        .render_texture(&node, None)
+        .save_to_png(std::path::Path::new(&dir).join(format!("{name}.png")))
+        .unwrap();
+    true
+}
+
 /// With `SETTINGS_RENDER_DIR` set, saves the General pane scrolled to
 /// Session history as `<name>.png`, for the change's description.
 fn render_session_history(case: &Case, name: &str) {
@@ -2599,7 +2618,7 @@ fn session_history_retention_is_absent_in_older_cores(runtime: &tokio::runtime::
     case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
     case.settle();
     let labels = case.settings_labels();
-    assert!(!labels.contains(&"Keep session history".to_string()));
+    assert!(!labels.contains(&"Keep session history for".to_string()));
 }
 
 fn appearance_is_remembered(runtime: &tokio::runtime::Runtime) {
@@ -2721,12 +2740,12 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
         composer.input.placeholder_text().as_deref(),
         Some("Message @c1")
     );
-    // The header's second line names the agent on the relay, then its
-    // presence; the folder is the tooltip.
+    // The title sits alone in the title bar's breadcrumbs, as on the Mac:
+    // the line naming the agent and its presence stays hidden; the details
+    // panel shows whether it is on the relay.
     case.pump(|_| page.subtitle.text().ends_with(" · @c1"));
-    assert!(page.subtitle.text().ends_with(" · @c1"));
     assert_eq!(page.subtitle.tooltip_text().as_deref(), Some("/work/api"));
-    assert!(page.presence_badge.is_visible());
+    assert!(!page.subtitle.parent().unwrap().is_visible());
     let badge = page.presence_badge.text();
     assert!(
         (badge == "Online" && page.presence_badge.has_css_class("online"))
@@ -3568,7 +3587,7 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
     case.app.refresh_request_log();
     case.pump(|case| case.app.with_state(|state| state.request_failure.is_some()));
     let shell = case.app.shell().unwrap();
-    assert!(!labels(&shell.session_summary.parent().unwrap())
+    assert!(!labels(&shell.root)
         .iter()
         .any(|label| label.contains("request failed")));
     case.app.open_failed_request();
@@ -3613,10 +3632,6 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
         "Settings content is centered in the available width");
     case.app.refresh_request_log();
     case.pump(|case| !case.app.with_state(|state| state.reading_requests));
-    assert_eq!(
-        shell.pages.sessions.count.text(),
-        "2 sessions on this machine"
-    );
     case.core
         .answer("diagnostics.requests", json!({"entries":[]}));
     case.app.refresh_request_log();
@@ -3662,7 +3677,8 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
 fn about_copies_diagnostics_without_secrets(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::About));
+    // Updates is in General, with no page of its own.
+    case.app.go(Page::Settings(Pane::General));
     assert!(case.settings_labels().contains(&"Check now".to_string()));
     assert!(case
         .settings_labels()
@@ -5357,7 +5373,14 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
     assert!(shown.contains(&"ada@example.com".to_string()));
     assert!(!shown.contains(&"Reset all sessions…".to_string()));
     assert!(!shown.contains(&"Open log file".to_string()));
-    assert!(shown.contains(&"Account health".to_string()));
+    // The design's Workspace section: the workspace, then the sign-in health.
+    assert!(shown.contains(&"Workspace".to_string()));
+    assert!(shown.contains(
+        &"Shared sessions belong here. To switch, log out and sign in to another workspace."
+            .to_string()
+    ));
+    assert!(!shown.contains(&"Account health".to_string()));
+    assert!(!shown.contains(&"Waiting for your approval".to_string()));
     let mut account = fake_core::signed_in()["account"].clone();
     account["auth_health"] = json!("ready");
     account["auth_checked_at"] = json!(100);
@@ -5366,7 +5389,7 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
         check::<agent_relay_desktop_core::contract::method::AccountStatus>(account),
     );
     let shell = case.app.shell().unwrap();
-    buttons(&shell.root, "Check health")
+    buttons(&shell.root, "Check now")
         .into_iter()
         .next()
         .unwrap()
@@ -5379,9 +5402,9 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
         })
     });
     assert!(!case.called("account.status").is_empty());
-    assert!(case.settings_labels().contains(
-        &"Account and workspace access verified. Sign-in is checked automatically.".to_string()
-    ));
+    assert!(case
+        .settings_labels()
+        .contains(&"Your sign-in and workspace access are checked automatically.".to_string()));
 }
 
 fn caller_summary(state: &str) -> Value {
@@ -5396,7 +5419,7 @@ fn caller_summary(state: &str) -> Value {
     })
 }
 
-fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::Runtime) {
+fn starting_agents_lists_and_decides_caller_requests(runtime: &tokio::runtime::Runtime) {
     use agent_relay_desktop_core::contract::method::{SpawnCallersDecide, SpawnCallersList};
     let case = Case::new(runtime);
     case.answer(
@@ -5406,7 +5429,8 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
         ]})),
     );
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Account));
+    // The design lists apps waiting for approval last on Starting agents.
+    case.app.go(Page::Settings(Pane::Starting));
     case.pump(|case| {
         case.app.with_state(|state| {
             state.caller_requests.pending.is_some() && !state.caller_requests.loading
@@ -5414,7 +5438,10 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
     });
     case.app.render_settings();
     let shown = case.settings_labels();
-    assert!(shown.contains(&"Caller requests".to_string()));
+    assert_eq!(
+        shown.iter().filter(|label| *label == "Waiting for your approval").count(),
+        1
+    );
     assert!(shown.contains(&"flows-local".to_string()));
     assert!(shown.contains(&"Wants to start claude, codex agents in /w/project.".to_string()));
     assert_eq!(case.called("spawn_callers.list")[0], json!({}));
@@ -6102,7 +6129,7 @@ fn a_core_that_drops_after_a_sign_out_answers_shows_where_the_account_stands(
 fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::About));
+    case.app.go(Page::Settings(Pane::General));
     case.answer(
         "account.sign_out",
         fail(ErrorKind::CloudFailed, "Cloud is down."),
@@ -6660,8 +6687,8 @@ const TESTS: &[(&str, Test)] = &[
         paired_reads_asked_again_mid_read_each_read_once_more,
     ),
     (
-        "footer_totals_ignore_pagination_and_the_core_invalidating_refreshes",
-        footer_totals_ignore_pagination_and_the_core_invalidating_refreshes,
+        "no_status_bar_and_the_core_invalidating_refreshes",
+        no_status_bar_and_the_core_invalidating_refreshes,
     ),
     (
         "typing_in_search_survives_a_status_refresh",
@@ -6764,6 +6791,11 @@ const TESTS: &[(&str, Test)] = &[
         "diagnostics_has_one_heading_and_single_line_request_columns",
         settings_parity::diagnostics_has_one_heading_and_single_line_request_columns,
     ),
+    (
+        "settings_more_starts_collapsed_and_opens",
+        settings_parity::settings_more_starts_collapsed_and_opens,
+    ),
+    ("updates_live_in_general", settings_parity::updates_live_in_general),
     (
         "request_failures_link_to_exact_entry",
         request_failures_link_to_exact_entry,
@@ -6877,8 +6909,8 @@ const TESTS: &[(&str, Test)] = &[
         the_account_pane_names_who_is_signed_in,
     ),
     (
-        "the_account_pane_lists_and_decides_caller_requests",
-        the_account_pane_lists_and_decides_caller_requests,
+        "starting_agents_lists_and_decides_caller_requests",
+        starting_agents_lists_and_decides_caller_requests,
     ),
     (
         "a_connection_link_signs_in_to_its_workspace",

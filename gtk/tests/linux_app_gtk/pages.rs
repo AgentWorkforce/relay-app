@@ -154,36 +154,208 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     assert!(page.transcript.save.is_active());
 }
 
+/// New message (spec Part B §4): pick an agent on the relay, then write;
+/// Send closes the dialog and says who it went to.
+fn new_message_picks_then_sends(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.refresh_roster();
+    case.pump(|case| case.app.with_state(|state| !state.roster.is_empty()));
+    case.app.show_message_composer("");
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let window = shell.message_dialog.borrow().clone().expect("the dialog is open");
+    let shown = labels(&window);
+    assert!(shown.contains(&"On the relay".to_string()), "{shown:?}");
+    assert!(shown.contains(&"@builder".to_string()), "{shown:?}");
+    let search = named::<gtk::Entry>(&window, "message-pick-search").remove(0);
+    search.set_text("zzz");
+    case.settle();
+    assert!(labels(&window).contains(&"No agent on the relay matches “zzz”.".to_string()));
+    search.set_text("@remote");
+    case.settle();
+    assert!(labels(&window).contains(&"1 on the relay".to_string()));
+    search.emit_activate();
+    case.settle();
+    assert!(!WidgetExt::is_visible(&search), "the pick replaces the search");
+    assert!(labels(&window).contains(&"What should @remote do or know?".to_string()));
+    let send = named::<gtk::Button>(&window, "message-pick-send").remove(0);
+    assert!(!send.is_sensitive());
+    named::<gtk::TextView>(&window, "message-pick-message")[0]
+        .buffer()
+        .set_text("Run the tests");
+    assert!(send.is_sensitive());
+    send.emit_clicked();
+    case.pump(|case| !case.called("messages.send").is_empty());
+    let sent = case.called("messages.send")[0].clone();
+    assert_eq!(sent["address"], "remote@laptop");
+    assert_eq!(sent["text"], "Run the tests");
+    case.pump(|case| case.app.shell().unwrap().message_dialog.borrow().is_none());
+    assert_eq!(shell.new_session.notice.text(), "Sent to @remote");
+}
+
+/// The Ctrl+K command menu (spec Part A §2.7): Go to, the sessions that
+/// match, and asking the Orchestrator when nothing does.
+fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, super::skip_panel::local);
+    super::skip_panel::open(&case);
+    case.app.go(Page::Sessions);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    named::<gtk::Button>(&shell.root, "command-menu-open")[0].emit_clicked();
+    case.settle();
+    let menu = shell.command_menu.borrow().clone().expect("the menu is open");
+    let shown = labels(&menu);
+    for expected in ["Go to", "Orchestrator", "Inbox", "Sessions"] {
+        assert!(shown.contains(&expected.to_string()), "{expected} in {shown:?}");
+    }
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    entry.set_text("inbox");
+    case.settle();
+    assert!(!labels(&menu).contains(&"Orchestrator".to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    assert!(shell.command_menu.borrow().is_none(), "choosing closes the menu");
+
+    case.app.open_command_menu();
+    let menu = shell.command_menu.borrow().clone().unwrap();
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    entry.set_text("why is CI red");
+    case.settle();
+    let ask = "Ask the Orchestrator about “why is CI red”";
+    assert!(labels(&menu).contains(&ask.to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Home);
+    case.pump(|case| case.app.shell().unwrap().skip.entry.text().is_empty());
+
+    // In Settings it finds settings (spec Part A §5.2).
+    case.app.go(Page::Settings(Pane::General));
+    case.settle();
+    case.app.open_command_menu();
+    let menu = shell.command_menu.borrow().clone().unwrap();
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    assert_eq!(entry.placeholder_text().unwrap(), "Find a setting…");
+    entry.set_text("beta");
+    case.settle();
+    let shown = labels(&menu);
+    assert!(shown.contains(&"Include beta releases".to_string()), "{shown:?}");
+    // Updates is in General now.
+    assert!(shown.contains(&"General".to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Settings(Pane::General));
+}
+
+/// No "+ New session" in the title bar on any page (Khaliq excluded the
+/// prototype's top-right button); the dialog still starts the agent on the
+/// prompt in a terminal, in the most recent session's folder.
+fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::NEW_SESSION_START;
+    let case = Case::with(runtime, super::skip_panel::local);
+    super::skip_panel::open(&case);
+    assert_eq!(case.app.page(), Page::Home);
+    let shell = case.app.shell().unwrap();
+    let button = &shell.new_session.button;
+    assert!(!button.is_visible(), "the Orchestrator has no New session button");
+    assert_eq!(shell.header_rule.opacity(), 0.0, "the Orchestrator's title bar has no hairline");
+    case.app.go(Page::Sessions);
+    case.settle();
+    assert!(!button.is_visible(), "no New session button in the title bar");
+    // Two tones: the sidebar's part follows the sidebar (spec Part A §2.2).
+    assert_eq!(shell.header_rule.opacity(), 1.0);
+    assert!(!shell.header_side.has_css_class("sidebar-hidden"));
+    let toggle = shell
+        .header_side
+        .first_child()
+        .and_then(|navigation| navigation.first_child())
+        .and_downcast::<gtk::Button>()
+        .expect("the sidebar toggle");
+    toggle.emit_clicked();
+    assert!(shell.header_side.has_css_class("sidebar-hidden"));
+    toggle.emit_clicked();
+    assert!(!shell.header_side.has_css_class("sidebar-hidden"));
+    case.settle();
+    case.app.open_new_session();
+    case.settle();
+    let window = shell.new_session.window.borrow().clone().expect("the dialog is open");
+    let start = named::<gtk::Button>(&window, "new-session-start").remove(0);
+    assert_eq!(start.tooltip_text().unwrap(), NEW_SESSION_START);
+    assert!(!start.is_sensitive(), "Start waits for a prompt");
+    let prompt = named::<gtk::TextView>(&window, "new-session-prompt").remove(0);
+    prompt.buffer().set_text("-v Fix the login's test");
+    assert!(start.is_sensitive());
+    start.emit_clicked();
+    case.settle();
+    let opened = case.desktop.opened.borrow().last().cloned().unwrap();
+    assert!(opened.starts_with("cd -- '/w/"), "{opened}");
+    assert!(opened.ends_with("&& claude ' -v Fix the login'\"'\"'s test'"), "{opened}");
+    assert!(shell.new_session.window.borrow().is_none(), "Start closes the dialog");
+    assert!(shell.new_session.notice.is_visible());
+    assert!(shell.new_session.notice.text().starts_with("Started Claude Code on "));
+}
+
+/// The bulk bar floats over the table while rows are selected (spec Part A
+/// §3.8): its count, Select all, the Upload switch and the close button.
+fn sessions_bulk_bar_floats_over_the_table(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.go(Page::Sessions);
+    case.app.set_session_search("");
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let chats = &shell.agent_chats;
+    let total = case.chats().len();
+    assert!(total > 2);
+    assert!(!labels(&chats.root).contains(&"2 selected".into()));
+    case.app.update_state(|state| {
+        state.session_selection = ["codex:one", "claude:two"].map(String::from).into();
+    });
+    case.app.render_page();
+    case.settle();
+    assert!(labels(&chats.root).contains(&"2 selected".into()));
+    let select_all = format!("Select all {total}");
+    buttons(&chats.root, &select_all)[0].emit_clicked();
+    case.settle();
+    assert_eq!(case.app.with_state(|state| state.session_selection.len()), total);
+    assert!(labels(&chats.root).contains(&format!("{total} selected")));
+    assert!(buttons(&chats.root, &select_all).is_empty(), "Select all hides once everything is selected");
+    case.app.update_state(|state| {
+        state.session_selection = ["claude:two"].map(String::from).into();
+    });
+    case.app.render_page();
+    case.settle();
+    let upload = named::<gtk::Switch>(&chats.root, "sessions-bulk-upload").remove(0);
+    assert!(!upload.is_active());
+    upload.set_active(true);
+    case.pump(|case| !case.called("uploader.sessions.include").is_empty());
+    assert_eq!(
+        case.called("uploader.sessions.include")[0],
+        json!({"session_keys": ["claude:two"]})
+    );
+    named::<gtk::Button>(&chats.root, "sessions-bulk-close")[0].emit_clicked();
+    case.settle();
+    assert!(case.app.with_state(|state| state.session_selection.is_empty()));
+    assert!(named::<gtk::Switch>(&chats.root, "sessions-bulk-upload").is_empty());
+}
+
 fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
     case.app.go(Page::Sessions);
     let shell = case.app.shell().unwrap();
     let chats = &shell.agent_chats;
-    let badge = buttons(&shell.root, "Live Agents on Relay: 1")
-        .into_iter()
-        .next()
-        .expect("live agents badge");
-    for start_page in [Page::Sessions, Page::Settings(Pane::Account)] {
-        case.app
-            .set_session_search("title:NoSuchSession is:off-relay");
-        case.app.go(start_page);
-        badge.emit_clicked();
-        case.settle();
-        assert_eq!(case.app.with_state(|state| state.page), Page::Sessions);
-        assert_eq!(
-            case.app.with_state(|state| state.session_search.clone()),
-            "is:active is:on-relay"
-        );
-        let shown = labels(&chats.root);
-        assert!(shown.contains(&"Web".into()));
-        assert!(
-            !shown.contains(&"Old".into()),
-            "Offline registrations are not live agents"
-        );
-        assert!(!shown.contains(&"API work".into()));
-        assert!(!shown.contains(&"Fix login".into()));
-    }
+    case.app.set_session_search("is:active is:on-relay");
+    case.settle();
+    let shown = labels(&chats.root);
+    assert!(shown.contains(&"Web".into()));
+    assert!(
+        !shown.contains(&"Old".into()),
+        "Offline registrations are not live agents"
+    );
+    assert!(!shown.contains(&"API work".into()));
+    assert!(!shown.contains(&"Fix login".into()));
     case.app.set_session_search("");
     case.settle();
     let keys = case.chats();
@@ -202,6 +374,11 @@ fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::R
     // A redraw with nothing changed keeps the rows, and so the scroll
     // position.
     let first = || named::<gtk::Button>(&chats.root, "agent-chat codex:one").remove(0);
+    // The table redraws each minute for its Updated times: stay clear of a
+    // minute's turn so only this redraw is compared.
+    while chrono::Utc::now().timestamp() % 60 >= 55 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
     case.settle();
     let before = first();
     case.app.render_page();
@@ -317,7 +494,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     case.pump(|_| filters.is_mapped() && filters.width() > 0);
     case.app.focus_search();
     case.pump(|_| popover.is_visible());
-    assert!(labels(&popover).contains(&"Harnesses".into()));
+    assert!(labels(&popover).contains(&"Agent tool".into()));
     assert!(labels(&popover).contains(&"Status".into()));
     assert!(labels(&popover).contains(&"Projects".into()));
     let before_keys = case.chats();
@@ -561,15 +738,10 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     assert_eq!(page.search.text().trim_end(), "is:active harness:codex");
     case.settle();
     assert_eq!(case.chats(), ["codex:thread-1"]);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     let shell = case.app.shell().unwrap();
-    assert_eq!(
-        page.count.parent(),
-        Some(shell.session_summary.clone().upcast())
-    );
     case.app
         .update_state(|state| state.session_error = Some("History upgrade needs attention".into()));
-    case.app.render_status_bar();
+    case.app.render_status_notices();
     case.app.go(Page::Settings(Pane::Diagnostics));
     assert_eq!(case.app.page(), Page::Settings(Pane::Diagnostics));
     assert!(labels(&shell.settings.column)
@@ -915,8 +1087,8 @@ fn sessions_cloud_delete_requires_confirmation(runtime: &tokio::runtime::Runtime
     {
         let confirmations = case.desktop.asked.borrow();
         let bulk = confirmations.last().unwrap();
-        assert_eq!(bulk.title, "Delete cloud copies?");
-        assert_eq!(bulk.detail, "This removes the selected cloud copies and stops future uploads. Your local history stays on this machine. The selected sessions also leave Agent Relay, including sessions you put on the relay yourself.");
+        assert_eq!(bulk.title, "Delete the Cloud copies?");
+        assert_eq!(bulk.detail, "Turning uploads off deletes these 2 sessions from Cloud. They stay on this machine and leave the relay.");
         assert!(bulk.destructive);
     }
     assert!(case.called("uploader.sessions.delete").is_empty());
@@ -1565,11 +1737,9 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     let before = case.chats();
     case.app.set_session_search("API work");
     case.pump(|case| case.chats() == ["codex:thread-1"]);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     assert!(!labels(&shell.agent_chats.root).contains(&"Active agents".into()));
     case.app.set_session_search("");
     case.pump(|case| case.chats() == before);
-    assert_eq!(page.count.text(), "2 sessions on this machine");
     case.open_chat("codex:one");
     // A row opens Chat on its agent: the conversation, and the session's
     // controls in the details panel beside it.
@@ -1579,10 +1749,14 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert!(labels(&page.transcript.sidebar).contains(&"Upload".into()));
     assert!(labels(&page.transcript.sidebar).contains(&"Sharing".into()));
     assert!(labels(&page.transcript.title_group).contains(&"Fix login".into()));
+    // Sessions › the session's editable title, in the title bar.
     assert!(page
         .transcript
         .title_group
-        .is_ancestor(&shell.pages.chat.session_heading));
+        .is_ancestor(&shell.breadcrumb_session));
+    assert!(shell.breadcrumb_session.is_visible());
+    assert_eq!(shell.breadcrumb_parent.label().unwrap(), "Sessions");
+    assert!(!shell.pages.chat.header_badge.is_visible());
     page.transcript.more.popup();
     case.settle();
     for action in [
@@ -2628,6 +2802,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "saved_views_default_on_first_open",
         saved_views_default_on_first_open,
     ),
+    ("filter_menu_toggles_its_tags", filter_menu_toggles_its_tags),
     (
         "confirmed_cloud_delete_still_runs_after_hide_excludes_upload",
         confirmed_cloud_delete_still_runs_after_hide_excludes_upload,
@@ -2708,6 +2883,13 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "sessions_show_uploads_and_mutate_through_the_core",
         sessions_show_uploads_and_mutate_through_the_core,
+    ),
+    ("new_message_picks_then_sends", new_message_picks_then_sends),
+    ("command_menu_jumps_and_asks", command_menu_jumps_and_asks),
+    ("new_session_starts_an_agent_in_a_terminal", new_session_starts_an_agent_in_a_terminal),
+    (
+        "sessions_bulk_bar_floats_over_the_table",
+        sessions_bulk_bar_floats_over_the_table,
     ),
     (
         "a_full_journal_is_compacted_from_its_stage",
@@ -3014,12 +3196,52 @@ fn saved_views_save_restore_and_delete(runtime: &tokio::runtime::Runtime) {
     case.settle();
     assert!(named::<gtk::Button>(&shell.sidebar, &format!("open-saved-view-{id}")).is_empty());
     assert_eq!(case.app.saved_session_views().default_id, None);
+    // Only the first run's views remain.
     let persisted = Preferences::load(case.prefs_path.clone());
-    assert!(
-        SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY))
-            .views
-            .is_empty()
+    let names: Vec<String> = SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY))
+        .views
+        .into_iter()
+        .map(|view| view.name)
+        .collect();
+    assert_eq!(names, ["On the relay", "Not uploaded"]);
+}
+
+/// As the Mac's `testFilterMenuTogglesItsTagsAndCountsThem`.
+fn filter_menu_toggles_its_tags(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.show_window();
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let menu: gtk::MenuButton =
+        named(&shell.agent_chats.search_controls, "session-filter-menu").remove(0);
+    assert!(!shell.agent_chats.filter_count.is_visible());
+    menu.popup();
+    case.settle();
+    let pop = menu.popover().unwrap();
+    assert_eq!(
+        ["Active", "On the relay", "Local only"]
+            .iter()
+            .map(|title| buttons(&pop, title).len())
+            .collect::<Vec<_>>(),
+        [1, 1, 1]
     );
+    for title in ["Active", "On the relay", "Local only"] {
+        buttons(&pop, title)[0].emit_clicked();
+        case.settle();
+    }
+    assert_eq!(
+        case.app.with_state(|state| state.session_search.clone()),
+        "is:active is:on-relay upload:local "
+    );
+    assert!(shell.agent_chats.filter_count.is_visible());
+    assert_eq!(shell.agent_chats.filter_count.label(), "3");
+    buttons(&pop, "On the relay")[0].emit_clicked();
+    case.settle();
+    assert_eq!(shell.agent_chats.filter_count.label(), "2");
+    case.app.set_session_search("");
+    case.settle();
+    assert!(!shell.agent_chats.filter_count.is_visible());
 }
 
 fn saved_views_default_on_first_open(runtime: &tokio::runtime::Runtime) {
@@ -3759,12 +3981,12 @@ fn the_sharing_policy_asked_for_is_selected_at_once(runtime: &tokio::runtime::Ru
     };
     assert_eq!(
         selected(&case),
-        vec![SharingMode::Selected.title().to_string()]
+        vec![agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()]
     );
     case.app.change_sharing(SharingMode::All);
     case.pump(|case| !case.called("uploader.sharing.set").is_empty());
     // Selected and spinning at once; every row stays clickable.
-    assert_eq!(selected(&case), vec![SharingMode::All.title().to_string()]);
+    assert_eq!(selected(&case), vec![agent_relay_app::models::sharing_row_title(SharingMode::All).to_string()]);
     assert_eq!(spinners(&case), 1);
     assert!(case
         .app
@@ -3787,7 +4009,7 @@ fn the_sharing_policy_asked_for_is_selected_at_once(runtime: &tokio::runtime::Ru
     });
     assert_eq!(
         selected(&case),
-        vec![SharingMode::Selected.title().to_string()]
+        vec![agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()]
     );
     assert_eq!(spinners(&case), 0);
     assert!(case
@@ -3810,9 +4032,9 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
     case.app.go(Page::Settings(Pane::Sharing));
     case.pump(|case| case.settings_labels().contains(&MANAGED.to_string()));
     let labels = case.settings_labels();
-    assert!(labels.contains(&"Upload policy".to_string()));
-    assert!(labels.contains(&SharingMode::All.title().to_string()));
-    assert!(labels.contains(&SharingMode::All.explanation().to_string()));
+    assert!(labels.contains(&"Upload sessions".to_string()));
+    assert!(labels.contains(&agent_relay_app::models::sharing_row_title(SharingMode::All).to_string()));
+    assert!(labels.contains(&agent_relay_app::models::sharing_row_note(SharingMode::All).to_string()));
     // The disclosure names the organization's policy, not the person's.
     assert!(labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
     assert!(
@@ -3823,7 +4045,7 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
         ))
     );
     // The other modes are not offered: the rows are removed, not locked.
-    assert!(!labels.contains(&SharingMode::Selected.title().to_string()));
+    assert!(!labels.contains(&agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()));
     let (mut rows, mut enforced_rows) = (0, 0);
     walk(
         case.app.shell().unwrap().settings.column.upcast_ref(),
@@ -3861,7 +4083,8 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
     );
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|sensitive| !sensitive));
-    // The disclosure comes before the rows and names the person's policy.
+    // The disclosure is under More, after the rows, and names the person's
+    // policy.
     let labels = case.settings_labels();
     let disclosure = labels
         .iter()
@@ -3869,9 +4092,9 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
         .expect("the sharing disclosure");
     let first_row = labels
         .iter()
-        .position(|label| label == SharingMode::Selected.title())
+        .position(|label| label == agent_relay_app::models::sharing_row_title(SharingMode::Selected))
         .expect("the first upload policy row");
-    assert!(disclosure < first_row, "the disclosure follows the rows");
+    assert!(first_row < disclosure, "More, with the disclosure, follows the rows");
     for (title, detail) in agent_relay_app::models::sharing_disclosure_copy::points(
         &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected, false),
     ) {

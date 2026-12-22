@@ -12,11 +12,10 @@ use agent_relay_app::ui::zoom::{self, MIN_WINDOW};
 const SMALL_SCREEN: (i32, i32) = (1280, 1024);
 
 /// Every Settings pane.
-const PANES: [Pane; 9] = [
+const PANES: [Pane; 8] = [
     Pane::General,
     Pane::Tools,
     Pane::Opening,
-    Pane::About,
     Pane::Relay,
     Pane::Starting,
     Pane::Sharing,

@@ -104,7 +104,7 @@ fn sweep_at(now: Instant) {
 fn gone() -> RpcError {
     RpcError::new(
         ErrorKind::NotFound,
-        "That answer from Skip is no longer here. Ask again.",
+        "That answer from the Orchestrator is no longer here. Ask again.",
     )
 }
 
@@ -144,7 +144,7 @@ where
         if open.len() >= OPEN {
             return Err(RpcError::new(
                 ErrorKind::Busy,
-                "Skip is still answering other questions. Try again in a moment.",
+                "The Orchestrator is still answering other questions. Try again in a moment.",
             ));
         }
         open.insert(id.clone(), question.clone());

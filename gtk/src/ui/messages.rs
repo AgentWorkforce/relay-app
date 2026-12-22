@@ -309,14 +309,14 @@ impl App {
         .unwrap_or_default()
     }
 
-    /// Opens Messages to `endpoint`; empty, to the field that opens one.
+    /// Opens Messages to `endpoint`; empty, the New message dialog (Part B §4).
     pub fn show_message_composer(&self, endpoint: &str) {
-        self.open_message_composer();
         if !endpoint.trim().is_empty() {
-            self.open_chat(endpoint);
-        } else if let Some(shell) = self.shell() {
-            shell.pages.messages.recipient.grab_focus();
+            self.open_message_composer();
+            return self.open_chat(endpoint);
         }
+        self.record_message_composer();
+        self.open_message_dialog();
     }
 
     pub fn render_messages(&self) {

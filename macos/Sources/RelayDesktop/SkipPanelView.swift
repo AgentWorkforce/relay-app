@@ -64,7 +64,7 @@ struct SkipPanelView: View {
         HStack(spacing: 10) {
             SkipMark(size: zoom.scale(28))
             VStack(alignment: .leading, spacing: 1) {
-                Text(SkipPanelCopy.title).zoomFont(size: 14, weight: .semibold)
+                Text(SkipPanelCopy.title).zoomFont(size: 14, weight: .medium)
                 Text(panel.page?.title ?? SkipPanelCopy.onThisPage)
                     .zoomFont(size: 11)
                     .foregroundStyle(CloudTheme.secondary)
@@ -180,7 +180,7 @@ struct SkipPanelView: View {
             HStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass").zoomFont(size: 12).foregroundStyle(CloudTheme.primary)
                 Text(SkipPanelCopy.onThisPage)
-                    .zoomFont(size: 11, weight: .semibold)
+                    .zoomFont(size: 11, weight: .medium)
                     .foregroundStyle(CloudTheme.secondary)
                     .textCase(.uppercase)
             }
@@ -211,7 +211,7 @@ struct SkipPanelView: View {
     private func actionList(_ actions: [SkipAppAction]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(SkipPanelCopy.actionsTitle)
-                .zoomFont(size: 11, weight: .semibold)
+                .zoomFont(size: 11, weight: .medium)
                 .foregroundStyle(CloudTheme.secondary)
                 .textCase(.uppercase)
             ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
@@ -227,7 +227,7 @@ struct SkipPanelView: View {
     private func suggestionList(_ suggestions: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(SkipPanelCopy.suggestionsTitle)
-                .zoomFont(size: 11, weight: .semibold)
+                .zoomFont(size: 11, weight: .medium)
                 .foregroundStyle(CloudTheme.secondary)
                 .textCase(.uppercase)
             ForEach(suggestions, id: \.self) { suggestion in
@@ -260,7 +260,7 @@ struct SkipPanelView: View {
             Button {
                 Task { await panel.ask() }
             } label: {
-                Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
+                Image(systemName: "arrow.up").zoomFont(size: 13, weight: .medium)
             }
             .buttonStyle(AgentRelayPrimaryButtonStyle())
             .disabled(!panel.canAsk)
@@ -308,7 +308,7 @@ struct SkipIntro: View {
                 HStack(spacing: 12) {
                     SkipMark(size: zoom.scale(36))
                     Text(SkipPanelCopy.aboutTitle)
-                        .zoomFont(size: 15, weight: .semibold)
+                        .zoomFont(size: 15, weight: .medium)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(SkipPanelCopy.aboutBody)
@@ -326,7 +326,7 @@ struct SkipIntro: View {
                             .foregroundStyle(CloudTheme.primary)
                             .frame(width: zoom.scale(20))
                         VStack(alignment: .leading, spacing: zoom.scale(4)) {
-                            Text(ability.title).zoomFont(size: 13, weight: .semibold)
+                            Text(ability.title).zoomFont(size: 13, weight: .medium)
                             Text(ability.detail)
                                 .zoomFont(size: 12)
                                 .lineSpacing(zoom.scale(2))
@@ -350,7 +350,7 @@ struct SkipIntro: View {
 
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
-            .zoomFont(size: 11, weight: .semibold)
+            .zoomFont(size: 11, weight: .medium)
             .tracking(0.6)
             .foregroundStyle(CloudTheme.secondary)
             .textCase(.uppercase)
@@ -363,17 +363,19 @@ struct SkipMark: View {
 
     var body: some View {
         Image(systemName: "sparkles")
-            .font(.system(size: size * 0.5, weight: .semibold))
+            .font(.system(size: size * 0.5, weight: .medium))
             .foregroundStyle(CloudTheme.primary)
             .frame(width: size, height: size)
             .background(Circle().fill(CloudTheme.hover))
     }
 }
 
-/// A question on the trailing side, or Skip's answer in Markdown.
+/// A question on the trailing side, or Skip's answer in Markdown, its
+/// `[S3]` citations links that open the session.
 struct SkipTurnRow: View {
     let turn: SkipTurn
     @Environment(\.uiZoom) private var zoom
+    @Environment(AppModel.self) private var model
 
     private var mine: Bool { turn.role == "user" }
 
@@ -386,8 +388,15 @@ struct SkipTurnRow: View {
                 if mine {
                     Text(turn.content).zoomFont(size: 13).textSelection(.enabled)
                 } else {
-                    ChatMarkdownView(SkipReply.visibleText(turn.content), conversation: true)
+                    ChatMarkdownView(SkipCitations.linked(SkipReply.visibleText(turn.content),
+                                                          references: model.skipPanel.thread?.references ?? [:]),
+                                     conversation: true)
                         .textSelection(.enabled)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let key = SkipCitations.key(url) else { return .systemAction }
+                            model.openSkipCitation(key)
+                            return .handled
+                        })
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -440,7 +449,7 @@ struct SkipCallStrip: View {
                 }
                 if let confirmation = call.confirmation {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(SkipVoiceCopy.confirmTitle).zoomFont(size: 12, weight: .semibold)
+                        Text(SkipVoiceCopy.confirmTitle).zoomFont(size: 12, weight: .medium)
                         Text("“\(confirmation.text)”")
                             .zoomFont(size: 12)
                             .fixedSize(horizontal: false, vertical: true)

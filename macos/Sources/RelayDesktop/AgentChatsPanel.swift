@@ -259,13 +259,13 @@ private struct TopicsEmptyState: View {
             if searching {
                 Text(WorkGroupsCopy.noMatch)
             } else if asking || model.projects?.refreshing == true {
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Skip is grouping your chats into topics…") }
+                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("The Orchestrator is grouping your chats into topics…") }
             } else if let error = model.projectsError {
                 Text(error).foregroundStyle(CloudTheme.warning)
             } else if model.projects == nil {
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(HomeCopy.reading) }
             } else {
-                Text("No topics yet. Skip groups your chats into topics as your agents work.")
+                Text("No topics yet. The Orchestrator groups your chats into topics as your agents work.")
             }
             if !searching, !asking, model.projects?.refreshing != true {
                 Button("Group my chats") {

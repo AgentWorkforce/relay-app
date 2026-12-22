@@ -11,14 +11,21 @@ impl App {
             column.append(&text(&details, &[]).wrapped().copyable());
             column.append(&self.diagnostics_copy_button(details));
         }
-        let heading = hbox(12, &[]);
-        let title = text("Requests", &["settings-section-title"]);
+        let heading = hbox(10, &[]);
+        // Wraps rather than widening the page at a large zoom.
+        let title =
+            text(crate::models::DIAGNOSTICS_REQUESTS, &["settings-section-title"]).wrapped();
         title.set_hexpand(true);
+        title.set_xalign(0.0);
         heading.append(&title);
-        let filter = gtk::CheckButton::with_label("Failures only");
+        heading.append(&text(crate::models::DIAGNOSTICS_FAILURES_ONLY, &["secondary", "caption"]));
+        let filter = gtk::Switch::new();
+        widgets::action_cursor(&filter);
+        widgets::name(&filter, crate::models::DIAGNOSTICS_FAILURES_ONLY);
+        filter.set_valign(gtk::Align::Center);
         filter.set_active(self.with_state(|state| state.request_failures_only));
         let app = self.clone();
-        filter.connect_toggled(move |button| {
+        filter.connect_active_notify(move |button| {
             app.update_state(|state| state.request_failures_only = button.is_active());
             app.render_settings();
         });

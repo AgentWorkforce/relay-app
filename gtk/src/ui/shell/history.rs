@@ -25,6 +25,7 @@ impl Navigation {
                 if let Some(shell) = app.shell() {
                     shell.sidebar.set_visible(!shell.sidebar.is_visible());
                 }
+                app.render_header_tones();
             }
         });
         root.append(&toggle);
@@ -41,18 +42,13 @@ impl Navigation {
         let spacer = hbox(0, &[]);
         spacer.set_hexpand(true);
         root.append(&spacer);
-        root.append(&widgets::icon_button(
-            "edit-find-symbolic",
-            "Search sessions",
-            &["flat"],
-            {
-                let app = app.clone();
-                move || {
-                    app.go(Page::Sessions);
-                    app.focus_search();
-                }
-            },
-        ));
+        let search = widgets::icon_button("edit-find-symbolic", "Search", &["flat"], {
+            let app = app.clone();
+            move || app.open_command_menu()
+        });
+        search.set_tooltip_text(Some("Search Ctrl+K"));
+        search.set_widget_name("command-menu-open");
+        root.append(&search);
         Self {
             root,
             back,

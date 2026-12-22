@@ -37,7 +37,7 @@ pub fn avatar(person_name: &str, url: Option<&str>, size: i32) -> gtk::Box {
     let font = (size as f64 * 0.3).max(7.0) as i32;
     let attributes = gtk::pango::AttrList::new();
     attributes.insert(gtk::pango::AttrSize::new(font * gtk::pango::SCALE));
-    attributes.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+    attributes.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Medium));
     fallback.set_attributes(Some(&attributes));
     holder.append(&fallback);
     let Some(url) = url

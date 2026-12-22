@@ -40,7 +40,9 @@ pub struct SkipPage {
     /// The page's name, such as "Sessions" or a session's title.
     pub title: String,
     /// What is on it, as plain text: the listed sessions, or the latest
-    /// part of the open transcript. At most 10,000 characters are used.
+    /// part of the open transcript, or the session evidence
+    /// (`skip_panel.evidence`) last. At most 32,000 characters are used: the
+    /// latest ones.
     pub text: String,
 }
 
@@ -203,4 +205,79 @@ pub struct SkipAskProgress {
     pub tool: Option<String>,
     /// The whole answer, once Skip is done; the question is then over.
     pub answer: Option<SkipAnswer>,
+}
+
+/// What Skip is asked to gather from the session index before a question
+/// about work in a period: what got done, what is stuck, what overlaps.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipEvidenceParams {
+    /// The period's start, in Unix milliseconds: sessions active since then.
+    pub since_ms: i64,
+    /// The period's end; none is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
+    /// The period as the person chose it, such as "Today" or "This week".
+    pub period: String,
+    /// Only these sessions (`source:session_id`), from a chosen task,
+    /// person, agent or session; none is every session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<String>>,
+    /// Sessions the person hid in this app (`source:session_id`): never read.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    /// Handles given earlier in the same conversation, kept for the same
+    /// sessions so earlier answers' links stay right.
+    #[serde(default)]
+    pub handles: Vec<SkipEvidenceReference>,
+    /// Relay tasks the app already shows, with the sessions on each.
+    #[serde(default)]
+    pub tasks: Vec<SkipEvidenceTask>,
+    /// Display titles the app shows for sessions (renamed ones included).
+    #[serde(default)]
+    pub titles: Vec<SkipEvidenceReference>,
+}
+
+/// A short handle such as `S3` that Skip cites for a session, and the
+/// session it names.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipEvidenceReference {
+    pub handle: String,
+    /// `source:session_id`.
+    pub key: String,
+    pub title: String,
+}
+
+/// A task as the app shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipEvidenceTask {
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
+    /// State, such as `done`, `merged`, `failing` or `waiting`, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The sessions on it (`source:session_id`).
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+/// The evidence, as text for Skip's question and as a plain answer to show
+/// when the local assistant cannot answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipEvidence {
+    /// The context sent with the question, at most 20,000 characters.
+    pub text: String,
+    /// Every handle the text uses.
+    pub references: Vec<SkipEvidenceReference>,
+    /// Sessions active in the period that match.
+    pub matched: u32,
+    /// Of those, the ones sent with an outcome excerpt.
+    pub detailed: u32,
+    /// Of those, the ones sent as one line each.
+    pub listed: u32,
+    /// Markdown listing the sessions with their outcomes, citing handles,
+    /// straight from the index: shown when the local assistant fails.
+    pub fallback: String,
+    /// How long gathering took.
+    pub build_ms: u64,
 }

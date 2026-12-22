@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class LocalAssistantTests: XCTestCase {
-    private let page = SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Fix login · codex:one")
+    private let page = SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: "Fix login · codex:one")
     private let available: [String: Any] = ["enabled": true, "enabled_by_environment": false,
         "available": true, "backend": "local_provider", "provider": "codex"]
 

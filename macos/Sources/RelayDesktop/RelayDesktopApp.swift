@@ -143,7 +143,7 @@ struct RelayDesktopApp: App {
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
-                    appDelegate.model.showSettingsWindow(.about)
+                    appDelegate.model.showSettingsWindow(.general)
                     Task { await appDelegate.updater.checkForUpdates() }
                 }
             }

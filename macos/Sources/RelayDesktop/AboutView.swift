@@ -150,31 +150,47 @@ struct BuildIdentitySection: View {
     }
 }
 
-struct AboutDiagnosticsView: View {
+/// Diagnostics' first row: copies the allowlisted report for support.
+struct CopyReportRow: View {
     @Environment(AppModel.self) private var model
     @State private var copied = false
 
     var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(DiagnosticsPageCopy.reportTitle).zoomFont(.body, weight: .medium)
+                Text(DiagnosticsPageCopy.reportNote)
+                    .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Button(copied ? DiagnosticsPageCopy.copied : DiagnosticsPageCopy.copyReport) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(DesktopDiagnostics.report(DesktopDiagnostics.sections(for: model)), forType: .string)
+                copied = true
+            }
+            .help(AboutDiagnosticsView.footnote)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        }
+        .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+        .task { await model.refreshBackgroundServiceStatus() }
+    }
+}
+
+/// The report's Build, Connections and Workspace sections, under
+/// Diagnostics' More; Copy report at the top of the page copies them.
+struct AboutDiagnosticsView: View {
+    static let footnote = "Includes workspace and account IDs. No credentials, session content, or logs are copied."
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         let sections = DesktopDiagnostics.sections(for: model)
         VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Diagnostic report").zoomFont(.title3, weight: .semibold)
-                    Text("Build, connection and workspace details.")
-                        .zoomFont(.callout).foregroundStyle(CloudTheme.secondary)
-                }
-                Spacer()
-                Button(copied ? "Copied" : "Copy diagnostics") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(DesktopDiagnostics.report(sections), forType: .string)
-                    copied = true
-                }
-                .task(id: copied) {
-                    guard copied else { return }
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
-            }
+            Text("Diagnostic report").zoomFont(size: 14, weight: .medium)
+                .accessibilityAddTraits(.isHeader)
             if !model.isCoreConnected {
                 Label("Service offline. Build and workspace details below are from the last received snapshot.", systemImage: "exclamationmark.circle")
                     .zoomFont(.callout).foregroundStyle(CloudTheme.secondary)
@@ -201,7 +217,7 @@ struct AboutDiagnosticsView: View {
                 .background(CloudTheme.card, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CloudTheme.border))
             }
-            Text("Includes workspace and account IDs. No credentials, session content, or logs are copied.")
+            Text(Self.footnote)
                 .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
         }
         .task { await model.refreshBackgroundServiceStatus() }

@@ -683,7 +683,7 @@ fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), RpcError> {
     let failed = |_| {
         RpcError::new(
             ErrorKind::StoreFailed,
-            "Skip's chat could not be saved on this computer.",
+            "The Orchestrator's chat could not be saved on this computer.",
         )
     };
     let directory = path.parent().unwrap_or(Path::new("."));
@@ -727,7 +727,7 @@ pub fn forget(app_data_dir: &Path, account: &CloudAccount) {
 fn signed_out() -> RpcError {
     RpcError::new(
         ErrorKind::NotSignedIn,
-        "Sign in to Agent Relay to use Skip.",
+        "Sign in to Agent Relay to use the Orchestrator.",
     )
 }
 
@@ -769,7 +769,7 @@ fn chat(core: &Arc<Core>) -> Result<Chat, RpcError> {
     let account = core.plugins.cloud.account().ok_or_else(|| {
         RpcError::new(
             ErrorKind::NotSignedIn,
-            "Sign in to Agent Relay to use Skip.",
+            "Sign in to Agent Relay to use the Orchestrator.",
         )
     })?;
     if account.workspace_id.is_empty() {
@@ -804,7 +804,7 @@ fn unreadable() -> RpcError {
 }
 
 fn busy(what: &str) -> RpcError {
-    RpcError::new(ErrorKind::Busy, format!("Skip is still {what}."))
+    RpcError::new(ErrorKind::Busy, format!("The Orchestrator is still {what}."))
 }
 
 /// Runs `work` to completion even if the caller goes away: Skip's answers
@@ -817,7 +817,7 @@ where
     tokio::spawn(work).await.unwrap_or_else(|_| {
         Err(RpcError::new(
             ErrorKind::Internal,
-            "Skip's request stopped unexpectedly.",
+            "The Orchestrator's request stopped unexpectedly.",
         ))
     })
 }
@@ -962,12 +962,12 @@ impl Chat {
                 .ok_or_else(|| {
                     RpcError::new(
                         ErrorKind::NotFound,
-                        "Skip did not propose this action in the current conversation.",
+                        "The Orchestrator did not propose this action in the current conversation.",
                     )
                 })?;
             if action.kind != "send_message" {
                 return Err(RpcError::invalid_params(
-                    "This build can only send messages Skip proposes.",
+                    "This build can only send messages the Orchestrator proposes.",
                 ));
             }
             if let Some(receipt) = saved.receipts.get(&action_id) {
@@ -1440,7 +1440,7 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<V
             answer::<method::ChatSend, _>(raw, |request| async move {
                 let text = request.text.trim().to_string();
                 if text.is_empty() {
-                    return Err(RpcError::invalid_params("Ask Skip something first."));
+                    return Err(RpcError::invalid_params("Ask the Orchestrator something first."));
                 }
                 if text.chars().count() > TURN_CHARS {
                     return Err(RpcError::invalid_params(

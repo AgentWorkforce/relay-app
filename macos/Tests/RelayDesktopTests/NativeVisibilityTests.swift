@@ -250,10 +250,16 @@ import XCTest
             host.layoutSubtreeIfNeeded()
             return try SessionRenderFixture.bitmap(for: host)
         }
-        let header = try await Self.renderedFrame(title: "Details", deadline: ProcessInfo.processInfo.systemUptime + 5,
-            accepts: { $0.label("Details") != nil }, region: Self.headerRegion, capture: capture)
-        let detailsButton = try XCTUnwrap(header.label("Details"), "The open chat's Details button is missing: \(header.words.map(\.0))")
-        try Self.click(NSPoint(x: detailsButton.midX * host.bounds.width, y: detailsButton.midY * host.bounds.height), in: window)
+        // Folded details come back from Show details, an icon at the
+        // transcript's top left (desktop design Part A §6.3). Find it in the
+        // rendered frame and click it as a person would.
+        var showDetails: NSPoint?
+        _ = await eventually(5) {
+            showDetails = (try? capture()).flatMap { Self.showDetailsCenter(in: $0, hostHeight: host.bounds.height) }
+            return showDetails != nil
+        }
+        let detailsButton = try XCTUnwrap(showDetails, "The open chat's Show details button is missing")
+        try Self.click(detailsButton, in: window)
         let detailsShown = await eventually(5) { model.showsSessionDetails }
         XCTAssertTrue(detailsShown, "Details must open beside the chat")
         let panel = try await Self.renderedFrame(title: "Messages", deadline: ProcessInfo.processInfo.systemUptime + 5,
@@ -323,8 +329,6 @@ import XCTest
     static var chatListRegion: CGRect {
         CGRect(x: 0, y: 0.05, width: (WorkspaceNavigation.width + AgentChatsPanel.width) / windowWidth, height: 0.87)
     }
-    /// The window's header, where an open chat's Details button sits.
-    static let headerRegion = CGRect(x: 0.6, y: 0.88, width: 0.4, height: 0.12)
     /// Details sits immediately after navigation, on the chat's leading edge.
     static var detailsRegion: CGRect {
         CGRect(x: WorkspaceNavigation.width / windowWidth, y: 0, width: detailsWidth / windowWidth, height: 0.9)
@@ -413,6 +417,30 @@ import XCTest
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
     }
     /// One click at a point in the window's coordinates.
+    /// Show details' centre in window points: the icon at the transcript's
+    /// top left, below the title bar and any notice. The transcript's left
+    /// margin stays plain white below those; the icon is the dark strokes
+    /// just past it.
+    static func showDetailsCenter(in bitmap: NSBitmapImageRep, hostHeight: CGFloat) -> NSPoint? {
+        let scale = CGFloat(bitmap.pixelsWide) / windowWidth
+        func luminance(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+            guard let color = bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.deviceRGB) else { return 1 }
+            return 0.299 * color.redComponent + 0.587 * color.greenComponent + 0.114 * color.blueComponent
+        }
+        let left = WorkspaceNavigation.width
+        var top: CGFloat = 41
+        for y in stride(from: CGFloat(41), to: 320, by: 1) where luminance(left + 8, y) < 0.99 { top = y + 1 }
+        var xs: [CGFloat] = [], ys: [CGFloat] = []
+        for y in stride(from: top, to: top + 80, by: 0.5) {
+            for x in stride(from: left + 12, to: left + 52, by: 0.5) where luminance(x, y) < 0.6 {
+                xs.append(x); ys.append(y)
+            }
+        }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max(),
+              maxX - minX < 28, maxY - minY < 28 else { return nil }
+        return NSPoint(x: (minX + maxX) / 2, y: hostHeight - (minY + maxY) / 2)
+    }
+
     static func click(_ point: NSPoint, in window: NSWindow) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,

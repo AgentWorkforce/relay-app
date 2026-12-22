@@ -41,6 +41,17 @@ struct LocalSessionSidebar: View {
                         } else {
                             SessionOpenButton(row: row, session: session, actionHeight: 32)
                         }
+                        if model.skipPanel.isEnabled {
+                            Button { model.showsSessionAsk.toggle() } label: {
+                                Image(systemName: "point.3.connected.trianglepath.dotted").zoomFrame(width: 32, height: 32)
+                                    .background(model.showsSessionAsk ? CloudTheme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(model.showsSessionAsk ? CloudTheme.border : Color.clear))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(CloudTheme.foreground)
+                            .help("Ask the Orchestrator about this session")
+                            .accessibilityLabel("Ask the Orchestrator about this session")
+                            .accessibilityAddTraits(model.showsSessionAsk ? .isSelected : [])
+                        }
                         Menu {
                             if let upload, let url = SessionNavigation.cloudURL(siteURL: model.siteURL, session: upload, workspaceID: model.status?.workspaceId) {
                                 Button("View on web") { NSWorkspace.shared.open(url) }

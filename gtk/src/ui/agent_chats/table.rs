@@ -1,6 +1,7 @@
 //! Sessions table and Display, matching LocalSessionsView.swift.
 mod appearance;
 mod display;
+mod headers;
 mod rows;
 use super::*;
 use crate::models::{
@@ -8,10 +9,17 @@ use crate::models::{
     SESSION_COLUMNS_KEY,
 };
 pub(super) use display::connect;
-use rows::{append_row, append_thread_row, bulk};
+use headers::header;
+use rows::{append_row, append_thread_row};
 
 pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
-    panel.toolbar.set_visible(app.skip_enabled());
+    panel.ask_toggle.set_visible(app.skip_enabled());
+    if !app.skip_enabled() {
+        panel.ask_toggle.set_active(false);
+    }
+    panel
+        .toolbar
+        .set_visible(app.skip_enabled() && panel.ask_toggle.is_active());
     let all_rows = app.session_rows();
     let range = panel.pager.range(app, all_rows.len());
     panel.pager.render(app);
@@ -77,6 +85,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         crate::ui::zoom::current(),
         serde_json::to_string(&rows).unwrap_or_default()
     );
+    rows::render_bulk(app, panel, &all_rows, &selection);
     if *panel.drawn.borrow() == signature {
         return;
     }
@@ -90,11 +99,6 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     }
     *panel.keys.borrow_mut() = rows.iter().map(LocalSessionRow::key).collect();
     header(app, panel, &layout, &rows);
-    if !selection.is_empty() {
-        panel
-            .list
-            .append(&bulk(app, selection.iter().cloned().collect()));
-    }
     let data = TableData {
         rows: &rows,
         layout: &layout,
@@ -108,9 +112,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     };
     render_flat(app, &data, grouping, &grouped);
     if rows.is_empty() {
-        panel
-            .list
-            .append(&text("No sessions match these filters.", &["secondary"]));
+        panel.list.append(&empty_state(app));
     }
 }
 struct TableData<'a> {
@@ -157,10 +159,17 @@ fn render_threads(
                 render_pipeline_group(app, data, &group, &mut grouped);
             }
         }
-        _ => data.panel.list.append(&text(
-            "Task grouping is not available yet. Your sessions are listed below.",
-            &["caption", "secondary"],
-        )),
+        _ => {
+            // Centred with room around it, as on the Mac.
+            let note = text(
+                "Task grouping is not available yet. Your sessions are listed below.",
+                &["caption", "secondary"],
+            );
+            note.set_halign(gtk::Align::Center);
+            note.set_margin_top(16);
+            note.set_margin_bottom(16);
+            data.panel.list.append(&note);
+        }
     }
     if !grouped.is_empty() && grouped.len() < data.rows.len() {
         data.panel.list.append(&group_header(
@@ -327,96 +336,6 @@ fn group_key(app: &App, grouping: u32, row: &LocalSessionRow) -> String {
     }
 }
 
-fn header(
-    app: &App,
-    panel: &AgentChatsPanel,
-    layout: &SessionColumnLayout,
-    rows: &[LocalSessionRow],
-) {
-    let select = gtk::CheckButton::new();
-    widgets::name(&select, "Select all");
-    let keys: Vec<_> = rows.iter().map(LocalSessionRow::key).collect();
-    select.set_active(
-        !keys.is_empty()
-            && app.with_state(|state| keys.iter().all(|key| state.session_selection.contains(key))),
-    );
-    let weak = app.downgrade();
-    select.connect_toggled(move |check| {
-        if let Some(app) = weak.upgrade() {
-            app.update_state(|state| {
-                state.session_selection = if check.is_active() {
-                    keys.iter().cloned().collect()
-                } else {
-                    Default::default()
-                };
-            });
-            app.render_agent_chats();
-        }
-    });
-    panel.table_header.append(&select);
-    for column in layout.visible() {
-        let button = column_header(app, panel, layout, column);
-        panel
-            .table_header
-            .append(&column_widget(panel, &button, layout, column, 32));
-    }
-}
-
-fn column_header(
-    app: &App,
-    panel: &AgentChatsPanel,
-    layout: &SessionColumnLayout,
-    column: SessionColumn,
-) -> gtk::Button {
-    let sort = app
-        .shell()
-        .map(|s| s.pages.sessions.sort.get())
-        .unwrap_or_default();
-    let active = column.sort_column() == Some(sort.column);
-    let label = if column == SessionColumn::Upload && layout.hides_upload_label() {
-        String::new()
-    } else if column == SessionColumn::Session {
-        format!("Session  {}", panel.pager.total())
-    } else if active {
-        format!(
-            "{} {}",
-            column.title(),
-            if sort.ascending { "↑" } else { "↓" }
-        )
-    } else {
-        column.title().into()
-    };
-    let button = gtk::Button::with_label(&label);
-    widgets::name(&button, column.title());
-    button.add_css_class("flat");
-    if active {
-        button.add_css_class("sort-active");
-    }
-    button.set_hexpand(Some(column) == layout.expanding_column());
-    if let Some(label) = button.child().and_downcast::<gtk::Label>() {
-        label.set_xalign(0.0);
-    }
-    crate::ui::zoom::size(&button, layout.width(column), 32);
-    button.set_sensitive(column.sort_column().is_some());
-    if column.sort_column().is_none() {
-        button.set_tooltip_text(Some("Machine sorting is not available for local sessions."));
-    }
-    let weak = app.downgrade();
-    button.connect_clicked(move |_| {
-        if let Some(app) = weak.upgrade() {
-            if let (Some(shell), Some(sort)) = (app.shell(), column.sort_column()) {
-                let mut order = shell.pages.sessions.sort.get();
-                order.select(sort);
-                shell.pages.sessions.sort.set(order);
-                app.session_query_changed();
-                app.refresh_uploader(true);
-                app.render_agent_chats();
-            }
-        }
-    });
-    button
-}
-
 fn collapsible(app: &App, id: &str, content: &impl IsA<gtk::Widget>) -> gtk::Button {
     let button = gtk::Button::new();
     button.add_css_class("flat");
@@ -492,4 +411,33 @@ fn resize_flexible_cells(panel: &AgentChatsPanel, layout: &SessionColumnLayout) 
             widget.set_width_request(crate::ui::zoom::px(layout.width(column)));
         }
     }
+}
+
+/// Sessions' empty table, as the Mac's `SessionsEmptyState`: none yet, or
+/// nothing matching with a way to clear the search.
+fn empty_state(app: &App) -> gtk::Box {
+    use crate::models::{
+        SESSIONS_CLEAR_SEARCH, SESSIONS_EMPTY, SESSIONS_EMPTY_DETAIL, SESSIONS_NO_MATCHES,
+    };
+    let root = vbox(8, &["sessions-empty"]);
+    root.set_halign(gtk::Align::Center);
+    crate::ui::zoom::margins(&root, 48, 0, 48, 0);
+    let searching = !app.with_state(|state| state.session_search.trim().is_empty());
+    if searching {
+        root.append(&widgets::icon("system-search-symbolic", 20));
+        root.append(&text(SESSIONS_NO_MATCHES, &["placeholder-title"]).centered());
+        let clear = widgets::button(
+            SESSIONS_CLEAR_SEARCH,
+            &[],
+            app.on(|app| app.set_session_search("")),
+        );
+        clear.set_halign(gtk::Align::Center);
+        root.append(&clear);
+    } else {
+        root.append(&text(SESSIONS_EMPTY, &["placeholder-title"]).centered());
+        let detail = text(SESSIONS_EMPTY_DETAIL, &["secondary"]).wrapped().centered();
+        detail.set_max_width_chars(48);
+        root.append(&detail);
+    }
+    root
 }
