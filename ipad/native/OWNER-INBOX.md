@@ -83,6 +83,9 @@ approval class is gated except `pr_ops`, `external_comms` and `prompt_approval`,
 so a new class is gated until someone decides otherwise. Those three, and
 questions, are gated too when the target, question or an option names a merge,
 deploy, delete, release, secret, IAM or production. See `needsConfirmation`.
+A gated decision waiting for its Review does not hold the other cards back:
+deciding another card returns it to the list unsent, since nothing gated is sent
+without the Review, and the new decision goes ahead.
 
 **Yes/no questions** are recognised in `OwnerYesNo.swift`:
 

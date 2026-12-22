@@ -294,8 +294,9 @@ extension OwnerApprovalServing {
     /// Rows whose decision is held or on its way. A failed one returns to the list.
     @Published private(set) var leaving: Set<String> = []
     var waiting: [OwnerApprovalRequest] { items.filter { !leaving.contains($0.id) && $0.id != review?.card.request.id } }
-    /// A gated decision stays up until it is confirmed or undone; others give way to the next swipe.
-    var canDecide: Bool { !needsRefresh && supportsDecisions && held?.needsConfirmation != true && (review == nil || held != nil) }
+    /// The next card can always be decided. A routine decision still in its window is sent at
+    /// once; a gated one waiting for its Review goes back to the list unsent (see `decide`).
+    var canDecide: Bool { !needsRefresh && supportsDecisions && (review == nil || held != nil) }
     var undoWindow: Duration
     private var running: Held?
     private var tail: Task<Void, Never>?
@@ -355,11 +356,14 @@ extension OwnerApprovalServing {
 
     /// The one way a card decides. The row leaves at once and Undo shows; after the
     /// window, the prepared single-use card is confirmed. Gated actions stop at the
-    /// prepared card until the person confirms it. Another decision ends the window early.
+    /// prepared card until the person confirms it. Another decision ends the window early,
+    /// and takes the place of a gated one still waiting for its Review: that one returns to
+    /// the list unsent, since nothing gated is sent without the Review.
     func decide(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceID: String? = nil) async {
         let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard current(generation), canDecide, items.contains(item), !leaving.contains(item.id),
               item.permits(decision, answer: answer, choiceID: choiceID, now: .now) else { return }
+        if held?.needsConfirmation == true { undo() }
         let entry = Held(item: item, decision: decision, answer: answer, choiceID: choiceID)
         let started = generation
         let deadline = ContinuousClock.now + undoWindow
