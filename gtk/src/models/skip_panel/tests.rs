@@ -145,7 +145,7 @@ fn an_action_says_what_it_opens() {
         ),
         "Open fix-ci"
     );
-    assert_eq!(skip_action_done("Open fix-ci"), "Skip: Open fix-ci");
+    assert_eq!(skip_action_done("Open fix-ci"), "Orchestrator: Open fix-ci");
 }
 
 #[test]
@@ -421,7 +421,7 @@ fn a_failed_question_is_taken_back_and_actions_are_noted() {
         &action,
         Some(skip_action_done("Open sessions")),
     );
-    assert_eq!(panel.thread().unwrap().done[1], "Skip: Open sessions");
+    assert_eq!(panel.thread().unwrap().done[1], "Orchestrator: Open sessions");
     assert!(panel.thread().unwrap().actions.is_empty());
 }
 

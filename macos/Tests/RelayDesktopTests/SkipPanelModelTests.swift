@@ -305,7 +305,7 @@ final class SkipPanelModelTests: XCTestCase {
         _ = try? await model.askSpoken("Find fix-ci")
         XCTAssertEqual(performed.map(\.kind), [.searchSessions])
         XCTAssertEqual(performed.first?.query, "fix-ci")
-        XCTAssertEqual(model.threads[page.key]?.done, ["Skip: Search sessions for “fix-ci”"])
+        XCTAssertEqual(model.threads[page.key]?.done, ["Orchestrator: Search sessions for “fix-ci”"])
     }
 
     func testAnotherAccountOrWorkspaceEndsTheCallAndReportsItOnce() async {
