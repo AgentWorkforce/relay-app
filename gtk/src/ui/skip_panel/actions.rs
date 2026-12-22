@@ -41,6 +41,20 @@ impl App {
 
     /// Opens the conversation or session Skip named by `id`: the row's
     /// key, its session id, or `source:session_id`.
+    /// Opens the session a Skip citation names, unless it was hidden since;
+    /// one not listed here yet is searched for on Sessions. The Mac's
+    /// `AppModel.openSkipCitation` does the same.
+    pub(in crate::ui) fn open_skip_citation(&self, key: &str) {
+        if self.session_hidden(key) {
+            return;
+        }
+        if !self.open_skip_session(Some(key)) {
+            let session_id = key.split_once(':').map_or(key, |(_, id)| id);
+            self.go(Page::Sessions);
+            self.set_session_search(session_id);
+        }
+    }
+
     pub(in crate::ui) fn open_skip_session(&self, id: Option<&str>) -> bool {
         let Some(id) = id else {
             return false;

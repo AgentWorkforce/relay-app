@@ -2100,6 +2100,16 @@ final class AppModel {
             || performSkipAction(SkipAppAction(kind: .openSession, sessionId: sessionId))
     }
 
+    /// Opens the session a Skip citation names, unless it was hidden since;
+    /// one not listed here yet is searched for on Sessions.
+    func openSkipCitation(_ key: String) {
+        guard !hiddenSessionIDs.contains(key) else { return }
+        let sessionID = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? key
+        if !performSkipAction(SkipAppAction(kind: .openSession, sessionId: key)) {
+            showLocalSessions(search: sessionID)
+        }
+    }
+
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }
         selectedLocalSession = nil

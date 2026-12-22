@@ -182,6 +182,7 @@ methods! {
     SkipPanelAskStream = "skip_panel.ask_stream", SkipAskParams => skip_panel::SkipAskStream;
     SkipPanelAskRead = "skip_panel.ask_read", SkipAskReadParams => skip_panel::SkipAskProgress;
     SkipPanelAskCancel = "skip_panel.ask_cancel", SkipAskCancelParams => Done;
+    SkipPanelEvidence = "skip_panel.evidence", SkipEvidenceParams => skip_panel::SkipEvidence;
 
     // Contractor access.
     ContractorsStatus = "contractors.status", NoParams => ContractorStatus;

@@ -213,6 +213,12 @@ pub struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     pub done: Vec<String>,
     pub asking: bool,
+    /// The sessions Skip's `[S3]` citations name in this conversation, by
+    /// handle; a session keeps its handle for the whole conversation.
+    pub references: std::collections::BTreeMap<
+        String,
+        agent_relay_desktop_core::contract::skip_panel::SkipEvidenceReference,
+    >,
     pub error: Option<String>,
     /// First summaries that failed in a row, and when the last one did:
     /// a failed first summary is tried again on a backoff.
@@ -487,6 +493,8 @@ fn relative(at_ms: i64, now_ms: i64) -> String {
 
 mod data;
 pub use data::*;
+mod evidence;
+pub use evidence::*;
 
 #[cfg(test)]
 mod tests;

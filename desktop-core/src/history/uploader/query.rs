@@ -32,6 +32,30 @@ impl Uploader {
         Ok(self.runner.run(args, Some(timeouts::SESSIONS)).await?)
     }
 
+    /// Skip's session digests for a period, read from the session index
+    /// under the history reader, so a reset never races the read.
+    pub async fn skip_digests(
+        &self,
+        home: PathBuf,
+        since_ms: i64,
+        until_ms: Option<i64>,
+    ) -> Result<Vec<crate::skip_panel::evidence::Digest>, RpcError> {
+        let reader = self.history_reader().await?;
+        let install = self.install().ok_or_else(not_connected)?;
+        let directory = PathBuf::from(install.directory.ok_or_else(not_connected)?);
+        tokio::task::spawn_blocking(move || {
+            let _reader = reader;
+            crate::skip_panel::evidence::read_index(
+                &directory.join("history.db"),
+                &home,
+                since_ms,
+                until_ms,
+            )
+        })
+        .await
+        .map_err(|_| query_failed())?
+    }
+
     pub(crate) async fn naming_checkpoint(
         &self,
         source: &str,
