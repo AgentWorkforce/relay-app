@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows** — When spawning an agent through Relay MCP, you can choose its model and reasoning effort. Check the target’s supported settings for each harness, or leave either setting out to keep its default.
+
 - **macOS: Agent Relay tools work across concurrent Antigravity chats.** When Antigravity keeps several conversations open, each chat can use its own Relay MCP tools. Agent Relay checks the helper's stdio pipes against Antigravity before accepting the chat ID. On Linux and Windows, MCP calls with several open conversations still report that chat verification is unavailable.
 - **macOS and Linux: Antigravity socket commands keep working beside long turns.** A sibling chat whose current turn exceeds 256 KiB no longer makes `agent-relay-probe` reject every chat. Windows still identifies socket callers only when Antigravity has one conversation open.
 
