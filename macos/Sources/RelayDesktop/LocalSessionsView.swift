@@ -92,11 +92,23 @@ struct LocalSessionsView: View {
                 SessionHeaderSearch(relay: relay)
                 SavedSessionViewControls()
                 SessionFilterMenu()
+                if model.skipPanel.isEnabled {
+                    Button { model.showsSessionsAsk.toggle() } label: {
+                        Image(systemName: "point.3.connected.trianglepath.dotted").zoomFont(size: 14)
+                    }
+                    .buttonStyle(SessionDisplayButtonStyle())
+                    .help("Ask the Orchestrator about these sessions")
+                    .accessibilityLabel("Ask the Orchestrator about these sessions")
+                    .accessibilityAddTraits(model.showsSessionsAsk ? .isSelected : [])
+                }
                 Button { display.toggle() } label: { Label("Display", systemImage: "slider.horizontal.3").zoomFont(size: 14, weight: .regular) }
                     .buttonStyle(SessionDisplayButtonStyle())
                     .popover(isPresented: $display) { displayOptions }
             }.zoomPadding(.horizontal, 18).zoomPadding(.top, 24).zoomPadding(.bottom, 16)
-            AskOrchestratorBar(scope: "these \(rows.count) sessions", rows: rows)
+            if model.showsSessionsAsk {
+                AskOrchestratorBar(scope: "these \(rows.count) sessions", rows: rows, focusOnAppear: true)
+                    .zoomPadding(.bottom, 12)
+            }
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     VStack(spacing: 0) {

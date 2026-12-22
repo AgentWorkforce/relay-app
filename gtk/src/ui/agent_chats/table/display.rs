@@ -68,9 +68,16 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
     ask.set_placeholder_text(Some("Ask the Orchestrator about these sessions…"));
+    widgets::name(&ask, "Ask the Orchestrator about these sessions");
     let draft_owner = track_ask_owner(app, &ask);
+    let card = crate::ui::orchestrator_ask::InlineCard::build();
+    app.connect_inline_card(&card);
+    let area = widgets::vbox(8, &[]);
+    area.set_hexpand(true);
+    area.append(&ask);
+    area.append(&card.root);
     let send = std::rc::Rc::new(app.on({
-        let ask = ask.clone();
+        let (ask, card) = (ask.clone(), card.clone());
         move |app| {
             if draft_owner.borrow().as_ref()
                 != Some(&(
@@ -81,66 +88,67 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
                 ask.set_text("");
                 return;
             }
-            if ask.text().trim().is_empty() || !app.skip_enabled() {
+            let question = ask.text().trim().to_string();
+            if question.is_empty() || !app.skip_enabled() {
                 return;
             }
             let filter = app.with_state(|state| state.session_search.clone());
-            let title = if filter.is_empty() {
-                "All sessions"
-            } else {
-                &filter
-            };
+            let title = if filter.is_empty() { "All sessions".to_string() } else { filter.clone() };
             let scope = crate::models::OrchestratorScope {
                 kind: "Sessions".into(),
-                title: title.into(),
+                title: title.clone(),
                 reference: format!("[Sessions filter: {title}]"),
             };
-            if let Some(shell) = app.shell() {
-                let visible = shell.agent_chats.keys.borrow().clone();
-                let rows: Vec<_> = app
-                    .session_rows()
-                    .into_iter()
-                    .filter(|row| visible.contains(&row.key()) && !app.session_hidden(&row.key()))
-                    .take(60)
-                    .collect();
-                shell.skip.captured_context.borrow_mut().insert(
-                    scope.reference.clone(),
-                    crate::models::skip_sessions_page(
-                        &rows,
-                        &filter,
-                        chrono::Utc::now().timestamp_millis(),
-                    )
-                    .text,
-                );
-                shell.skip.captured_session_keys.borrow_mut().insert(
-                    scope.reference.clone(),
-                    rows.iter().map(|row| row.key()).collect(),
-                );
-                {
-                    let mut scopes = shell.skip.scopes.borrow_mut();
-                    if !scopes.contains(&scope) {
-                        scopes.push(scope);
-                    }
-                }
-                shell
-                    .skip
-                    .entry
-                    .set_text(&crate::models::skip_direct_restored(
-                        &ask.text(),
-                        &shell.skip.entry.text(),
-                    ));
+            let Some(shell) = app.shell() else {
+                return;
+            };
+            let visible = shell.agent_chats.keys.borrow().clone();
+            let rows: Vec<_> = app
+                .session_rows()
+                .into_iter()
+                .filter(|row| visible.contains(&row.key()) && !app.session_hidden(&row.key()))
+                .take(60)
+                .collect();
+            let context = crate::models::skip_sessions_page(&rows, &filter, chrono::Utc::now().timestamp_millis()).text;
+            shell
+                .skip
+                .captured_session_keys
+                .borrow_mut()
+                .insert(scope.reference.clone(), rows.iter().map(|row| row.key()).collect());
+            let asked = app.ask_inline(&card, crate::ui::orchestrator_ask::InlineQuestion {
+                question: &question,
+                subtitle: title,
+                scope,
+                context,
+                about: String::new(),
+                thinking: "Looking at these sessions…",
+            });
+            if asked {
+                ask.set_text("");
             }
-            app.go(crate::ui::state::Page::Home);
-            ask.set_text("");
         }
     }));
     let action = send.clone();
     ask.connect_activate(move |_| action());
-    panel.toolbar.append(&ask);
-    panel
-        .toolbar
-        .append(&widgets::button("Ask", &["flat"], move || send()));
+    panel.toolbar.append(&area);
     panel.search_controls.append(&filter_menu(app, panel));
+    // The Orchestrator, between Filter and Display, opens the question.
+    let toggle = panel.ask_toggle.clone();
+    toggle.set_child(Some(&widgets::glyph("point.3.connected.trianglepath.dotted", 14, "secondary")));
+    toggle.add_css_class("flat");
+    toggle.set_tooltip_text(Some("Ask the Orchestrator about these sessions"));
+    widgets::name(&toggle, "Ask the Orchestrator about these sessions");
+    widgets::action_cursor(&toggle);
+    let (toolbar, field, card) = (panel.toolbar.clone(), ask.clone(), card.clone());
+    toggle.connect_toggled(move |toggle| {
+        toolbar.set_visible(toggle.is_active());
+        if toggle.is_active() {
+            field.grab_focus();
+        } else {
+            crate::ui::orchestrator_ask::dismiss_inline(&card);
+        }
+    });
+    panel.search_controls.append(&toggle);
     let display = gtk::MenuButton::new();
     display.set_label("Display");
     display.add_css_class("flat");

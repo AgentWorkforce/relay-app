@@ -71,7 +71,7 @@ pub struct ChatPage {
     pub thread: Thread,
     ask: gtk::Entry,
     ask_root: widgets::Column,
-    ask_card: ask::InlineCard,
+    ask_card: crate::ui::orchestrator_ask::InlineCard,
     /// The request waiting on you from this session (spec Part B §2).
     pub request: gtk::Box,
     pub(super) request_drawn: RefCell<String>,

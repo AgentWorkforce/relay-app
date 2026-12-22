@@ -181,6 +181,8 @@ final class AppModel {
     /// The session's Ask the Orchestrator field, opened from the Orchestrator
     /// button beside Open in Terminal or with /.
     var showsSessionAsk = false
+    /// The Sessions table's Ask the Orchestrator field, from its toolbar.
+    var showsSessionsAsk = false
     var showsSessionDetails = true {
         didSet {
             if !sessionDetailsNarrow { defaults.set(showsSessionDetails, forKey: SessionDetailsLayout.openKey) }

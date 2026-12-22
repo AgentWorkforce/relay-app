@@ -7,91 +7,11 @@ pub(super) struct SessionAsk {
     pub card: InlineCard,
 }
 
-/// The answer to a question asked here, under the question: its title and
-/// the session, the answer, its actions, Continue in Orchestrator and ×.
-#[derive(Clone)]
-pub(super) struct InlineCard {
-    pub root: gtk::Box,
-    pub title: gtk::Label,
-    pub subtitle: gtk::Label,
-    pub body: gtk::Label,
-    pub actions: gtk::Box,
-    pub more: gtk::Button,
-    pub close: gtk::Button,
-    /// Suggested questions, shown while the empty field has focus.
-    pub suggestions: gtk::Box,
-    pub state: std::rc::Rc<std::cell::RefCell<Option<InlineState>>>,
-}
-
-/// The question on show and its answer so far.
-pub(super) struct InlineState {
-    pub serial: u64,
-    pub question: String,
-    pub scope: crate::models::OrchestratorScope,
-    pub owner: String,
-    /// The session asked about (`Row::key`).
-    pub row_key: String,
-    pub answer: String,
-    pub finished: bool,
-    pub failed: bool,
-    pub cancellation: crate::bridge::LocalAssistantCancellation,
-}
+use crate::ui::orchestrator_ask::InlineCard;
 
 pub(super) const SESSION_SUGGESTIONS: [&str; 2] =
     ["Summarise this session", "What else is related to this?"];
 
-impl InlineCard {
-    fn build() -> Self {
-        let root = vbox(10, &["session-ask-card"]);
-        root.set_visible(false);
-        let head = hbox(8, &[]);
-        let titles = vbox(2, &[]);
-        titles.set_hexpand(true);
-        let title = widgets::text("", &["session-ask-card-title"]);
-        title.set_wrap(true);
-        let subtitle = widgets::text("", &["session-ask-card-subtitle", "dim-label"]);
-        subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        titles.append(&title);
-        titles.append(&subtitle);
-        head.append(&titles);
-        let close = widgets::icon_button("window-close-symbolic", "Dismiss answer", &["flat"], || {});
-        close.set_valign(gtk::Align::Start);
-        head.append(&close);
-        root.append(&head);
-        let body = widgets::text("", &["session-ask-card-body"]);
-        body.set_wrap(true);
-        body.set_selectable(true);
-        root.append(&body);
-        let actions = hbox(6, &[]);
-        actions.set_visible(false);
-        root.append(&actions);
-        let more = gtk::Button::new();
-        let label = hbox(4, &[]);
-        label.append(&gtk::Label::new(Some("Continue in Orchestrator")));
-        label.append(&widgets::icon("go-next-symbolic", 14));
-        more.set_child(Some(&label));
-        more.add_css_class("flat");
-        more.add_css_class("session-ask-card-more");
-        more.set_halign(gtk::Align::Start);
-        widgets::name(&more, "Continue in Orchestrator");
-        widgets::action_cursor(&more);
-        more.set_visible(false);
-        root.append(&more);
-        let suggestions = hbox(6, &["session-ask-suggestions"]);
-        suggestions.set_visible(false);
-        Self {
-            root,
-            title,
-            subtitle,
-            body,
-            actions,
-            more,
-            close,
-            suggestions,
-            state: Default::default(),
-        }
-    }
-}
 
 impl SessionAsk {
     pub fn build() -> Self {

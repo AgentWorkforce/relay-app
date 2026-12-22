@@ -432,9 +432,27 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     assert_eq!(fields.len(), 1);
     fields[0].set_text("What needs me?");
     fields[0].emit_activate();
+    // The answer opens in place, under the question; the page stays put.
+    case.pump(|case| {
+        labels(&case.app.shell().unwrap().agent_chats.root)
+            .iter()
+            .any(|line| line.contains("Two sessions need you."))
+    });
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert!(!says(&case, "Two sessions need you."), "Nothing joins the Orchestrator until Continue");
+    let mut more = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.has_css_class("session-ask-card-more") && button.is_visible() {
+                more.push(button.clone());
+            }
+        }
+    });
+    assert_eq!(more.len(), 1);
+    more[0].emit_clicked();
     assert_eq!(case.app.page(), Page::Home);
-    shell.skip.entry.emit_activate();
     case.pump(|case| says(case, "Two sessions need you."));
+    case.pump(|case| says(case, "What needs me?"));
     let asked = &case.called("skip_panel.ask")[0];
     let context = asked["page"]["text"].as_str().unwrap();
     assert!(context.contains("title:Scoped"));

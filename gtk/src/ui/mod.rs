@@ -46,6 +46,7 @@ mod agent_chats;
 mod agent_names;
 pub mod agents_page;
 mod agent_settings_rows;
+mod orchestrator_ask;
 pub mod app;
 mod appearance_preview;
 mod auto_connect_settings;

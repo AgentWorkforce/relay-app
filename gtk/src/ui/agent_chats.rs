@@ -23,6 +23,9 @@ pub struct AgentChatsPanel {
     list: gtk::Box,
     toolbar: gtk::Box,
     pub search_controls: gtk::Box,
+    /// Between Filter and Display: opens the Orchestrator question in
+    /// `toolbar`.
+    ask_toggle: gtk::ToggleButton,
     /// The Filter button's count of entries on.
     pub filter_count: gtk::Label,
     table_header: gtk::Box,
@@ -83,6 +86,7 @@ impl AgentChatsPanel {
             list,
             toolbar,
             search_controls,
+            ask_toggle: gtk::ToggleButton::new(),
             filter_count: text("", &["badge"]),
             table_header,
             bulk,

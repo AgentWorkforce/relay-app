@@ -11,7 +11,13 @@ pub(super) use display::connect;
 use rows::{append_row, append_thread_row};
 
 pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
-    panel.toolbar.set_visible(app.skip_enabled());
+    panel.ask_toggle.set_visible(app.skip_enabled());
+    if !app.skip_enabled() {
+        panel.ask_toggle.set_active(false);
+    }
+    panel
+        .toolbar
+        .set_visible(app.skip_enabled() && panel.ask_toggle.is_active());
     let all_rows = app.session_rows();
     let range = panel.pager.range(app, all_rows.len());
     panel.pager.render(app);

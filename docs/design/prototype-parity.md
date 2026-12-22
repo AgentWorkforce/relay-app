@@ -1,0 +1,88 @@
+# Desktop prototype parity
+
+A page-by-page comparison of the desktop app with the design prototype at
+`agentrelay-desktop-prototype.vercel.app/desktop/` (`?page=…&data=demo|many|empty`).
+macOS is the reference; Linux (GTK) matches it.
+
+How the comparison is made:
+
+- Prototype: headless Chrome at 1280×800, dark, 2× (`page=orchestrator`, `inbox`,
+  `sessions`, `session`, `settings&tab=…`), plus the session's Orchestrator
+  question and answer, the Orchestrator's answer and its + menu.
+- macOS: `PrototypeParityCaptureTests` renders the real `MainWindowView` against
+  a fake core with six sessions, a transcript and three Inbox requests, at the
+  same size. Run it with `PARITY_CAPTURE_DIR=<dir> swift test --package-path
+  macos --filter PrototypeParityCaptureTests`; it skips otherwise.
+- Linux: the GTK test suite's page cases.
+
+Status: **done**, **open** (still to do), **excluded** (left out on purpose,
+with the reason), **unsupported** (the data or capability does not exist yet,
+so it is not faked).
+
+## Whole window
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Sidebar: Orchestrator, Inbox, Sessions, Saved views | done | Agents stays after Sessions: it shipped on alpha after the prototype was drawn. |
+| "+ New session" / "+ Message" at the title bar's right | excluded | Owner's instruction. Whether New session stays reachable from ⌘N and ⌘K is an open owner question. |
+| "Ask workspace" button | excluded | Removed; the owner never asked for it. |
+| Skip is called the Orchestrator everywhere in the apps | done | macOS and GTK strings and their tests. |
+| Skip in desktop-core's own messages and the assistant's prompt | open | Waits on the outcome-context branch, which is changing those files. |
+| Prototype's demo switcher (Current / Demo, Sample data…) | excluded | A prototype-only control. |
+
+## Orchestrator
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Heading "Ask about your agents" with the mark | done | |
+| Rotating last word (agents, sessions, tasks, overlaps, team, spend; 2.6 s; slide up and fade; width eases; off with Reduce Motion) | open | In the home-restyle branch, to be folded in. |
+| Composer directly under the heading; Suggestions list under it (4 rows, icon, hover arrow) | open | Home-restyle branch. Ours puts Waiting for you and shortcut rows above the composer. |
+| + menu titled "Ask about": Task, Person, Agent, Session, Time with their one-line descriptions | done | Present on both platforms; restyle to the prototype's menu is in the home-restyle branch. |
+| Answer: "Worked for Ns" line, task cards with status, Open tasks / See the timeline | open | Task cards come from work groups; "See the timeline" has no timeline page in the app (unsupported). |
+| Running now panel: "N wait on you", Tasks with avatars and counts | done | Ours lists running tasks only; the empty state says so. |
+| Answers that know what got finished | open | Outcome-context branch: a per-session digest the Orchestrator answers from. |
+
+## Session
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Orchestrator button beside Open in Terminal opens "Ask the Orchestrator about this session…" | done | macOS and GTK; / also opens it. |
+| Suggestions under the empty, focused field: Summarise this session, What else is related to this? | done | |
+| "Ask @agent for a status update" suggestion | unsupported | The Orchestrator answers locally and cannot message an agent and wait for its reply; offering it would fake an answer. |
+| Answer card in place: question, session name, answer, its actions, ×, Continue in Orchestrator → | done | The page stays put; only Continue goes to the Orchestrator and carries the question and answer. |
+| "Looking at the session…" while it thinks | done | |
+| Waiting for your answer card with Answer in Inbox | done | Shipped earlier as requests in their session. |
+| Details: Session (Status, Agent, Machine, Folder), Sharing (Messages, Upload) | done | |
+
+## Sessions
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Search, Filter, Display | done | |
+| Orchestrator icon between Filter and Display instead of an always-open "Ask … about these N sessions" bar | done | Opens the question; its answer opens in place, as in a session. |
+| "Task grouping is not available yet" note above the table | open | Not in the prototype; shown when work groups are missing. To be reconsidered. |
+| Row: avatar, title, @agent and folder; Machine, Status, Updated, Messages, Upload | done | |
+
+## Inbox
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| List with search and Waiting filter beside the selected request | done | |
+| Session title and agent above the request's title | open | |
+| Approve and Deny directly under the request rather than pinned to the bottom | open | |
+| The list's search in the title bar row (no empty strip above) | open | |
+
+## Settings
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Tabs: General, Account, Agents, Starting, Messages, Sharing, Diagnostics | open | To compare one by one. |
+| Find a setting (⌘K in Settings) | done | From the find-a-setting branch. |
+
+## Pages only in the prototype
+
+| Page | Status | Notes |
+| --- | --- | --- |
+| Tasks, Task | unsupported | The app has the Agents page; a task page needs the workspace's task tree. |
+| Timeline, Report | unsupported | No data source in the app yet. |
+| Overlaps, Overlap | unsupported | Overlap detection is not in the app yet. |
