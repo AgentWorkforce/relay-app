@@ -248,7 +248,8 @@ mod tests {
             assert_eq!(
                 map_answer(cloud_http::Answer {
                     status: 422,
-                    body: json!({"error":{"code":code,"message":"secret"}})
+                    body: json!({"error":{"code":code,"message":"secret"}}),
+                    retry_after_secs: None,
                 }),
                 result_error(code)
             );
@@ -260,6 +261,7 @@ mod tests {
         let reply = map_answer(cloud_http::Answer {
             status: 422,
             body: json!({"error":{"code":"share_not_available","message":"private upstream text"}}),
+            retry_after_secs: None,
         });
         assert_eq!(reply, result_error("share_not_available"));
     }
@@ -270,6 +272,7 @@ mod tests {
             let reply = map_answer(cloud_http::Answer {
                 status: 503,
                 body: json!({"error":{"code":code,"message":"private upstream text"}}),
+                retry_after_secs: None,
             });
             assert_eq!(reply, result_error(code));
         }
@@ -281,6 +284,7 @@ mod tests {
             let reply = map_answer(cloud_http::Answer {
                 status,
                 body: json!({"error":{"code":code}}),
+                retry_after_secs: None,
             });
             assert_eq!(reply, result_error(code));
         }

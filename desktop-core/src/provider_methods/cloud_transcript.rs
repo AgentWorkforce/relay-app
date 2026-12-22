@@ -18,6 +18,7 @@ pub(super) async fn read(
         core,
         &SessionOverviewParams {
             session_id: request.session_id.clone(),
+            source: None,
         },
     )?;
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);

@@ -2108,6 +2108,17 @@ row. Unavailable integrations explain their limitation. **Not now** saves an
 empty selection. No integration is installed by background maintenance before
 this choice is saved.
 
+On macOS, Antigravity's managed MCP helper can use Relay tools while several
+conversations are open in the same app. The core verifies both ends of its
+stdio pipe pair against the trusted Antigravity runtime before accepting the
+conversation ID attached to a call. A tool shell cannot supply that pipe pair.
+Linux and Windows keep the single-open-conversation requirement for MCP calls;
+with several conversations open, chat verification is reported unavailable.
+The session socket's `agent-relay-probe` commands on macOS and Linux identify
+the caller from its live command witness even when a sibling turn has grown
+past the former 256 KiB transcript window. On Windows, socket calls still
+require one open conversation.
+
 **Settings → Providers** lists the providers and their current configuration and shared
 authentication status. **Check health** refreshes the checks. **Install**,
 **Repair**, **Reinstall** and **Uninstall** act on the selected provider's recognized
