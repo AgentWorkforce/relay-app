@@ -639,6 +639,35 @@ fn hidden_captured_session_is_dropped_before_send(runtime: &tokio::runtime::Runt
     no_skip_messages(&case);
 }
 
+fn hiding_an_unrelated_session_keeps_a_period(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let reference = "[Time: This week]".to_string();
+    shell.skip.scopes.borrow_mut().push(OrchestratorScope {
+        kind: "Time".into(),
+        title: "This week".into(),
+        reference: reference.clone(),
+    });
+    shell
+        .skip
+        .captured_context
+        .borrow_mut()
+        .insert(reference.clone(), "Stale period text".into());
+    shell
+        .skip
+        .captured_session_keys
+        .borrow_mut()
+        .insert(reference, Vec::new());
+    case.app.set_sessions_hidden(vec!["codex:noisy".into()], true);
+    send(&case, "What now?");
+    case.pump(|case| says(case, "Two sessions need you."));
+    let payload = case.called("skip_panel.ask")[0].to_string();
+    assert!(payload.contains("[Time: This week]"));
+    assert!(!payload.contains("Stale period text"));
+    no_skip_messages(&case);
+}
+
 /// With `PARITY_CAPTURE_DIR` set, saves the Orchestrator, a Sessions
 /// question answered in place, the Orchestrator after Continue, and
 /// Settings, as `capture_parity` does.
@@ -712,6 +741,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "hidden_captured_session_is_dropped_before_send",
         hidden_captured_session_is_dropped_before_send,
+    ),
+    (
+        "hiding_an_unrelated_session_keeps_a_period",
+        hiding_an_unrelated_session_keeps_a_period,
     ),
     (
         "table_ask_captures_only_the_filtered_visible_page",

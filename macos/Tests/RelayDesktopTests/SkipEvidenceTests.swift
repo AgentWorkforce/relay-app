@@ -110,6 +110,24 @@ final class SkipEvidenceTests: XCTestCase {
         XCTAssertNil(SkipEvidenceRequest.keys([OrchestratorScope(kind: "Time", title: "Today", reference: "[Time: Today]")], captured: [:], topics: nil))
     }
 
+    func testAPersonOrAgentChipNarrowsToItsOwnSessions() {
+        for kind in ["Person", "Agent"] {
+            let scope = OrchestratorScope(kind: kind, title: "Reviewer", reference: "[\(kind): @reviewer]")
+            XCTAssertEqual(SkipEvidenceRequest.keys([scope], captured: [scope.id: ["codex:two", "codex:one"]], topics: nil),
+                           ["codex:one", "codex:two"])
+            XCTAssertEqual(SkipEvidenceRequest.keys([scope], captured: [scope.id: []], topics: nil), [])
+        }
+    }
+
+    func testHidingAnUnrelatedSessionKeepsTheChosenScopes() {
+        let week = OrchestratorScope(kind: "Time", title: "This week", reference: "[Time: This week]")
+        let agent = OrchestratorScope(kind: "Agent", title: "Reviewer", reference: "[Agent: @reviewer]")
+        let captured: [String: Set<String>] = [week.id: [], agent.id: ["codex:one"]]
+        XCTAssertTrue(SkipEvidenceRequest.applies(week, captured: captured, hidden: ["codex:noisy"]))
+        XCTAssertTrue(SkipEvidenceRequest.applies(agent, captured: captured, hidden: ["codex:noisy"]))
+        XCTAssertFalse(SkipEvidenceRequest.applies(agent, captured: captured, hidden: ["codex:one"]))
+    }
+
     func testCitationsBecomeLinksThatNameTheirSession() throws {
         let one = try JSONDecoder().decode(SkipEvidenceReference.self, from: Data(#"{"handle":"S1","key":"codex:one","title":"Fix [login]"}"#.utf8))
         let two = try JSONDecoder().decode(SkipEvidenceReference.self, from: Data(#"{"handle":"S2","key":"claude:two","title":"Docs"}"#.utf8))

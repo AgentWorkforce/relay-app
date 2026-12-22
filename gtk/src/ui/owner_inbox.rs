@@ -353,8 +353,8 @@ impl App {
                     answer,
                 };
                 self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| match result {
-                    Ok(state) => app.owner_inbox_recorded(held.clone(), state),
-                    Err(error) => app.owner_inbox_refused(&held, &error),
+                    Ok(state) => app.owner_inbox_recorded(held.clone(), state, epoch),
+                    Err(error) => app.owner_inbox_refused(&held, &error, epoch),
                 });
             }
             None => {
@@ -368,14 +368,23 @@ impl App {
                     decision,
                 };
                 self.view_call::<method::OwnerInboxDecide>(params, move |app, result| match result {
-                    Ok(decided) => app.owner_inbox_recorded(held.clone(), decided.state),
-                    Err(error) => app.owner_inbox_refused(&held, &error),
+                    Ok(decided) => app.owner_inbox_recorded(held.clone(), decided.state, epoch),
+                    Err(error) => app.owner_inbox_refused(&held, &error, epoch),
                 });
             }
         }
     }
 
-    fn owner_inbox_recorded(&self, held: OwnerInboxHeld, state: OwnerInboxState) {
+    /// Whether an answer from the core still belongs to the inbox shown: a
+    /// change of account or workspace since the call drops it.
+    fn owner_inbox_current(&self, epoch: u64) -> bool {
+        self.with_state(|state| state.owner_inbox.owner_epoch() == epoch)
+    }
+
+    fn owner_inbox_recorded(&self, held: OwnerInboxHeld, state: OwnerInboxState, epoch: u64) {
+        if !self.owner_inbox_current(epoch) {
+            return;
+        }
         self.update_state(|data| {
             data.owner_inbox.record(held, chrono::Utc::now());
             data.owner_inbox.apply(state);
@@ -384,7 +393,10 @@ impl App {
     }
 
     /// A refusal keeps the request: it is selected again, with its answer.
-    fn owner_inbox_refused(&self, held: &OwnerInboxHeld, error: &CoreError) {
+    fn owner_inbox_refused(&self, held: &OwnerInboxHeld, error: &CoreError, epoch: u64) {
+        if !self.owner_inbox_current(epoch) {
+            return;
+        }
         let id = held.item.request_id.as_str();
         self.owner_inbox_failed(id, error);
         let kept = self.update_state(|state| {
@@ -415,9 +427,15 @@ impl App {
             answer,
         };
         let id = id.to_string();
-        self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| match result {
-            Ok(state) => app.owner_inbox_settled(&id, state),
-            Err(error) => app.owner_inbox_failed(&id, &error),
+        let epoch = self.with_state(|state| state.owner_inbox.owner_epoch());
+        self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| {
+            if !app.owner_inbox_current(epoch) {
+                return;
+            }
+            match result {
+                Ok(state) => app.owner_inbox_settled(&id, state),
+                Err(error) => app.owner_inbox_failed(&id, &error),
+            }
         });
     }
 
@@ -431,9 +449,15 @@ impl App {
             decision,
         };
         let id = id.to_string();
-        self.view_call::<method::OwnerInboxDecide>(params, move |app, result| match result {
-            Ok(decided) => app.owner_inbox_settled(&id, decided.state),
-            Err(error) => app.owner_inbox_failed(&id, &error),
+        let epoch = self.with_state(|state| state.owner_inbox.owner_epoch());
+        self.view_call::<method::OwnerInboxDecide>(params, move |app, result| {
+            if !app.owner_inbox_current(epoch) {
+                return;
+            }
+            match result {
+                Ok(decided) => app.owner_inbox_settled(&id, decided.state),
+                Err(error) => app.owner_inbox_failed(&id, &error),
+            }
         });
     }
 

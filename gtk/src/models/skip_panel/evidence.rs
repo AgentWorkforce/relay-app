@@ -44,8 +44,8 @@ fn members(topic: &WorkGroupTopic) -> Vec<String> {
         .collect()
 }
 
-/// The sessions a chosen Session or Task scope names; none when no scope
-/// narrows the question.
+/// The sessions a chosen Session, Person, Agent or Task scope names; none
+/// when no scope narrows the question.
 pub fn skip_evidence_keys(
     scopes: &[OrchestratorScope],
     captured: &HashMap<String, BTreeSet<String>>,
@@ -54,7 +54,7 @@ pub fn skip_evidence_keys(
     let mut keys = BTreeSet::new();
     let mut narrowed = false;
     for scope in scopes {
-        if scope.kind == "Session" {
+        if skip_scope_names_sessions(scope) {
             if let Some(ids) = captured.get(&scope.reference) {
                 narrowed = true;
                 keys.extend(ids.iter().cloned());
@@ -71,6 +71,12 @@ pub fn skip_evidence_keys(
         }
     }
     narrowed.then(|| keys.into_iter().collect())
+}
+
+/// Scopes whose chosen sessions are the question's evidence: a session, or
+/// the sessions of one person's or one agent's agents.
+pub fn skip_scope_names_sessions(scope: &OrchestratorScope) -> bool {
+    matches!(scope.kind.as_str(), "Session" | "Person" | "Agent")
 }
 
 pub fn skip_evidence_task(topic: &WorkGroupTopic) -> SkipEvidenceTask {

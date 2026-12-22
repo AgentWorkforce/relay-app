@@ -213,7 +213,6 @@ fn choices(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input, kind: 
     scroll.set_propagate_natural_height(true);
     scroll.set_max_content_height(300);
     tray.append(&scroll);
-    let evidence_keys: Vec<_> = visible_sessions(app).iter().map(|row| row.key()).collect();
     let empty = text(
         &format!("No {} context available.", kind.to_lowercase()),
         &["ask-tray-empty"],
@@ -234,7 +233,7 @@ fn choices(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input, kind: 
         })
         .unwrap_or_default();
     let mut rows = Vec::new();
-    for (title, hint, detail, reference) in values {
+    for (title, hint, detail, reference, evidence_keys) in values {
         let chosen = picked.contains(&reference);
         let choice = row(
             None,
@@ -245,7 +244,6 @@ fn choices(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input, kind: 
         let (entry, tray, plus, app) = (entry.clone(), tray.clone(), plus.clone(), app.clone());
         let identity = identity.clone();
         let label = format!("{title} {hint}").to_lowercase();
-        let evidence_keys = evidence_keys.clone();
         choice.connect_clicked(move |_| {
             if !current(&app, &identity, generation) {
                 close(&app, &tray, &plus);
@@ -306,9 +304,10 @@ fn current(app: &App, identity: &str, generation: u64) -> bool {
         && app.with_state(|state| state.generation == generation)
 }
 
-/// Each option's name, its short hint, the evidence Skip is given and its
-/// reference.
-fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
+/// Each option's name, its short hint, the evidence Skip is given, its
+/// reference and the sessions that evidence names (none for a period or a
+/// task, whose text is read again when the question is sent).
+fn references(app: &App, kind: &str) -> Vec<(String, String, String, String, Vec<String>)> {
     let visible = visible_sessions(app);
     let now = chrono::Utc::now();
     match kind {
@@ -319,7 +318,7 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
                     .filter_map(|group| {
                         crate::models::orchestrator_task_evidence(group, &visible, now)
                     })
-                    .map(|(scope, detail)| (scope.title, String::new(), detail, scope.reference))
+                    .map(|(scope, detail)| (scope.title, String::new(), detail, scope.reference, Vec::new()))
                     .collect();
             }
             Vec::new()
@@ -334,6 +333,8 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
             agents
                 .into_iter()
                 .map(|agent| {
+                    let rows =
+                        crate::models::orchestrator_roster_rows(agent, &state.roster, &visible);
                     (
                         agent.name.clone(),
                         if kind == "Agent" {
@@ -344,20 +345,13 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
                         format!(
                             "{}\n{}",
                             agent.description,
-                            crate::models::orchestrator_metadata(
-                                &crate::models::orchestrator_roster_rows(
-                                    agent,
-                                    &state.roster,
-                                    &visible
-                                ),
-                                None,
-                                now
-                            )
+                            crate::models::orchestrator_metadata(&rows, None, now)
                         ),
                         format!(
                             "[{kind}: @{}]",
                             agent.address.as_ref().unwrap_or(&agent.name)
                         ),
+                        rows.iter().map(|row| row.key()).collect(),
                     )
                 })
                 .collect()
@@ -395,6 +389,7 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
                     hint,
                     crate::models::skip_session_page(&row, &[]).text,
                     reference,
+                    vec![row.key()],
                 )
             })
             .collect(),
@@ -406,6 +401,7 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String)> {
                     String::new(),
                     crate::models::orchestrator_metadata(&visible, Some(time), now),
                     format!("[Time: {time}]"),
+                    Vec::new(),
                 )
             })
             .collect(),

@@ -677,7 +677,11 @@ final class SkipPanelModel {
     private func preparedLocalContext(taskTopics: [WorkGroupTopic]?, hidden: Set<String> = []) -> ([OrchestratorScope], String?) {
         if !hidden.isEmpty, page?.key == "local-assistant" { show(visiblePage(owner: identity, hidden: hidden)) }
         let visible = visibleSessionRows.filter { !hidden.contains($0.id) }
-        let context = scopes.filter { capturedSessionIDs[$0.id, default: []].isDisjoint(with: hidden) }.map { scope -> OrchestratorScope in
+        let context = scopes.filter { SkipEvidenceRequest.applies($0, captured: capturedSessionIDs, hidden: hidden) }.map { scope -> OrchestratorScope in
+            if scope.kind == "Time" {
+                capturedContext[scope.id] = OrchestratorEvidence.metadata(visible, period: scope.title)
+                return scope
+            }
             guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
             let id = String(scope.reference.dropFirst("work-group:".count))
             if let group = taskTopics?.first(where: { $0.id == id }),

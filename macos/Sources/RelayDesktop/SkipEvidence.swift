@@ -20,13 +20,13 @@ enum SkipEvidenceRequest {
         return (label, calendar.dateInterval(of: component, for: now)?.start ?? now)
     }
 
-    /// The sessions a chosen Session or Task scope names; nil when none
-    /// narrows the question.
+    /// The sessions a chosen Session, Person, Agent or Task scope names; nil
+    /// when none narrows the question.
     static func keys(_ scopes: [OrchestratorScope], captured: [String: Set<String>], topics: [WorkGroupTopic]?) -> [String]? {
         var keys = Set<String>()
         var narrowed = false
         for scope in scopes {
-            if scope.kind == "Session", let ids = captured[scope.id] {
+            if SkipEvidenceRequest.namesSessions(scope), let ids = captured[scope.id] {
                 narrowed = true
                 keys.formUnion(ids)
             } else if scope.kind == "Task", scope.reference.hasPrefix("work-group:") {
@@ -36,6 +36,19 @@ enum SkipEvidenceRequest {
             }
         }
         return narrowed ? keys.sorted() : nil
+    }
+
+    /// Scopes whose chosen sessions are the question's evidence: a session,
+    /// or the sessions of one person's or one agent's agents.
+    static func namesSessions(_ scope: OrchestratorScope) -> Bool {
+        ["Session", "Person", "Agent"].contains(scope.kind)
+    }
+
+    /// Whether a chosen scope still applies: one whose captured text names a
+    /// session hidden since is dropped. A period or a task names none; its
+    /// text is read again when the question is sent.
+    static func applies(_ scope: OrchestratorScope, captured: [String: Set<String>], hidden: Set<String>) -> Bool {
+        captured[scope.id, default: []].isDisjoint(with: hidden)
     }
 
     static func members(_ topic: WorkGroupTopic) -> [String] {

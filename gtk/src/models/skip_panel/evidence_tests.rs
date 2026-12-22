@@ -134,3 +134,28 @@ fn hidden_sessions_and_scopes_shape_the_request() {
         "Codex couldn't answer (Sign in to Codex.), so here is what the session index shows.\n\n- [S1] (not running): Merged."
     );
 }
+
+#[test]
+fn a_person_or_agent_chip_narrows_to_its_own_sessions() {
+    for kind in ["Person", "Agent"] {
+        let scope = OrchestratorScope {
+            kind: kind.into(),
+            title: "Reviewer".into(),
+            reference: format!("[{kind}: @reviewer]"),
+        };
+        let captured = HashMap::from([(
+            scope.reference.clone(),
+            BTreeSet::from(["codex:two".to_string(), "codex:one".to_string()]),
+        )]);
+        assert_eq!(
+            skip_evidence_keys(std::slice::from_ref(&scope), &captured, &[]),
+            Some(vec!["codex:one".to_string(), "codex:two".to_string()])
+        );
+    }
+    let time = OrchestratorScope {
+        kind: "Time".into(),
+        title: "This week".into(),
+        reference: "[Time: This week]".into(),
+    };
+    assert_eq!(skip_evidence_keys(&[time], &HashMap::new(), &[]), None);
+}

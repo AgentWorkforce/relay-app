@@ -168,20 +168,22 @@ struct AskContextTray: View {
 
     private func choices(_ kind: AskContextKind) -> [Choice] {
         let visible = model.skipPanel.visibleSessions(owner: model.readIdentity).filter { !model.hiddenSessionIDs.contains($0.id) }
-        let dependencies = Set(visible.map(\.id))
         switch kind {
         case .task:
             return (model.workGroupTopics ?? []).compactMap { topic in
                 guard let (scope, detail) = OrchestratorEvidence.task(topic, visible: visible) else { return nil }
-                return Choice(id: topic.id, title: scope.title, hint: "", detail: detail, reference: scope.reference, sessionIDs: dependencies)
+                return Choice(id: topic.id, title: scope.title, hint: "", detail: detail, reference: scope.reference, sessionIDs: [])
             }
         case .person, .agent:
             return model.relay.roster.filter { $0.kind == (kind == .person ? "human" : "agent") }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-                .map { agent in Choice(id: agent.address ?? agent.name, title: agent.name,
-                    hint: kind == .agent ? (agent.provider ?? "") : "",
-                    detail: agent.description + "\n" + OrchestratorEvidence.metadata(OrchestratorEvidence.rosterRows(agent, roster: model.relay.roster, visible: visible)),
-                    reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]", sessionIDs: dependencies) }
+                .map { agent in
+                    let rows = OrchestratorEvidence.rosterRows(agent, roster: model.relay.roster, visible: visible)
+                    return Choice(id: agent.address ?? agent.name, title: agent.name,
+                        hint: kind == .agent ? (agent.provider ?? "") : "",
+                        detail: agent.description + "\n" + OrchestratorEvidence.metadata(rows),
+                        reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]", sessionIDs: Set(rows.map(\.id)))
+                }
         case .session:
             return visible.map {
                 Choice(id: $0.id, title: $0.title,
@@ -190,7 +192,7 @@ struct AskContextTray: View {
                        reference: "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]", sessionIDs: [$0.id])
             }
         case .time:
-            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, hint: "", detail: OrchestratorEvidence.metadata(visible, period: $0), reference: "[Time: \($0)]", sessionIDs: dependencies) }
+            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, hint: "", detail: OrchestratorEvidence.metadata(visible, period: $0), reference: "[Time: \($0)]", sessionIDs: []) }
         }
     }
 }

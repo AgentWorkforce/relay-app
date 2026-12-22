@@ -195,7 +195,20 @@ impl App {
                     .is_some_and(|keys| keys.iter().any(|key| self.session_hidden(key)))
             })
             .map(|scope| {
-                if scope.kind == "Task" {
+                if scope.kind == "Time" {
+                    // A period names no session: its text is read again so
+                    // a session hidden since is left out.
+                    let visible = super::context::visible_sessions(self);
+                    shell.skip.captured_context.borrow_mut().insert(
+                        scope.reference.clone(),
+                        crate::models::orchestrator_metadata(
+                            &visible,
+                            Some(&scope.title),
+                            chrono::Utc::now(),
+                        ),
+                    );
+                    scope.clone()
+                } else if scope.kind == "Task" {
                     let (current, detail) = super::context::task_evidence(self, scope);
                     shell
                         .skip
