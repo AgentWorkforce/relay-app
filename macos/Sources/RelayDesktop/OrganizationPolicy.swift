@@ -54,10 +54,10 @@ struct EnforcedUploadPolicyRow: View {
                 .zoomFrame(width: 24, height: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(mode.title)
+                Text(mode.rowTitle)
                     .zoomFont(.body, weight: .medium)
                     .foregroundStyle(CloudTheme.foreground)
-                Text(mode.explanation)
+                Text(mode.rowNote)
                     .zoomFont(.footnote)
                     .foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)

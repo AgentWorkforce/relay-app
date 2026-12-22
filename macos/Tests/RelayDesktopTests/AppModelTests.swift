@@ -1035,7 +1035,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
         XCTAssertTrue(ready)
-        model.showSettingsWindow(.about)
+        model.showSettingsWindow(.diagnostics)
 
         core.setStatus(FakeCore.snapshot(revision: 3, account: ["state": "pending_approval", "phase": "waiting_for_browser"]))
         let waiting = await eventually { model.phase == .waitingForBrowser }

@@ -5,9 +5,11 @@
 
 use agent_relay_node::relay::contract::agents::history_retention::{CHOICES, DEFAULT_DAYS, FOREVER};
 
-pub const HISTORY_RETENTION_SECTION: &str = "Session history";
-pub const HISTORY_RETENTION_TITLE: &str = "Keep session history";
-pub const HISTORY_RETENTION_DETAIL: &str = "How long this computer keeps the sessions Agent Relay finds. Older sessions are removed from this computer; copies already uploaded to your workspace are not affected.";
+/// Sharing & privacy's section, as the design names it ("On this Mac" there).
+pub const HISTORY_RETENTION_SECTION: &str = "On this computer";
+pub const HISTORY_RETENTION_TITLE: &str = "Keep session history for";
+pub const HISTORY_RETENTION_DETAIL: &str =
+    "Older sessions are removed from this computer. Uploaded copies stay.";
 
 /// The choices Settings offers, in order, with their labels.
 pub fn history_retention_choices() -> Vec<(u32, String)> {

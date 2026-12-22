@@ -32,10 +32,16 @@ struct RequestDiagnosticsView: View {
                 }
                 Divider()
             }
-            HStack {
-                Text("Requests").zoomFont(size: 14, weight: .medium)
+            HStack(spacing: 10) {
+                Text(DiagnosticsPageCopy.requests).zoomFont(size: 14, weight: .medium)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Toggle("Failures only", isOn: $failuresOnly).toggleStyle(.checkbox)
+                Text(DiagnosticsPageCopy.failuresOnly).zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                    .accessibilityHidden(true)
+                Toggle(DiagnosticsPageCopy.failuresOnly, isOn: $failuresOnly)
+                    .labelsHidden()
+                    .toggleStyle(SessionTableSwitchStyle())
+                    .actionCursor()
             }
             if let error = model.requestLogError {
                 Text(error).zoomFont(.caption).foregroundStyle(CloudTheme.warning)

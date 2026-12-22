@@ -96,7 +96,52 @@ final class SettingsLayoutTests: XCTestCase {
         XCTAssertEqual(SettingsPane.sharing.destination, .sharing)
         XCTAssertEqual(panes.count, Set(panes).count)
         XCTAssertEqual(groups.first { $0.title == "Relay" }?.panes, [.relay, .starting])
-        XCTAssertEqual(groups.first { $0.title == "Account & app" }?.panes, [.sharing, .account, .about, .diagnostics])
+        XCTAssertEqual(groups.first { $0.title == "Account & app" }?.panes, [.sharing, .account, .diagnostics])
+    }
+
+    /// Updates moved into General: there is no Updates page, and whatever
+    /// still names the old pane (the core's skip actions, an old Find a
+    /// setting key) opens General.
+    func testTheOldUpdatesPaneOpensGeneral() {
+        XCTAssertFalse(SettingsPane.allCases.map(\.title).contains("Updates"))
+        XCTAssertNil(SettingsPane(rawValue: "about"))
+        XCTAssertEqual(SettingsPane.named("about"), .general)
+        XCTAssertEqual(SettingsPane.named("diagnostics"), .diagnostics)
+        XCTAssertNil(SettingsPane.named("secrets"))
+        for (label, page) in CommandMenu.settingsIndex {
+            XCTAssertNotNil(SettingsPane(rawValue: page), "\(label) is on a page the sidebar has")
+        }
+        XCTAssertEqual(CommandMenu.settingsIndex.first { $0.label == "Include beta releases" }?.page, "general")
+        let defaults = UserDefaults(suiteName: "settings-about-\(UUID())")!
+        let model = AppModel(client: CoreClient(socketPath: "/unused"), service: FakeService(status: .enabled),
+                             manageSystemServices: false, defaults: defaults)
+        XCTAssertTrue(model.performSkipAction(SkipAppAction(kind: .openSettings, pane: "about")))
+        XCTAssertEqual(model.page, .settings(.general))
+    }
+
+    /// More starts collapsed: only its row takes space until it is clicked.
+    func testMoreStartsCollapsedAndShowsItsContentWhenOpened() {
+        let content = { Color.clear.frame(height: 400) }
+        let collapsed = NSHostingView(rootView: SettingsMoreDisclosure(content: content).frame(width: 640))
+        let expanded = NSHostingView(rootView: SettingsMoreDisclosure(expanded: true, content: content).frame(width: 640))
+        XCTAssertLessThan(collapsed.fittingSize.height, 60)
+        XCTAssertGreaterThan(expanded.fittingSize.height, 400)
+        XCTAssertEqual(SettingsMoreCopy.title, "More")
+    }
+
+    /// Sharing & privacy, Account and Diagnostics use the design's words.
+    func testSettingsPagesUseTheDesignsWords() {
+        XCTAssertEqual(SharingMode.displayOrder.map(\.rowTitle),
+                       ["Only sessions I choose", "New sessions", "All sessions, old and new"])
+        XCTAssertEqual(SharingMode.selected.rowNote, "New sessions stay on this Mac until you turn on Upload for them.")
+        XCTAssertEqual(UploadSessionsCopy.description(independent: false),
+                       "Uploaded sessions can be read by your workspace. Sessions on the relay always upload.")
+        XCTAssertEqual(HistoryRetentionCopy.section, "On this Mac")
+        XCTAssertEqual(HistoryRetentionCopy.title, "Keep session history for")
+        XCTAssertEqual(ReportsCopy.title, "Share usage and error reports")
+        XCTAssertEqual(AccountPageCopy.checkNow, "Check now")
+        XCTAssertEqual(DiagnosticsPageCopy.copyReport, "Copy report")
+        XCTAssertEqual(CallerRequestsCopy.title, "Waiting for your approval")
     }
 
     func testSettingsTextContrastInBothAppearances() throws {
@@ -181,7 +226,7 @@ final class SettingsLayoutTests: XCTestCase {
         defer { model.shutdown(); core.stop(); defaults.removePersistentDomain(forName: suite) }
         for dark in [true, false] {
             for width in [900.0, 1200.0] {
-                for page in [SettingsPane.account, .general, .about, .diagnostics, .sharing, .relay, .opening].map(DesktopPage.settings) + [.sessions] {
+                for page in [SettingsPane.account, .general, .diagnostics, .sharing, .relay, .opening].map(DesktopPage.settings) + [.sessions] {
                     model.page = page
                     let name = { if case .settings(let pane) = page { return pane.rawValue }; return "sessions" }()
                     let view = WorkspaceShell(relay: model.relay, updater: updater) {

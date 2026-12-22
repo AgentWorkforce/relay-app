@@ -33,9 +33,9 @@ final class CommandMenuTests: XCTestCase {
 
     func testFindASettingSearchesTitlesAndPages() {
         let items = CommandMenu.settingGroups(query: "beta").flatMap(\.items)
-        XCTAssertEqual(items, [.setting("Include beta releases", page: "about")])
-        XCTAssertEqual(items[0].hint, "Updates")
-        XCTAssertTrue(CommandMenu.settingGroups(query: "sharing").flatMap(\.items).contains(.setting("Upload policy", page: "sharing")))
+        XCTAssertEqual(items, [.setting("Include beta releases", page: "general")])
+        XCTAssertEqual(items[0].hint, "General")
+        XCTAssertTrue(CommandMenu.settingGroups(query: "sharing").flatMap(\.items).contains(.setting("Upload sessions", page: "sharing")))
         XCTAssertTrue(CommandMenu.settingGroups(query: "zzz").isEmpty)
         XCTAssertEqual(CommandMenu.settingGroups(query: "").first?.items.count, CommandMenu.settingsIndex.count)
     }

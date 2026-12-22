@@ -5,9 +5,10 @@ import Foundation
 /// computer keeps local session history, and the note that history not yet
 /// uploaded is kept longer.
 public enum HistoryRetentionCopy {
-    public static let section = "Session history"
-    public static let title = "Keep session history"
-    public static let detail = "How long this computer keeps the sessions Agent Relay finds. Older sessions are removed from this computer; copies already uploaded to your workspace are not affected."
+    /// Sharing & privacy's section, as the design names it.
+    public static let section = "On this Mac"
+    public static let title = "Keep session history for"
+    public static let detail = "Older sessions are removed from this Mac. Uploaded copies stay."
     /// Days kept unless changed.
     public static let defaultDays = 30
     /// The setting's value for keeping history forever.

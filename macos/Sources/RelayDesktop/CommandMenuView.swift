@@ -131,7 +131,7 @@ struct CommandMenuView: View {
                 model.openSessionFromMenu(row)
             }
         case .setting(_, let page):
-            model.page = .settings(SettingsPane(rawValue: page) ?? .general)
+            model.page = .settings(SettingsPane.named(page) ?? .general)
         case .ask(let question):
             let panel = model.skipPanel
             model.page = .home

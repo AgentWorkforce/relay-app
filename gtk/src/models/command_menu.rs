@@ -13,14 +13,14 @@ pub const COMMAND_MENU_SETTINGS: &str = "Settings";
 pub const SETTINGS_INDEX: &[(&str, &str)] = &[
     ("General", "general"), ("Appearance", "general"), ("Text size", "general"),
     ("Open at login", "general"), ("Keep agents connected after you quit", "general"),
+    ("Updates", "general"), ("Check for updates automatically", "general"), ("Include beta releases", "general"),
     ("Agents", "tools"),
     ("Messages", "relay"), ("Let sessions put themselves on the relay", "relay"),
-    ("Starting agents", "starting"),
-    ("Sharing & privacy", "sharing"), ("Automatically connect sessions to Relay", "sharing"),
-    ("Upload policy", "sharing"), ("Share diagnostics", "sharing"), ("Keep session history", "sharing"),
-    ("Account", "account"), ("Account health", "account"), ("Workspace", "account"), ("Log out…", "account"),
-    ("Updates", "about"), ("Check for updates automatically", "about"), ("Include beta releases", "about"),
-    ("Diagnostics", "diagnostics"),
+    ("Starting agents", "starting"), ("Waiting for your approval", "starting"),
+    ("Sharing & privacy", "sharing"), ("Upload sessions", "sharing"), ("Keep session history for", "sharing"),
+    ("Share usage and error reports", "sharing"), ("Automatically connect sessions to Relay", "sharing"),
+    ("Account", "account"), ("Log out…", "account"), ("Workspace", "account"), ("Check now", "account"),
+    ("Diagnostics", "diagnostics"), ("Copy a report for support", "diagnostics"), ("Recent requests", "diagnostics"),
 ];
 
 /// A Settings page's name in the sidebar, by its key.
@@ -32,7 +32,6 @@ pub fn settings_page_name(page: &str) -> &'static str {
         "starting" => "Starting agents",
         "sharing" => "Sharing & privacy",
         "account" => "Account",
-        "about" => "Updates",
         "diagnostics" => "Diagnostics",
         _ => "",
     }
@@ -180,9 +179,9 @@ mod tests {
     #[test]
     fn find_a_setting_searches_titles_and_pages() {
         let items: Vec<_> = command_menu_setting_groups("beta").into_iter().flat_map(|g| g.items).collect();
-        assert_eq!(items, [CommandMenuItem::Setting("Include beta releases", "about")]);
-        assert_eq!(items[0].hint(), "Updates");
-        assert!(command_menu_setting_groups("sharing")[0].items.contains(&CommandMenuItem::Setting("Upload policy", "sharing")));
+        assert_eq!(items, [CommandMenuItem::Setting("Include beta releases", "general")]);
+        assert_eq!(items[0].hint(), "General");
+        assert!(command_menu_setting_groups("sharing")[0].items.contains(&CommandMenuItem::Setting("Upload sessions", "sharing")));
         assert!(command_menu_setting_groups("zzz").is_empty());
         assert_eq!(command_menu_setting_groups("")[0].items.len(), SETTINGS_INDEX.len());
     }

@@ -96,17 +96,10 @@ struct GlobalSessionSharingSettings: View {
     @ViewBuilder private var sections: some View {
         if model.phase == .attached {
             SettingsSection(
-                title: "Upload policy",
-                description: model.status?.autoConnect == nil
-                    ? "Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history."
-                    : "Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."
+                title: UploadSessionsCopy.section,
+                description: UploadSessionsCopy.description(independent: model.status?.autoConnect != nil)
             ) {
                 VStack(spacing: 0) {
-                    // Said before the rows that make the choice.
-                    SharingDisclosureView(policy: Self.disclosurePolicy(
-                        enforced: model.enforcedSharingMode, chosen: model.sharingMode, independent: model.status?.autoConnect != nil))
-                        .zoomPadding(16)
-                    SettingsDivider(leadingInset: 0)
                     switch presentation {
                     case .managed(let mode):
                         EnforcedUploadPolicyRow(mode: mode)
@@ -125,7 +118,7 @@ struct GlobalSessionSharingSettings: View {
                 }
             }
         } else {
-            SettingsSection(title: "Upload policy") {
+            SettingsSection(title: UploadSessionsCopy.section) {
                 SettingsUnavailableRow(
                     title: model.phase == .preparingSessions
                         ? "Finding your sessions"
@@ -136,7 +129,23 @@ struct GlobalSessionSharingSettings: View {
                 )
             }
         }
-        DisclosureGroup("Upload details") { UploadStagesView().zoomPadding(.top, 12) }
+    }
+}
+
+/// What uploads send and how far they have got: the explainer said before
+/// the upload choices, and the upload stages. Under Sharing & privacy's More.
+struct SharingDetailsSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.phase == .attached {
+            SettingsSection(title: UploadSessionsCopy.detailsSection) {
+                SharingDisclosureView(policy: GlobalSessionSharingSettings.disclosurePolicy(
+                    enforced: model.enforcedSharingMode, chosen: model.sharingMode, independent: model.status?.autoConnect != nil))
+                    .zoomPadding(16)
+            }
+        }
+        DisclosureGroup(UploadSessionsCopy.uploadDetails) { UploadStagesView().zoomPadding(.top, 12) }
             .zoomFont(size: 13, weight: .medium)
     }
 }

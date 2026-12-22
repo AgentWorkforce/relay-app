@@ -1884,7 +1884,7 @@ final class AppModel {
             guard let query = action.query else { return false }
             showLocalSessions(search: query)
         case .openSettings:
-            guard let pane = action.pane.flatMap(SettingsPane.init(rawValue:)) else { return false }
+            guard let pane = action.pane.flatMap(SettingsPane.named) else { return false }
             page = .settings(pane.destination)
         case .sessionDetails:
             guard selectedLocalSession != nil, let show = action.show else { return false }

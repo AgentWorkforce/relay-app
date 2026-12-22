@@ -43,7 +43,7 @@ enum SkipPanelCopy {
         case .openSession: return "Open the session"
         case .searchSessions: return "Search sessions for “\(action.query ?? "")”"
         case .openSettings:
-            return "Open Settings › \(action.pane.flatMap(SettingsPane.init(rawValue:))?.title ?? "")"
+            return "Open Settings › \(action.pane.flatMap(SettingsPane.named)?.title ?? "")"
         case .sessionDetails: return action.show == false ? "Hide session details" : "Show session details"
         case .panel:
             switch action.layout {

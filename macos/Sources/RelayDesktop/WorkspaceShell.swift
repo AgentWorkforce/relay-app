@@ -250,7 +250,7 @@ struct WorkspaceShell<Content: View>: View {
             if !group.title.isEmpty { sectionTitle(group.title).zoomPadding(.top, index == 0 ? 0 : 14) }
             ForEach(group.panes) { pane in
                 sidebarRow(pane.title, symbol: pane.symbol, selected: model.page == .settings(pane),
-                           badge: pane == .about && updater.state.isAvailable ? "Update" : nil) {
+                           badge: pane == .general && updater.state.isAvailable ? "Update" : nil) {
                     model.page = .settings(pane)
                 }
             }
@@ -426,7 +426,7 @@ struct HeaderAccountMenu: View {
             if updater.state.isAvailable {
                 Button {
                     isShowingMenu = false
-                    model.page = .settings(.about)
+                    model.page = .settings(.general)
                 } label: {
                     Label("Update available", systemImage: "arrow.down.circle")
                         .frame(maxWidth: .infinity, alignment: .leading)
