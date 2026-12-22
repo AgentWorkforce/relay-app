@@ -97,7 +97,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # chat through its hook inbox instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "bb978bc6a63d164a86300b628e765b99edc33e71", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f86ff7471446dae0b18e3600c4c9683d07390da6", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
