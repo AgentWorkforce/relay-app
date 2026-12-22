@@ -440,14 +440,20 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     });
     assert_eq!(case.app.page(), Page::Sessions);
     assert!(!says(&case, "Two sessions need you."), "Nothing joins the Orchestrator until Continue");
-    let mut more = Vec::new();
-    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-            if button.has_css_class("session-ask-card-more") && button.is_visible() {
-                more.push(button.clone());
+    // Continue shows once the answer is finished.
+    let continue_buttons = |root: &gtk::Widget| {
+        let mut more = Vec::new();
+        walk(root, &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.has_css_class("session-ask-card-more") && button.is_visible() {
+                    more.push(button.clone());
+                }
             }
-        }
-    });
+        });
+        more
+    };
+    case.pump(|_| continue_buttons(shell.agent_chats.root.upcast_ref()).len() == 1);
+    let more = continue_buttons(shell.agent_chats.root.upcast_ref());
     assert_eq!(more.len(), 1);
     more[0].emit_clicked();
     assert_eq!(case.app.page(), Page::Home);
