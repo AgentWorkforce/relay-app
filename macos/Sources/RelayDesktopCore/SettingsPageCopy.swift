@@ -68,7 +68,7 @@ public enum AccountPageCopy {
 /// Diagnostics' report row and request list.
 public enum DiagnosticsPageCopy {
     public static let reportTitle = "Copy a report for support"
-    public static let reportNote = "App version, settings and recent errors – no message text."
+    public static let reportNote = "App version and recent errors – no message text."
     public static let copyReport = "Copy report"
     public static let copied = "Copied"
     public static let requests = "Recent requests"
