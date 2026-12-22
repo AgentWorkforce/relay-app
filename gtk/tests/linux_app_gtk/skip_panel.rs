@@ -459,10 +459,24 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     assert_eq!(visible.len(), 10);
     let reads = case.called("uploader.sessions.list").len();
     let shell = case.app.shell().unwrap();
+    // The Orchestrator button, between Filter and Display, opens the question.
+    let mut toggles = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
+            if toggle.tooltip_text().as_deref() == Some("Ask the Orchestrator about these sessions") {
+                toggles.push(toggle.clone());
+            }
+        }
+    });
+    assert_eq!(toggles.len(), 1);
+    assert!(toggles[0].is_visible());
+    toggles[0].emit_clicked();
+    assert!(toggles[0].is_active());
+    case.settle();
     let mut fields = Vec::new();
     walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
         if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
-            if entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
+            if gtk::prelude::WidgetExt::is_visible(entry) && entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
                 fields.push(entry.clone());
             }
         }

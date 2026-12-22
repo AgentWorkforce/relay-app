@@ -610,6 +610,9 @@ impl App {
             });
             thread.suggestions.clear();
             thread.error = None;
+            // The Orchestrator shows this conversation, as after a question
+            // typed there.
+            state.skip.page = Some(page);
         });
         true
     }
