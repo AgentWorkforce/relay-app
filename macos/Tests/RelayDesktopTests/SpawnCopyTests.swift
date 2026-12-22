@@ -119,14 +119,14 @@ final class SpawnCopyTests: XCTestCase {
     func testOpenCodeIsDrawnFromItsDescriptor() throws {
         let json = """
         {"id": "opencode", "label": "OpenCode", "billing": true,
-         "full_access": {"detail": "Spawned OpenCode runs with every permission set to allow. Off lets it read and edit files in its folder and refuses everything else, shell commands included.", "default_on": true}}
+         "full_access": {"detail": "Spawned OpenCode runs with every permission set to allow. Off allows file work in its folder and questions in the owner's Agent Relay inbox.", "default_on": true}}
         """
         let opencode = try JSONDecoder().decode(HarnessDescriptor.self, from: Data(json.utf8))
         let descriptors = try descriptors() + [opencode]
         XCTAssertEqual(SpawnCopy.fullAccessTitle(opencode), "OpenCode: full access")
         XCTAssertEqual(
             SpawnCopy.fullAccessDetail(opencode),
-            "Spawned OpenCode runs with every permission set to allow. Off lets it read and edit files in its folder and refuses everything else, shell commands included."
+            "Spawned OpenCode runs with every permission set to allow. Off allows file work in its folder and questions in the owner's Agent Relay inbox."
         )
         XCTAssertTrue(SpawnCopy.fullAccess(nil, opencode))
         XCTAssertEqual(SpawnCopy.list(["codex", "claude", "opencode"], in: descriptors), "Codex, Claude and OpenCode")
