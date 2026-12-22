@@ -11,10 +11,25 @@ final class SkipPanelModelTests: XCTestCase {
 
     /// A core whose summaries are numbered: "Summary 1", "Summary 2", ….
     func testHomeQuestionsFollowTheConversation() {
-        XCTAssertEqual(HomeCopy.questions(empty: true, followUps: []).map { $0.0 },
-                       ["Summarize today", "Check other machines", "Find overlaps"])
-        XCTAssertEqual(HomeCopy.questions(empty: false, followUps: ["Which ones?"]).first?.1, "Which ones?")
-        XCTAssertFalse(HomeCopy.questions(empty: false, followUps: []).isEmpty)
+        let starters = HomeCopy.questions(empty: true, followUps: [])
+        XCTAssertEqual(starters.map(\.label), [
+            "What did my agents finish today?",
+            "What did the agents get done this week?",
+            "Where are agents stuck right now?",
+            "Which agents ran into each other?",
+            "What's running on my other machines?",
+        ])
+        // Skip has no cost data, so spend is not offered.
+        XCTAssertFalse(starters.contains { $0.label.localizedCaseInsensitiveContains("cost") })
+        // The other machines row keeps its careful question and its context.
+        XCTAssertEqual(starters.filter(\.otherMachines).map(\.prompt), [HomeCopy.otherMachinesPrompt])
+        XCTAssertEqual(starters.filter { !$0.otherMachines }.map(\.prompt), starters.filter { !$0.otherMachines }.map(\.label))
+        XCTAssertEqual(HomeCopy.questions(empty: false, followUps: ["Which ones?"]).first?.prompt, "Which ones?")
+        XCTAssertEqual(HomeCopy.questions(empty: false, followUps: []).map(\.label),
+                       ["What needs me next?", "Where are agents stuck right now?"])
+        XCTAssertEqual(HomeCopy.headingWords, ["agents", "sessions", "tasks", "overlaps", "team", "spend"])
+        XCTAssertEqual("\(HomeCopy.headingLead) \(HomeCopy.headingWords[0])", HomeCopy.heading)
+        XCTAssertEqual(AskContextKind.allCases.map(\.rawValue), ["Task", "Person", "Agent", "Session", "Time"])
     }
 
     private func core() -> FakeCore {
