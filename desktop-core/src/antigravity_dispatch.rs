@@ -27,6 +27,8 @@ const ROUTE: &str = "/copilot/mcp?antigravity=mcp";
 const BUDGET: Duration = Duration::from_secs(60);
 const LOCAL_BUDGET: Duration = Duration::from_secs(75);
 const REFUSED: &str = "Agent Relay could not verify this Antigravity chat. Repair Antigravity in Agent Relay Providers, then retry.";
+const MULTI_CHAT_UNAVAILABLE: &str =
+    "Agent Relay tools in Antigravity need one open chat on this platform.";
 const UNKNOWN: &str = "The MCP outcome is unknown. Do not repeat an ambiguous send.";
 
 #[derive(Deserialize)]
@@ -101,7 +103,12 @@ pub fn main(args: &[String]) -> i32 {
 
 fn refusal(id: &Value, class: &'static str) -> Value {
     agent_relay_node::relay::diagnostics::write(format_args!("[antigravity-mcp] refused: {class}"));
-    classified(forward::error(id, -32602, REFUSED), class)
+    let message = if class == "multichat_unavailable" {
+        MULTI_CHAT_UNAVAILABLE
+    } else {
+        REFUSED
+    };
+    classified(forward::error(id, -32602, message), class)
 }
 
 /// Keep the MCP connection discoverable while Cloud rolls out native chat
@@ -141,14 +148,105 @@ fn caller_chat(
         .ok_or("conversation_missing")?
         .to_ascii_lowercase();
     let config = AntigravityConfig::from_env(&|_| None, &core.config.home);
-    // A tool shell can also be a direct runtime child on some platforms.
-    // The open conversation database (not an idle presence lock) must name
-    // this call's one active chat, even when the runtime hosts other chats.
+    // A tool shell can also be a direct runtime child, and the runtime may
+    // briefly close another chat's database while its shell still runs.
+    // Request metadata alone is therefore never proof of the caller chat.
+    // On macOS the helper's stdin and stdout pipes must terminate in the
+    // trusted runtime. Antigravity's run_command shells use a PTY, while the
+    // runtime starts its managed MCP helper with a dedicated pipe pair.
     let attributable = proof::attributable(&config, table, runtime.pid, uid);
-    if attributable.len() != 1 || attributable[0] != sid {
+    if !attributable.iter().any(|candidate| candidate == &sid) {
+        return Err("conversation_unverified");
+    }
+    if cfg!(target_os = "macos") {
+        if !mcp_stdio_owned_by_runtime(pid, runtime.pid) {
+            return Err("conversation_unverified");
+        }
+    } else if attributable.len() != 1 {
+        return Err("multichat_unavailable");
+    }
+    if table.process(pid) != Some(helper)
+        || proof::host(table, runtime.pid, uid).map(|(host, _)| host) != Some(runtime)
+    {
         return Err("conversation_unverified");
     }
     Ok(Some(sid))
+}
+
+/// The two ends of each MCP stdio pipe must be held by the verified runtime
+/// and its helper. A tool subprocess cannot acquire the runtime's peer ends.
+#[cfg(target_os = "macos")]
+fn mcp_stdio_owned_by_runtime(helper: i32, runtime: i32) -> bool {
+    use std::mem::{size_of, zeroed};
+
+    // macOS sys/proc_info.h: pipe_fdinfo is 184 bytes on both supported
+    // architectures; pipe_handle and pipe_peerhandle begin at 160 and 168.
+    const PIPE_INFO: i32 = 6;
+    fn pipe(pid: i32, fd: i32) -> Option<(u64, u64)> {
+        let mut bytes = [0u8; 184];
+        let read = unsafe {
+            libc::proc_pidfdinfo(
+                pid,
+                fd,
+                PIPE_INFO,
+                bytes.as_mut_ptr().cast(),
+                bytes.len() as i32,
+            )
+        };
+        if read != bytes.len() as i32 {
+            return None;
+        }
+        let handle = u64::from_ne_bytes(bytes[160..168].try_into().ok()?);
+        let peer = u64::from_ne_bytes(bytes[168..176].try_into().ok()?);
+        (handle != 0 && peer != 0).then_some((handle, peer))
+    }
+    let Some(input) = pipe(helper, 0) else {
+        return false;
+    };
+    let Some(output) = pipe(helper, 1) else {
+        return false;
+    };
+    if input == output || input.0 == output.0 || input.1 == output.1 {
+        return false;
+    }
+    let bytes =
+        unsafe { libc::proc_pidinfo(runtime, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if bytes <= 0 {
+        return false;
+    }
+    let count = bytes as usize / size_of::<libc::proc_fdinfo>() + 16;
+    let mut descriptors: Vec<libc::proc_fdinfo> = (0..count).map(|_| unsafe { zeroed() }).collect();
+    let read = unsafe {
+        libc::proc_pidinfo(
+            runtime,
+            libc::PROC_PIDLISTFDS,
+            0,
+            descriptors.as_mut_ptr().cast(),
+            (count * size_of::<libc::proc_fdinfo>()) as i32,
+        )
+    };
+    if read <= 0 || read as usize % size_of::<libc::proc_fdinfo>() != 0 {
+        return false;
+    }
+    descriptors.truncate(read as usize / size_of::<libc::proc_fdinfo>());
+    let mut input_peer = false;
+    let mut output_peer = false;
+    for descriptor in descriptors {
+        if descriptor.proc_fdtype != libc::PROX_FDTYPE_PIPE as u32 {
+            continue;
+        }
+        let Some((handle, peer)) = pipe(runtime, descriptor.proc_fd) else {
+            continue;
+        };
+        input_peer |= (handle, peer) == (input.1, input.0);
+        output_peer |= (handle, peer) == (output.1, output.0);
+    }
+    input_peer && output_peer
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mcp_stdio_owned_by_runtime(_helper: i32, _runtime: i32) -> bool {
+    false
 }
 
 pub(crate) async fn route(
@@ -252,6 +350,39 @@ pub(crate) async fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn multi_chat_mcp_requires_stdio_pipes_held_by_parent() {
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(mcp_stdio_owned_by_runtime(
+            child.id() as i32,
+            std::process::id() as i32,
+        ));
+        drop(child.stdin.take());
+        child.wait().unwrap();
+
+        let mut tool = Command::new("/bin/cat")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(!mcp_stdio_owned_by_runtime(
+            tool.id() as i32,
+            std::process::id() as i32,
+        ));
+        tool.wait().unwrap();
+        assert!(!mcp_stdio_owned_by_runtime(
+            std::process::id() as i32,
+            std::process::id() as i32,
+        ));
+    }
 
     #[test]
     fn discovery_stays_available_without_native_identity() {
