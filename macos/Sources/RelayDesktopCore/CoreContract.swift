@@ -2868,23 +2868,30 @@ public struct CloudTranscriptPage: Codable, Equatable, Hashable, Sendable {
 
 /// `sessions.cloud_transcript`'s parameters.
 public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
-    /// Continues from where an earlier page ended.
+    /// Continues from where an earlier page ended: an earlier page's
+    /// `next_cursor`, passed back exactly as given.
     public let cursor: String?
     /// At most this many events, newest first; 200 when absent, 1000 at most.
     public let limit: Int?
     /// The uploaded session, as the roster names it.
     public let sessionId: String
+    /// The session's stored source, only as Cloud reported it (the session
+    /// list). When absent Cloud resolves it; never guess it from the harness,
+    /// since a wrong source is not corrected.
+    public let source: String?
 
-    public init(cursor: String? = nil, limit: Int? = nil, sessionId: String) {
+    public init(cursor: String? = nil, limit: Int? = nil, sessionId: String, source: String? = nil) {
         self.cursor = cursor
         self.limit = limit
         self.sessionId = sessionId
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
         case cursor
         case limit
         case sessionId = "session_id"
+        case source
     }
 
     public init(from decoder: Decoder) throws {
@@ -2892,6 +2899,7 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         self.cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
         self.limit = try c.decodeIfPresent(Int.self, forKey: .limit)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2899,6 +2907,7 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.cursor, forKey: .cursor)
         try c.encodeIfPresent(self.limit, forKey: .limit)
         try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(self.source, forKey: .source)
     }
 }
 
@@ -9708,23 +9717,31 @@ public struct SessionOpenRequest: Codable, Equatable, Hashable, Sendable {
 /// One uploaded session whose Cloud summary is read or requested.
 public struct SessionOverviewParams: Codable, Equatable, Hashable, Sendable {
     public let sessionId: String
+    /// The session's stored source (the harness: `claude`, `codex`, …).
+    /// With it, a session's events are read from its stored transcript
+    /// rather than waiting for the search index. Absent from older callers.
+    public let source: String?
 
-    public init(sessionId: String) {
+    public init(sessionId: String, source: String? = nil) {
         self.sessionId = sessionId
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
+        case source
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(self.source, forKey: .source)
     }
 }
 
