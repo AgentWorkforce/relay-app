@@ -1,0 +1,96 @@
+name: Isolated SF Swift comparison
+on:
+  push:
+    branches: [ci/sf-comparison-fd7d0436b94b02]
+permissions:
+  contents: read
+jobs:
+  swift:
+    if: github.repository == 'AgentWorkforce/relay-app'
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-15, sf-canary-fd7d0436b94b02]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: Inspect runtime and verify clean guest
+        run: |
+          set -euo pipefail
+          test "$(uname -sm)" = 'Darwin arm64'
+          xcodebuild -version
+          test ! -e "$HOME/.sf-ci-comparison"
+          touch "$HOME/.sf-ci-comparison"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then echo 'Rosetta available'; else echo 'Intel required'; fi
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache the Swift test build
+        uses: ./.github/actions/swift-cache
+        with:
+          save: 'false'
+          arch: arm64
+          lane: tests
+
+      # The x64 lanes may run on Apple silicon: every build below names its
+      # architecture, and x64 tests run under Rosetta 2.
+      - name: Check this Mac runs arm64 binaries
+        run: bash scripts/ensure-macos-runtime.sh 'arm64'
+
+      # RelayDesktopTests depends on the executable target, so this also
+      # compiles the app entrypoint when unsigned packaging is not selected.
+      - name: Test the Swift package
+        env:
+          REQUEST_RENDER_DIR: ${{ runner.temp }}/desktop-ui-fixtures
+          SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
+        run: |
+          mkdir -p "$SESSION_COLUMNS_PREVIEW"
+          swift test --jobs 2 --package-path macos --arch 'arm64'
+
+      - name: Test the shared session overview package
+        run: swift test --jobs 2 --package-path shared/RelaySessionOverview --arch 'arm64'
+
+      - name: Check the tested architecture
+        run: |
+          set -euo pipefail
+          for package in macos shared/RelaySessionOverview; do
+            bin="$(swift build --package-path "$package" --arch 'arm64' --show-bin-path | tail -n 1)"
+            bash scripts/check-macos-arch.sh 'arm64' "$bin"/*.xctest
+          done
+
+      - name: Install the Rust toolchain for native visibility
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache native visibility builds
+        uses: ./.github/actions/rust-lane-cache
+        with:
+          save: 'false'
+          legacy-key: probe-arm64-macos
+          workspace: desktop-core
+          lane: native-visibility
+          # The immutable collector uses release; the isolated Core host uses debug.
+          discard-profile: none
+
+      - name: Build the collector for native visibility
+        run: scripts/build-probe.sh --target 'aarch64-apple-darwin' --version 0.0.0 --out probe-build
+
+      - name: Test newly started threads in the native app
+        env:
+          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/aarch64-apple-darwin/debug/examples/native_visibility_host
+          RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
+          RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
+        run: |
+          cargo build --manifest-path desktop-core/Cargo.toml --locked --target 'aarch64-apple-darwin' --example native_visibility_host
+          bash scripts/check-macos-arch.sh 'arm64' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
+          cargo test --manifest-path desktop-core/Cargo.toml --locked --target 'aarch64-apple-darwin' --example native_visibility_host
+          swift test --jobs 2 --package-path macos --arch 'arm64' --filter NativeVisibilityTests
+
