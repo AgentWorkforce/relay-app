@@ -162,6 +162,7 @@ fn categories(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input) {
             detail,
             Some("go-next-symbolic"),
         );
+        tray.append(&choice);
         let (app, tray, plus, entry) = (app.clone(), tray.clone(), plus.clone(), entry.clone());
         let identity = identity.clone();
         choice.connect_clicked(move |_| {
@@ -171,7 +172,6 @@ fn categories(app: &App, tray: &gtk::Box, plus: &gtk::Button, entry: &Input) {
                 close(&app, &tray, &plus);
             }
         });
-        tray.append(&choice);
     }
 }
 
