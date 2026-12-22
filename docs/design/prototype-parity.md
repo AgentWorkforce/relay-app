@@ -24,7 +24,7 @@ so it is not faked).
 | Item | Status | Notes |
 | --- | --- | --- |
 | Sidebar: Orchestrator, Inbox, Sessions, Saved views | done | Agents stays after Sessions: it shipped on alpha after the prototype was drawn. |
-| "+ New session" / "+ Message" at the title bar's right | excluded | Owner's instruction. Whether New session stays reachable from ⌘N and ⌘K is an open owner question. |
+| "+ New session" / "+ Message" at the title bar's right | excluded | Owner's instruction. New session opens from the ⌘K menu's Actions group (owner's decision); there is no ⌘N. |
 | "Ask workspace" button | excluded | Removed; the owner never asked for it. |
 | Skip is called the Orchestrator everywhere in the apps | done | macOS and GTK strings and their tests. |
 | Skip in desktop-core's own messages and the assistant's prompt | open | Waits on the outcome-context branch, which is changing those files. |
@@ -35,12 +35,12 @@ so it is not faked).
 | Item | Status | Notes |
 | --- | --- | --- |
 | Heading "Ask about your agents" with the mark | done | |
-| Rotating last word (agents, sessions, tasks, overlaps, team, spend; 2.6 s; slide up and fade; width eases; off with Reduce Motion) | open | In the home-restyle branch, to be folded in. |
-| Composer directly under the heading; Suggestions list under it (4 rows, icon, hover arrow) | open | Home-restyle branch. Ours puts Waiting for you and shortcut rows above the composer. |
-| + menu titled "Ask about": Task, Person, Agent, Session, Time with their one-line descriptions | done | Present on both platforms; restyle to the prototype's menu is in the home-restyle branch. |
+| Rotating last word (agents, sessions, tasks, overlaps, team, spend; 2.6 s; slide up and fade; width eases; off with Reduce Motion) | done | macOS `HomeRotatingHeading`, GTK `rotating_heading`. |
+| Composer directly under the heading; Suggestions list under it (4 rows, icon, hover arrow) | done | Suggestions sit under the composer. Waiting for you stays above Suggestions; there is no cost row, since the Orchestrator has no cost data. |
+| + menu titled "Ask about": Task, Person, Agent, Session, Time with their one-line descriptions | done | The prototype's menu card on both platforms. Clicking outside does not close it yet (Escape, × or a choice does). |
 | Answer: "Worked for Ns" line, task cards with status, Open tasks / See the timeline | open | Task cards come from work groups; "See the timeline" has no timeline page in the app (unsupported). |
 | Running now panel: "N wait on you", Tasks with avatars and counts | done | Ours lists running tasks only; the empty state says so. |
-| Answers that know what got finished | open | Outcome-context branch: a per-session digest the Orchestrator answers from. |
+| Answers that know what got finished | done | The core's `skip_panel.evidence` reads the session index (first prompt and last outcome per session) and cites sessions as links. |
 
 ## Session
 
