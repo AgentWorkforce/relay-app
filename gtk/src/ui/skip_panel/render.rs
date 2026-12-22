@@ -232,9 +232,12 @@ impl App {
         empty: bool,
         follow_ups: &[String],
     ) {
-        panel
-            .suggestions
-            .append(&list_title(HOME_SUGGESTIONS_TITLE));
+        // The heading is for the start page; follow-ups need none.
+        if empty {
+            panel
+                .suggestions
+                .append(&list_title(HOME_SUGGESTIONS_TITLE));
+        }
         for question in crate::models::home_questions(empty, follow_ups) {
             let app = self.clone();
             let identity = owner.to_owned();

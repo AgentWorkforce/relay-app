@@ -2,18 +2,12 @@
 use super::skip_panel::{local, open, send};
 use super::*;
 
-fn picker(case: &Case) -> gtk::Popover {
+fn picker(case: &Case) -> gtk::Box {
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
     shell.skip.entry.set_text("@");
-    let popover = menus[0].popover().unwrap();
-    case.pump(|_| popover.is_visible());
-    popover
+    let tray = shell.skip.tray.clone();
+    case.pump(|_| tray.is_visible());
+    tray
 }
 
 fn context(case: &Case) -> String {
