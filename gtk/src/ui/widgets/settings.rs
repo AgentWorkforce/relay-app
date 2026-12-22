@@ -3,12 +3,17 @@ use super::*;
 
 pub fn settings_section(title: &str, description: Option<&str>) -> (gtk::Box, gtk::Box) {
     let outer = vbox(10, &[]);
-    let heading = vbox(3, &[]);
-    heading.append(&text(title, &["settings-section-title"]));
-    if let Some(description) = description {
-        heading.append(&text(description, &["settings-section-description"]).wrapped());
+    // An untitled section is a card alone, as the design draws it.
+    if !title.is_empty() || description.is_some() {
+        let heading = vbox(3, &[]);
+        if !title.is_empty() {
+            heading.append(&text(title, &["settings-section-title"]));
+        }
+        if let Some(description) = description {
+            heading.append(&text(description, &["settings-section-description"]).wrapped());
+        }
+        outer.append(&heading);
     }
-    outer.append(&heading);
     let group = vbox(0, &["settings-group"]);
     outer.append(&group);
     (outer, group)

@@ -334,6 +334,12 @@ impl App {
             if state.page != page && page != Page::Settings(Pane::Diagnostics) {
                 state.page_error = None;
             }
+            if state.page != page {
+                // Each page's More starts collapsed again, as on the Mac.
+                state
+                    .settings_details_open
+                    .retain(|key| !key.starts_with(crate::ui::settings_page::MORE_KEY_PREFIX));
+            }
             state.page = page;
         });
         if !self.with_state(|state| state.connected()) || self.shell().is_none() {

@@ -41,7 +41,7 @@ impl App {
                     RowExtras {
                         icon: Some(pane.icon()),
                         selected: page == Page::Settings(pane),
-                        badge: (pane == Pane::About && update).then_some("Update"),
+                        badge: (pane == Pane::General && update).then_some("Update"),
                         ..Default::default()
                     },
                     self.on(move |app| app.go(Page::Settings(pane))),

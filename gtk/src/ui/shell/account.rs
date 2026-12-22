@@ -115,7 +115,7 @@ impl App {
         }
         if self.with_state(|state| state.update_available()) {
             let weak = popover.downgrade();
-            let open = self.on(|app| app.go(Page::Settings(Pane::About)));
+            let open = self.on(|app| app.go(Page::Settings(Pane::General)));
             content.append(&widgets::labeled_button(
                 "Update available",
                 "software-update-available-symbolic",

@@ -173,7 +173,6 @@ impl Page {
                 Pane::Relay | Pane::Starting => Surface::SettingsRelay,
                 Pane::Sharing => Surface::SettingsSharing,
                 Pane::Account => Surface::SettingsAccount,
-                Pane::About => Surface::SettingsAbout,
                 Pane::Diagnostics => Surface::SettingsDiagnostics,
             },
         }

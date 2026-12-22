@@ -1966,7 +1966,7 @@ fn an_unchanged_uploader_poll_keeps_general_in_place(runtime: &tokio::runtime::R
     let case = Case::new(runtime);
     case.sign_in();
     case.app.go(Page::Settings(Pane::Sharing));
-    case.pump(|case| case.settings_labels().contains(&"Upload policy".into()));
+    case.pump(|case| case.settings_labels().contains(&"Upload sessions".into()));
     // Opening General reads settings and uploads, and each answer draws the
     // pane again; on a slow runner some land after one settle. Wait until a
     // settle passes with the same sections drawn.
@@ -2481,10 +2481,10 @@ fn session_history_retention_is_chosen_and_warns(runtime: &tokio::runtime::Runti
     let held = history_retention_warning(30, true).unwrap();
     let labels = case.settings_labels();
     assert!(
-        labels.contains(&"Session history".to_string()),
+        labels.contains(&"On this computer".to_string()),
         "{labels:?}"
     );
-    assert!(labels.contains(&"Keep session history".to_string()));
+    assert!(labels.contains(&"Keep session history for".to_string()));
     assert!(!labels.contains(&warning));
     assert!(
         !labels.contains(&held),
@@ -2618,7 +2618,7 @@ fn session_history_retention_is_absent_in_older_cores(runtime: &tokio::runtime::
     case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
     case.settle();
     let labels = case.settings_labels();
-    assert!(!labels.contains(&"Keep session history".to_string()));
+    assert!(!labels.contains(&"Keep session history for".to_string()));
 }
 
 fn appearance_is_remembered(runtime: &tokio::runtime::Runtime) {
@@ -3677,7 +3677,8 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
 fn about_copies_diagnostics_without_secrets(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::About));
+    // Updates is in General, with no page of its own.
+    case.app.go(Page::Settings(Pane::General));
     assert!(case.settings_labels().contains(&"Check now".to_string()));
     assert!(case
         .settings_labels()
@@ -5372,7 +5373,14 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
     assert!(shown.contains(&"ada@example.com".to_string()));
     assert!(!shown.contains(&"Reset all sessions…".to_string()));
     assert!(!shown.contains(&"Open log file".to_string()));
-    assert!(shown.contains(&"Account health".to_string()));
+    // The design's Workspace section: the workspace, then the sign-in health.
+    assert!(shown.contains(&"Workspace".to_string()));
+    assert!(shown.contains(
+        &"Shared sessions belong here. To switch, log out and sign in to another workspace."
+            .to_string()
+    ));
+    assert!(!shown.contains(&"Account health".to_string()));
+    assert!(!shown.contains(&"Waiting for your approval".to_string()));
     let mut account = fake_core::signed_in()["account"].clone();
     account["auth_health"] = json!("ready");
     account["auth_checked_at"] = json!(100);
@@ -5381,7 +5389,7 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
         check::<agent_relay_desktop_core::contract::method::AccountStatus>(account),
     );
     let shell = case.app.shell().unwrap();
-    buttons(&shell.root, "Check health")
+    buttons(&shell.root, "Check now")
         .into_iter()
         .next()
         .unwrap()
@@ -5394,9 +5402,9 @@ fn the_account_pane_names_who_is_signed_in(runtime: &tokio::runtime::Runtime) {
         })
     });
     assert!(!case.called("account.status").is_empty());
-    assert!(case.settings_labels().contains(
-        &"Account and workspace access verified. Sign-in is checked automatically.".to_string()
-    ));
+    assert!(case
+        .settings_labels()
+        .contains(&"Your sign-in and workspace access are checked automatically.".to_string()));
 }
 
 fn caller_summary(state: &str) -> Value {
@@ -5411,7 +5419,7 @@ fn caller_summary(state: &str) -> Value {
     })
 }
 
-fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::Runtime) {
+fn starting_agents_lists_and_decides_caller_requests(runtime: &tokio::runtime::Runtime) {
     use agent_relay_desktop_core::contract::method::{SpawnCallersDecide, SpawnCallersList};
     let case = Case::new(runtime);
     case.answer(
@@ -5421,7 +5429,8 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
         ]})),
     );
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Account));
+    // The design lists apps waiting for approval last on Starting agents.
+    case.app.go(Page::Settings(Pane::Starting));
     case.pump(|case| {
         case.app.with_state(|state| {
             state.caller_requests.pending.is_some() && !state.caller_requests.loading
@@ -5429,7 +5438,10 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
     });
     case.app.render_settings();
     let shown = case.settings_labels();
-    assert!(shown.contains(&"Caller requests".to_string()));
+    assert_eq!(
+        shown.iter().filter(|label| *label == "Waiting for your approval").count(),
+        1
+    );
     assert!(shown.contains(&"flows-local".to_string()));
     assert!(shown.contains(&"Wants to start claude, codex agents in /w/project.".to_string()));
     assert_eq!(case.called("spawn_callers.list")[0], json!({}));
@@ -6117,7 +6129,7 @@ fn a_core_that_drops_after_a_sign_out_answers_shows_where_the_account_stands(
 fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::About));
+    case.app.go(Page::Settings(Pane::General));
     case.answer(
         "account.sign_out",
         fail(ErrorKind::CloudFailed, "Cloud is down."),
@@ -6780,6 +6792,11 @@ const TESTS: &[(&str, Test)] = &[
         settings_parity::diagnostics_has_one_heading_and_single_line_request_columns,
     ),
     (
+        "settings_more_starts_collapsed_and_opens",
+        settings_parity::settings_more_starts_collapsed_and_opens,
+    ),
+    ("updates_live_in_general", settings_parity::updates_live_in_general),
+    (
         "request_failures_link_to_exact_entry",
         request_failures_link_to_exact_entry,
     ),
@@ -6892,8 +6909,8 @@ const TESTS: &[(&str, Test)] = &[
         the_account_pane_names_who_is_signed_in,
     ),
     (
-        "the_account_pane_lists_and_decides_caller_requests",
-        the_account_pane_lists_and_decides_caller_requests,
+        "starting_agents_lists_and_decides_caller_requests",
+        starting_agents_lists_and_decides_caller_requests,
     ),
     (
         "a_connection_link_signs_in_to_its_workspace",

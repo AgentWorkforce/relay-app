@@ -16,6 +16,7 @@
 //! | `overview` | The Cloud session brief and the session's original request |
 //! | `capy_setup` | The Sessions page's Capy setup card |
 //! | `devin_setup` | The Sessions page's offer to turn on Devin's hooks |
+//! | `settings_pages` | Sharing & privacy, Account and Diagnostics as the design lays them out, and More |
 //! | `history_retention` | How long local session history is kept, and the warning a short choice gets |
 //! | `agent_settings` | New agents joining #general; the settings agents changed |
 //! | `plan` | The workspace's plan line, a cap that was reached, humans at their cap, history retention left out |
@@ -40,6 +41,7 @@ mod core_crates;
 mod cursor_hooks;
 mod devin_setup;
 mod history_retention;
+mod settings_pages;
 mod menu_summary;
 mod messages;
 mod mobile_native_continuation;
@@ -100,6 +102,7 @@ pub use core_crates::*;
 pub use cursor_hooks::*;
 pub use devin_setup::*;
 pub use history_retention::*;
+pub use settings_pages::*;
 pub use menu_summary::*;
 pub use messages::*;
 pub use owner_inbox::*;

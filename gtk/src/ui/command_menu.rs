@@ -87,7 +87,6 @@ impl App {
                 "starting" => Pane::Starting,
                 "sharing" => Pane::Sharing,
                 "account" => Pane::Account,
-                "about" => Pane::About,
                 "diagnostics" => Pane::Diagnostics,
                 _ => Pane::General,
             })),

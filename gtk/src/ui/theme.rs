@@ -470,6 +470,8 @@ button.sidebar-disclosure image { color: $secondary; }
 .settings-page-title { font-size: 18px; font-weight: 500; }
 .settings-page-description { font-size: 13px; color: $secondary; }
 .settings-section-title { font-size: 14px; font-weight: 500; }
+.settings-more { padding: 0; min-height: 28px; background: none; box-shadow: none; }
+.settings-more:hover .settings-section-title { opacity: 0.8; }
 .settings-section-description { font-size: 12px; color: $secondary; }
 .settings-group { background-color: $card; border: 0; border-radius: 12px; }
 .settings-icon { color: $secondary; min-width: 24px; min-height: 28px; }

@@ -128,7 +128,8 @@ fn pane_named(name: &str) -> Option<Pane> {
         "starting" => Pane::Starting,
         "sharing" => Pane::Sharing,
         "account" => Pane::Account,
-        "about" => Pane::About,
+        // Updates had its own pane until it moved into General.
+        "about" => Pane::General,
         "diagnostics" => Pane::Diagnostics,
         _ => return None,
     })
@@ -144,7 +145,6 @@ fn pane_name(pane: Pane) -> &'static str {
         Pane::Starting => "starting",
         Pane::Sharing => "sharing",
         Pane::Account => "account",
-        Pane::About => "about",
         Pane::Diagnostics => "diagnostics",
     }
 }
@@ -162,12 +162,12 @@ mod tests {
             Pane::Relay,
             Pane::Sharing,
             Pane::Account,
-            Pane::About,
             Pane::Diagnostics,
         ] {
             assert_eq!(pane_named(pane_name(pane)), Some(pane));
         }
         assert_eq!(pane_named("secrets"), None);
+        assert_eq!(pane_named("about"), Some(Pane::General));
         assert_eq!(pane_named("relay").map(Pane::title), Some("Messages"));
     }
 }

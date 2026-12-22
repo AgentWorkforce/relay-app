@@ -1,24 +1,15 @@
-//! Settings › About: the build identity, the Mac's `BuildIdentitySection`
-//! (`AboutView.swift`), after Software updates: how a profile
+//! Settings › Diagnostics › More: the build identity, the Mac's
+//! `BuildIdentitySection` (`AboutView.swift`): how a profile
 //! build is told apart from Agent Relay and other builds on this computer.
 //! It names the profile, the app id, the built-in site's host (never its
 //! path or query) and the core's socket; the default profile shows nothing,
 //! so Agent Relay's About is unchanged.
 
-use super::app::App;
 use super::widgets::{self, hbox, settings_section, text, vbox, LabelStyle};
 use crate::build_profile::Profile;
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::path::Path;
-
-impl App {
-    /// Settings › About: Software updates, then the build identity.
-    pub(super) fn about_and_identity(&self, column: &gtk::Box) {
-        self.about_pane(column);
-        append_build_identity(column);
-    }
-}
 
 /// The section's rows, label then value; empty for the default profile. A
 /// value that cannot be told reads "Unavailable", as on the Mac.
@@ -71,7 +62,7 @@ fn core_socket() -> Option<std::path::PathBuf> {
 }
 
 /// The section, appended to `column` for a profile build only.
-fn append_build_identity(column: &gtk::Box) {
+pub(super) fn append_build_identity(column: &gtk::Box) {
     let rows = identity_rows(
         Profile::BUILT,
         super::app::APP_ID,

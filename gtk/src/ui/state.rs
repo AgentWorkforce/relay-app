@@ -926,7 +926,7 @@ mod tests {
             serde_json::Value::Null
         )]));
         assert_eq!(state.page, Page::Sessions);
-        state.page = Page::Settings(Pane::About);
+        state.page = Page::Settings(Pane::Diagnostics);
         state.hiding_sessions.insert("codex:a".into());
         state
             .session_query

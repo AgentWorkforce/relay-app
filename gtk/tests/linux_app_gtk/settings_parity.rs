@@ -93,3 +93,92 @@ pub(super) fn diagnostics_has_one_heading_and_single_line_request_columns(
         );
     }
 }
+
+/// The More row at the bottom of a page: collapsed at first, opened by a
+/// click, kept open while the page is drawn again, and collapsed again after
+/// leaving the page, as on the Mac.
+pub(super) fn settings_more_starts_collapsed_and_opens(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::ui::settings_page::MORE_NAME;
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.show_window();
+    case.app.go(Page::Settings(Pane::Sharing));
+    case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
+    case.settle();
+    let more = || {
+        let mut found = Vec::new();
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if widget.widget_name() == MORE_NAME {
+                    found.push(widget.clone().downcast::<gtk::Button>().unwrap());
+                }
+            },
+        );
+        assert_eq!(found.len(), 1, "one More per page");
+        found.remove(0)
+    };
+    let content_shown = || more().next_sibling().unwrap().is_visible();
+    let auto_connect_mapped = || {
+        let mut mapped = false;
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                    mapped |= label.is_mapped()
+                        && label.label() == "Automatically connect sessions to Relay";
+                }
+            },
+        );
+        mapped
+    };
+    assert_eq!(labels(&more()), ["More"]);
+    assert!(!content_shown(), "More starts collapsed");
+    assert!(!auto_connect_mapped());
+    // The design's sections show above it.
+    let shown = case.settings_labels();
+    for heading in ["Upload sessions", "On this computer", "Reports"] {
+        assert!(shown.contains(&heading.to_string()), "{heading} in {shown:?}");
+    }
+    more().emit_clicked();
+    case.settle();
+    assert!(content_shown());
+    assert!(auto_connect_mapped());
+    case.app.render_settings();
+    case.settle();
+    assert!(content_shown(), "drawing the page again keeps More open");
+    more().emit_clicked();
+    case.settle();
+    assert!(!content_shown());
+    more().emit_clicked();
+    case.app.go(Page::Settings(Pane::Account));
+    case.app.go(Page::Settings(Pane::Sharing));
+    case.settle();
+    assert!(!content_shown(), "leaving the page collapses More");
+    // Diagnostics keeps the log file and the report's sections under More.
+    case.app.go(Page::Settings(Pane::Diagnostics));
+    case.settle();
+    assert!(!content_shown());
+    let shown = case.settings_labels();
+    for words in ["Copy a report for support", "Copy report", "Recent requests", "Failures only"] {
+        assert!(shown.contains(&words.to_string()), "{words} in {shown:?}");
+    }
+    assert!(shown.contains(&"Open log file".to_string()));
+}
+
+/// Updates has no page of its own: the sidebar has none, and General holds
+/// the update rows.
+pub(super) fn updates_live_in_general(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::General));
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let sidebar = labels(&shell.sidebar_rows);
+    assert!(!sidebar.contains(&"Updates".to_string()), "{sidebar:?}");
+    assert!(sidebar.contains(&"Diagnostics".to_string()));
+    let shown = case.settings_labels();
+    assert!(shown.contains(&"Updates".to_string()));
+    assert!(shown.contains(&"Check for updates automatically".to_string()));
+    assert!(!shown.contains(&"Build identity".to_string()));
+}

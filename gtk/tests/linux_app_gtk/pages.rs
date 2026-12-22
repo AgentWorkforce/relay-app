@@ -241,10 +241,11 @@ fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
     case.settle();
     let shown = labels(&menu);
     assert!(shown.contains(&"Include beta releases".to_string()), "{shown:?}");
-    assert!(shown.contains(&"Updates".to_string()));
+    // Updates is in General now.
+    assert!(shown.contains(&"General".to_string()));
     entry.emit_activate();
     case.settle();
-    assert_eq!(case.app.page(), Page::Settings(Pane::About));
+    assert_eq!(case.app.page(), Page::Settings(Pane::General));
 }
 
 /// No "+ New session" in the title bar on any page (Khaliq excluded the
@@ -3975,12 +3976,12 @@ fn the_sharing_policy_asked_for_is_selected_at_once(runtime: &tokio::runtime::Ru
     };
     assert_eq!(
         selected(&case),
-        vec![SharingMode::Selected.title().to_string()]
+        vec![agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()]
     );
     case.app.change_sharing(SharingMode::All);
     case.pump(|case| !case.called("uploader.sharing.set").is_empty());
     // Selected and spinning at once; every row stays clickable.
-    assert_eq!(selected(&case), vec![SharingMode::All.title().to_string()]);
+    assert_eq!(selected(&case), vec![agent_relay_app::models::sharing_row_title(SharingMode::All).to_string()]);
     assert_eq!(spinners(&case), 1);
     assert!(case
         .app
@@ -4003,7 +4004,7 @@ fn the_sharing_policy_asked_for_is_selected_at_once(runtime: &tokio::runtime::Ru
     });
     assert_eq!(
         selected(&case),
-        vec![SharingMode::Selected.title().to_string()]
+        vec![agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()]
     );
     assert_eq!(spinners(&case), 0);
     assert!(case
@@ -4026,9 +4027,9 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
     case.app.go(Page::Settings(Pane::Sharing));
     case.pump(|case| case.settings_labels().contains(&MANAGED.to_string()));
     let labels = case.settings_labels();
-    assert!(labels.contains(&"Upload policy".to_string()));
-    assert!(labels.contains(&SharingMode::All.title().to_string()));
-    assert!(labels.contains(&SharingMode::All.explanation().to_string()));
+    assert!(labels.contains(&"Upload sessions".to_string()));
+    assert!(labels.contains(&agent_relay_app::models::sharing_row_title(SharingMode::All).to_string()));
+    assert!(labels.contains(&agent_relay_app::models::sharing_row_note(SharingMode::All).to_string()));
     // The disclosure names the organization's policy, not the person's.
     assert!(labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
     assert!(
@@ -4039,7 +4040,7 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
         ))
     );
     // The other modes are not offered: the rows are removed, not locked.
-    assert!(!labels.contains(&SharingMode::Selected.title().to_string()));
+    assert!(!labels.contains(&agent_relay_app::models::sharing_row_title(SharingMode::Selected).to_string()));
     let (mut rows, mut enforced_rows) = (0, 0);
     walk(
         case.app.shell().unwrap().settings.column.upcast_ref(),
@@ -4077,7 +4078,8 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
     );
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|sensitive| !sensitive));
-    // The disclosure comes before the rows and names the person's policy.
+    // The disclosure is under More, after the rows, and names the person's
+    // policy.
     let labels = case.settings_labels();
     let disclosure = labels
         .iter()
@@ -4085,9 +4087,9 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
         .expect("the sharing disclosure");
     let first_row = labels
         .iter()
-        .position(|label| label == SharingMode::Selected.title())
+        .position(|label| label == agent_relay_app::models::sharing_row_title(SharingMode::Selected))
         .expect("the first upload policy row");
-    assert!(disclosure < first_row, "the disclosure follows the rows");
+    assert!(first_row < disclosure, "More, with the disclosure, follows the rows");
     for (title, detail) in agent_relay_app::models::sharing_disclosure_copy::points(
         &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected, false),
     ) {

@@ -1,5 +1,6 @@
 //! Settings grouped by task: Preferences, Sessions, and Account & app.
-//! Updates, diagnostic reports, and session data each have one home.
+//! Updates (in General), diagnostic reports, and session data each have one
+//! home; what the design leaves out of a page is under its More.
 
 mod account_health;
 mod appearance;
@@ -19,8 +20,9 @@ use super::widgets::{
     text, vbox, LabelStyle, Tone,
 };
 use crate::models::{
-    managed_inbound_detail, DiagnosticsSection, SharingModeText, WORKSPACE_FOUND_DETAIL,
-    WORKSPACE_MISSING_DETAIL,
+    managed_inbound_detail, DiagnosticsSection, SharingModeText, DIAGNOSTICS_COPY_REPORT,
+    DIAGNOSTICS_REPORT_FOOTNOTE, DIAGNOSTICS_REPORT_NOTE, DIAGNOSTICS_REPORT_TITLE,
+    WORKSPACE_FOUND_DETAIL, WORKSPACE_MISSING_DETAIL,
 };
 use crate::prefs::{Appearance, SessionOpenPreference};
 use agent_relay_desktop_core::contract::account::SharingMode;
@@ -42,6 +44,8 @@ pub(super) const UPLOADER_BUSY: &str =
 
 mod layout;
 pub use layout::SettingsPage;
+mod more;
+pub use more::{MORE_KEY_PREFIX, MORE_NAME};
 mod setting_row;
 pub use setting_row::SettingRow;
 
@@ -132,9 +136,11 @@ impl App {
             Pane::General => self.general_pane(column),
             Pane::Tools => self.tools_pane(column),
             Pane::Opening => self.provider_opening_preferences(column, None),
-            Pane::About => self.about_and_identity(column),
             Pane::Relay => self.relay_pane(column),
-            Pane::Starting => self.starting_agents_pane(column),
+            Pane::Starting => {
+                self.starting_agents_pane(column);
+                self.caller_requests_section(column);
+            }
             Pane::Sharing => {
                 self.sharing_privacy_pane(column);
             }
@@ -150,7 +156,7 @@ impl App {
         self.restore_settings_scroll(column, adjustment, position);
     }
 
-    // Software updates.
+    // Software updates, in General.
 
     pub(super) fn about_pane(&self, column: &gtk::Box) {
         let (section, group) = settings_section("Updates", None);
@@ -251,32 +257,11 @@ impl App {
         self.with_state(|state| state.diagnostics(&platform()))
     }
 
+    /// The report's Build, Connections and Workspace sections, under
+    /// Diagnostics' More; Copy report at the top of the page copies them.
     fn diagnostics_view(&self) -> gtk::Box {
         let outer = vbox(20, &[]);
-        let words = vbox(5, &[]);
-        words.set_hexpand(true);
-        words.append(&text("Diagnostic report", &["settings-section-title"]));
-        words.append(&text("Build, connection and workspace details.", &["secondary"]).wrapped());
-        let copy = gtk::Button::with_label("Copy diagnostics");
-        crate::ui::widgets::action_cursor(&copy);
-        let weak = self.downgrade();
-        copy.connect_clicked(move |copy| {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            widgets::copy_to_clipboard(&crate::models::diagnostics_report(&app.diagnostics()));
-            copy.set_label("Copied");
-            let copy = copy.downgrade();
-            glib::timeout_add_local_once(Duration::from_secs(2), move || {
-                if let Some(copy) = copy.upgrade() {
-                    copy.set_label("Copy diagnostics");
-                }
-            });
-        });
-        copy.set_valign(gtk::Align::Center);
-        // The button goes under the heading when the pane is narrow.
-        let row = widgets::Reflow::new(&words, &copy, 12, 10, widgets::ROW_TEXT_WIDTH);
-        outer.append(&row);
+        outer.append(&text("Diagnostic report", &["settings-section-title"]));
         if !self.with_state(|state| state.core_connected) {
             outer.append(&notice(
                 "Service offline. Build and workspace details below are from the last received snapshot.",
@@ -316,13 +301,7 @@ impl App {
             disclosure.add_css_class("diagnostic-disclosure");
             outer.append(&disclosure);
         }
-        outer.append(
-            &text(
-                "Includes workspace and account IDs. No credentials, session content, or logs are copied.",
-                &["caption"],
-            )
-            .wrapped(),
-        );
+        outer.append(&text(DIAGNOSTICS_REPORT_FOOTNOTE, &["caption"]).wrapped());
         outer
     }
 
@@ -641,29 +620,67 @@ impl App {
         });
     }
 
+    /// Copy a report for support, the recent requests, and under More the
+    /// log file, the build identity and the report's sections.
     fn diagnostics_pane(&self, column: &gtk::Box) {
-        self.request_log_view(column);
-        let (section, group) = settings_section("Support", None);
-        let logs = button("Open log file", &[], self.on(App::open_logs));
-        logs.set_sensitive(self.with_state(|state| {
-            state
-                .status
-                .as_ref()
-                .and_then(|s| s.directory.as_ref())
-                .is_some()
-        }));
-        group.append(
-            &settings_row(
-                "Log file",
-                "What the background service recorded, for a bug report.",
-                "text-x-generic-symbolic",
-                Some(logs.upcast_ref()),
-                &[],
-            )
-            .0,
-        );
+        let (section, group) = settings_section("", None);
+        group.append(&self.copy_report_row());
         column.append(&section);
-        column.append(&self.diagnostics_view());
+        self.request_log_view(column);
+        self.settings_more(column, Pane::Diagnostics, |more| {
+            let (section, group) = settings_section("Support", None);
+            let logs = button("Open log file", &[], self.on(App::open_logs));
+            logs.set_sensitive(self.with_state(|state| {
+                state
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.directory.as_ref())
+                    .is_some()
+            }));
+            group.append(
+                &settings_row(
+                    "Log file",
+                    "What the background service recorded, for a bug report.",
+                    "text-x-generic-symbolic",
+                    Some(logs.upcast_ref()),
+                    &[],
+                )
+                .0,
+            );
+            more.append(&section);
+            crate::ui::settings_build_identity::append_build_identity(more);
+            more.append(&self.diagnostics_view());
+        });
+    }
+
+    /// Copies the allowlisted report for support.
+    fn copy_report_row(&self) -> gtk::Box {
+        let copy = gtk::Button::with_label(DIAGNOSTICS_COPY_REPORT);
+        crate::ui::widgets::action_cursor(&copy);
+        copy.set_tooltip_text(Some(DIAGNOSTICS_REPORT_FOOTNOTE));
+        copy.set_valign(gtk::Align::Center);
+        let weak = self.downgrade();
+        copy.connect_clicked(move |copy| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            widgets::copy_to_clipboard(&crate::models::diagnostics_report(&app.diagnostics()));
+            copy.set_label("Copied");
+            let copy = copy.downgrade();
+            glib::timeout_add_local_once(Duration::from_secs(2), move || {
+                if let Some(copy) = copy.upgrade() {
+                    copy.set_label(DIAGNOSTICS_COPY_REPORT);
+                }
+            });
+        });
+        settings_row(
+            DIAGNOSTICS_REPORT_TITLE,
+            DIAGNOSTICS_REPORT_NOTE,
+            "edit-copy-symbolic",
+            Some(copy.upcast_ref()),
+            &[],
+        )
+        .0
     }
 
     fn open_logs(&self) {

@@ -691,6 +691,16 @@ fn capture_orchestrator_parity(runtime: &tokio::runtime::Runtime) {
     case.app.go(Page::Settings(Pane::General));
     case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
     capture_parity(&case, "gtk-settings");
+    for (pane, name) in [
+        (Pane::Starting, "gtk-settings-starting"),
+        (Pane::Sharing, "gtk-settings-sharing"),
+        (Pane::Account, "gtk-settings-account"),
+        (Pane::Diagnostics, "gtk-settings-diagnostics"),
+    ] {
+        case.app.go(Page::Settings(pane));
+        case.settle();
+        capture_parity(&case, name);
+    }
 }
 
 pub const TESTS: &[(&str, Test)] = &[
