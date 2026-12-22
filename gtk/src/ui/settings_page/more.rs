@@ -31,7 +31,7 @@ impl App {
         label.append(&chevron);
         label.append(&widgets::spacer());
         toggle.set_child(Some(&label));
-        toggle.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+        widgets::expanded(&toggle, open);
         let content = vbox(24, &[]);
         build(&content);
         content.set_visible(open);
@@ -44,7 +44,7 @@ impl App {
             let open = !content.is_visible();
             content.set_visible(open);
             chevron.set_icon_name(Some(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
-            toggle.update_state(&[gtk::accessible::State::Expanded(Some(open))]);
+            widgets::expanded(toggle, open);
             app.update_state(|state| {
                 if open {
                     state.settings_details_open.insert(key.clone());
