@@ -80,6 +80,7 @@ impl App {
         });
         let signature = format!("{owner}|{enabled}|{thread:?}|{partial}|{links:?}|{waiting:?}");
         if *panel.drawn.borrow() == signature {
+            self.place_skip_tray();
             return;
         }
         *panel.drawn.borrow_mut() = signature;
@@ -273,7 +274,12 @@ impl App {
             return;
         };
         let panel = &shell.skip;
-        let empty = panel.heading.is_visible();
+        let empty = self.with_state(|state| {
+            state
+                .skip
+                .thread()
+                .is_none_or(|thread| thread.turns.is_empty())
+        });
         let open = panel.tray.is_visible();
         if empty {
             panel
