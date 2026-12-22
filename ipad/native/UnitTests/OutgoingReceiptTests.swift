@@ -241,6 +241,24 @@ final class OutgoingReceiptTests: XCTestCase {
                        "Delivered \(atDate.formatted(.dateTime.month(.abbreviated).day())) \(time(atDate))")
     }
 
+    func testRecheckDelayIsShortOnlyForAnHourAfterSending() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-60), now: now), 30)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-3_599), now: now), 30)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: now.addingTimeInterval(-3_600), now: now), 300)
+        XCTAssertEqual(OutgoingReceipt.recheckDelay(sentAt: nil, now: now), 300, "no send time: treated as old")
+    }
+
+    func testTimeCarriesTheDateOnlyOnAnotherDay() {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let sameDay = sent.addingTimeInterval(60)
+        XCTAssertEqual(OutgoingReceipt.time(sameDay, sentAt: sent), sameDay.formatted(.dateTime.hour().minute()))
+        XCTAssertEqual(OutgoingReceipt.time(sameDay, sentAt: nil), sameDay.formatted(.dateTime.hour().minute()))
+        let nextDay = sent.addingTimeInterval(2 * 86_400)
+        XCTAssertEqual(OutgoingReceipt.time(nextDay, sentAt: sent),
+                       "\(nextDay.formatted(.dateTime.month(.abbreviated).day())) \(nextDay.formatted(.dateTime.hour().minute()))")
+    }
+
     func testNamedTargetTakesTheRecipientsIDFromTheAnswer() throws {
         let named = { (data: [String: Any]) in
             OutgoingReceipt.applying(data, to: .named("unit-recipient", isAgent: true, message: "m_unit_1", in: data), kept: nil)
