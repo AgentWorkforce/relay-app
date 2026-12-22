@@ -31,7 +31,11 @@ pub struct WorkspaceData {
 impl WorkspaceData {
     /// Skip's projects, the ones that need the person first.
     pub fn topics(&self) -> Vec<crate::models::WorkTopic> {
-        crate::models::WorkTopic::list(self.projects.as_ref().and_then(|state| state.report.as_ref()))
+        crate::models::WorkTopic::list(
+            self.projects
+                .as_ref()
+                .and_then(|state| state.report.as_ref()),
+        )
     }
 
     /// The sessions Skip says need the person, by session id.

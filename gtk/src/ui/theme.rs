@@ -220,7 +220,7 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .skip-dictation { background: $panel_alt; color: $secondary; border: 1px solid $border; }
 .skip-conversation { background: #cc3b40; color: white; border: none; }
 .skip-conversation:hover { background: #b93338; }
-.orchestrator-chip { background: $panel_alt; border: 1px solid $border; border-radius: 5px; padding: 3px 6px; }
+.orchestrator-chip { background: $panel_alt; border: 1px solid $border; border-radius: 6px; padding: 0 4px 0 8px; min-height: 24px; }
 .session-table-pager { min-height: 48px; border-top: 1px solid $border; padding: 0 18px; font-size: 13px; }
 .session-table-pager dropdown > button { min-height: 26px; border: 0; background: $card; border-radius: 6px; padding: 0 8px; font-size: 13px; box-shadow: none; }
 .session-table-pager button.flat { min-width: 28px; min-height: 28px; padding: 0; }
@@ -262,6 +262,34 @@ button.skip-link label, button.skip-link image { color: $accent; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
 .home-page { background-color: $window; }
 .home-heading { font-size: 24px; font-weight: 500; }
+/* Skip's Home in the design: the rotating word, Suggestions rows, the + menu card and context chips (ui/skip_panel), as the Mac's HomeAsk.swift. */
+.home-heading-word { color: $ring; }
+.home-heading-rotate { min-height: 32px; }
+label.ask-list-title { font-size: 12px; font-weight: 500; color: $secondary; padding: 8px 12px 6px 12px; }
+button.ask-suggest { min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; }
+button.ask-suggest:hover:not(:disabled), button.ask-suggest:focus-visible { background-color: $panel_alt; }
+label.ask-suggest-text { font-size: 14px; font-weight: 400; color: $text; }
+.ask-muted { color: $secondary; }
+button.ask-suggest image.ask-go { color: $secondary; opacity: 0; transition: opacity 120ms ease-in-out; }
+button.ask-suggest:hover image.ask-go, button.ask-suggest:focus-visible image.ask-go { opacity: 1; }
+.ask-tray { padding: 6px; background-color: $card; border: 1px solid $border; border-radius: 12px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18); margin-bottom: 8px; }
+label.ask-tray-title { font-size: 12px; font-weight: 500; color: $secondary; padding: 6px 10px 4px 10px; }
+label.ask-tray-empty { font-size: 13px; color: $secondary; padding: 10px; }
+button.ask-row { min-height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; }
+button.ask-row:hover:not(:disabled), button.ask-row:focus-visible { background-color: $panel_alt; }
+label.ask-row-name { font-size: 14px; font-weight: 400; color: $text; }
+label.ask-row-hint { font-size: 13px; color: $secondary; }
+.ask-check { color: $ring; }
+button.ask-back { min-height: 0; padding: 6px 8px 4px 4px; border: 0; background: transparent; box-shadow: none; font-size: 12px; font-weight: 500; color: $secondary; }
+button.ask-back:hover { color: $text; }
+button.ask-back label, button.ask-back image { color: inherit; }
+entry.ask-search { min-height: 30px; margin: 0 4px 4px 4px; border: 0; border-radius: 8px; background: $panel_alt; box-shadow: none; font-size: 13px; }
+button.ask-plus { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; color: $secondary; }
+button.ask-plus.open { background-color: $panel_alt; color: $text; }
+button.ask-plus image { transition: -gtk-icon-transform 240ms cubic-bezier(0.2, 0, 0, 1); }
+button.ask-plus.open image { -gtk-icon-transform: rotate(45deg); }
+label.ask-chip-label { font-size: 12px; font-weight: 500; }
+button.ask-chip-remove { min-width: 16px; min-height: 16px; padding: 0; border-radius: 4px; color: $secondary; }
 .home-composer { padding: 14px; background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
 .home-composer:focus-within { border-color: $accent; }
 .home-composer entry.flat, .home-composer entry.flat:focus { background: transparent; border: 0; box-shadow: none; outline: none; font-size: 14px; }
@@ -950,10 +978,17 @@ mod tests {
         for theme in [Theme::Light, Theme::Dark] {
             let css = css(theme);
             let primary_rules = rules_for(&css, "button.primary");
-            assert_eq!(primary_rules.len(), 1, "Only the global brand rule is tested here");
+            assert_eq!(
+                primary_rules.len(),
+                1,
+                "Only the global brand rule is tested here"
+            );
             let primary = primary_rules[0];
-            assert!(rules_for(&css, ".settings-content button.text-button.primary label")[0]
-                .contains("color: inherit;"), "Compact settings labels inherit their ink/surface contrast");
+            assert!(
+                rules_for(&css, ".settings-content button.text-button.primary label")[0]
+                    .contains("color: inherit;"),
+                "Compact settings labels inherit their ink/surface contrast"
+            );
             assert!(primary.contains("background: #2d6a9c;"));
             assert!(primary.contains("color: #ffffff;"));
             assert!(primary.contains("border: 1.5px solid #234969;"));

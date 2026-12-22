@@ -232,8 +232,7 @@ impl App {
     /// connection's first `sessions.list` answer: a chat that answer shows on
     /// the relay is hidden again, any other hide is dropped.
     pub(super) fn finish_excluded_hides(&self) {
-        let excluded =
-            self.update_state(|s| std::mem::take(&mut s.session_query.hidden_excluded));
+        let excluded = self.update_state(|s| std::mem::take(&mut s.session_query.hidden_excluded));
         for key in excluded {
             if !self.session_hidden(&key) {
                 continue;

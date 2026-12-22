@@ -9,10 +9,11 @@ use super::widgets::{
     LabelStyle, Tone,
 };
 use crate::models::{
-    account_emails, account_path_key, account_title, claude_account_note, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
-    claude_folder_detail, claude_folder_removable,
-    claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
-    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
+    account_emails, account_path_key, account_title, claude_account_note,
+    claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
+    claude_folder_detail, claude_folder_removable, claude_folders_adding, claude_folders_removing,
+    CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CLOUD_SESSIONS_DETAIL,
+    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
     CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
 };
@@ -230,7 +231,9 @@ impl App {
             let (row, _) = settings_row(
                 &account_title(
                     &folder.path,
-                    emails.get(&account_path_key(&folder.path)).map(String::as_str),
+                    emails
+                        .get(&account_path_key(&folder.path))
+                        .map(String::as_str),
                     &home,
                 ),
                 &claude_folder_detail(folder),
@@ -243,7 +246,11 @@ impl App {
         }
         settings_divider(group, 62);
         let folders = folders.to_vec();
-        let account = button(CLAUDE_ACCOUNT_ADD, &[], self.on(|app| app.add_claude_account()));
+        let account = button(
+            CLAUDE_ACCOUNT_ADD,
+            &[],
+            self.on(|app| app.add_claude_account()),
+        );
         account.set_tooltip_text(Some(CLAUDE_ACCOUNT_ADD_HELP));
         let add = button(
             CLAUDE_FOLDERS_ADD,

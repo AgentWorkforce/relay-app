@@ -10,14 +10,14 @@ use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
     spawn_full_access_detail, spawn_full_access_harness, spawn_full_access_harnesses,
     spawn_full_access_policy_key, spawn_full_access_title, spawn_max_agents_input,
-    spawn_most_usage,
-    spawn_node_name_input, spawn_node_name_note, spawn_node_name_placeholder,
+    spawn_most_usage, spawn_node_name_input, spawn_node_name_note, spawn_node_name_placeholder,
     spawn_node_name_unavailable, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
     SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
     SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE, SPAWN_NATIVE_INPUT_DETAIL,
     SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL, SPAWN_NODE_NAME_INVALID,
     SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT, SPAWN_REQUESTER_APPROVALS_DETAIL,
-    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_SHARE_USAGE_DETAIL, SPAWN_SHARE_USAGE_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
+    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_SHARE_USAGE_DETAIL, SPAWN_SHARE_USAGE_TITLE,
+    SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
 };
 use agent_relay_node::relay::contract::agents::{SettingsChange, SettingsValues};
 use agent_relay_node::relay::contract::{method, NoParams};
@@ -340,7 +340,9 @@ impl App {
                 let Some(app) = weak.upgrade() else { return };
                 let shown = field.upgrade().is_some_and(|field| field.is_mapped());
                 let redrawn = !shown
-                    && app.with_state(|state| matches!(state.page, Page::Settings(Pane::Relay | Pane::Starting)));
+                    && app.with_state(|state| {
+                        matches!(state.page, Page::Settings(Pane::Relay | Pane::Starting))
+                    });
                 if !redrawn {
                     app.update_state(|state| state.spawn_cap.focused = false);
                 }

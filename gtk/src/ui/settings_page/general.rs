@@ -21,9 +21,21 @@ pub(super) const CLAUDE_SESSION_PROMPT_NAME: &str = "claude-session-prompt";
 
 impl App {
     pub(super) fn starting_agents_pane(&self, column: &gtk::Box) {
-        if let Some(section) = self.spawn_section() { column.append(&section); return; }
+        if let Some(section) = self.spawn_section() {
+            column.append(&section);
+            return;
+        }
         let (section, group) = settings_section("Starting agents", None);
-        group.append(&settings_row("Starting agents is unavailable", "This background service does not report support for starting agents here.", "system-run-symbolic", None, &[]).0);
+        group.append(
+            &settings_row(
+                "Starting agents is unavailable",
+                "This background service does not report support for starting agents here.",
+                "system-run-symbolic",
+                None,
+                &[],
+            )
+            .0,
+        );
         column.append(&section);
     }
 

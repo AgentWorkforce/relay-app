@@ -158,7 +158,10 @@ mod tests {
         );
         assert_eq!(
             delivery_note(Some(MessageState::PickedUp), Some(&live)),
-            ("No longer queued — delivery unconfirmed", DeliveryTone::Unknown)
+            (
+                "No longer queued — delivery unconfirmed",
+                DeliveryTone::Unknown
+            )
         );
         assert_eq!(
             delivery_note(Some(MessageState::HeldForApproval), None),

@@ -40,12 +40,23 @@ pub const HOME_UNCONFIRMED: &str =
 pub const HOME_SEND_AGAIN: &str = "Edit and send again";
 pub const HOME_DISMISS: &str = "Dismiss";
 pub const HOME_SUGGESTIONS_TITLE: &str = "Suggestions";
-pub const HOME_SUGGESTIONS: [&str; 4] = [
-    "What did the agents get done today?",
+pub const HOME_SUGGESTIONS: [&str; 5] = [
+    "What did my agents finish today?",
+    "What did the agents get done this week?",
     "Where are agents stuck right now?",
+    "Which agents ran into each other?",
     "What needs me next?",
-    "Which agents are working on the same thing?",
 ];
+/// The heading's lead-in and the words that rotate after it.
+pub const HOME_HEADING_LEAD: &str = "Ask about your";
+pub const HOME_HEADING_WORDS: [&str; 6] =
+    ["agents", "sessions", "tasks", "overlaps", "team", "spend"];
+pub const HOME_ADD_CONTEXT: &str = "Add context";
+pub const HOME_ASK_ABOUT: &str = "Ask about";
+pub const HOME_OPEN_INBOX: &str = "Open Inbox";
+pub const HOME_OTHER_MACHINES: &str = "What's running on my other machines?";
+pub const HOME_OTHER_MACHINES_PROMPT: &str =
+    "Summarize the other machines and their agent counts. Do not infer task status from counts.";
 pub const HOME_CURRENT_WORK: &str = "Current work";
 pub const HOME_REFRESH: &str = "Refresh";
 pub const HOME_READING: &str = "Reading your current work…";

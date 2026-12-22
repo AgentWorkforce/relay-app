@@ -248,7 +248,9 @@ pub fn production_discovery_renders_and_native_switch_registers(runtime: &tokio:
                 }
             });
             // Lookup through the actual rendered widget tree, not local_sessions.
-            let chat = chats.pop().unwrap_or_else(|| panic!("rendered exact-target chat {control_key}; present={chat_names:?}"));
+            let chat = chats.pop().unwrap_or_else(|| {
+                panic!("rendered exact-target chat {control_key}; present={chat_names:?}")
+            });
             pump(|| chat.is_mapped() && chat.allocated_width() > 0);
             assert!(
                 app.with_state(|state| !state.sessions.iter().any(|row| row.session_id == id)),
@@ -261,7 +263,14 @@ pub fn production_discovery_renders_and_native_switch_registers(runtime: &tokio:
             );
             // The chat opens with its Receives messages switch in its details.
             chat.emit_clicked();
-            let control = app.shell().unwrap().pages.sessions.transcript.receive.clone();
+            let control = app
+                .shell()
+                .unwrap()
+                .pages
+                .sessions
+                .transcript
+                .receive
+                .clone();
             pump(|| control.is_mapped() && control.allocated_width() > 0);
             assert!(control.is_sensitive());
             assert!(!control.is_active());

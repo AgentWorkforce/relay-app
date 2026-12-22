@@ -2,7 +2,7 @@
 use super::presentation::Presentation;
 use super::provider_status::ProviderStatus;
 use super::*;
-use crate::ui::widgets::{self, LabelStyle, button, hbox, text, vbox};
+use crate::ui::widgets::{self, button, hbox, text, vbox, LabelStyle};
 use agent_relay_desktop_core::contract::tool_integrations::ToolIntegration;
 use gtk4::{self as gtk, prelude::*};
 

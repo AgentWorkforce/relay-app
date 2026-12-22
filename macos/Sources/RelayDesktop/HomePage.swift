@@ -282,7 +282,7 @@ private struct HomeConversation: View {
                     .buttonStyle(row)
                     .disabled(!panel.draft.isEmpty)
             }
-            Button { model.showOwnerInbox() } label: { HomeSuggestionLabel(icon: "tray", text: HomeCopy.openInbox) }
+            Button { model.showOwnerInbox() } label: { HomeSuggestionLabel(icon: "questionmark.bubble", text: HomeCopy.openInbox) }
                 .buttonStyle(row)
         }
     }

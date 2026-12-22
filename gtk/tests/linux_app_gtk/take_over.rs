@@ -46,10 +46,13 @@ pub(super) fn ending_spawned_agent(runtime: &tokio::runtime::Runtime) {
                 .find(|session| session.target.id == name)
                 .cloned()
         });
-        open_in_chat(&case, &LocalSessionRow {
-            upload: None,
-            relay,
-            });
+        open_in_chat(
+            &case,
+            &LocalSessionRow {
+                upload: None,
+                relay,
+            },
+        );
     };
     open("worker");
     let shell = case.app.shell().unwrap();
@@ -155,10 +158,13 @@ pub(super) fn switching_transcripts(runtime: &tokio::runtime::Runtime) {
                 .find(|s| s.target.id == name)
                 .cloned()
         });
-        open_in_chat(&case, &LocalSessionRow {
-            upload: None,
-            relay,
-            });
+        open_in_chat(
+            &case,
+            &LocalSessionRow {
+                upload: None,
+                relay,
+            },
+        );
     };
     open("first");
     let shell = case.app.shell().unwrap();

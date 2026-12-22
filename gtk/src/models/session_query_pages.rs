@@ -104,9 +104,16 @@ mod tests {
         .unwrap()
     }
 
-    fn pages(uploads: &[(&str, &str)], locals: &[(&str, &str)], archived: &[&str]) -> SessionQueryPages {
+    fn pages(
+        uploads: &[(&str, &str)],
+        locals: &[(&str, &str)],
+        archived: &[&str],
+    ) -> SessionQueryPages {
         SessionQueryPages {
-            sessions: uploads.iter().map(|(id, title)| upload(id, title)).collect(),
+            sessions: uploads
+                .iter()
+                .map(|(id, title)| upload(id, title))
+                .collect(),
             local_sessions: locals.iter().map(|(id, title)| local(id, title)).collect(),
             archived_keys: Some(archived.iter().map(|key| key.to_string()).collect()),
         }
@@ -118,11 +125,22 @@ mod tests {
 
     #[test]
     fn an_older_page_goes_below_the_pages_kept() {
-        let kept = pages(&[("a", "Newest"), ("b", "Recent")], &[("a", "Newest")], &["codex:a"]);
-        let all = kept.extended(pages(&[("b", "Recent, earlier"), ("c", "Old")], &[("c", "Old")], &["codex:c"]));
+        let kept = pages(
+            &[("a", "Newest"), ("b", "Recent")],
+            &[("a", "Newest")],
+            &["codex:a"],
+        );
+        let all = kept.extended(pages(
+            &[("b", "Recent, earlier"), ("c", "Old")],
+            &[("c", "Old")],
+            &["codex:c"],
+        ));
         assert_eq!(titles(&all), ["Newest", "Recent", "Old"]);
         assert_eq!(all.local_sessions.len(), 2);
-        assert_eq!(all.archived_keys.unwrap().into_iter().collect::<Vec<_>>(), ["codex:a", "codex:c"]);
+        assert_eq!(
+            all.archived_keys.unwrap().into_iter().collect::<Vec<_>>(),
+            ["codex:a", "codex:c"]
+        );
     }
 
     #[test]
@@ -134,10 +152,20 @@ mod tests {
         );
         // A new chat pushed "Recent" off the first page; "Newest" is no
         // longer archived and "Old" still is.
-        let all = kept.refreshed(pages(&[("n", "Brand new"), ("a", "Newest, renamed")], &[], &[]));
-        assert_eq!(titles(&all), ["Brand new", "Newest, renamed", "Recent", "Old"]);
+        let all = kept.refreshed(pages(
+            &[("n", "Brand new"), ("a", "Newest, renamed")],
+            &[],
+            &[],
+        ));
+        assert_eq!(
+            titles(&all),
+            ["Brand new", "Newest, renamed", "Recent", "Old"]
+        );
         assert_eq!(all.local_sessions.len(), 1);
-        assert_eq!(all.archived_keys.unwrap().into_iter().collect::<Vec<_>>(), ["codex:c"]);
+        assert_eq!(
+            all.archived_keys.unwrap().into_iter().collect::<Vec<_>>(),
+            ["codex:c"]
+        );
     }
 
     #[test]

@@ -381,7 +381,9 @@ fn chat_app_link_for(source: &str, id: &str) -> Option<String> {
     // Grok Bot's agent ids: letters, digits, `_` and `-`, at most 128.
     let agent = !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     Some(if agent {
         format!("grokbot://app/v1/agent?id={id}")
     } else {

@@ -392,8 +392,19 @@ fn an_outage_and_a_refusal_both_show_unavailable(runtime: &tokio::runtime::Runti
 /// A session's presence lapses at its expiry, without another read.
 fn a_topics_presence_lapses_at_its_expiry(runtime: &tokio::runtime::Runtime) {
     let present = |seconds| {
-        let members = vec![member("codex", "one", json!("Lead session"), present_for(seconds))];
-        read(vec![group("explicit.export", "explicit", json!(EXPORT), "open", members)])
+        let members = vec![member(
+            "codex",
+            "one",
+            json!("Lead session"),
+            present_for(seconds),
+        )];
+        read(vec![group(
+            "explicit.export",
+            "explicit",
+            json!(EXPORT),
+            "open",
+            members,
+        )])
     };
     // The presence's clock starts once the app has started and drawn the
     // topics, so a slow start cannot spend it before it is first shown.

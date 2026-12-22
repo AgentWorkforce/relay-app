@@ -49,7 +49,11 @@ impl App {
         }
         let identity = self.projects_identity();
         self.update_state(|state| {
-            let other = state.workspace.remote.as_ref().is_some_and(|remote| remote.identity != identity);
+            let other = state
+                .workspace
+                .remote
+                .as_ref()
+                .is_some_and(|remote| remote.identity != identity);
             if other || state.workspace.machine.as_deref() != Some(machine.id.as_str()) {
                 state.workspace.remote = None;
             }
@@ -66,7 +70,9 @@ impl App {
     /// Opens an agent's session on the machine page.
     fn open_remote_session(&self, agent: &RosterAgent) {
         let identity = self.projects_identity();
-        self.update_state(|state| state.workspace.remote = Some(RemoteSession::new(agent.clone(), identity)));
+        self.update_state(|state| {
+            state.workspace.remote = Some(RemoteSession::new(agent.clone(), identity))
+        });
         self.render_machine_page();
         self.read_remote_session();
     }
@@ -75,7 +81,11 @@ impl App {
     fn read_remote_session(&self) {
         let params = self.update_state(|state| {
             let remote = state.workspace.remote.as_mut()?;
-            let id = remote.agent.session_id.clone().filter(|id| !id.is_empty())?;
+            let id = remote
+                .agent
+                .session_id
+                .clone()
+                .filter(|id| !id.is_empty())?;
             if remote.loading {
                 return None;
             }
@@ -104,9 +114,10 @@ impl App {
             app.update_state(|state| {
                 // Nor does one for a session no longer open.
                 let Some(remote) = state.workspace.remote.as_mut().filter(|remote| {
-                    current && remote.identity == identity && remote.agent.session_id.as_deref() == Some(session.as_str())
-                })
-                else {
+                    current
+                        && remote.identity == identity
+                        && remote.agent.session_id.as_deref() == Some(session.as_str())
+                }) else {
                     return;
                 };
                 remote.loading = false;
@@ -138,10 +149,20 @@ impl App {
         let identity = self.projects_identity();
         let (id, remote, roster) = self.with_state(|state| {
             // A session opened for another person or workspace never shows.
-            let remote = state.workspace.remote.clone().filter(|remote| remote.identity == identity);
-            (state.workspace.machine.clone(), remote, state.roster.clone())
+            let remote = state
+                .workspace
+                .remote
+                .clone()
+                .filter(|remote| remote.identity == identity);
+            (
+                state.workspace.machine.clone(),
+                remote,
+                state.roster.clone(),
+            )
         });
-        let machine = id.as_ref().and_then(|id| machines.iter().find(|machine| &machine.id == id));
+        let machine = id
+            .as_ref()
+            .and_then(|id| machines.iter().find(|machine| &machine.id == id));
         let groups: Vec<(Option<String>, Vec<RosterAgent>)> = machine
             .map(|machine| {
                 machine
@@ -165,15 +186,22 @@ impl App {
         let header = hbox(10, &[]);
         super::zoom::size(&header, -1, 52);
         widgets::pad(&header, 0, Some(24), None);
-        let name = machine.map(|machine| machine.name.clone()).or(id).unwrap_or_default();
+        let name = machine
+            .map(|machine| machine.name.clone())
+            .or(id)
+            .unwrap_or_default();
         let title = text(&name, &["row-title", "machine-title"]).ellipsized();
         title.set_valign(gtk::Align::Center);
         header.append(&title);
-        let count = text(&machine_agents_text(agents.len()), &["caption", "secondary"]);
+        let count = text(
+            &machine_agents_text(agents.len()),
+            &["caption", "secondary"],
+        );
         count.set_valign(gtk::Align::Center);
         header.append(&count);
         page.root.append(&header);
-        page.root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        page.root
+            .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         if agents.is_empty() {
             let empty = text(MACHINE_EMPTY, &["secondary"]).wrapped();
             widgets::pad(&empty, 24, None, None);
@@ -207,7 +235,10 @@ impl App {
         open.set_tooltip_text(Some(MACHINE_OPEN_SESSION));
         let content = hbox(12, &[]);
         widgets::pad(&content, 6, Some(8), None);
-        content.append(&widgets::agent_badge(agent.provider.as_deref().unwrap_or_default(), 24));
+        content.append(&widgets::agent_badge(
+            agent.provider.as_deref().unwrap_or_default(),
+            24,
+        ));
         let words = vbox(2, &[]);
         words.set_hexpand(true);
         words.append(&text(&agent.name, &["row-title"]).ellipsized());
@@ -289,7 +320,11 @@ impl App {
         column.set_halign(gtk::Align::Center);
         if remote.cursor.is_some() {
             let earlier = widgets::button(
-                if remote.loading { REMOTE_READING } else { REMOTE_EARLIER },
+                if remote.loading {
+                    REMOTE_READING
+                } else {
+                    REMOTE_EARLIER
+                },
                 &["flat"],
                 {
                     let earlier = self.on(App::read_remote_session);
@@ -341,7 +376,11 @@ fn event_row(event: &SessionEvent) -> Option<gtk::Box> {
     if let Some(tool) = &event.tool_name {
         let row = hbox(6, &[]);
         row.append(&widgets::icon("applications-engineering-symbolic", 11));
-        let status = event.tool_status.as_ref().map(|status| format!(" · {status}")).unwrap_or_default();
+        let status = event
+            .tool_status
+            .as_ref()
+            .map(|status| format!(" · {status}"))
+            .unwrap_or_default();
         row.append(&text(&format!("{tool}{status}"), &["caption", "secondary"]));
         return Some(row);
     }
@@ -350,7 +389,12 @@ fn event_row(event: &SessionEvent) -> Option<gtk::Box> {
     }
     let row = vbox(4, &[]);
     let who = event.actor_name.clone().unwrap_or_else(|| {
-        if event.actor_role.as_deref() == Some("user") { REMOTE_YOU } else { REMOTE_AGENT }.to_string()
+        if event.actor_role.as_deref() == Some("user") {
+            REMOTE_YOU
+        } else {
+            REMOTE_AGENT
+        }
+        .to_string()
     });
     row.append(&text(&who, &["caption", "secondary"]));
     row.append(&super::transcript::markdown_box(content));

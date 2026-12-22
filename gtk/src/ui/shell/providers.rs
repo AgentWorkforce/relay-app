@@ -69,9 +69,18 @@ impl App {
         let weak_row = overview.downgrade();
         let weak = self.downgrade();
         crate::ui::rows::on_press(&overview, move |button, x, y| {
-            if button != 3 { return; }
+            if button != 3 {
+                return;
+            }
             if let (Some(app), Some(row)) = (weak.upgrade(), weak_row.upgrade()) {
-                crate::ui::rows::menu(&row, Some((x, y)), vec![("Choose providers…".into(), Some(Box::new(app.on(App::reopen_tools_onboarding))))]);
+                crate::ui::rows::menu(
+                    &row,
+                    Some((x, y)),
+                    vec![(
+                        "Choose providers…".into(),
+                        Some(Box::new(app.on(App::reopen_tools_onboarding))),
+                    )],
+                );
             }
         });
         rows.append(&overview);

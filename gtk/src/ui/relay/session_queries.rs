@@ -4,7 +4,10 @@ use gtk4::prelude::*;
 impl App {
     // A slow status read cannot delay history invalidations or pagination.
     pub(super) fn refresh_upload_sessions(&self) {
-        if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME) {
+        if self
+            .bridge()
+            .offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME)
+        {
             self.refresh_session_query();
         } else {
             self.refresh_legacy_upload_sessions();
@@ -99,7 +102,10 @@ impl App {
     }
 
     pub(in crate::ui) fn refresh_presentation_query(&self) {
-        if !self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME) {
+        if !self
+            .bridge()
+            .offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME)
+        {
             return;
         }
         let changed = self.update_state(|state| {
@@ -262,26 +268,29 @@ impl App {
             return;
         };
         let older = request.cursor.is_some();
-        self.call::<agent_relay_desktop_core::contract::method::UploaderSessionsQuery>(request, move |app, result| {
-            if app.with_state(|state| state.generation) != generation {
-                return;
-            }
-            let current = app.update_state(|state| {
-                state.refreshing_sessions = false;
-                let current = state.connected()
-                    && state.session_query.revision == query_revision
-                    && state.upload_selection_revision == selection
-                    && state.title_write_revision == title;
-                if !current {
-                    state.stale_sessions = true;
+        self.call::<agent_relay_desktop_core::contract::method::UploaderSessionsQuery>(
+            request,
+            move |app, result| {
+                if app.with_state(|state| state.generation) != generation {
+                    return;
                 }
-                current
-            });
-            if current {
-                app.session_query_answered(result, older);
-            }
-            app.refresh_if_stale();
-        });
+                let current = app.update_state(|state| {
+                    state.refreshing_sessions = false;
+                    let current = state.connected()
+                        && state.session_query.revision == query_revision
+                        && state.upload_selection_revision == selection
+                        && state.title_write_revision == title;
+                    if !current {
+                        state.stale_sessions = true;
+                    }
+                    current
+                });
+                if current {
+                    app.session_query_answered(result, older);
+                }
+                app.refresh_if_stale();
+            },
+        );
     }
 
     /// Handles the core's answer to a current session query read.
@@ -350,7 +359,11 @@ impl App {
                 let pages = if older || state.session_query.older_pages > 0 {
                     let kept = SessionQueryPages {
                         sessions: std::mem::take(&mut state.sessions),
-                        local_sessions: state.session_query.local_sessions.take().unwrap_or_default(),
+                        local_sessions: state
+                            .session_query
+                            .local_sessions
+                            .take()
+                            .unwrap_or_default(),
                         archived_keys: state.session_query.archived_keys.take(),
                     };
                     if older {

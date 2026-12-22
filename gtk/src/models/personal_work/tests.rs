@@ -61,8 +61,17 @@ fn run(case: &Value, replaced: Option<Option<WorkGroupsScope>>) -> PersonalWorkV
     let answer = (!case["answer"].is_null()).then(|| {
         let outcome: WorkGroupsOutcome =
             serde_json::from_value(case["answer"]["outcome"].clone()).unwrap();
-        let pages = case["answer"]["pages"].as_array().unwrap().iter().map(case_page).collect();
-        WorkGroupsAnswer { outcome, pages, reason: None }
+        let pages = case["answer"]["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(case_page)
+            .collect();
+        WorkGroupsAnswer {
+            outcome,
+            pages,
+            reason: None,
+        }
     });
     let local: Vec<_> = case["local"]
         .as_array()

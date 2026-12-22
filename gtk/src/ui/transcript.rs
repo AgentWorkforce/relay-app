@@ -11,7 +11,9 @@ use crate::models::{
     merge_local_sessions, session_header_identity, source_name, transcript_entry_context,
     AgentName, LocalSessionRow, SessionUploadState,
 };
-use agent_relay_node::relay::contract::{agents::RenameParams, method, transcript::LocalTranscriptEntry};
+use agent_relay_node::relay::contract::{
+    agents::RenameParams, method, transcript::LocalTranscriptEntry,
+};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
@@ -145,12 +147,21 @@ impl TranscriptPage {
             action.set_halign(gtk::Align::Fill);
             menu.append(action);
             let pop = popover.downgrade();
-            action.connect_clicked(move |_| { if let Some(pop) = pop.upgrade() { pop.popdown(); } });
+            action.connect_clicked(move |_| {
+                if let Some(pop) = pop.upgrade() {
+                    pop.popdown();
+                }
+            });
         }
         popover.set_child(Some(&menu));
         more.set_popover(Some(&popover));
         primary.append(&more);
-        let hide_details = widgets::icon_button("sidebar-show-symbolic", "Hide details", &["flat", "session-details-fold"], || {});
+        let hide_details = widgets::icon_button(
+            "sidebar-show-symbolic",
+            "Hide details",
+            &["flat", "session-details-fold"],
+            || {},
+        );
         hide_details.set_halign(gtk::Align::End);
         hide_details.set_valign(gtk::Align::Start);
         shortcuts.append(&primary);
@@ -167,7 +178,9 @@ impl TranscriptPage {
         let values = hbox(8, &[]);
         values.set_hexpand(true);
         let (receive_status, receive_progress) = receive_feedback::build(&receiving);
-        if let Some(parent) = receive_status.parent().and_downcast::<gtk::Box>() { parent.remove(&receive_status); }
+        if let Some(parent) = receive_status.parent().and_downcast::<gtk::Box>() {
+            parent.remove(&receive_status);
+        }
         receive_status.set_hexpand(true);
         values.append(&receive_status);
         let naming = hbox(2, &["session-details-name"]);
@@ -255,7 +268,9 @@ impl App {
     pub(super) fn connect_transcript(&self, page: &TranscriptPage) {
         self.connect_transcript_sharing(page);
         self.connect_transcript_name(page);
-        let hide = self.on(|app| { app.with_chat(|page| page.details.set_active(false)); });
+        let hide = self.on(|app| {
+            app.with_chat(|page| page.details.set_active(false));
+        });
         page.hide_details.connect_clicked(move |_| hide());
         let web = self.on(App::view_transcript_on_web);
         page.view_web.connect_clicked(move |_| web());
@@ -273,7 +288,13 @@ impl App {
             let Some(shell) = app.shell() else {
                 return;
             };
-            let name = shell.pages.sessions.transcript.current_name.borrow().clone();
+            let name = shell
+                .pages
+                .sessions
+                .transcript
+                .current_name
+                .borrow()
+                .clone();
             if let Some(name) = name {
                 button.clipboard().set_text(name.shown());
             }
@@ -362,13 +383,19 @@ impl App {
                 .unwrap_or(original);
             let key = row.key();
             clear(&page.properties);
-            page.properties.append(&text("Session", &["session-details-section"]));
-            let activity = crate::models::SessionActivityIndex::new(&state.archived_agents, &state.roster);
+            page.properties
+                .append(&text("Session", &["session-details-section"]));
+            let activity =
+                crate::models::SessionActivityIndex::new(&state.archived_agents, &state.roster);
             detail_property(&page.properties, "Status", activity.activity(&row));
             detail_property(&page.properties, "Agent", &source_name(row.source()));
             detail_property(&page.properties, "Machine", "This computer");
             let folder = row.directory();
-            detail_property(&page.properties, "Folder", if folder.is_empty() { "—" } else { &folder });
+            detail_property(
+                &page.properties,
+                "Folder",
+                if folder.is_empty() { "—" } else { &folder },
+            );
             spawn_account_property(&page.properties, &state.local_sessions, &key);
             page.drawing.set(true);
             let stopping = state.stopping.contains(&key);
@@ -425,11 +452,11 @@ impl App {
                 .set_text(presence.map(|p| p.message_status()).unwrap_or("Offline"));
             page.receive_status.set_visible(!on);
             receive_feedback::render(page, state, &row);
-            let error = state.upload_errors.get(&key).cloned().or_else(|| {
-                row.relay
-                    .as_ref()
-                    .and_then(|s| state.relay_error_of(s))
-            });
+            let error = state
+                .upload_errors
+                .get(&key)
+                .cloned()
+                .or_else(|| row.relay.as_ref().and_then(|s| state.relay_error_of(s)));
             let help = if row
                 .relay
                 .as_ref()
@@ -460,8 +487,14 @@ impl App {
             let busy = page.renaming.get()
                 || agent.is_some_and(|agent| state.busy_targets.contains(&agent.target.key()));
             page.agent_name.set_visible(agent.is_some());
-            page.agent_name.set_sensitive(!busy && !self.session_hidden(&key));
-            page.copy_name.set_label(&name.as_ref().map(|n| format!("Copy @{}", n.shown())).unwrap_or_else(|| "Copy agent name".into()));
+            page.agent_name
+                .set_sensitive(!busy && !self.session_hidden(&key));
+            page.copy_name.set_label(
+                &name
+                    .as_ref()
+                    .map(|n| format!("Copy @{}", n.shown()))
+                    .unwrap_or_else(|| "Copy agent name".into()),
+            );
             super::transcript_notes::show_agent(&page.copy_name, &page.repository_notes, agent);
             page.rename.set_visible(agent.is_some());
             page.rename.set_sensitive(!busy);

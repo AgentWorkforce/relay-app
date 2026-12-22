@@ -65,7 +65,8 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
 fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) {
     fn find(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
         if let Some(button) = root.downcast_ref::<gtk::Button>() {
-            if button.label().as_deref() == Some(label) {
+            if button.label().as_deref() == Some(label) || labels(button).iter().any(|l| l == label)
+            {
                 return Some(button.clone());
             }
         }
@@ -88,14 +89,53 @@ fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) 
     open(&case);
     let shell = case.app.shell().unwrap();
     let button = |label: &str| find(shell.skip.root.upcast_ref(), label).unwrap();
+    // Before anything is asked, Suggestions sit under the composer.
+    let root = shell.skip.root.clone();
+    let position = |widget: &gtk::Widget| {
+        let mut index = 0;
+        let mut child = root.first_child();
+        while let Some(current) = child {
+            if &current == widget {
+                return index;
+            }
+            index += 1;
+            child = current.next_sibling();
+        }
+        usize::MAX
+    };
+    assert!(shell.skip.suggestions.is_visible());
+    assert!(
+        position(shell.skip.suggestions.upcast_ref()) > position(shell.skip.composer.upcast_ref())
+    );
+    // The + menu opens over Suggestions with its five kinds, and closes.
+    shell.skip.plus.emit_clicked();
+    assert!(shell.skip.tray.is_visible());
+    assert!(!shell.skip.suggestions.is_visible());
+    let tray = labels(&shell.skip.tray);
+    for kind in ["Ask about", "Task", "Person", "Agent", "Session", "Time"] {
+        assert!(tray.contains(&kind.to_string()), "{kind}");
+    }
+    assert!(tray.contains(&"One task and its agents".to_string()));
+    button("Time").emit_clicked();
+    button("This week").emit_clicked();
+    assert!(!shell.skip.tray.is_visible());
+    assert!(shell.skip.suggestions.is_visible());
+    assert_eq!(shell.skip.scopes.borrow()[0].reference, "[Time: This week]");
+    shell.skip.scopes.borrow_mut().clear();
+    // Spend is not offered: Skip is given no cost data.
+    assert!(find(
+        shell.skip.root.upcast_ref(),
+        "What did the agents cost this week?"
+    )
+    .is_none());
     shell.skip.entry.set_text("Unsent");
-    assert!(!button("Summarize today").is_sensitive());
+    assert!(!button("What did my agents finish today?").is_sensitive());
     shell.skip.entry.set_text("");
-    button("Summarize today").emit_clicked();
+    button("What did my agents finish today?").emit_clicked();
     case.pump(|c| says(c, "Today's summary"));
     assert_eq!(
         case.called("skip_panel.ask")[0]["question"],
-        "What did the agents get done today?"
+        "What did my agents finish today?"
     );
     button("Open Inbox").emit_clicked();
     assert_eq!(case.app.page(), Page::OwnerInbox);

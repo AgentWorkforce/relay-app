@@ -56,7 +56,10 @@ fn the_details_name_the_login_a_spawned_session_runs_under() {
     );
     let default = session(SessionKind::ClaudeTerminal, spawn("claude", true, false));
     assert_eq!(spawn_account(Some(&default)), None);
-    assert_eq!(spawn_account(Some(&session(SessionKind::ClaudeTerminal, None))), None);
+    assert_eq!(
+        spawn_account(Some(&session(SessionKind::ClaudeTerminal, None))),
+        None
+    );
     assert_eq!(spawn_account(None), None);
     assert_eq!(SPAWN_ACCOUNT_LABEL, "Account");
 }

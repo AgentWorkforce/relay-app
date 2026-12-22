@@ -36,7 +36,8 @@ impl App {
         });
         application.add_action(&open_link);
         // A Needs your input notification's click: its item's link.
-        let open_owner_inbox = gio::SimpleAction::new("open-owner-inbox", Some(glib::VariantTy::STRING));
+        let open_owner_inbox =
+            gio::SimpleAction::new("open-owner-inbox", Some(glib::VariantTy::STRING));
         let weak = self.downgrade();
         open_owner_inbox.connect_activate(move |_, value| {
             if let (Some(app), Some(link)) = (weak.upgrade(), value.and_then(|value| value.str())) {

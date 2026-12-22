@@ -231,7 +231,10 @@ fn antigravitys_page_shows_the_agy_full_access_row() {
     assert_eq!(spawn_harness_for_provider("codex"), "codex");
     let row = spawn_full_access_harness(Some(&offered), "antigravity").unwrap();
     assert_eq!(row, agy);
-    assert_eq!(spawn_full_access_title(&row), "Antigravity CLI: full access");
+    assert_eq!(
+        spawn_full_access_title(&row),
+        "Antigravity CLI: full access"
+    );
     assert!(spawn_full_access_harnesses(Some(&offered)).contains(&row));
     // Not offered: no row on the page.
     let codex_only = SpawnStatus {

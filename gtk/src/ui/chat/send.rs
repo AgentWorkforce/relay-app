@@ -171,7 +171,8 @@ impl App {
             if page.composer.input.text().trim().is_empty() {
                 page.composer.input.set_text(body);
             }
-            page.thread.set_status(Some(CHAT_SEND_UNCONFIRMED.to_string()));
+            page.thread
+                .set_status(Some(CHAT_SEND_UNCONFIRMED.to_string()));
             page.composer.note.set_text(CHAT_SEND_UNCONFIRMED);
         });
         self.render_chat();

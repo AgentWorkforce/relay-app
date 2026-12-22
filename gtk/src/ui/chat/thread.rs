@@ -14,8 +14,8 @@ use super::super::transcript::{entry_view, is_tool, tool_group_label};
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use super::sources::{entry_source, read_page, DIRECT};
 use crate::models::{
-    chat_attached_images, chat_is_relayed, chat_pasted_images, chat_relay_incoming, chat_relay_marker,
-    chat_relay_outgoing, chat_relay_sent_marker, chat_turn_open, chat_user_text,
+    chat_attached_images, chat_is_relayed, chat_pasted_images, chat_relay_incoming,
+    chat_relay_marker, chat_relay_outgoing, chat_relay_sent_marker, chat_turn_open, chat_user_text,
     transcript_entry_visible, ChatAgent, ChatPlace, SkipTask, SpawnHandover, CHAT_DELIVERED,
     CHAT_EARLIER, CHAT_JUMP_LATEST, CHAT_LOADING, CHAT_NO_MESSAGES, CHAT_SENDING, CHAT_WORKING,
 };

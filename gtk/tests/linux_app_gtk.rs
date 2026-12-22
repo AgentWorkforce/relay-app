@@ -43,21 +43,27 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
-#[path = "linux_app_gtk/cobrand.rs"]
-mod cobrand;
 #[path = "linux_app_gtk/auto_connect.rs"]
 mod auto_connect;
+#[path = "linux_app_gtk/cobrand.rs"]
+mod cobrand;
 #[cfg(unix)]
 #[path = "linux_app_gtk/native_visibility.rs"]
 mod native_visibility;
-#[path = "linux_app_gtk/settings_parity.rs"]
-mod settings_parity;
+#[path = "linux_app_gtk/owner_inbox.rs"]
+mod owner_inbox;
 #[path = "linux_app_gtk/pages.rs"]
 mod pages;
 #[path = "linux_app_gtk/personal_work.rs"]
 mod personal_work;
+#[path = "linux_app_gtk/session_details.rs"]
+mod session_details;
 #[path = "linux_app_gtk/session_queries.rs"]
 mod session_queries;
+#[path = "linux_app_gtk/session_table_resize.rs"]
+mod session_table_resize;
+#[path = "linux_app_gtk/settings_parity.rs"]
+mod settings_parity;
 #[path = "linux_app_gtk/skip_panel.rs"]
 mod skip_panel;
 #[path = "linux_app_gtk/skip_scopes.rs"]
@@ -68,14 +74,8 @@ mod take_over;
 mod tools;
 #[path = "linux_app_gtk/work_group_topics.rs"]
 mod work_group_topics;
-#[path = "linux_app_gtk/owner_inbox.rs"]
-mod owner_inbox;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
-#[path = "linux_app_gtk/session_details.rs"]
-mod session_details;
-#[path = "linux_app_gtk/session_table_resize.rs"]
-mod session_table_resize;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -3606,11 +3606,19 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
     });
     let available_width = shell.settings.scroller.width();
     let expected_width = available_width.min(688) - 48;
-    assert!((shell.settings.column.width() - expected_width).abs() <= 3,
-        "Diagnostics uses the prototype's 640-point content column and 24-point side padding");
-    let bounds = shell.settings.column.compute_bounds(&shell.settings.scroller).unwrap();
-    assert!((bounds.x() - (available_width - expected_width) as f32 / 2.0).abs() <= 3.0,
-        "Settings content is centered in the available width");
+    assert!(
+        (shell.settings.column.width() - expected_width).abs() <= 3,
+        "Diagnostics uses the prototype's 640-point content column and 24-point side padding"
+    );
+    let bounds = shell
+        .settings
+        .column
+        .compute_bounds(&shell.settings.scroller)
+        .unwrap();
+    assert!(
+        (bounds.x() - (available_width - expected_width) as f32 / 2.0).abs() <= 3.0,
+        "Settings content is centered in the available width"
+    );
     case.app.refresh_request_log();
     case.pump(|case| !case.app.with_state(|state| state.reading_requests));
     assert_eq!(
@@ -4342,7 +4350,10 @@ fn an_added_claude_account_shows_once_the_core_lists_it(runtime: &tokio::runtime
             .insert("provider.claude.folders".into());
     });
     tools::open_claude(&case);
-    let add = buttons(&case.app.shell().unwrap().settings.column, CLAUDE_ACCOUNT_ADD);
+    let add = buttons(
+        &case.app.shell().unwrap().settings.column,
+        CLAUDE_ACCOUNT_ADD,
+    );
     assert_eq!(add.len(), 1, "Sharing offers Add Claude Account…");
     let reads = case.called("settings.get").len();
     add[0].emit_clicked();
@@ -4368,7 +4379,10 @@ fn an_added_claude_account_shows_once_the_core_lists_it(runtime: &tokio::runtime
     let added = added_account("/srv/m/.claude-2", &home);
     case.pump(|case| case.settings_labels().contains(&added));
     assert!(!case.settings_labels().contains(&opened));
-    let titled = format!("person@example.com · {}", agent_relay_app::models::claude_folder_display_path("/srv/m/.claude-2", &home));
+    let titled = format!(
+        "person@example.com · {}",
+        agent_relay_app::models::claude_folder_display_path("/srv/m/.claude-2", &home)
+    );
     case.pump(|case| {
         case.settings_labels()
             .iter()
@@ -6400,8 +6414,14 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 }
 
 const TESTS: &[(&str, Test)] = &[
-    ("session_details_width_and_fold_survive_actions", session_details::width_and_fold_survive_actions),
-    ("session_details_inline_rename_drops_stale_blur", session_details::inline_rename_drops_stale_blur),
+    (
+        "session_details_width_and_fold_survive_actions",
+        session_details::width_and_fold_survive_actions,
+    ),
+    (
+        "session_details_inline_rename_drops_stale_blur",
+        session_details::inline_rename_drops_stale_blur,
+    ),
     (
         "consecutive_sign_in_redraws_keep_the_pending_scroll",
         consecutive_sign_in_redraws_keep_the_pending_scroll,

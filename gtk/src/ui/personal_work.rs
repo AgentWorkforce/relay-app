@@ -12,9 +12,10 @@ use super::widgets::{self, clear, text, vbox, LabelStyle};
 use super::work_group_topics::{work_group_header, work_group_session_content};
 use crate::models::{
     personal_work_view, PersonalWorkChat, PersonalWorkChats, PersonalWorkLocalSession,
-    PersonalWorkRead, PersonalWorkTopic, PersonalWorkView, WorkGroupsScope, HOME_NOT_ON_THIS_COMPUTER,
-    PERSONAL_WORK_EMPTY, PERSONAL_WORK_OWNER_NOT_ATTESTED, PERSONAL_WORK_READING,
-    PERSONAL_WORK_TITLE, PERSONAL_WORK_UNAVAILABLE_READ, PERSONAL_WORK_UNAVAILABLE_SCOPE,
+    PersonalWorkRead, PersonalWorkTopic, PersonalWorkView, WorkGroupsScope,
+    HOME_NOT_ON_THIS_COMPUTER, PERSONAL_WORK_EMPTY, PERSONAL_WORK_OWNER_NOT_ATTESTED,
+    PERSONAL_WORK_READING, PERSONAL_WORK_TITLE, PERSONAL_WORK_UNAVAILABLE_READ,
+    PERSONAL_WORK_UNAVAILABLE_SCOPE,
 };
 use gtk::prelude::*;
 use gtk4 as gtk;

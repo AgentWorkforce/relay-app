@@ -1115,8 +1115,10 @@ fn transcript_sidebar_controls_use_the_selected_session(runtime: &tokio::runtime
     case.settle();
     let name_bounds = page.transcript.agent_name.compute_bounds(chat).unwrap();
     assert!(name_bounds.height() > 0.0);
-    assert!(name_bounds.y() + name_bounds.height() < chat.height() as f32,
-        "The inline name is visible without scrolling at minimum height");
+    assert!(
+        name_bounds.y() + name_bounds.height() < chat.height() as f32,
+        "The inline name is visible without scrolling at minimum height"
+    );
     assert!(!labels(&page.transcript.sidebar).contains(
         &"The name other agents see on Agent Relay. Your session title stays the same.".into()
     ));
@@ -1158,8 +1160,14 @@ fn transcript_sidebar_controls_use_the_selected_session(runtime: &tokio::runtime
     case.app.render_sessions();
     assert_eq!(page.transcript.agent_name.text(), "@Webby");
     let receive_bounds = page.transcript.receive.compute_bounds(chat).unwrap();
-    assert!((receive_bounds.y() + receive_bounds.height() / 2.0 - name_bounds.y() - name_bounds.height() / 2.0).abs() < 4.0,
-        "The inline name and Receive messages switch share one property row");
+    assert!(
+        (receive_bounds.y() + receive_bounds.height() / 2.0
+            - name_bounds.y()
+            - name_bounds.height() / 2.0)
+            .abs()
+            < 4.0,
+        "The inline name and Receive messages switch share one property row"
+    );
     page.transcript.agent_name.emit_activate();
     case.pump(|case| !case.called("agents.rename").is_empty());
     assert_eq!(
@@ -1601,14 +1609,29 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     let action_row = page.transcript.open.parent().unwrap();
     let open_bounds = page.transcript.open.compute_bounds(&action_row).unwrap();
     let more_bounds = page.transcript.more.compute_bounds(&action_row).unwrap();
-    assert!(open_bounds.width() > more_bounds.width(), "The provider action expands beside the compact overflow");
-    assert!((more_bounds.x() - open_bounds.x() - open_bounds.width() - 8.0).abs() < 3.0,
-        "Primary and More actions have the prototype's eight-point gap");
-    assert!((more_bounds.width() - 32.0).abs() < 3.0,
+    assert!(
+        open_bounds.width() > more_bounds.width(),
+        "The provider action expands beside the compact overflow"
+    );
+    assert!(
+        (more_bounds.x() - open_bounds.x() - open_bounds.width() - 8.0).abs() < 3.0,
+        "Primary and More actions have the prototype's eight-point gap"
+    );
+    assert!(
+        (more_bounds.width() - 32.0).abs() < 3.0,
         "More actions must be 32px: actual bounds={more_bounds:?}, child={:?}",
-        page.transcript.more.first_child().map(|child| (child.css_name(), child.width(), child.height())));
+        page.transcript.more.first_child().map(|child| (
+            child.css_name(),
+            child.width(),
+            child.height()
+        ))
+    );
     assert!((open_bounds.height() - 32.0).abs() < 3.0);
-    let fold_bounds = page.transcript.hide_details.compute_bounds(&action_row).unwrap();
+    let fold_bounds = page
+        .transcript
+        .hide_details
+        .compute_bounds(&action_row)
+        .unwrap();
     assert!((fold_bounds.width() - 28.0).abs() < 3.0);
     assert!((fold_bounds.height() - 28.0).abs() < 3.0);
     let panel = &shell.pages.chat.controls.pane;
@@ -1617,7 +1640,10 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert!((fold_panel.y() - 24.0).abs() < 3.0);
     let menu = page.transcript.more.popover().unwrap();
     assert!(page.transcript.refresh.is_ancestor(&menu));
-    assert!(page.transcript.refresh.is_sensitive(), "Refresh remains available in the real overflow");
+    assert!(
+        page.transcript.refresh.is_sensitive(),
+        "Refresh remains available in the real overflow"
+    );
     assert_eq!(
         page.transcript.open.tooltip_text().as_deref(),
         Some("Open session")
@@ -1762,7 +1788,10 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     let actions = page.transcript.open.parent().unwrap();
     let open = page.transcript.open.compute_bounds(&actions).unwrap();
     let more = page.transcript.more.compute_bounds(&actions).unwrap();
-    assert!(open.width() > more.width(), "The provider action remains expanded beside More after a real plan reply");
+    assert!(
+        open.width() > more.width(),
+        "The provider action remains expanded beside More after a real plan reply"
+    );
     assert!((more.x() - open.x() - open.width() - 8.0).abs() < 3.0);
     assert!((open.height() - 32.0).abs() < 3.0);
     assert_eq!(
@@ -2899,7 +2928,11 @@ fn hidden_sessions_stop_sharing_and_can_be_shown_without_reenabling(
     assert!(!page.transcript.receive.is_sensitive());
     // The controller refuses Unhide while a hide is still stopping uploads.
     // Wait for that operation rather than assuming a fixed settle completed it.
-    case.pump(|case| !case.app.with_state(|state| state.hiding_sessions.contains("codex:one")));
+    case.pump(|case| {
+        !case
+            .app
+            .with_state(|state| state.hiding_sessions.contains("codex:one"))
+    });
     case.app
         .set_sessions_hidden(vec!["codex:one".into()], false);
     case.settle();
