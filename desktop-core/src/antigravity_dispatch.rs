@@ -177,27 +177,14 @@ fn caller_chat(
 /// and its helper. A tool subprocess cannot acquire the runtime's peer ends.
 #[cfg(target_os = "macos")]
 fn mcp_stdio_owned_by_runtime(helper: i32, runtime: i32) -> bool {
-    use std::mem::{size_of, zeroed};
+    use proc_pidinfo::{
+        proc_pidfdinfo, proc_pidinfo_list, Fd, Pid, PipeFdInfo, ProcFDInfo, ProcFDType,
+    };
 
-    // macOS sys/proc_info.h: pipe_fdinfo is 184 bytes on both supported
-    // architectures; pipe_handle and pipe_peerhandle begin at 160 and 168.
-    const PIPE_INFO: i32 = 6;
     fn pipe(pid: i32, fd: i32) -> Option<(u64, u64)> {
-        let mut bytes = [0u8; 184];
-        let read = unsafe {
-            libc::proc_pidfdinfo(
-                pid,
-                fd,
-                PIPE_INFO,
-                bytes.as_mut_ptr().cast(),
-                bytes.len() as i32,
-            )
-        };
-        if read != bytes.len() as i32 {
-            return None;
-        }
-        let handle = u64::from_ne_bytes(bytes[160..168].try_into().ok()?);
-        let peer = u64::from_ne_bytes(bytes[168..176].try_into().ok()?);
+        let info = proc_pidfdinfo::<PipeFdInfo>(Pid(pid.try_into().ok()?), Fd(fd)).ok()??;
+        let handle = info.pipe_info.pipe_handle;
+        let peer = info.pipe_info.pipe_peerhandle;
         (handle != 0 && peer != 0).then_some((handle, peer))
     }
     let Some(input) = pipe(helper, 0) else {
@@ -209,33 +196,19 @@ fn mcp_stdio_owned_by_runtime(helper: i32, runtime: i32) -> bool {
     if input == output || input.0 == output.0 || input.1 == output.1 {
         return false;
     }
-    let bytes =
-        unsafe { libc::proc_pidinfo(runtime, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
-    if bytes <= 0 {
+    let Ok(runtime_pid) = u32::try_from(runtime) else {
         return false;
-    }
-    let count = bytes as usize / size_of::<libc::proc_fdinfo>() + 16;
-    let mut descriptors: Vec<libc::proc_fdinfo> = (0..count).map(|_| unsafe { zeroed() }).collect();
-    let read = unsafe {
-        libc::proc_pidinfo(
-            runtime,
-            libc::PROC_PIDLISTFDS,
-            0,
-            descriptors.as_mut_ptr().cast(),
-            (count * size_of::<libc::proc_fdinfo>()) as i32,
-        )
     };
-    if read <= 0 || read as usize % size_of::<libc::proc_fdinfo>() != 0 {
+    let Ok(descriptors) = proc_pidinfo_list::<ProcFDInfo>(Pid(runtime_pid)) else {
         return false;
-    }
-    descriptors.truncate(read as usize / size_of::<libc::proc_fdinfo>());
+    };
     let mut input_peer = false;
     let mut output_peer = false;
     for descriptor in descriptors {
-        if descriptor.proc_fdtype != libc::PROX_FDTYPE_PIPE as u32 {
+        if descriptor.fd_type() != Ok(ProcFDType::PIPE) {
             continue;
         }
-        let Some((handle, peer)) = pipe(runtime, descriptor.proc_fd) else {
+        let Some((handle, peer)) = pipe(runtime, descriptor.proc_fd.0) else {
             continue;
         };
         input_peer |= (handle, peer) == (input.1, input.0);
