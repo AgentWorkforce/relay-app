@@ -79,10 +79,10 @@ so it is not faked).
 | General | done | Same sections and rows; the update check reads "Check for updates automatically: Once a day. You choose when to install." Our beta line keeps what turning it off does. |
 | Agents, Starting agents | done | Same layout. The capture fixture has no agents installed and no starting support, so ours shows the empty and unavailable states. |
 | Messages | open | The prototype has Reply from your phone, Teammates' messages start a turn, New agents join #general and Show relay messages in full; the app has none of these settings (unsupported, not faked). Ours keeps the Orchestrator preview switch here. |
-| Sharing & privacy | open | Owner decision: the prototype drops our explainer and the Automatically connect sessions switch, and shows three upload choices, history and reports. |
-| Account | open | Subtitle matched. Owner decision: the prototype shows profile and workspace only; ours also has Account health and Caller requests. |
-| Diagnostics | open | Subtitle matched. Owner decision: the prototype shows Copy report and a request list; ours also has the log file and the Build, Connections and Workspace sections. |
-| Updates page in the sidebar | open | The prototype folds updates into General and has no Updates page; ours has both. Owner decision. |
+| Sharing & privacy | done | Owner decision (option A): Upload sessions (three choices in the design's words), On this Mac (Keep session history for), Reports (Share usage and error reports, with the longer note as the row's help). Under More: Automatically connect sessions to Relay, the upload explainer and Upload details. The Upload sessions note says "Sessions on the relay always upload." only on cores where joining the relay can upload; newer cores get "Putting a session on the relay doesn't upload it." Linux says "this computer". |
+| Account | done | Owner decision (option A): profile with Log out…, then Workspace (name, the design's note, the plan on the right, and the sign-in health row with Check now and Sign in again when needed). The plan's limits and Manage plan are under More. Caller requests moved to the end of Starting agents as Waiting for your approval. |
+| Diagnostics | done | Owner decision (option A): Copy a report for support (Copy report), then Recent requests with a Failures only switch. Under More: the log file, the build identity and the report's Build, Connections and Workspace sections. |
+| Updates page in the sidebar | done | Owner decision (option A): the Updates page is gone; General keeps the Updates section. Check for Updates…, Update available, the core's "about" pane name and Find a setting open General; the build identity is under Diagnostics › More. |
 | Find a setting (⌘K in Settings) | done | From the find-a-setting branch. |
 
 ## Pages only in the prototype
@@ -98,4 +98,4 @@ so it is not faked).
 Both apps save comparable screenshots on request:
 
 - macOS: `PARITY_CAPTURE_DIR=<dir> swift test --package-path macos --filter PrototypeParityCaptureTests` (every page and Settings tab).
-- Linux: `PARITY_CAPTURE_DIR=<dir> xvfb-run -a dbus-run-session -- cargo test --features gtk --test linux_app_gtk -- capture_` (the Orchestrator, a Sessions question answered in place, the Orchestrator after Continue, the Inbox and Settings).
+- Linux: `PARITY_CAPTURE_DIR=<dir> xvfb-run -a dbus-run-session -- cargo test --features gtk --test linux_app_gtk -- capture_` (the Orchestrator, a Sessions question answered in place, the Orchestrator after Continue, the Inbox, Settings, Starting agents, Sharing & privacy, Account and Diagnostics).

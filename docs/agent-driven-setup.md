@@ -178,7 +178,7 @@ same agent-led defaults, serves the session socket, supervises uploads,
 discovers Claude Code and Codex processes and delivers messages with no
 window. When the Agent Relay app is installed and owns the task (its action
 runs `agent-relay.exe`), the script leaves it to the app and says so; update
-the app from Settings › Updates or a newer Setup instead. Installing the app
+the app from Settings › General › Updates or a newer Setup instead. Installing the app
 later takes the task over the same way. Releases are not code-signed yet:
 Smart App Control must be off to run the core, and SmartScreen may ask once.
 

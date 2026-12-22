@@ -479,7 +479,7 @@ The source stays in this repository. Each release contains these assets:
 
 Installed builds check the public repository's latest stable release once per
 day by default. When an update is available, the app shows a blue update button
-and asks before quitting to install it. **Settings → Software updates** also
+and asks before quitting to install it. **Settings → General → Updates** also
 provides an immediate check and an **Include beta releases** toggle on macOS
 and Linux. Beta is off by default, including when installing a beta manually.
 Opted-in users receive the highest available beta or stable version, including
