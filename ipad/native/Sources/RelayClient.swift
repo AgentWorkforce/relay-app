@@ -2860,14 +2860,23 @@ private enum SecureStore {
         }
     }
     /// The receipt of a direct message in `agent`'s session log; nil for a
-    /// message with more than one recipient, which has no single receipt.
+    /// message with more than one recipient, which has no single receipt,
+    /// and for one another person sent (see `receiptRecipient`).
     func sessionLogReceipt(for message: AgentRelayLog.Message, in agent: RelayAgent) -> OutgoingReceipt? {
-        guard message.recipient(of: agent.name) != nil else { return nil }
+        guard sessionLogReceiptRecipient(message, in: agent) != nil else { return nil }
         return sessionLogReceipts[message.id] ?? .unknown
+    }
+    /// Whose receipt a session log message shows, or nil when it shows none.
+    private func sessionLogReceiptRecipient(_ message: AgentRelayLog.Message, in agent: RelayAgent) -> String? {
+        let sender = message.sender
+        let otherPerson = !sender.isEmpty && sender != messagingHandle &&
+            ((conversationAgentMetadata[sender] ?? relayAgents.first { $0.name == sender })?.isHuman == true ||
+             workspacePeople.people[sender] != nil)
+        return message.receiptRecipient(of: agent.name, me: messagingHandle, senderIsOtherPerson: otherPerson)
     }
     /// Whether the roster states that a session log message's recipient is an agent.
     func sessionLogRecipientIsAgent(_ message: AgentRelayLog.Message, in agent: RelayAgent) -> Bool {
-        guard let name = message.recipient(of: agent.name) else { return false }
+        guard let name = sessionLogReceiptRecipient(message, in: agent) else { return false }
         return OutgoingReceiptBinding.isTypedAgent(conversationAgentMetadata[name] ?? relayAgents.first { $0.name == name })
     }
     /// One lookup of a session log message's delivery. Returns true when
@@ -2875,7 +2884,7 @@ private enum SecureStore {
     /// account is dropped, and a failed one changes nothing.
     @discardableResult
     func refreshSessionLogReceipt(for message: AgentRelayLog.Message, in agent: RelayAgent) async -> Bool {
-        guard let name = message.recipient(of: agent.name), usesAgentSessionLog(for: agent), paired, !signingOut else { return true }
+        guard let name = sessionLogReceiptRecipient(message, in: agent), usesAgentSessionLog(for: agent), paired, !signingOut else { return true }
         let isAgent = sessionLogRecipientIsAgent(message, in: agent)
         if sessionLogReceipts[message.id]?.settled(recipientIsAgent: isAgent) == true { return true }
         let generation = sessionGeneration, workspace = cloudWorkspaceID, base = relaycast
