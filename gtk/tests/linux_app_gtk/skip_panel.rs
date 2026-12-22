@@ -105,7 +105,11 @@ fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) 
     };
     assert!(shell.skip.suggestions.is_visible());
     assert!(
-        position(shell.skip.suggestions.upcast_ref()) > position(shell.skip.composer.upcast_ref())
+        position(shell.skip.suggestions.upcast_ref()) > position(shell.skip.composer.upcast_ref()),
+        "Suggestions at {}, composer at {}, heading shown: {}",
+        position(shell.skip.suggestions.upcast_ref()),
+        position(shell.skip.composer.upcast_ref()),
+        case.app.with_state(|state| state.skip.thread().map_or(0, |t| t.turns.len()))
     );
     // The + menu opens over Suggestions with its five kinds, and closes.
     shell.skip.plus.emit_clicked();
@@ -411,13 +415,7 @@ fn multiline_context_picker_preserves_draft_and_does_not_submit(runtime: &tokio:
     let case = Case::with(runtime, local);
     open(&case);
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
-    let popover = menus[0].popover().unwrap();
+    let popover = shell.skip.tray.clone();
     shell.skip.entry.set_text("A question\n@");
     case.pump(|_| popover.is_visible());
     buttons(&popover, "Session")[0].emit_clicked();
@@ -516,13 +514,7 @@ fn old_context_choice_cannot_cross_a_workspace_switch(runtime: &tokio::runtime::
     let case = Case::with(runtime, local);
     open(&case);
     let shell = case.app.shell().unwrap();
-    let mut menus = Vec::new();
-    walk(shell.skip.root.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            menus.push(menu.clone());
-        }
-    });
-    let popover = menus[0].popover().unwrap();
+    let popover = shell.skip.tray.clone();
     shell.skip.entry.set_text("@");
     case.pump(|_| popover.is_visible());
     buttons(&popover, "Session")[0].emit_clicked();

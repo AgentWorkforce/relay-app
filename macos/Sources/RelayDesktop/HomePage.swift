@@ -288,7 +288,8 @@ private struct HomeConversation: View {
                     .buttonStyle(row)
                 }
             }
-            listTitle(HomeCopy.suggestionsTitle)
+            // The heading is for the start page; follow-ups need none.
+            if empty { listTitle(HomeCopy.suggestionsTitle) }
             ForEach(Array(questions.enumerated()), id: \.offset) { _, item in
                 Button { ask(item, owner: owner, token: token) } label: { HomeSuggestionLabel(icon: item.icon, text: item.label) }
                     .buttonStyle(row)
