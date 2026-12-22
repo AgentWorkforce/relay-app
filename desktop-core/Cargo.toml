@@ -100,7 +100,7 @@ service-callers-dev-attest = []
 # chat through its hook inbox instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "fcbe5eb2913566774bc9f11b89162012b58b3905", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "6e0e8d31bb40e2182192921b13e364514bffa421", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
@@ -176,6 +176,8 @@ nix = { version = "=0.25.1", default-features = false, features = ["signal", "pr
 core-foundation = "0.10"
 security-framework = "3"
 security-framework-sys = "2"
+# Typed libproc pipe and FD queries for Antigravity's managed MCP channel.
+proc_pidinfo = "=0.1.4"
 # Received attachments are quarantined (src/relay/files/store.rs); tar
 # already links it.
 xattr = "1"

@@ -64,6 +64,7 @@ dependencies = [
  "nix",
  "notify",
  "portable-pty",
+ "proc_pidinfo",
  "relaycast 10.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "relayscrubber",
  "ring",
@@ -98,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=fcbe5eb2913566774bc9f11b89162012b58b3905#fcbe5eb2913566774bc9f11b89162012b58b3905"
+source = "git+https://github.com/AgentWorkforce/relay?rev=6e0e8d31bb40e2182192921b13e364514bffa421#6e0e8d31bb40e2182192921b13e364514bffa421"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -2203,6 +2204,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "proc_pidinfo"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29492a7b48a00ab80202528e235d2f80a04ccff3747540b4ec6881f2f2bc42d1"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

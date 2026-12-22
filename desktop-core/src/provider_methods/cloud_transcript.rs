@@ -430,7 +430,11 @@ mod tests {
             503,
             &json!({"error": "relayhistory_session_failed"})
         ));
-        let answer = |status, body| cloud_http::Answer { status, body };
+        let answer = |status, body| cloud_http::Answer {
+            status,
+            body,
+            retry_after_secs: None,
+        };
         assert!(matches!(
             classify(&answer(503, native), None),
             Fetched::Indexing(None)
@@ -546,6 +550,7 @@ mod tests {
         let answer = cloud_http::Answer {
             status: 503,
             body: json!({"error": "unavailable", "reason": "session_partial"}),
+            retry_after_secs: None,
         };
         let asked = Some(Duration::from_secs(9));
         assert!(matches!(classify(&answer, asked), Fetched::Indexing(got) if got == asked));
