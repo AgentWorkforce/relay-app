@@ -93,6 +93,9 @@ impl TranscriptPage {
         let identity = hbox(8, &[]);
         identity.append(&subtitle);
         identity.append(&presence_badge);
+        // The title sits alone in the 40-point title bar's breadcrumbs, as
+        // on the Mac; this line would stack under it and overflow the bar.
+        identity.set_visible(false);
         let title_group = vbox(3, &[]);
         title_group.append(&title);
         title_group.append(&identity);
