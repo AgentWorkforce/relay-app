@@ -102,4 +102,22 @@ final class MessageDeliveryUITests: XCTestCase {
         XCTAssertTrue(statuses(app, unknown).firstMatch.waitForExistence(timeout: 20))
         attach(app, "session-log")
     }
+
+    /// A direct message another person sent the agent is theirs to follow:
+    /// even with an accepted row on the server it shows no receipt, and the
+    /// agents' messages keep theirs.
+    func testAnotherPersonsMessageInASessionLogShowsNoReceipt() throws {
+        let app = try open("builder", extra: ["-RelayUITestAgentLog", "-RelayUITestAgentLogUnshared", "-RelayUITestTypedAgent",
+                                              "-RelayUITestAgentLogPerson"], alphaOnly: true)
+        XCTAssertTrue(app.staticTexts["Can you pause the rollout?"].waitForExistence(timeout: 15))
+        XCTAssertTrue(statuses(app, read).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(statuses(app, delivered).firstMatch.waitForExistence(timeout: 15))
+        // The live third agent message arrives with the second read; by then
+        // every visible row has had its lookup.
+        XCTAssertTrue(statuses(app, unknown).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(statuses(app, "SELF == SELF").element(boundBy: 3).waitForExistence(timeout: 6),
+                       "only the three agent messages have receipts")
+        XCTAssertEqual(statuses(app, delivered).count, 1)
+        attach(app, "session-log-person")
+    }
 }
