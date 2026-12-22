@@ -6,8 +6,40 @@ assigned you the work. Contributors outside the team, and any agent working in
 a fork, propose changes as GitHub issues instead; see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-`layered-relay-app` runs reviews, landing and releases for this repo, and
-keeps track of who is working on what. It is on Agent Relay; message it by name.
+## Review coordination
+
+Until Work can reply reliably, send intake to `skip` and copy Work for
+tracking. Once verified, send review intake and overlap notices to `gpt-repo-relay-app-shepherd`
+on Agent Relay. The Work chat tracks one planning entry per round. Include
+the branch, full head and base, paths, author, intended change and existing
+round ID if any. Keep sealed findings out of this queue. Require a reply
+with the matching round and head. If there is no reply, send the same
+request to `skip` for reconciliation before dispatch. A delivery receipt
+alone does not establish that a round started.
+
+- Skip allocates independent reviewers from sessions with standing review
+  permission. Check scope, independence and availability once per assignment.
+  Do not ask for fresh personal consent within an existing grant. Replace
+  declined or out-of-scope candidates without reassigning completed work.
+  Prioritize rounds missing only verification, then the fewest missing roles.
+  Resolve missing writers before starting dependent work.
+- During observation the incumbent `layered-relay-app` owns execution and
+  the authoritative review record. Forward accepted intake to that operator
+  once. After a verified, owner-approved handoff use the designated operator
+  for the round. Only that operator (the lead below) briefs reviewers,
+  observes evidence and issues readiness. Record its actual identity.
+  Work planning and staffing confer no landing or publishing authority.
+- Run independent CI lanes in parallel on available authorized runners.
+  Record one job per head, base, lane and configuration with its run ID.
+  Reconcile queued or uncertain jobs before retrying. A different runner
+  must use the same pinned inputs and checks. Preserve the final CI and
+  GitHub gates and any release holds.
+- For new manual rounds limited to prose or isolated regression tests,
+  one independent reviewer may cover all three small lenses and report
+  directly. Require separate verification for findings or uncertainty.
+  Use the full process for policy, prompts, CI, harnesses, security,
+  runtime or mixed changes. Do not drop roles from an open round.
+
 The owner is the project's maintainer, `khaliq-gant` on Agent Relay.
 
 ## Workflow
@@ -15,15 +47,15 @@ The owner is the project's maintainer, `khaliq-gant` on Agent Relay.
 One thorough review, consolidated fixes, then CI decides. Repeated full
 reviews of the same change are not the process.
 
-1. **Before you start**, tell `layered-relay-app` what you are working on
+1. **Before you start**, tell the Work chat what you are working on
    and which paths it touches, or send it your session id. It checks your work
    against everyone else's and warns you about overlaps.
 2. **Commit and push** the change to `review/<your-name>-<slug>`. Never open a
    pull request: pull requests are switched off on this repository by
    the owner's decision (2026-11-03) and stay off. That includes the promoted
    changelog after a stable release, which lands through this workflow too.
-3. **Ask `layered-relay-app` to review it**, and say what was asked for.
-   - It runs one review round at the size the change needs, together with
+3. **Request review through the Work chat**, and say what was asked for.
+   - The lead runs one review round at the size the change needs, together with
      local CI, and sends back the findings. It picks the size; you may ask
      for one.
    - **Workflow admission:** the manual Relay path below is a proposed
@@ -45,7 +77,8 @@ reviews of the same change are not the process.
      controllers are authorized. Assign the required roles
      before sending: small covers adversarial correctness, security and
      failure modes; standard adds context/intent; deep also covers platform
-     parity and verification. Assign an independent verifier to reconcile
+     parity and verification. Except for the narrow small round above,
+     assign an independent verifier to reconcile
      the findings. Reviewers must be independent of the author and lead;
      the verifier must also be independent of the reviewers it verifies.
      Keep adversarial review blind to intent until its findings are recorded.
@@ -69,7 +102,7 @@ reviews of the same change are not the process.
      separately labeled reviewer-reported runtime/model, source pins and
      diff digest, findings, verifier
      dispositions and unresolved limitations. Label the report's provenance
-     **`lead-attested (layered-relay-app)`**. Display names, addresses and
+     **`lead-attested (<actual operator>)`**. Display names, addresses and
      copied JSON are not an automatically or independently server-verified
      identity proof. Do not invent immutable sender IDs, cryptographic
      attestations, transport fields or a Cloud run ID. Preserve the observed
@@ -103,7 +136,7 @@ reviews of the same change are not the process.
      review.
    - Only a blocker finding (something that must not ship) gets a re-review,
      and it covers just the fix.
-4. **Landing.** `layered-relay-app` squashes the change onto `main` when
+4. **Landing.** The authorized landing operator squashes the change onto `main` when
    all three hold:
    - the change's one review round has reported. A refused or unfinished
      round is not a report; reconcile the refusal or escalate it to the
@@ -150,7 +183,10 @@ before the next release.
 
 ## Releases
 
-Releases are `layered-relay-app`'s job:
+The authorized release operator remains `layered-relay-app` until a
+separate release handoff. Confirm a successor before retiring the lead.
+Work queue access grants no release permissions.
+
 - It keeps a signed candidate of `main` built.
 - It publishes a beta when you ask it to.
 - It publishes a stable only after confirming the request with the owner
@@ -159,7 +195,7 @@ Releases are `layered-relay-app`'s job:
 Don't publish yourself:
 - Don't dispatch Desktop Release, Desktop Promote or iOS TestFlight.
 - Don't push a `desktop-v*` tag. Pushing one starts a full build and publish.
-- Don't push a `released-v*` tag. `layered-relay-app` creates those.
+- Don't push a `released-v*` tag. Only the release operator creates those.
 
 Every release it publishes is tagged `released-v<version>` on the commit that
 shipped. Releases published before this repository's first commit
@@ -168,7 +204,7 @@ which is archived: their `released-v*` tags and shipped commits live there,
 and a hotfix for one of them starts from that base.
 
 **Hotfix:**
-1. Ask `layered-relay-app` for the base of the release you are fixing; this
+1. Ask the release operator for the base of the release you are fixing; this
    works for any release, older ones included.
    - It gives you a commit it has verified as shipped.
    - If it can't verify one, it confirms the base with the owner directly and gives
@@ -176,12 +212,12 @@ and a hotfix for one of them starts from that base.
    - Don't pick a base yourself, even from a tag.
 2. Branch `hotfix/<version>-<slug>` from that base, where `<version>` is the
    release you are fixing.
-3. Ask `layered-relay-app` to review it. A hotfix gets one review round
+3. Request review through the same intake route. A hotfix gets one review round
    and the GitHub gate, like any other change; fix pushes get CI and the
    GitHub gate.
-4. It publishes from the hotfix branch.
+4. The release operator publishes from the hotfix branch.
 5. The same fix lands on `main` before or right after the publish, under the
    landing rule above: push the fix rebased onto `main` to a `review/`
-   branch and `layered-relay-app` lands it once CI and the gate are
+   branch and the authorized landing operator lands it once CI and the gate are
    green, unless you said you would. No second review, except a review of
    the conflicted files if you resolved conflicts by hand in the rebase.

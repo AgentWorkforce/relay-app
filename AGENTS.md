@@ -32,7 +32,7 @@ Khaliq, 2026-12-15 10:25 CET: "owner decisions channel should not be used, the m
 
 ## Review and landing
 
-- Only for maintainer-assigned work explicitly instructed to use `docs/maintainer-workflow.md`: submit a review branch to `layered-relay-app`, resolve findings, and let the owner squash the commit that passes the required CI/GitHub gate onto `main`. Outside contributors follow `CONTRIBUTING.md`, propose GitHub issues, and ignore the maintainer workflow. Pull requests are disabled.
+- Only for maintainer-assigned work explicitly instructed to use `docs/maintainer-workflow.md`: route review branches through the Work chat and `skip` as described in Review coordination, resolve findings, and let the owner squash the commit that passes the required CI/GitHub gate onto `main`. Outside contributors follow `CONTRIBUTING.md`, propose GitHub issues, and ignore the maintainer workflow. Pull requests are disabled.
 
 ## Cross-repo context
 
