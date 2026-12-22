@@ -75,6 +75,28 @@ pub const SKIP_SEND: &str = "Ask";
 pub const SKIP_ON_THIS_PAGE: &str = "On this page";
 pub const SKIP_READING: &str = "The Orchestrator is reading this page…";
 pub const SKIP_THINKING: &str = "The Orchestrator is thinking…";
+pub const ORCHESTRATOR_THINKING: &str = "Thinking";
+
+/// A duration as the design writes it: 4s, 1m 05s, 1h 02m, 2d 3h.
+pub fn orchestrator_duration(ms: i64) -> String {
+    let total = ms.max(0) / 1000;
+    if total < 60 {
+        return format!("{total}s");
+    }
+    let minutes = total / 60;
+    if minutes < 60 {
+        return format!("{minutes}m {:02}s", total % 60);
+    }
+    let hours = minutes / 60;
+    if hours < 24 {
+        return format!("{hours}h {:02}m", minutes % 60);
+    }
+    format!("{}d {}h", hours / 24, hours % 24)
+}
+
+pub fn orchestrator_worked_for(ms: i64) -> String {
+    format!("Worked for {}", orchestrator_duration(ms))
+}
 pub const SKIP_NO_PAGE: &str = "Open a page and the Orchestrator will summarize it here.";
 pub const SKIP_YOU: &str = "You";
 pub const SKIP_SUGGESTIONS_TITLE: &str = "Ask next";
@@ -241,6 +263,10 @@ pub struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     pub done: Vec<String>,
     pub asking: bool,
+    /// When the question being answered was asked, and how long the last
+    /// answer took, in milliseconds: "Thinking 3s", then "Worked for 4s".
+    pub asked_at_ms: Option<i64>,
+    pub worked_for_ms: Option<i64>,
     /// The sessions Skip's `[S3]` citations name in this conversation, by
     /// handle; a session keeps its handle for the whole conversation.
     pub references: std::collections::BTreeMap<

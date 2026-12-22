@@ -515,3 +515,13 @@ fn home_questions_follow_the_conversation() {
         ["What needs me next?", "Where are agents stuck right now?"]
     );
 }
+
+#[test]
+fn orchestrator_durations_read_like_the_mac() {
+    assert_eq!(orchestrator_duration(0), "0s");
+    assert_eq!(orchestrator_duration(4_900), "4s");
+    assert_eq!(orchestrator_duration(65_000), "1m 05s");
+    assert_eq!(orchestrator_duration(3_725_000), "1h 02m");
+    assert_eq!(orchestrator_duration(-3_000), "0s");
+    assert_eq!(orchestrator_worked_for(12_000), "Worked for 12s");
+}

@@ -27,7 +27,7 @@ so it is not faked).
 | "+ New session" / "+ Message" at the title bar's right | excluded | Owner's instruction. New session opens from the ⌘K menu's Actions group (owner's decision); there is no ⌘N. |
 | "Ask workspace" button | excluded | Removed; the owner never asked for it. |
 | Skip is called the Orchestrator everywhere in the apps | done | macOS and GTK strings and their tests. |
-| Skip in desktop-core's own messages and the assistant's prompt | open | Waits on the outcome-context branch, which is changing those files. |
+| Skip in desktop-core's own messages and the assistant's prompt | done | Error messages, the reply line and the assistant's own prompt say the Orchestrator. |
 | Prototype's demo switcher (Current / Demo, Sample data…) | excluded | A prototype-only control. |
 
 ## Orchestrator
@@ -38,7 +38,7 @@ so it is not faked).
 | Rotating last word (agents, sessions, tasks, overlaps, team, spend; 2.6 s; slide up and fade; width eases; off with Reduce Motion) | done | macOS `HomeRotatingHeading`, GTK `rotating_heading`. |
 | Composer directly under the heading; Suggestions list under it (4 rows, icon, hover arrow) | done | Suggestions sit under the composer. Waiting for you stays above Suggestions; there is no cost row, since the Orchestrator has no cost data. |
 | + menu titled "Ask about": Task, Person, Agent, Session, Time with their one-line descriptions | done | The prototype's menu card on both platforms. Clicking outside does not close it yet (Escape, × or a choice does). |
-| Answer: "Worked for Ns" line, task cards with status, Open tasks / See the timeline | open | Task cards come from work groups; "See the timeline" has no timeline page in the app (unsupported). |
+| Answer: "Worked for Ns" line, task cards with status, Open tasks / See the timeline | partial | "Thinking 3s" counts up while the Orchestrator answers, then "Worked for 4s" heads the answer, timed by the app. The prototype's line opens a list of steps; the local assistant reports none, so ours does not open. Task cards come from work groups, which we cannot read yet, and the app has no timeline page (not supported). |
 | Running now panel: "N wait on you", Tasks with avatars and counts | done | Ours lists running tasks only; the empty state says so. |
 | Answers that know what got finished | done | The core's `skip_panel.evidence` reads the session index (first prompt and last outcome per session) and cites sessions as links. |
 
@@ -78,7 +78,7 @@ so it is not faked).
 | --- | --- | --- |
 | General | done | Same sections and rows; the update check reads "Check for updates automatically: Once a day. You choose when to install." Our beta line keeps what turning it off does. |
 | Agents, Starting agents | done | Same layout. The capture fixture has no agents installed and no starting support, so ours shows the empty and unavailable states. |
-| Messages | open | The prototype has Reply from your phone, Teammates' messages start a turn, New agents join #general and Show relay messages in full; the app has none of these settings (unsupported, not faked). Ours keeps the Orchestrator preview switch here. |
+| Messages | not supported | The prototype has Reply from your phone, Teammates' messages start a turn, New agents join #general and Show relay messages in full; the app has none of these settings (unsupported, not faked). Ours keeps the Orchestrator preview switch here. |
 | Sharing & privacy | done | Owner decision (option A): Upload sessions (three choices in the design's words), On this Mac (Keep session history for), Reports (Share usage and error reports, with the longer note as the row's help). Under More: Automatically connect sessions to Relay, the upload explainer and Upload details. The Upload sessions note says "Sessions on the relay always upload." only on cores where joining the relay can upload; newer cores get "Putting a session on the relay doesn't upload it." Linux says "this computer". |
 | Account | done | Owner decision (option A): profile with Log out…, then Workspace (name, the design's note, the plan on the right, and the sign-in health row with Check now and Sign in again when needed). The plan's limits and Manage plan are under More. Caller requests moved to the end of Starting agents as Waiting for your approval. |
 | Diagnostics | done | Owner decision (option A): Copy a report for support (Copy report), then Recent requests with a Failures only switch. Under More: the log file, the build identity and the report's Build, Connections and Workspace sections. The report note says "App version and recent errors": the prototype adds "settings", which our report does not include. |

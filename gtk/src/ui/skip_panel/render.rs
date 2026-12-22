@@ -118,7 +118,16 @@ impl App {
             .as_ref()
             .map(|thread| thread.references.clone())
             .unwrap_or_default();
-        for turn in turns {
+        let worked = thread.as_ref().and_then(|thread| thread.worked_for_ms);
+        for (index, turn) in turns.iter().enumerate() {
+            if index + 1 == turns.len() && turn.role == "assistant" {
+                if let Some(ms) = worked {
+                    panel.content.append(&text(
+                        &crate::models::orchestrator_worked_for(ms),
+                        &["skip-small", "secondary"],
+                    ));
+                }
+            }
             if turn.role == "assistant" && !references.is_empty() {
                 let linked = agent_relay_desktop_core::contract::skip_panel::SkipTurn {
                     role: turn.role.clone(),
@@ -134,7 +143,40 @@ impl App {
         if let Some(thread) = &thread {
             if thread.asking {
                 if partial.is_empty() {
-                    panel.content.append(&busy(&format!("{name} is thinking…")));
+                    match thread.asked_at_ms {
+                        Some(at) => {
+                            let thinking = |at: i64| {
+                                format!(
+                                    "{} {}",
+                                    crate::models::ORCHESTRATOR_THINKING,
+                                    crate::models::orchestrator_duration(
+                                        crate::ui::now_ms().saturating_sub(at)
+                                    )
+                                )
+                            };
+                            let row = busy(&thinking(at));
+                            // The seconds count up while the row is shown; a
+                            // re-render or an answer drops the row and stops it.
+                            if let Some(label) = row
+                                .last_child()
+                                .and_then(|child| child.downcast::<gtk::Label>().ok())
+                            {
+                                let weak = label.downgrade();
+                                gtk::glib::timeout_add_seconds_local(1, move || {
+                                    let Some(label) = weak.upgrade() else {
+                                        return gtk::glib::ControlFlow::Break;
+                                    };
+                                    if label.root().is_none() {
+                                        return gtk::glib::ControlFlow::Break;
+                                    }
+                                    label.set_label(&thinking(at));
+                                    gtk::glib::ControlFlow::Continue
+                                });
+                            }
+                            panel.content.append(&row);
+                        }
+                        None => panel.content.append(&busy(&format!("{name} is thinking…"))),
+                    }
                 } else {
                     panel
                         .content

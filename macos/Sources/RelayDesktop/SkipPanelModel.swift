@@ -110,6 +110,10 @@ struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     var done: [String] = []
     var asking = false
+    /// When the question being answered was asked, and how long the last
+    /// answer took: shown as "Thinking 3s", then "Worked for 4s".
+    var askedAt: Date?
+    var workedFor: TimeInterval?
     /// The sessions Skip's `[S3]` citations name in this conversation, by
     /// handle; a session keeps its handle for the whole conversation.
     var references: [String: SkipEvidenceReference] = [:]
@@ -463,6 +467,8 @@ final class SkipPanelModel {
         thread.turns.append(SkipTurn(content: text, role: "user"))
         thread.suggestions = []
         thread.asking = true
+        thread.askedAt = Date()
+        thread.workedFor = nil
         thread.preservesInterruptedTurn = preserveInterrupted
         thread.error = nil
         threads[page.key] = thread
@@ -476,6 +482,7 @@ final class SkipPanelModel {
             guard generation == self.generation else { throw SkipCallError(SkipVoiceCopy.lost) }
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
+            threads[page.key]?.workedFor = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
             threads[page.key]?.asking = false
@@ -494,6 +501,7 @@ final class SkipPanelModel {
                     : "\(providerName) couldn't answer (\(error.localizedDescription))"
                 let fallback = SkipAnswer(actions: [], message: "\(reason), so here is what the session index shows.\n\n\(evidence.fallback)", suggestions: [])
                 threads[page.key]?.turns.append(SkipTurn(content: fallback.message, role: "assistant"))
+                threads[page.key]?.workedFor = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
                 threads[page.key]?.asking = false
                 threads[page.key]?.preservesInterruptedTurn = false
                 return fallback

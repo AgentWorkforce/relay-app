@@ -236,6 +236,10 @@ impl App {
         let started = self.update_state(|state| {
             state.skip.page = Some(page);
             let asked = state.skip.begin_question(&text)?;
+            if let Some(thread) = state.skip.threads.get_mut(&asked.page.key) {
+                thread.asked_at_ms = Some(crate::ui::now_ms());
+                thread.worked_for_ms = None;
+            }
             state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
             state.skip.pending_draft = Some((typed, scopes.clone()));
             state.skip.partial.clear();
@@ -440,9 +444,17 @@ impl App {
         let actions = self.update_state(|state| {
             state.skip.request_cancel = None;
             state.skip.partial.clear();
-            state
+            let actions = state
                 .skip
-                .question_answered(&request.owner, &request.asked, result)
+                .question_answered(&request.owner, &request.asked, result);
+            if !failed {
+                if let Some(thread) = state.skip.threads.get_mut(&request.asked.page.key) {
+                    thread.worked_for_ms = thread
+                        .asked_at_ms
+                        .map(|at| crate::ui::now_ms().saturating_sub(at));
+                }
+            }
+            actions
         });
         if failed {
             self.restore_local_draft();

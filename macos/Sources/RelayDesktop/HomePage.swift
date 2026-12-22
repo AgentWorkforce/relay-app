@@ -126,7 +126,11 @@ private struct HomeConversation: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, zoom.scale(24))
             }
-            ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
+            ForEach(Array(turns.enumerated()), id: \.offset) { index, turn in
+                if index == turns.count - 1, turn.role == "assistant", let worked = panel.thread?.workedFor {
+                    Text(OrchestratorTiming.workedFor(worked)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                        .accessibilityIdentifier("orchestrator-worked-for")
+                }
                 SkipTurnRow(turn: SkipTurn(content: turn.role == "user" ? OrchestratorDraft.visible(turn.content) : turn.content, role: turn.role))
             }
             if idle && !empty {
@@ -138,7 +142,11 @@ private struct HomeConversation: View {
             if panel.isAsking {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text("\(panel.providerName) is thinking…").zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        let since = panel.thread?.askedAt.map { clock.date.timeIntervalSince($0) }
+                        Text(since.map { "\(OrchestratorTiming.thinking) \(OrchestratorTiming.duration($0))" } ?? "\(panel.providerName) is thinking…")
+                            .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).monospacedDigit()
+                    }
                 }
             }
             if let error = panel.thread?.error {
