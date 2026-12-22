@@ -2715,12 +2715,14 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
         composer.input.placeholder_text().as_deref(),
         Some("Message @c1")
     );
-    // The header's second line names the agent on the relay, then its
-    // presence; the folder is the tooltip.
+    // The identity line still names the agent on the relay, then its
+    // presence, with the folder as the tooltip. As on the Mac, the
+    // breadcrumbs title bar shows the title alone, so the line is hidden.
     case.pump(|_| page.subtitle.text().ends_with(" · @c1"));
     assert!(page.subtitle.text().ends_with(" · @c1"));
     assert_eq!(page.subtitle.tooltip_text().as_deref(), Some("/work/api"));
-    assert!(page.presence_badge.is_visible());
+    assert!(page.presence_badge.get_visible());
+    assert!(!page.presence_badge.parent().unwrap().get_visible());
     let badge = page.presence_badge.text();
     assert!(
         (badge == "Online" && page.presence_badge.has_css_class("online"))

@@ -31,6 +31,8 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
+mod card;
+mod decision;
 mod view;
 
 /// The page's widgets. The search field and the columns are built once, so

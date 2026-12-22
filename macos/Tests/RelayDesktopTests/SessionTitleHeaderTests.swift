@@ -49,6 +49,10 @@ import Vision
         // Vision can extend the title box into the adjacent app icon. Its clipped
         // right edge touches the left boundary of this sample, unlike the first glyph.
         guard minX > 0 else { continue }
+        // The breadcrumb chevron sits just left of the title, inside the
+        // margin above. A mark that ends before the title's box starts is
+        // not the title's first glyph.
+        guard b.maxX >= rect.minX - 1 else { continue }
         // Exclude the thin insertion caret and horizontal focus decoration.
         if b.width >= minimumWidth && b.height >= 5 { components.append(b) }
     }

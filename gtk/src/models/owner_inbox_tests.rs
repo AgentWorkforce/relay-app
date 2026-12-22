@@ -1,4 +1,6 @@
 use super::*;
+use crate::bridge::Failure;
+use agent_relay_node::relay::protocol::ErrorKind;
 use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxSeverity;
 
 fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) -> OwnerInboxItem {

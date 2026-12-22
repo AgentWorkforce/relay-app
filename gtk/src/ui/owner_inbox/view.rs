@@ -6,21 +6,14 @@
 
 use super::super::app::App;
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
+use super::card::{kind_tag, outcome_tag};
 use super::OwnerInboxPage;
 use crate::models::{
-    owner_inbox_actions, owner_inbox_ago, owner_inbox_clock, owner_inbox_expired,
-    owner_inbox_expires, owner_inbox_expires_clock, owner_inbox_minutes_left,
-    owner_inbox_minutes_until, owner_inbox_no_matches, owner_inbox_raw, owner_inbox_requested_at,
-    owner_inbox_requester, owner_inbox_title, owner_inbox_urgent, OwnerInboxData, OwnerInboxDone,
-    OwnerInboxFilter, OwnerInboxHeld, OwnerInboxOutcomeWord, OwnerInboxTab,
-    OWNER_INBOX_APPROVAL, OWNER_INBOX_APPROVE, OWNER_INBOX_ASKED,
-    OWNER_INBOX_COUNTS_AS_DENY, OWNER_INBOX_COVERS, OWNER_INBOX_DENY, OWNER_INBOX_DETAILS,
-    OWNER_INBOX_EXPIRED, OWNER_INBOX_FILTER, OWNER_INBOX_HIDE, OWNER_INBOX_NOTHING_DECIDED,
-    OWNER_INBOX_NOTHING_WAITING, OWNER_INBOX_NOTHING_WAITING_DETAIL, OWNER_INBOX_ONE_USE,
-    OWNER_INBOX_QUESTION, OWNER_INBOX_RAW_REQUEST, OWNER_INBOX_REQUEST, OWNER_INBOX_SEARCH,
-    OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT, OWNER_INBOX_SHOW, OWNER_INBOX_TRUNCATED,
-    OWNER_INBOX_TYPE_ANSWER, OWNER_INBOX_UNDO, OWNER_INBOX_UNDO_WINDOW, OWNER_INBOX_URGENT,
-    OWNER_INBOX_WANTS_TO, OWNER_INBOX_YOUR_ANSWER,
+    owner_inbox_ago, owner_inbox_clock, owner_inbox_expired, owner_inbox_minutes_left,
+    owner_inbox_minutes_until, owner_inbox_no_matches, owner_inbox_requester, owner_inbox_title,
+    owner_inbox_urgent, OwnerInboxData, OwnerInboxFilter, OwnerInboxTab, OWNER_INBOX_FILTER,
+    OWNER_INBOX_NOTHING_DECIDED, OWNER_INBOX_NOTHING_WAITING, OWNER_INBOX_NOTHING_WAITING_DETAIL,
+    OWNER_INBOX_SEARCH, OWNER_INBOX_TRUNCATED, OWNER_INBOX_UNDO_WINDOW, OWNER_INBOX_URGENT,
 };
 use agent_relay_desktop_core::contract::owner_inbox::{
     OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind,
@@ -416,251 +409,6 @@ impl App {
             }
         }
     }
-
-    /// Who asked, what, the agent's note, what it wants to do, the details.
-    fn owner_inbox_card(&self, page: &OwnerInboxPage, item: &OwnerInboxItem, done: Option<&OwnerInboxDone>, now: DateTime<Utc>) -> gtk::Box {
-        let _ = now;
-        let card = vbox(24, &["owner-inbox-card"]);
-        widgets::pad(&card, 32, Some(40), Some(16));
-        let who = text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized();
-        card.append(&who);
-        let title = item.question.clone().unwrap_or_else(|| owner_inbox_title(item));
-        card.append(&text(&title, &["owner-inbox-title"]).wrapped().copyable());
-
-        let tags = hbox(8, &[]);
-        tags.append(&kind_tag(item));
-        if let Some(done) = done {
-            tags.append(&outcome_tag(done.outcome, Some(&owner_inbox_clock(done.at, &chrono::Local))));
-        } else if item.kind == OwnerInboxKind::Approval {
-            if let Some(clock) = owner_inbox_expires_clock(item, &chrono::Local) {
-                let urgent = owner_inbox_urgent(item);
-                let expires = hbox(4, &[if urgent { "owner-inbox-urgent" } else { "owner-inbox-faint" }]);
-                if urgent {
-                    expires.append(&widgets::icon("dialog-warning-symbolic", 12));
-                }
-                expires.append(&text(&owner_inbox_expires(&clock), &["owner-inbox-strong-caption"]));
-                tags.append(&expires);
-                tags.append(&text(OWNER_INBOX_COUNTS_AS_DENY, &["caption", "owner-inbox-faint"]));
-            }
-        }
-        card.append(&tags);
-
-        if item.note.is_some() || item.requester_name.is_some() {
-            let summary = vbox(8, &[]);
-            if let Some(note) = &item.note {
-                let quote = text(&format!("\u{201C}{note}\u{201D}"), &["owner-inbox-quote"])
-                    .wrapped()
-                    .copyable();
-                summary.append(&quote);
-            }
-            if let Some(requester) = item.requester_name.clone() {
-                let from = done.is_none().then(|| item.request_id.clone());
-                let link = widgets::button(
-                    &format!("{OWNER_INBOX_SEE_IN_SESSION} \u{2197}"),
-                    &["flat", "owner-inbox-link"],
-                    self.on(move |app| app.open_owner_inbox_session(&requester, from.as_deref())),
-                );
-                link.set_halign(gtk::Align::Start);
-                summary.append(&link);
-            }
-            card.append(&summary);
-        }
-
-        let actions = owner_inbox_actions(item);
-        if item.kind == OwnerInboxKind::Approval && !actions.is_empty() {
-            let table = vbox(0, &["owner-inbox-facts"]);
-            widgets::name(&table, OWNER_INBOX_WANTS_TO);
-            for (index, action) in actions.iter().enumerate() {
-                if index > 0 {
-                    table.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-                }
-                let value = vbox(2, &[]);
-                value.append(&text(&action.target, &[]).wrapped().copyable());
-                if let Some(note) = &action.note {
-                    value.append(&text(note, &["caption", "owner-inbox-faint"]).wrapped());
-                }
-                table.append(&fact_row(&action.verb, 56, value.upcast()));
-            }
-            card.append(&table);
-        }
-
-        if let Some(answer) = done.and_then(|done| done.answer.as_deref()) {
-            let yours = vbox(4, &[]);
-            yours.append(&text(OWNER_INBOX_YOUR_ANSWER, &["owner-inbox-strong-caption", "owner-inbox-faint"]));
-            yours.append(&text(&format!("\u{201C}{answer}\u{201D}"), &[]).wrapped().copyable());
-            card.append(&yours);
-        }
-
-        let details = vbox(8, &[]);
-        let open = page.details.get();
-        let toggle = widgets::button(
-            OWNER_INBOX_DETAILS,
-            &["flat", "owner-inbox-link"],
-            self.on(|app| {
-                if let Some(shell) = app.shell() {
-                    let page = &shell.owner_inbox;
-                    page.details.set(!page.details.get());
-                }
-                app.render_owner_inbox();
-            }),
-        );
-        toggle.set_halign(gtk::Align::Start);
-        details.append(&toggle);
-        if open {
-            let facts = vbox(0, &["owner-inbox-facts"]);
-            if let Some(asked) = owner_inbox_requested_at(item, &chrono::Local) {
-                facts.append(&fact_row(OWNER_INBOX_ASKED, 88, text(&asked, &[]).upcast()));
-                facts.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            }
-            if item.single_use == Some(true) {
-                facts.append(&fact_row(OWNER_INBOX_COVERS, 88, text(OWNER_INBOX_ONE_USE, &[]).upcast()));
-                facts.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            }
-            facts.append(&fact_row(
-                OWNER_INBOX_REQUEST,
-                88,
-                text(&item.request_id, &["monospace"]).copyable().upcast(),
-            ));
-            facts.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            let raw = page.raw.get();
-            let show = widgets::button(
-                if raw { OWNER_INBOX_HIDE } else { OWNER_INBOX_SHOW },
-                &["flat", "owner-inbox-link"],
-                self.on(|app| {
-                    if let Some(shell) = app.shell() {
-                        let page = &shell.owner_inbox;
-                        page.raw.set(!page.raw.get());
-                    }
-                    app.render_owner_inbox();
-                }),
-            );
-            show.set_halign(gtk::Align::Start);
-            facts.append(&fact_row(OWNER_INBOX_RAW_REQUEST, 88, show.upcast()));
-            details.append(&facts);
-            if raw {
-                let json = text(&owner_inbox_raw(item), &["monospace", "owner-inbox-raw"])
-                    .wrapped()
-                    .copyable();
-                details.append(&json);
-            }
-        }
-        card.append(&details);
-        card
-    }
-
-    /// Deny and Approve, or the answer field (Part B §1.6).
-    fn owner_inbox_decision_bar(&self, page: &OwnerInboxPage, data: &OwnerInboxData, item: &OwnerInboxItem, now: DateTime<Utc>) -> gtk::Box {
-        let bar = vbox(8, &["owner-inbox-decision"]);
-        widgets::pad(&bar, 8, Some(40), Some(24));
-        if let Some(notice) = &data.notice {
-            bar.append(&text(notice, &["caption", "warning"]).wrapped());
-        }
-        let busy = data.sending.as_deref() == Some(item.request_id.as_str());
-        if owner_inbox_expired(item, now) {
-            let expired = text(OWNER_INBOX_EXPIRED, &["secondary", "owner-inbox-quiet-status"]);
-            expired.set_xalign(0.5);
-            bar.append(&expired);
-        } else if item.kind == OwnerInboxKind::Approval {
-            let row = hbox(8, &[]);
-            row.set_homogeneous(true);
-            for (symbol, label, key, decision, class) in [
-                ("window-close-symbolic", OWNER_INBOX_DENY, "D", OwnerInboxDecision::Deny, "owner-inbox-deny"),
-                ("object-select-symbolic", OWNER_INBOX_APPROVE, "A", OwnerInboxDecision::Approve, "primary"),
-            ] {
-                let button = gtk::Button::new();
-                button.add_css_class(class);
-                button.add_css_class("owner-inbox-decide");
-                widgets::action_cursor(&button);
-                let content = hbox(6, &[]);
-                content.set_halign(gtk::Align::Center);
-                content.append(&widgets::icon(symbol, 14));
-                content.append(&text(label, &[]));
-                content.append(&text(key, &["owner-inbox-key"]));
-                button.set_child(Some(&content));
-                button.set_sensitive(!busy);
-                let id = item.request_id.clone();
-                let decide = self.on(move |app| app.hold_owner_inbox_decision(&id, decision));
-                button.connect_clicked(move |_| decide());
-                row.append(&button);
-            }
-            bar.append(&row);
-        } else {
-            let row = hbox(8, &[]);
-            let typed = gtk::TextView::with_buffer(&page.answer);
-            typed.set_wrap_mode(gtk::WrapMode::WordChar);
-            typed.set_hexpand(true);
-            typed.add_css_class("compose");
-            typed.add_css_class("owner-inbox-answer");
-            super::super::zoom::size(&typed, -1, 36);
-            typed.set_sensitive(!busy);
-            widgets::name(&typed, OWNER_INBOX_YOUR_ANSWER);
-            typed.set_tooltip_text(Some(OWNER_INBOX_TYPE_ANSWER));
-            let send = gtk::Button::new();
-            let content = hbox(6, &[]);
-            content.append(&text(OWNER_INBOX_SEND_SHORT, &[]));
-            content.append(&text("Ctrl+\u{21A9}", &["owner-inbox-key"]));
-            send.set_child(Some(&content));
-            send.add_css_class("primary");
-            send.set_valign(gtk::Align::End);
-            widgets::action_cursor(&send);
-            send.set_sensitive(!busy);
-            let id = item.request_id.clone();
-            let answer = self.on(move |app| app.hold_owner_inbox_answer(&id));
-            let send_answer = std::rc::Rc::new(answer);
-            let click = send_answer.clone();
-            send.connect_clicked(move |_| click());
-            // Ctrl+Enter sends; Escape leaves the field.
-            let keys = gtk::EventControllerKey::new();
-            let weak = self.downgrade();
-            keys.connect_key_pressed(move |_, key, _, modifiers| {
-                use gtk::gdk::{Key, ModifierType};
-                if matches!(key, Key::Return | Key::KP_Enter) && modifiers.contains(ModifierType::CONTROL_MASK) {
-                    send_answer();
-                    return gtk::glib::Propagation::Stop;
-                }
-                if key == Key::Escape {
-                    if let Some(shell) = weak.upgrade().and_then(|app| app.shell()) {
-                        shell.owner_inbox.root.grab_focus();
-                    }
-                    return gtk::glib::Propagation::Stop;
-                }
-                gtk::glib::Propagation::Proceed
-            });
-            typed.add_controller(keys);
-            row.append(&typed);
-            row.append(&send);
-            bar.append(&row);
-        }
-        bar
-    }
-
-    /// The Undo bar (Part B §1.7): the outcome, the title and Undo.
-    fn owner_inbox_undo_bar(&self, held: &OwnerInboxHeld) -> gtk::Box {
-        let bar = hbox(8, &["owner-inbox-undo"]);
-        widgets::pad(&bar, 6, Some(6), None);
-        bar.set_margin_start(14);
-        let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        dot.add_css_class("dot");
-        dot.add_css_class(if held.outcome == OwnerInboxOutcomeWord::Denied { "dot-red" } else { "dot-green" });
-        dot.set_valign(gtk::Align::Center);
-        bar.append(&dot);
-        bar.append(&text(held.outcome.label(), &["owner-inbox-strong"]));
-        let title = text(&owner_inbox_title(&held.item), &["owner-inbox-undo-title"]).ellipsized();
-        title.set_hexpand(true);
-        bar.append(&title);
-        let undo = gtk::Button::new();
-        undo.add_css_class("owner-inbox-undo-button");
-        let content = hbox(6, &[]);
-        content.append(&text(OWNER_INBOX_UNDO, &[]));
-        content.append(&text("Ctrl+Z", &["owner-inbox-keybox"]));
-        undo.set_child(Some(&content));
-        widgets::action_cursor(&undo);
-        let take_back = self.on(|app| app.undo_owner_inbox());
-        undo.connect_clicked(move |_| take_back());
-        bar.append(&undo);
-        widgets::name(&bar, held.outcome.label());
-        bar
-    }
 }
 
 /// The answer field the detail holds, if it holds one.
@@ -704,27 +452,6 @@ fn when(item: &OwnerInboxItem, now: DateTime<Utc>) -> gtk::Widget {
     mark.upcast()
 }
 
-fn kind_tag(item: &OwnerInboxItem) -> gtk::Label {
-    let (label, class) = match item.kind {
-        OwnerInboxKind::Approval => (OWNER_INBOX_APPROVAL, "approval"),
-        OwnerInboxKind::Question => (OWNER_INBOX_QUESTION, "question"),
-    };
-    let tag = text(label, &["owner-inbox-tag", class]);
-    tag.set_halign(gtk::Align::Start);
-    tag
-}
-
-fn outcome_tag(outcome: OwnerInboxOutcomeWord, at: Option<&str>) -> gtk::Label {
-    let class = if outcome == OwnerInboxOutcomeWord::Denied { "denied" } else { "approved" };
-    let words = match at {
-        Some(at) => format!("{} {at}", outcome.label()),
-        None => outcome.label().to_string(),
-    };
-    let tag = text(&words, &["owner-inbox-tag", class]);
-    tag.set_halign(gtk::Align::Start);
-    tag
-}
-
 fn dot(kind: OwnerInboxFilter) -> gtk::Box {
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("dot");
@@ -756,17 +483,5 @@ fn menu_row(title: &str, count: usize, on: bool, marker: Option<gtk::Box>, choos
     if on {
         row.add_css_class("selected");
     }
-    row
-}
-
-fn fact_row(label: &str, width: i32, value: gtk::Widget) -> gtk::Box {
-    let row = hbox(16, &[]);
-    widgets::pad(&row, 10, Some(14), None);
-    let name = text(label, &["secondary"]);
-    name.set_valign(gtk::Align::Start);
-    super::super::zoom::size(&name, width, -1);
-    row.append(&name);
-    value.set_hexpand(true);
-    row.append(&value);
     row
 }
