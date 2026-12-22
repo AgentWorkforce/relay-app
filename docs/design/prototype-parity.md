@@ -58,9 +58,9 @@ so it is not faked).
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Search, Filter, Display | done | |
+| Search, Filter, Display | done | Filter, the Orchestrator and Display are flat, with a fill on hover or while open. |
 | Orchestrator icon between Filter and Display instead of an always-open "Ask … about these N sessions" bar | done | Opens the question; its answer opens in place, as in a session. |
-| "Task grouping is not available yet" note above the table | open | Not in the prototype; shown when work groups are missing. To be reconsidered. |
+| "Task grouping is not available yet" note above the table | not supported | The prototype groups sessions by task with data we cannot read yet; when task grouping is chosen and there are no work groups, we say so instead of faking groups. Centred on both platforms. |
 | Row: avatar, title, @agent and folder; Machine, Status, Updated, Messages, Upload | done | |
 
 ## Inbox

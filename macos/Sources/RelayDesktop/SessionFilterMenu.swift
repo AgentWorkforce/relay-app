@@ -21,7 +21,7 @@ struct SessionFilterMenu: View {
                 }
             }
         }
-        .buttonStyle(SessionDisplayButtonStyle())
+        .buttonStyle(SessionDisplayButtonStyle(flat: true, on: open))
         .accessibilityValue(count > 0 ? "\(count) on" : "")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(spacing: 0) {

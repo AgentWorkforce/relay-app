@@ -157,10 +157,17 @@ fn render_threads(
                 render_pipeline_group(app, data, &group, &mut grouped);
             }
         }
-        _ => data.panel.list.append(&text(
-            "Task grouping is not available yet. Your sessions are listed below.",
-            &["caption", "secondary"],
-        )),
+        _ => {
+            // Centred with room around it, as on the Mac.
+            let note = text(
+                "Task grouping is not available yet. Your sessions are listed below.",
+                &["caption", "secondary"],
+            );
+            note.set_halign(gtk::Align::Center);
+            note.set_margin_top(16);
+            note.set_margin_bottom(16);
+            data.panel.list.append(&note);
+        }
     }
     if !grouped.is_empty() && grouped.len() < data.rows.len() {
         data.panel.list.append(&group_header(

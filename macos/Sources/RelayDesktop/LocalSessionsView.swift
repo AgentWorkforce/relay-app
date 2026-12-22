@@ -96,13 +96,13 @@ struct LocalSessionsView: View {
                     Button { model.showsSessionsAsk.toggle() } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted").zoomFont(size: 14)
                     }
-                    .buttonStyle(SessionDisplayButtonStyle())
+                    .buttonStyle(SessionDisplayButtonStyle(flat: true, on: model.showsSessionsAsk))
                     .help("Ask the Orchestrator about these sessions")
                     .accessibilityLabel("Ask the Orchestrator about these sessions")
                     .accessibilityAddTraits(model.showsSessionsAsk ? .isSelected : [])
                 }
                 Button { display.toggle() } label: { Label("Display", systemImage: "slider.horizontal.3").zoomFont(size: 14, weight: .regular) }
-                    .buttonStyle(SessionDisplayButtonStyle())
+                    .buttonStyle(SessionDisplayButtonStyle(flat: true, on: display))
                     .popover(isPresented: $display) { displayOptions }
             }.zoomPadding(.horizontal, 18).zoomPadding(.top, 24).zoomPadding(.bottom, 16)
             if model.showsSessionsAsk {

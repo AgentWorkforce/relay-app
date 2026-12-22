@@ -361,7 +361,8 @@ button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 
 .session-display-options switch slider { min-width: 14px; min-height: 14px; margin: 2px; border: 0; }
 .session-table-search { padding: 24px 18px 16px 18px; }
 .session-table-search entry { min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: $card; font-size: 13px; box-shadow: none; }
-.session-table-search menubutton > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: $card; font-size: 14px; font-weight: 400; box-shadow: none; }
+.session-table-search > menubutton > button, .session-table-search > button.toggle { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 400; box-shadow: none; }
+.session-table-search > menubutton > button:hover, .session-table-search > menubutton > button:checked, .session-table-search > button.toggle:hover, .session-table-search > button.toggle:checked { background: $hover; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
 .command-menu { background-color: $window; border-radius: 12px; }
 .command-menu-search { min-height: 48px; padding: 0 12px 0 14px; }
