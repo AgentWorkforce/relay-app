@@ -482,7 +482,8 @@ final class SkipPanelModel {
             guard generation == self.generation else { throw SkipCallError(SkipVoiceCopy.lost) }
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
-            threads[page.key]?.workedFor = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+            let worked = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+            threads[page.key]?.workedFor = worked
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
             threads[page.key]?.asking = false
@@ -501,7 +502,8 @@ final class SkipPanelModel {
                     : "\(providerName) couldn't answer (\(error.localizedDescription))"
                 let fallback = SkipAnswer(actions: [], message: "\(reason), so here is what the session index shows.\n\n\(evidence.fallback)", suggestions: [])
                 threads[page.key]?.turns.append(SkipTurn(content: fallback.message, role: "assistant"))
-                threads[page.key]?.workedFor = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+                let worked = threads[page.key]?.askedAt.map { Date().timeIntervalSince($0) }
+                threads[page.key]?.workedFor = worked
                 threads[page.key]?.asking = false
                 threads[page.key]?.preservesInterruptedTurn = false
                 return fallback
