@@ -1338,7 +1338,15 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: [changes, macos-package, macos-swift-tests, macos-core-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    # Only these four summary matrices run without checkout, secrets or token
+    # permissions. Reusable calls inherit the caller's workflow name, so Release
+    # and other callers keep their existing runners, as do all pull requests.
+    permissions: {}
+    runs-on: &summary-runner >-
+      ${{ github.workflow == 'Desktop CI' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ci/'))) &&
+          vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1391,7 +1399,8 @@ jobs:
     name: Windows ${{ matrix.arch }}
     needs: [changes, windows-package, windows-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    runs-on: *summary-runner
     strategy:
       fail-fast: false
       matrix:
@@ -1436,7 +1445,8 @@ jobs:
     name: Linux ${{ matrix.arch }}
     needs: [changes, linux-core, linux-package, linux-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    runs-on: *summary-runner
     strategy:
       fail-fast: false
       matrix:
@@ -1492,7 +1502,8 @@ jobs:
     name: Linux probe glibc 2.34 (${{ matrix.arch }})
     needs: [changes, linux-core]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    permissions: {}
+    runs-on: *summary-runner
     strategy:
       fail-fast: false
       matrix:

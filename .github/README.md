@@ -1,6 +1,6 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
+CI and release builds default to GitHub-hosted runners. Each job picks its runner
 from a repository Actions variable and falls back to the GitHub-hosted label
 below when the variable is unset, so moving a lane is a settings change.
 Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
@@ -13,6 +13,7 @@ repository variable.
 | Repository variable | Default runner (when unset) |
 | --- | --- |
 | `CI_LINUX_RUNNER` | `ubuntu-latest` |
+| `CI_LINUX_CHECKS_RUNNER` | `CI_LINUX_RUNNER` |
 | `CI_LINUX_ARM64_RUNNER` | `ubuntu-24.04-arm` |
 | `CI_LINUX_2204_RUNNER` | `ubuntu-22.04` |
 | `CI_LINUX_2204_ARM64_RUNNER` | `ubuntu-22.04-arm` |
@@ -22,6 +23,13 @@ repository variable.
 | `CI_WINDOWS_RUNNER` | `windows-latest` |
 | `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
+
+Desktop CI uses `CI_LINUX_CHECKS_RUNNER` for the Linux, Windows, macOS and
+glibc summary jobs on pushes to main and manual runs on `ci/*` branches.
+These jobs check earlier results without checking out code. Pull requests,
+release callers and native builds keep their usual runners. Clear the variable
+to restore the default routing on future runs. An offline runner with a
+configured label leaves jobs queued.
 
 The macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images

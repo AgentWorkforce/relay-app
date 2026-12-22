@@ -56,6 +56,24 @@ def condition(text, indent):
     return value.removeprefix('${{').removesuffix('}}').strip()
 
 
+class SummaryRunnerTests(unittest.TestCase):
+    def test_checks_runner_only_handles_unprivileged_desktop_summaries(self):
+        jobs = yaml.safe_load(WORKFLOW.with_name('desktop-ci.yml').read_text())['jobs']
+        routed = {name for name, job in jobs.items()
+                  if 'CI_LINUX_CHECKS_RUNNER' in str(job)}
+        self.assertEqual(routed, {'macos', 'linux', 'windows', 'linux-probe-glibc'})
+        for name in routed:
+            job = jobs[name]
+            self.assertEqual(job['permissions'], {})
+            self.assertFalse(any('uses' in step for step in job['steps']))
+            self.assertNotIn('secrets.', str(job))
+            route = job['runs-on']
+            self.assertIn("github.workflow == 'Desktop CI'", route)
+            self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", route)
+            self.assertIn("github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/ci/')", route)
+            self.assertIn("vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest'", route)
+
+
 class Gate:
     """Compile the workflow's supported boolean expression; reject new syntax."""
     def __init__(self, expression):
