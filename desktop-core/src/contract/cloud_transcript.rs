@@ -32,4 +32,16 @@ pub struct CloudTranscriptPage {
     pub entries: Vec<LocalTranscriptEntry>,
     /// Where the next, older page starts; absent at the session's start.
     pub next_cursor: Option<String>,
+    /// Set instead of entries when Cloud has the session but is still
+    /// indexing it (`session_partial`): not a failure. Ask again after
+    /// `retry_after_secs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_indexing: Option<StillIndexing>,
+}
+
+/// The session is still being indexed; the page is read again later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
+pub struct StillIndexing {
+    /// When to read the page again: Cloud's `Retry-After`, else 5 seconds.
+    pub retry_after_secs: u64,
 }

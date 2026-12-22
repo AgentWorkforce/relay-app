@@ -350,6 +350,11 @@ enum RelayErrorBody {
         let problem = object(json["error"])
         let code = string(problem["code"]).isEmpty ? string(json["code"]) : string(problem["code"])
         let reason = string(problem["reason"]).isEmpty ? string(json["reason"]) : string(problem["reason"])
+        // Hosted Cloud's `{error: "<code>", message}`: a bare code token, not prose.
+        let bare = string(json["error"])
+        if code.isEmpty, bare.range(of: "^[a-z][a-z0-9_]{0,63}$", options: .regularExpression) != nil {
+            return (bare, reason)
+        }
         return (code, reason)
     }
 }
@@ -2228,7 +2233,7 @@ private enum SecureStore {
     /// Whether the first read of `agent`'s session finished, well or not.
     func sessionEventsSettled(for agent: RelayAgent) -> Bool {
         guard let store = sessionEvents[agent.sessionID] else { return false }
-        return store.loaded || store.failures > 0
+        return store.loaded || store.failures > 0 || store.indexing
     }
 
     /// How long the open chat waits before reading the newest page again,
@@ -2239,7 +2244,8 @@ private enum SecureStore {
         return SessionEventPolling.interval(newestEventAt: store?.newest?.ts, chatActivityAt: chatActivityAt, now: now,
                                             failures: store?.failures ?? 0, unavailable: store?.unavailable ?? false,
                                             unknownNotImplemented: store?.unknownNotImplemented ?? 0,
-                                            indexingRetries: store?.indexing == true ? store?.indexingRetries ?? 0 : 0,
+                                            indexing: store?.indexing ?? false,
+                                            indexingGaveUp: store?.indexingGaveUp ?? false,
                                             retryAfter: store?.indexingRetryAfter)
     }
 
@@ -2248,7 +2254,13 @@ private enum SecureStore {
     /// it can read now.
     func sessionEventReadWait(for agent: RelayAgent, now: Date = Date()) -> TimeInterval {
         guard let last = sessionEventLastRead[agent.sessionID] else { return 0 }
-        return max(0, SessionEventPolling.minimumSpacing - now.timeIntervalSince(last))
+        var spacing = SessionEventPolling.minimumSpacing
+        // A session still being indexed waits the server's Retry-After even
+        // when a new chat message restarts the poll.
+        if let store = sessionEvents[agent.sessionID], store.indexing {
+            spacing = SessionEventPolling.indexingWait(retryAfter: store.indexingRetryAfter)
+        }
+        return max(0, spacing - now.timeIntervalSince(last))
     }
 
     /// Reads the session's newest page and merges it. One read runs per

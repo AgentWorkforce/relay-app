@@ -3,7 +3,9 @@
 //! transcript entries the apps already draw.
 
 use super::*;
-use crate::contract::cloud_transcript::{CloudTranscriptPage, CloudTranscriptParams};
+use crate::contract::cloud_transcript::{
+    CloudTranscriptPage, CloudTranscriptParams, StillIndexing,
+};
 use agent_relay_node::relay::cloud_session::CloudAccess;
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 use agent_relay_node::relay::workspace::Secret;
@@ -16,8 +18,9 @@ const MAX_LIMIT: u32 = 1000;
 
 /// Reads after the first that a `session_partial` answer gets, and the wait
 /// before each when Cloud names none: the session is in Cloud but its index
-/// is still catching up. A `Retry-After` Cloud gives is waited instead,
-/// between `MIN_ASKED_WAIT` and `MAX_ASKED_WAIT`.
+/// is still catching up. A `Retry-After` Cloud gives is waited instead, at
+/// least `MIN_ASKED_WAIT`; one longer than `MAX_ASKED_WAIT` is not waited
+/// here but handed to the app (`StillIndexing`) to schedule.
 const PARTIAL_WAITS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -27,8 +30,11 @@ const PARTIAL_WAITS: [Duration; 3] = [
 const MIN_ASKED_WAIT: Duration = Duration::from_secs(1);
 const MAX_ASKED_WAIT: Duration = Duration::from_secs(10);
 
-/// What the app shows when the session is still being indexed after the
-/// retries: a state that clears on its own, not a failure.
+/// When to read again after the retries if Cloud named no delay.
+const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// What a caller without a still-indexing state shows (the overview
+/// events): a state that clears on its own, not a failure.
 pub(super) const STILL_INDEXING: &str =
     "This session is still being indexed. It will open in a moment; try again shortly.";
 
@@ -37,13 +43,52 @@ pub(super) async fn read(
     request: CloudTranscriptParams,
 ) -> Result<CloudTranscriptPage, RpcError> {
     let query = events_query(core, &request)?;
+    match read_events(core, &query).await? {
+        Read::Page(response) => page(&response),
+        Read::StillIndexing(asked) => Ok(still_indexing_page(asked)),
+    }
+}
+
+/// An empty page saying the session is still being indexed.
+pub(super) fn still_indexing_page(asked: Option<Duration>) -> CloudTranscriptPage {
+    CloudTranscriptPage {
+        entries: Vec::new(),
+        next_cursor: None,
+        still_indexing: Some(StillIndexing {
+            retry_after_secs: asked.unwrap_or(DEFAULT_RETRY_AFTER).as_secs().max(1),
+        }),
+    }
+}
+
+/// `query` read with the `session_partial` retries.
+pub(super) async fn read_events(core: &Arc<Core>, query: &str) -> Result<Read, RpcError> {
     let cloud = &core.plugins.cloud;
-    let response = read_with_retries(
-        |_| fetch(cloud.as_ref(), &query),
+    read_with_retries(
+        |_| fetch(cloud.as_ref(), query),
         |wait| tokio::time::sleep(wait),
     )
-    .await?;
-    page(&response)
+    .await
+}
+
+/// `query` read for a caller with no still-indexing state: that state is
+/// a retryable error carrying `STILL_INDEXING`.
+pub(super) async fn read_events_value(core: &Arc<Core>, query: &str) -> Result<Value, RpcError> {
+    match read_events(core, query).await? {
+        Read::Page(value) => Ok(value),
+        Read::StillIndexing(asked) => {
+            let mut error = RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING);
+            error.retry_after_secs = Some(asked.unwrap_or(DEFAULT_RETRY_AFTER).as_secs().max(1));
+            Err(error)
+        }
+    }
+}
+
+/// What the retries came to.
+#[derive(Debug, PartialEq)]
+pub(super) enum Read {
+    Page(Value),
+    /// Still being indexed, with the last `Retry-After` Cloud gave.
+    StillIndexing(Option<Duration>),
 }
 
 /// `…/reflex/sessions/:id/events?order=desc&limit=…[&source=…][&cursor=…]`.
@@ -97,11 +142,13 @@ pub(super) enum Fetched {
     Failed(RpcError),
 }
 
-/// One GET with the account's bearer, kept as an answer so a
-/// `session_partial` reason in the body is seen (the plain request path
-/// keeps only a 5xx's status). A refused bearer is renewed once. Without a
-/// held credential the plain request path answers.
-async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
+/// One GET with the account's held bearer, kept as an answer so a
+/// `session_partial` reason and its `Retry-After` are seen (the plain
+/// request path keeps only a 5xx's status). Without a held credential, or
+/// when Cloud refuses the bearer (401), the plain request path answers: it
+/// renews the session, records a refusal or success, and tells an offline
+/// renewal from an expired sign-in.
+pub(super) async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
     let Some((site, bearer)) = cloud.credential(None).await else {
         return match cloud.request("GET", query.to_string(), None).await {
             Ok(value) => Fetched::Page(value),
@@ -118,11 +165,11 @@ async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
         )
         .await
     };
-    let mut answer = send(site, bearer.clone()).await;
+    let answer = send(site, bearer).await;
     if matches!(&answer, Ok((first, _)) if first.status == 401) {
-        answer = match cloud.credential(Some(bearer)).await {
-            Some((site, renewed)) => send(site, renewed).await,
-            None => return Fetched::Failed(overview_error(CloudError::Rejected)),
+        return match cloud.request("GET", query.to_string(), None).await {
+            Ok(value) => Fetched::Page(value),
+            Err(error) => Fetched::Failed(overview_error(error)),
         };
     }
     match answer {
@@ -155,39 +202,41 @@ pub(super) fn is_session_partial(status: u16, body: &Value) -> bool {
 }
 
 /// Reads until a page comes back, retrying `Indexing` up to
-/// `PARTIAL_WAITS.len()` times: after the `Retry-After` Cloud asked for
-/// (1–10 s), else the matching `PARTIAL_WAITS` entry. After the last it
-/// answers `STILL_INDEXING`, carrying the last asked delay as its retry-after.
+/// `PARTIAL_WAITS.len()` times: after the `Retry-After` Cloud asked for (at
+/// least 1 s), else the matching `PARTIAL_WAITS` entry. A `Retry-After`
+/// longer than `MAX_ASKED_WAIT`, or still indexing after the last retry,
+/// answers `StillIndexing` at once for the app to schedule.
 pub(super) async fn read_with_retries<F, Fut, S, SFut>(
     mut fetch: F,
     mut sleep: S,
-) -> Result<Value, RpcError>
+) -> Result<Read, RpcError>
 where
     F: FnMut(usize) -> Fut,
     Fut: std::future::Future<Output = Fetched>,
     S: FnMut(Duration) -> SFut,
     SFut: std::future::Future<Output = ()>,
 {
-    let mut last_asked = None;
-    for attempt in 0..=PARTIAL_WAITS.len() {
+    let mut attempt = 0;
+    loop {
         match fetch(attempt).await {
-            Fetched::Page(value) => return Ok(value),
+            Fetched::Page(value) => return Ok(Read::Page(value)),
             Fetched::Failed(error) => return Err(error),
             Fetched::Indexing(asked) => {
-                last_asked = asked;
                 let Some(fallback) = PARTIAL_WAITS.get(attempt) else {
-                    break;
+                    return Ok(Read::StillIndexing(asked));
                 };
-                let wait = asked.map_or(*fallback, |asked| {
-                    asked.clamp(MIN_ASKED_WAIT, MAX_ASKED_WAIT)
-                });
+                let wait = match asked {
+                    Some(asked) if asked > MAX_ASKED_WAIT => {
+                        return Ok(Read::StillIndexing(Some(asked)))
+                    }
+                    Some(asked) => asked.max(MIN_ASKED_WAIT),
+                    None => *fallback,
+                };
                 sleep(wait).await;
             }
         }
+        attempt += 1;
     }
-    let mut error = RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING);
-    error.retry_after_secs = last_asked.map(|asked| asked.as_secs().max(1));
-    Err(error)
 }
 
 /// Cloud's events page as transcript entries.
@@ -204,6 +253,7 @@ pub(super) fn page(response: &Value) -> Result<CloudTranscriptPage, RpcError> {
             .as_str()
             .filter(|cursor| !cursor.is_empty())
             .map(str::to_string),
+        still_indexing: None,
     })
 }
 
@@ -446,99 +496,85 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn session_partial_is_retried_then_the_page_opens() {
-        let mut sleeps = Vec::new();
-        let mut answers = vec![
-            Fetched::Indexing(None),
-            Fetched::Indexing(None),
-            Fetched::Page(json!({"events": []})),
-        ]
-        .into_iter();
+    /// `read_with_retries` with recorded waits and no real sleeping.
+    async fn retried(answers: Vec<Fetched>) -> (Result<Read, RpcError>, usize, Vec<Duration>) {
+        let mut answers = answers.into_iter();
         let mut fetches = 0;
-        let value = read_with_retries(
+        let mut sleeps = Vec::new();
+        let result = read_with_retries(
             |_| {
                 fetches += 1;
-                std::future::ready(answers.next().unwrap())
+                std::future::ready(answers.next().expect("an answer per fetch"))
             },
             |wait| {
                 sleeps.push(wait);
                 std::future::ready(())
             },
         )
-        .await
-        .unwrap();
-        assert_eq!(value, json!({"events": []}));
+        .await;
+        (result, fetches, sleeps)
+    }
+
+    #[tokio::test]
+    async fn session_partial_is_retried_then_the_page_opens() {
+        let (result, fetches, sleeps) = retried(vec![
+            Fetched::Indexing(None),
+            Fetched::Indexing(None),
+            Fetched::Page(json!({"events": []})),
+        ])
+        .await;
+        assert_eq!(result.unwrap(), Read::Page(json!({"events": []})));
         assert_eq!(fetches, 3);
         assert_eq!(sleeps, [Duration::from_secs(1), Duration::from_secs(2)]);
     }
 
     #[tokio::test]
-    async fn indexing_retries_stop_at_the_cap_with_a_clear_message() {
-        let mut fetches = 0;
-        let mut sleeps = Vec::new();
-        let error = read_with_retries(
-            |_| {
-                fetches += 1;
-                std::future::ready(Fetched::Indexing(None))
-            },
-            |wait| {
-                sleeps.push(wait);
-                std::future::ready(())
-            },
-        )
-        .await
-        .unwrap_err();
+    async fn indexing_retries_stop_at_the_cap_as_still_indexing() {
+        let (result, fetches, sleeps) =
+            retried((0..4).map(|_| Fetched::Indexing(None)).collect()).await;
+        assert_eq!(result.unwrap(), Read::StillIndexing(None));
         assert_eq!(fetches, PARTIAL_WAITS.len() + 1);
         assert_eq!(sleeps, PARTIAL_WAITS);
-        assert_eq!(error.message, STILL_INDEXING);
+        let page = still_indexing_page(None);
+        assert!(page.entries.is_empty());
+        assert_eq!(
+            page.still_indexing,
+            Some(StillIndexing {
+                retry_after_secs: 5
+            })
+        );
         // Any other failure is answered at once, without a retry.
-        let mut fetches = 0;
-        let refused = read_with_retries(
-            |_| {
-                fetches += 1;
-                std::future::ready(Fetched::Failed(RpcError::invalid_params("no")))
-            },
-            |_| std::future::ready(()),
-        )
-        .await;
+        let (refused, fetches, _) =
+            retried(vec![Fetched::Failed(RpcError::invalid_params("no"))]).await;
         assert!(refused.is_err());
         assert_eq!(fetches, 1);
     }
 
     #[tokio::test]
-    async fn the_asked_retry_after_is_waited_within_bounds() {
-        let asked = [Some(7), Some(0), Some(600), None].map(|s| s.map(Duration::from_secs));
-        let mut fetches = 0;
-        let mut sleeps = Vec::new();
-        let error = read_with_retries(
-            |attempt| {
-                fetches += 1;
-                std::future::ready(Fetched::Indexing(asked[attempt.min(3)]))
-            },
-            |wait| {
-                sleeps.push(wait);
-                std::future::ready(())
-            },
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(fetches, 4);
-        // 7 s as asked, 0 raised to 1 s, 600 s capped at 10 s.
+    async fn the_asked_retry_after_is_waited_and_a_long_one_handed_to_the_app() {
+        let asked = |seconds| Fetched::Indexing(Some(Duration::from_secs(seconds)));
+        let (result, fetches, sleeps) =
+            retried(vec![asked(7), asked(0), asked(10), asked(3)]).await;
+        // 7 s as asked, 0 raised to 1 s, 10 s (the most waited here); then the cap.
         assert_eq!(sleeps, [7, 1, 10].map(Duration::from_secs));
-        assert_eq!(error.message, STILL_INDEXING);
+        assert_eq!(fetches, 4);
         assert_eq!(
-            error.retry_after_secs, None,
-            "the last answer asked for no delay"
+            result.unwrap(),
+            Read::StillIndexing(Some(Duration::from_secs(3)))
         );
-        // The last asked delay rides on the final error.
-        let error = read_with_retries(
-            |_| std::future::ready(Fetched::Indexing(Some(Duration::from_secs(30)))),
-            |_| std::future::ready(()),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.retry_after_secs, Some(30));
+        // A Retry-After of 60 s is not waited in the core: handed back at once.
+        let (result, fetches, sleeps) = retried(vec![asked(60)]).await;
+        assert_eq!(
+            result.unwrap(),
+            Read::StillIndexing(Some(Duration::from_secs(60)))
+        );
+        assert_eq!((fetches, sleeps.len()), (1, 0));
+        assert_eq!(
+            still_indexing_page(Some(Duration::from_secs(60))).still_indexing,
+            Some(StillIndexing {
+                retry_after_secs: 60
+            })
+        );
     }
 
     #[test]
@@ -549,5 +585,150 @@ mod tests {
         };
         let asked = Some(Duration::from_secs(9));
         assert!(matches!(classify(&answer, asked), Fetched::Indexing(got) if got == asked));
+    }
+
+    mod fetching {
+        use super::super::*;
+        use agent_relay_node::relay::cloud_session::{AgentOwner, CloudAccount};
+        use futures_util::future::BoxFuture;
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::Mutex;
+
+        /// A Cloud whose held credential points at a local server, and whose
+        /// plain request path answers `fallback`, recording each call.
+        struct LocalCloud {
+            site: String,
+            fallback: Result<Value, CloudError>,
+            requests: Mutex<Vec<String>>,
+        }
+
+        impl CloudAccess for LocalCloud {
+            fn account(&self) -> Option<CloudAccount> {
+                None
+            }
+            fn agent_owner(&self) -> Option<AgentOwner> {
+                None
+            }
+            fn request(
+                &self,
+                _: &'static str,
+                path: String,
+                _: Option<Value>,
+            ) -> BoxFuture<'_, Result<Value, CloudError>> {
+                self.requests.lock().unwrap().push(path);
+                let answer = self.fallback.clone();
+                Box::pin(async move { answer })
+            }
+            fn credential(&self, _: Option<Secret>) -> BoxFuture<'_, Option<(String, Secret)>> {
+                let site = self.site.clone();
+                Box::pin(async move { Some((site, Secret::new("token"))) })
+            }
+        }
+
+        /// Serves one request with `response` and returns the request line.
+        fn serve(response: String) -> (String, std::thread::JoinHandle<String>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let site = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                loop {
+                    let mut line = String::new();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                drop(reader);
+                stream.write_all(response.as_bytes()).unwrap();
+                first
+            });
+            (site, server)
+        }
+
+        fn http(status: &str, extra: &str, body: &str) -> String {
+            format!(
+                "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        }
+
+        fn cloud(site: String) -> LocalCloud {
+            LocalCloud {
+                site,
+                fallback: Ok(json!({"events": [], "via": "request"})),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        #[tokio::test]
+        async fn a_session_partial_503_is_indexing_with_its_retry_after() {
+            let (site, server) = serve(http(
+                "503 Service Unavailable",
+                "Retry-After: 12\r\n",
+                r#"{"error":"relayhistory_session_failed","reason":"session_partial"}"#,
+            ));
+            let cloud = cloud(site);
+            let fetched = fetch(
+                &cloud,
+                "/workspaces/w/reflex/sessions/s/events?source=claude",
+            )
+            .await;
+            let line = server.join().unwrap();
+            assert!(line.starts_with(
+                "GET /cloud/api/v1/workspaces/w/reflex/sessions/s/events?source=claude "
+            ));
+            assert!(
+                matches!(fetched, Fetched::Indexing(Some(wait)) if wait == Duration::from_secs(12))
+            );
+            assert!(cloud.requests.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_page_is_read_from_the_held_credential() {
+            let (site, server) = serve(http("200 OK", "", r#"{"events":[]}"#));
+            let cloud = cloud(site);
+            let fetched = fetch(&cloud, "/p/events").await;
+            server.join().unwrap();
+            assert!(matches!(fetched, Fetched::Page(value) if value == json!({"events": []})));
+        }
+
+        #[tokio::test]
+        async fn a_refused_bearer_goes_through_the_request_path() {
+            let (site, server) = serve(http("401 Unauthorized", "", "{}"));
+            let mut refused = cloud(site);
+            let fetched = fetch(&refused, "/p/events").await;
+            server.join().unwrap();
+            assert!(matches!(&fetched, Fetched::Page(value) if value["via"] == "request"));
+            assert_eq!(*refused.requests.lock().unwrap(), ["/p/events"]);
+            // Offline renewal stays a retryable failure, not "sign in again".
+            let (site, server) = serve(http("401 Unauthorized", "", "{}"));
+            refused = LocalCloud {
+                fallback: Err(CloudError::Unreachable),
+                ..cloud(site)
+            };
+            let fetched = fetch(&refused, "/p/events").await;
+            server.join().unwrap();
+            match fetched {
+                Fetched::Failed(error) => assert_eq!(error.data.kind, ErrorKind::CloudFailed),
+                _ => panic!("an unreachable renewal is a failure"),
+            }
+        }
+
+        #[tokio::test]
+        async fn another_5xx_is_a_failure_not_indexing() {
+            let (site, server) = serve(http(
+                "503 Service Unavailable",
+                "Retry-After: 5\r\n",
+                r#"{"error":"not_configured"}"#,
+            ));
+            let cloud = cloud(site);
+            let fetched = fetch(&cloud, "/p/events").await;
+            server.join().unwrap();
+            assert!(matches!(fetched, Fetched::Failed(_)));
+        }
     }
 }

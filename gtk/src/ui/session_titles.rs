@@ -299,7 +299,8 @@ impl App {
         self.view_call::<agent_relay_desktop_core::contract::method::SessionsOverviewGet>(
             SessionOverviewParams {
                 session_id: id.clone(),
-                source: (!source.is_empty()).then(|| source.clone()),
+                // The summary is read by session id; its source is not used.
+                source: None,
             },
             move |app, result| {
                 let overview = result

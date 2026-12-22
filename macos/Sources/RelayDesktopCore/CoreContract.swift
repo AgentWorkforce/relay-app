@@ -2842,27 +2842,35 @@ public struct CloudTranscriptPage: Codable, Equatable, Hashable, Sendable {
     public let entries: [LocalTranscriptEntry]
     /// Where the next, older page starts; absent at the session's start.
     public let nextCursor: String?
+    /// Set instead of entries when Cloud has the session but is still
+    /// indexing it (`session_partial`): not a failure. Ask again after
+    /// `retry_after_secs`.
+    public let stillIndexing: StillIndexing?
 
-    public init(entries: [LocalTranscriptEntry], nextCursor: String? = nil) {
+    public init(entries: [LocalTranscriptEntry], nextCursor: String? = nil, stillIndexing: StillIndexing? = nil) {
         self.entries = entries
         self.nextCursor = nextCursor
+        self.stillIndexing = stillIndexing
     }
 
     enum CodingKeys: String, CodingKey {
         case entries
         case nextCursor = "next_cursor"
+        case stillIndexing = "still_indexing"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.entries = try c.decode([LocalTranscriptEntry].self, forKey: .entries)
         self.nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        self.stillIndexing = try c.decodeIfPresent(StillIndexing.self, forKey: .stillIndexing)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.entries, forKey: .entries)
         try c.encode(self.nextCursor, forKey: .nextCursor)
+        try c.encodeIfPresent(self.stillIndexing, forKey: .stillIndexing)
     }
 }
 
@@ -12640,6 +12648,30 @@ public struct Status: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.revision, forKey: .revision)
         try c.encodeIfPresent(self.spawn, forKey: .spawn)
         try c.encode(self.workspace, forKey: .workspace)
+    }
+}
+
+/// The session is still being indexed; the page is read again later.
+public struct StillIndexing: Codable, Equatable, Hashable, Sendable {
+    /// When to read the page again: Cloud's `Retry-After`, else 5 seconds.
+    public let retryAfterSecs: Int
+
+    public init(retryAfterSecs: Int) {
+        self.retryAfterSecs = retryAfterSecs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case retryAfterSecs = "retry_after_secs"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.retryAfterSecs = try c.decode(Int.self, forKey: .retryAfterSecs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.retryAfterSecs, forKey: .retryAfterSecs)
     }
 }
 

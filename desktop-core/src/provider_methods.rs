@@ -197,12 +197,9 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
         method::SessionsOverviewEvents::NAME => {
             answer::<method::SessionsOverviewEvents, _>(raw.clone(), |request| async move {
                 let path = events_path(&session_path(core, &request)?, &request);
-                let response = core
-                    .plugins
-                    .cloud
-                    .request("GET", path, None)
-                    .await
-                    .map_err(overview_error)?;
+                // Read as the transcript is, so a session still being indexed
+                // is retried and then reported as such, not as a failure.
+                let response = cloud_transcript::read_events_value(core, &path).await?;
                 project_goal_events(response)
             })
             .await

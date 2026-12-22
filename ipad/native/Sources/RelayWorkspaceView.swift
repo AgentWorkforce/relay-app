@@ -1436,6 +1436,7 @@ struct RelayWorkspaceView: View {
                             } else if let store, store.indexing {
                                 Text(store.indexingGaveUp
                                      ? "This session is still being indexed. Open it again in a moment to check."
+                                     : store.loaded ? "Newer session activity is still being indexed. It will appear shortly…"
                                      : "This session is still being indexed. It will appear here shortly…")
                                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                                     .accessibilityIdentifier("Session still indexing")

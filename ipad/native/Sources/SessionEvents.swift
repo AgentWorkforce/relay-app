@@ -233,17 +233,21 @@ enum SessionEventsRequest {
         return "/workspaces/\(workspaceID.lowercased())/reflex/sessions/\(session)/events?" + items.joined(separator: "&")
     }
 
-    /// The server has the session but has not finished indexing it: a 503 or
-    /// 501 whose reason is `session_partial`. It is read again after the
-    /// server's `Retry-After` (else `indexingDelay`), at most
-    /// `indexingRetryLimit` times in a row; opening the chat again tries once more.
+    /// The server has the session but cannot serve it yet: a 503 or 501 whose
+    /// reason is `session_partial` (the read API and self-hosted control
+    /// plane), or hosted Cloud's 503 `session_read_unavailable`. It is read
+    /// again after the server's `Retry-After` (else `indexingDelay`); a chat
+    /// with nothing shown yet stops after `indexingRetryLimit` in a row, and
+    /// opening it again tries once more.
     static func indexing(status: Int?, code: String, reason: String) -> Bool {
-        (status == 503 || status == 501) && (reason == "session_partial" || code == "session_partial")
+        ((status == 503 || status == 501) && (reason == "session_partial" || code == "session_partial"))
+            || (status == 503 && code == "session_read_unavailable")
     }
 
-    /// `session_partial` answers in a row after which the chat stops reading.
+    /// Indexing answers in a row after which a chat with no events stops reading.
     static let indexingRetryLimit = 24
-    /// The wait between reads while indexing, when the server names none.
+    /// The wait between reads while indexing, when the server names none. A
+    /// shorter `Retry-After` still waits `SessionEventPolling.minimumSpacing`.
     static let indexingDelay: TimeInterval = 5
     /// The longest wait between reads while indexing, whatever the server asks.
     static let indexingMaximumDelay: TimeInterval = 60
@@ -399,9 +403,16 @@ struct SessionEventStore: Equatable, Sendable {
     private(set) var indexingRetries = 0
     /// The wait the last `session_partial` answer asked for, in seconds.
     private(set) var indexingRetryAfter: TimeInterval?
-    /// Indexing answers reached `SessionEventsRequest.indexingRetryLimit`:
-    /// no timer until the chat is opened again.
-    var indexingGaveUp: Bool { indexing && indexingRetries >= SessionEventsRequest.indexingRetryLimit }
+    /// Indexing answers reached `SessionEventsRequest.indexingRetryLimit`
+    /// with nothing shown: no timer until the chat is opened again. A chat
+    /// that shows events keeps reading.
+    var indexingGaveUp: Bool {
+        indexing && !loaded && indexingRetries >= SessionEventsRequest.indexingRetryLimit
+    }
+    /// The last older-page read was answered as still indexing. It does not
+    /// touch the newest-page state or its cap; older paging waits for the
+    /// person to scroll again.
+    private(set) var olderIndexing = false
     private var keys: Set<SessionEvent.Key> = []
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
@@ -461,6 +472,7 @@ struct SessionEventStore: Equatable, Sendable {
         failures = 0
         unknownNotImplemented = 0
         clearIndexing()
+        if spec.cursor != nil { olderIndexing = false }
         let before = (olderCursor, reachedStart)
         if spec.cursor == nil {
             let overlaps = page.events.contains { keys.contains($0.key) }
@@ -501,16 +513,22 @@ struct SessionEventStore: Equatable, Sendable {
     /// `older`: the read was for older history.
     mutating func failed(status: Int?, code: String, reason: String = "", older: Bool = false,
                          retryAfter: TimeInterval? = nil) {
-        failures += 1
         if older { olderAutoLoadStopped = true }
         if SessionEventsRequest.indexing(status: status, code: code, reason: reason) {
-            // Still being indexed: not a failure of the session, read again soon.
+            // Still being indexed: not a failure of the session, so it neither
+            // counts toward the failure backoff nor, for an older page, the
+            // newest page's indexing state and cap.
+            if older {
+                olderIndexing = true
+                return
+            }
             indexing = true
             indexingRetries += 1
             indexingRetryAfter = retryAfter
             unknownNotImplemented = 0
             return
         }
+        failures += 1
         clearIndexing()
         if status == 501, SessionEventsRequest.notImplemented(code: code, reason: reason) == .unknown {
             unknownNotImplemented += 1
@@ -627,17 +645,17 @@ enum SessionEventPolling {
     /// in the no-timer tier is retried every 5 minutes until one succeeds.
     /// After an unknown 501 (`unknownNotImplemented` > 0) the wait is at
     /// least 2 minutes. An unavailable session has no timer. A session still
-    /// being indexed (`indexingRetries` > 0) is read again after
-    /// `retryAfter` (else 5 s), between 1 s and 60 s, and has no timer once
-    /// `SessionEventsRequest.indexingRetryLimit` answers in a row said so.
+    /// being indexed (`indexing`) is read again after `retryAfter` (else
+    /// 5 s), between `minimumSpacing` and 60 s, and has no timer once it
+    /// gave up (`indexingGaveUp`).
     static func interval(newestEventAt newest: Date?, chatActivityAt chat: Date? = nil, now: Date, failures: Int,
                          unavailable: Bool = false, unknownNotImplemented: Int = 0,
-                         indexingRetries: Int = 0, retryAfter: TimeInterval? = nil) -> TimeInterval? {
+                         indexing: Bool = false, indexingGaveUp: Bool = false,
+                         retryAfter: TimeInterval? = nil) -> TimeInterval? {
         guard !unavailable else { return nil }
-        if indexingRetries > 0 {
-            guard indexingRetries < SessionEventsRequest.indexingRetryLimit else { return nil }
-            let asked = retryAfter ?? SessionEventsRequest.indexingDelay
-            return min(max(asked, 1), SessionEventsRequest.indexingMaximumDelay)
+        if indexing {
+            guard !indexingGaveUp else { return nil }
+            return indexingWait(retryAfter: retryAfter)
         }
         let tier = baseInterval(reference: [newest, chat].compactMap { $0 }.max(), now: now)
         let retry: TimeInterval? = failures > 0 || unknownNotImplemented > 0 ? dormantInterval : nil
@@ -645,6 +663,13 @@ enum SessionEventPolling {
         if unknownNotImplemented > 0 { return max(base, maximumBackoff) }
         guard failures > 0 else { return base }
         return max(base, min(base * pow(2, Double(min(failures, 10))), maximumBackoff))
+    }
+
+    /// The wait between reads of a session still being indexed: the server's
+    /// `Retry-After` (else 5 s), between `minimumSpacing` and 60 s.
+    static func indexingWait(retryAfter: TimeInterval?) -> TimeInterval {
+        let asked = retryAfter ?? SessionEventsRequest.indexingDelay
+        return min(max(asked, minimumSpacing), SessionEventsRequest.indexingMaximumDelay)
     }
 
     static func baseInterval(reference: Date?, now: Date) -> TimeInterval? {
