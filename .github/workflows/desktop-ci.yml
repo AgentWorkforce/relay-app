@@ -241,6 +241,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SELECTION_JSON: ${{ toJSON(steps.changes.outputs) }}
+          BLACKSMITH_LANES: ${{ vars.CI_BLACKSMITH_LANES }}
           MINI_LANES: ${{ vars.CI_MINI_LANES }}
           IDLE_AT: ${{ vars.CI_MINI_IDLE_AT }}
           CHECKS_ARM64: ${{ vars.CI_MACOS_CHECKS_ARM64_RUNNER }}
@@ -714,9 +715,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  macos-swift-tests:
+  # Keep the existing fast-path review boundary. A separate approval per
+  # suite lets the other suite start immediately on an idle mini.
+  approve-swift:
+    name: Approve Blacksmith swift (arm64)
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: >-
+      needs.changes.outputs.macos == 'true' &&
+      contains(fromJSON(needs.changes.outputs.macos-matrix).*.swift_runner, 'blacksmith-6vcpu-macos-15')
+    environment: fast-path
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Approved Blacksmith swift for $GITHUB_SHA"
+
+  approve-core:
+    name: Approve Blacksmith core (arm64)
+    needs: changes
+    if: >-
+      needs.changes.outputs.macos_core == 'true' &&
+      contains(fromJSON(needs.changes.outputs.macos-matrix).*.core_runner, 'blacksmith-6vcpu-macos-15')
+    environment: fast-path
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Approved Blacksmith core for $GITHUB_SHA"
+
+  macos-swift-tests:
+    needs: [changes, approve-swift]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.macos == 'true' &&
+      (!contains(fromJSON(needs.changes.outputs.macos-matrix).*.swift_runner, 'blacksmith-6vcpu-macos-15') ||
+       needs.approve-swift.result == 'success')
     name: macOS Swift tests (${{ matrix.arch }})
     runs-on: ${{ matrix.swift_runner }}
     permissions:
@@ -728,7 +758,7 @@ jobs:
     env: *rust-test-env
     steps:
       - name: Limit build concurrency in the disposable guest
-        if: runner.environment == 'self-hosted'
+        if: matrix.swift_runner == 'sf-mini-relay'
         run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
 
       - name: Check out
@@ -756,10 +786,10 @@ jobs:
           SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
           mkdir -p "$SESSION_COLUMNS_PREVIEW"
-          swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}'
+          swift test ${{ matrix.swift_runner == 'sf-mini-relay' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}'
 
       - name: Test the shared session overview package
-        run: swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
+        run: swift test ${{ matrix.swift_runner == 'sf-mini-relay' && '--jobs 2' || '' }} --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
 
       - name: Check the tested architecture
         run: |
@@ -805,7 +835,7 @@ jobs:
           cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
           bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
           cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
-          swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
+          swift test ${{ matrix.swift_runner == 'sf-mini-relay' && '--jobs 2' || '' }} --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
 
       - name: Upload native visibility evidence
         if: always()
@@ -817,8 +847,11 @@ jobs:
           retention-days: 1
 
   macos-core-tests:
-    needs: changes
-    if: needs.changes.outputs.macos_core == 'true'
+    needs: [changes, approve-core]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.macos_core == 'true' &&
+      (!contains(fromJSON(needs.changes.outputs.macos-matrix).*.core_runner, 'blacksmith-6vcpu-macos-15') ||
+       needs.approve-core.result == 'success')
     name: macOS core tests (${{ matrix.arch }})
     runs-on: ${{ matrix.core_runner }}
     permissions:
@@ -830,7 +863,7 @@ jobs:
     env: *rust-test-env
     steps:
       - name: Limit build concurrency in the disposable guest
-        if: runner.environment == 'self-hosted'
+        if: matrix.core_runner == 'sf-mini-relay'
         run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
 
       - name: Check out

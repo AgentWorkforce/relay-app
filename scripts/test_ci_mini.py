@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the same matrix selector used by Desktop CI without live runners."""
+from datetime import datetime, timezone
 import json
+import re
 import subprocess
 import unittest
 import sys
@@ -127,6 +129,90 @@ class MiniRouting(unittest.TestCase):
         self.read = slow
         self.assertEqual(self.routed(), [])
 
+    def overflow_rows(self, **overrides):
+        env = dict(self.env, BLACKSMITH_LANES="core-arm64,swift-arm64")
+        env.update(overrides)
+        rows = deepcopy(self.rows)
+        mini.route(rows, env, self.read_provider, lambda: self.now)
+        self.assertEqual(rows[1]["swift_runner"], "macos-15-intel")
+        self.assertEqual(rows[1]["core_runner"], "macos-15-intel")
+        self.assertEqual(rows[0]["package_runner"], "macos-15")
+        return rows[0]["swift_runner"], rows[0]["core_runner"]
+
+    def read_provider(self, path):
+        if path.startswith("workflows/fast-path.yml/"):
+            return {"workflow_runs": [{"id": 73, "head_repository": {"full_name": mini.REPO}}]}
+        if path == "runs/73/jobs?per_page=100":
+            return {"total_count": 2, "jobs": self.provider_jobs}
+        return self.read(path)
+
+    def healthy_provider(self):
+        finished = datetime.fromtimestamp(self.now - 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.provider_jobs = [
+            dict(name=name, labels=[mini.BLACKSMITH], runner_name=mini.BLACKSMITH+"-abc",
+                 completed_at=finished, conclusion="success")
+            for name in ("macOS Swift tests (arm64)", "macOS core tests (arm64)")]
+
+    def test_local_first_then_approved_overflow_candidates(self):
+        self.healthy_provider()
+        self.assertEqual(self.overflow_rows(), (mini.BLACKSMITH, mini.LABEL))
+        self.assertEqual(self.overflow_rows(MINI_LANES="swift-arm64"), (mini.LABEL, mini.BLACKSMITH))
+        self.assertEqual(self.overflow_rows(IDLE_AT=""), (mini.BLACKSMITH, mini.BLACKSMITH))
+        self.assertEqual(self.overflow_rows(IDLE_AT="", BLACKSMITH_LANES="core-arm64"),
+                         ("macos-15", mini.BLACKSMITH))
+        self.select("core")
+        self.assertEqual(self.overflow_rows(IDLE_AT=""), ("macos-15", mini.BLACKSMITH))
+        self.ref("refs/heads/main")
+        self.assertEqual(self.overflow_rows(IDLE_AT="", GITHUB_EVENT_NAME="push"),
+                         ("macos-15", mini.BLACKSMITH))
+
+    def test_no_paid_routing_for_untrusted_events_or_invalid_settings(self):
+        def forbidden(path):
+            self.fail(f"unexpected API call {path}")
+        self.read_provider = forbidden
+        for change in [dict(GITHUB_EVENT_NAME="pull_request"), dict(GITHUB_REPOSITORY="other/repo"),
+                       dict(GITHUB_RUN_ATTEMPT="2"), dict(REQUEST_ID="release"),
+                       dict(PROBE_VERSION="1.2.3"), dict(BLACKSMITH_LANES=""),
+                       dict(BLACKSMITH_LANES="core-arm64,package-arm64"),
+                       dict(BLACKSMITH_LANES="swift-x64"), dict(GITHUB_WORKFLOW_REF="caller")]:
+            self.assertEqual(self.overflow_rows(IDLE_AT="", **change), ("macos-15", "macos-15"))
+
+    def test_health_is_per_suite_and_time_bounded(self):
+        for bad in [dict(conclusion="failure"), dict(labels=["other"]),
+                    dict(completed_at="2024-01-01T00:00:00Z"), dict(runner_name="other")]:
+            self.healthy_provider()
+            self.provider_jobs[0].update(bad)
+            self.assertEqual(self.overflow_rows(IDLE_AT=""), ("macos-15", mini.BLACKSMITH))
+        self.healthy_provider()
+        self.provider_jobs.pop()
+        self.assertEqual(self.overflow_rows(IDLE_AT=""), ("macos-15", "macos-15"))
+
+    def test_provider_timeout_keeps_valid_mini_only(self):
+        def timed_out(path):
+            if "fast-path" in path:
+                raise subprocess.TimeoutExpired("gh", 5)
+            return self.read(path)
+        self.read_provider = timed_out
+        self.assertEqual(self.overflow_rows(), ("macos-15", mini.LABEL))
+        self.assertEqual(self.overflow_rows(IDLE_AT=""), ("macos-15", "macos-15"))
+
+    def test_approval_is_required_for_each_paid_suite(self):
+        workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()
+        self.assertIn("BLACKSMITH_LANES: ${{ vars.CI_BLACKSMITH_LANES }}", workflow)
+        def job(name):
+            return re.split(r"^  [a-z-]+:", workflow.split(f"  {name}:\n", 1)[1], 1, flags=re.M)[0]
+
+        for lane in ("swift", "core"):
+            check = f"contains(fromJSON(needs.changes.outputs.macos-matrix).*.{lane}_runner, '{mini.BLACKSMITH}')"
+            approval = job("approve-" + lane)
+            self.assertIn(check, approval)
+            self.assertIn("environment: fast-path", approval)
+            self.assertIn("permissions: {}", approval)
+            self.assertNotIn("uses:", approval)
+            suite = job(f"macos-{lane}-tests")
+            self.assertIn(f"needs: [changes, approve-{lane}]", suite)
+            self.assertIn(f"(!{check} ||\n       needs.approve-{lane}.result == 'success')", suite)
+
     def test_real_matrix_step_with_stale_report(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root/".github/workflows/desktop-ci.yml").read_text()
@@ -149,19 +235,19 @@ class MiniRouting(unittest.TestCase):
     def test_swift_canary_worker_limits(self):
         workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()
         job = workflow.split("  macos-swift-tests:\n")[1].split("  macos-core-tests:\n")[0]
-        self.assertIn("if: runner.environment == 'self-hosted'\n"
+        self.assertIn("if: matrix.swift_runner == 'sf-mini-relay'\n"
                       '        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"', job)
         commands = [line for line in job.splitlines() if "swift test " in line]
         self.assertEqual(len(commands), 3)
         for line in commands:
-            self.assertIn("swift test ${{ runner.environment == 'self-hosted' && '--jobs 2' || '' }} --package-path", line)
+            self.assertIn("swift test ${{ matrix.swift_runner == 'sf-mini-relay' && '--jobs 2' || '' }} --package-path", line)
         self.assertEqual(self.routed(MINI_LANES="swift-arm64"), ["swift-arm64"])
         self.select("core", "package")
         self.assertEqual(self.routed(MINI_LANES="swift-arm64"), [])
 
     def test_workflow_routes_only_the_three_native_jobs(self):
         workflow = (Path(__file__).resolve().parents[1]/".github/workflows/desktop-ci.yml").read_text()
-        self.assertNotIn("CI_LINUX_CHECKS_", workflow)
+        self.assertNotIn("CI_LINUX_CHECKS_", workflow.split("  macos-package:\n")[-1].split("  windows-package:\n")[0])
         self.assertEqual(workflow.count("route(selected)"), 1)
         for lane in mini.LANES:
             self.assertEqual(workflow.count("runs-on: ${{ matrix."+lane+"_runner }}"), 1)

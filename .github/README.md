@@ -91,6 +91,38 @@ placement. Guest caches restore only. Each VM discards its workspace.
   Verify a new, clean registration and a fresh idle report before enabling
   one lane again. Compare job queue and execution times before expanding.
 
+Multiple disposable guests can share the mini label. Check each Linux
+controller unit (`relay-ci-vm@<slot>`) and `relay-ci-idle.timer` before
+recovery. Memory and swap deferrals retry automatically. Preserve the
+admission thresholds and leave legacy host listeners disabled. Confirm
+the guest operator, isolation and fresh registration before enabling a lane.
+
+### Blacksmith overflow for macOS tests
+
+Keep the general macOS labels at their GitHub defaults. After approval,
+set the repository variable `CI_BLACKSMITH_LANES` to `core-arm64`,
+`swift-arm64`, or `core-arm64,swift-arm64`. Unset or invalid values leave
+overflow on GitHub. This setting is independent of `CI_MINI_LANES`.
+The mini gets first choice. Only the remaining enabled ARM64 test suites
+can request Blacksmith. Packaging, Intel, signing and release jobs never
+use this route. The same trusted event restrictions as the mini apply.
+
+For each candidate, the latest manual fast-path run must have completed
+that suite successfully on `blacksmith-6vcpu-macos-15` in the last 24
+hours. Missing evidence, failed requests or a stale result fall back to
+GitHub before assignment. Inspect **Select native architectures** and
+the matrix in the run. Each selected suite requires the existing
+`fast-path` environment review before it can start. Approval covers
+that suite's matrix, so its Intel job also waits for the decision.
+Rejection blocks the suite. Missing or failed tests fail the summary. No approval job checks out code or receives token permissions.
+
+For a provider outage, set `CI_BLACKSMITH_LANES=off` and rerun the
+entire workflow on GitHub after checking the failure. A recent pass
+does not guarantee current capacity. GitHub cannot reassign queued jobs.
+To drain both pools, also set `CI_MINI_LANES=off`. Verify the runner
+labels, queue time, execution time and overall turnaround after each
+change. Leave the existing fast-path environment protections in place.
+
 ## Parallel CI lanes and required checks
 
 For same-repository pull requests, CI first selects changed components, then

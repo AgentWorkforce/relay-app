@@ -1,4 +1,5 @@
-"""Choose at most one eligible macOS lane for the disposable SF slot."""
+"""Prefer one disposable mini, then approved ARM test overflow, then hosted."""
+from datetime import datetime
 import json
 import os
 import re
@@ -7,6 +8,8 @@ import time
 
 REPO = "AgentWorkforce/relay-app"
 LABEL = "sf-mini-relay"
+BLACKSMITH = "blacksmith-6vcpu-macos-15"
+FAST_PATH_TESTS = {"swift": "macOS Swift tests (arm64)", "core": "macOS core tests (arm64)"}
 LANES = {"core": "macos_core", "swift": "macos", "package": "macos_package"}
 
 
@@ -76,14 +79,63 @@ def choose(env, rows, read=api, clock=time.time):
     return None
 
 
+def overflow(env, rows, choice, read, clock):
+    # Require a recent successful fast-path test on this exact provider.
+    # A healthy run is evidence of service, not a capacity reservation.
+    enabled = set(env.get("BLACKSMITH_LANES", "").split(","))
+    if not enabled.issubset({"swift-arm64", "core-arm64"}) or not trusted(env):
+        return set()
+    if not any(row["arch"] == "arm64" and row["runner"] == "macos-15" for row in rows):
+        return set()
+    selection = json.loads(env["SELECTION_JSON"])
+    wanted = {lane for lane in ("swift", "core")
+              if lane + "-arm64" in enabled and selection[LANES[lane]] == "true"
+              and choice != (lane, "arm64")}
+    if not wanted:
+        return set()
+    runs = read("workflows/fast-path.yml/runs?event=workflow_dispatch&per_page=1")
+    if not isinstance(runs["workflow_runs"], list) or not runs["workflow_runs"]:
+        return set()
+    run = runs["workflow_runs"][0]
+    if run["head_repository"]["full_name"] != REPO:
+        return set()
+    result = read(f"runs/{int(run['id'])}/jobs?per_page=100")
+    if len(result["jobs"]) != result["total_count"]:
+        return set()
+    healthy = set()
+    for job in result["jobs"]:
+        if (job["labels"] != [BLACKSMITH] or job["conclusion"] != "success"
+                or not isinstance(job["runner_name"], str)
+                or not job["runner_name"].startswith(BLACKSMITH + "-")):
+            continue
+        finished = datetime.strptime(job["completed_at"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+        if 0 <= clock() - finished < 86400:
+            for lane in wanted:
+                if job["name"] == FAST_PATH_TESTS[lane]:
+                    healthy.add(lane)
+    return healthy
+
+
 def route(rows, env=os.environ, read=api, clock=time.time):
     try:
         choice = choose(env, rows, read, clock)
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
-        print("Mini status unavailable. Using hosted runners.")
+        print("Mini status unavailable.")
+        choice = None
+    try:
+        paid = overflow(env, rows, choice, read, clock)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        print("Blacksmith status unavailable. Using GitHub for overflow.")
+        paid = set()
+    if choice and not 0 <= clock() - int(env["IDLE_AT"]) < 120:
         choice = None
     for row in rows:
         for lane in LANES:
-            selected = choice == (lane, row["arch"])
-            row[lane + "_runner"] = LABEL if selected else row["runner"]
+            runner = row["runner"]
+            if choice == (lane, row["arch"]):
+                runner = LABEL
+            elif row["arch"] == "arm64" and lane in paid and runner == "macos-15":
+                runner = BLACKSMITH
+                print(f"Requesting fast-path approval for {lane}-arm64")
+            row[lane + "_runner"] = runner
     print(f"SF mini selection: {choice or 'none'}")
