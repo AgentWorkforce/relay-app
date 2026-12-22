@@ -55,6 +55,16 @@ class FastPathTests(unittest.TestCase):
                     self.assertNotIn(word, run, f'{name}: {step.get("name")}')
                 self.assertFalse(step.get('uses', '').startswith('docker/'), name)
 
+    def test_windows_window_tests_run_on_a_prepared_display(self):
+        # The Windows runner can start at 1024x768, below what the window
+        # tests require; Desktop CI prepares a display first, and so must this.
+        names = [step.get('name') for step in self.jobs['windows-tests']['steps']]
+        window = names.index("Test the app's window")
+        self.assertEqual(names[window - 1], 'Prepare the Windows GUI test display')
+        self.assertEqual(names[window + 1], 'Restore the Windows GUI test display')
+        restore = self.jobs['windows-tests']['steps'][window + 1]
+        self.assertEqual(restore.get('if'), 'always()')
+
     def test_every_cache_is_restore_only(self):
         for name, job in self.jobs.items():
             for step in job.get('steps', []):
