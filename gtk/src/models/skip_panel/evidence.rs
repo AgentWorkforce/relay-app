@@ -221,9 +221,10 @@ pub fn skip_citations_linked(
 }
 
 pub fn skip_citation_uri(key: &str) -> String {
-    let mut uri = url::Url::parse(&format!("{SKIP_CITATION_SCHEME}://session")).expect("static");
-    uri.query_pairs_mut().append_pair("key", key);
-    uri.to_string()
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("key", key)
+        .finish();
+    format!("{SKIP_CITATION_SCHEME}://session?{query}")
 }
 
 /// The session key a citation link names.

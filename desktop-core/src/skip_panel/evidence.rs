@@ -142,11 +142,58 @@ fn digest_of(row: &ai_hist::CatalogSession) -> Digest {
 /// sessions in `running` marked so. `started` is when gathering began.
 pub fn evidence(
     params: &SkipEvidenceParams,
-    mut digests: Vec<Digest>,
+    digests: Vec<Digest>,
     running: &HashSet<String>,
     started: Instant,
 ) -> SkipEvidence {
     let hidden: HashSet<&str> = params.hidden.iter().map(String::as_str).collect();
+    let digests = select(params, digests, running, &hidden);
+    let mut handles = Handles::new(&params.handles, &hidden);
+    let matched = digests.len();
+    let mut out = Text::new(preamble(params));
+    let (detailed, listed) = if digests.is_empty() {
+        out.lines.push(String::new());
+        out.lines.push(format!(
+            "No sessions the person can see were active in {}.",
+            params.period
+        ));
+        (0, 0)
+    } else {
+        let counts = sessions(&mut out, &digests, &mut handles, matched);
+        out.section(
+            "Possible overlaps (several sessions in the period on the same project and branch):",
+            overlaps(&digests, &handles),
+            TEXT_CHARS - 600,
+        );
+        counts
+    };
+    out.section(
+        "Relay tasks the app shows:",
+        tasks(&params.tasks, &handles),
+        TEXT_CHARS,
+    );
+    let fallback = fallback(params, &digests, &handles);
+    let text = clip_lines(out.lines.join("\n"), TEXT_CHARS);
+    SkipEvidence {
+        text,
+        references: handles.used(),
+        matched: matched as u32,
+        detailed: detailed as u32,
+        listed: listed as u32,
+        fallback,
+        build_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+/// The digests the question may read: none hidden, only the chosen ones
+/// when the question is narrowed, marked running and titled as the app
+/// shows them.
+fn select(
+    params: &SkipEvidenceParams,
+    mut digests: Vec<Digest>,
+    running: &HashSet<String>,
+    hidden: &HashSet<&str>,
+) -> Vec<Digest> {
     let only: Option<HashSet<&str>> = params
         .keys
         .as_ref()
@@ -172,9 +219,12 @@ pub fn evidence(
         }
         digest.title = clip(&digest.title, TITLE_CHARS);
     }
-    let mut handles = Handles::new(&params.handles, &hidden);
-    let matched = digests.len();
-    let mut text = vec![
+    digests
+}
+
+/// What the index is and how to cite and answer from it.
+fn preamble(params: &SkipEvidenceParams) -> Vec<String> {
+    vec![
         format!(
             "Agent Relay's session index for {} ({}{}). This is every session the person can see in the app that was active in that period, not only what a page shows.",
             params.period,
@@ -186,87 +236,85 @@ pub fn evidence(
         ),
         "Each session has a handle such as [S1]. Cite sessions only by their handle in square brackets, exactly as written here, so the app can link them. Never invent a handle.".into(),
         "Answer what got done from the Outcome lines, newest first. Lead with the answer; don't open with a disclaimer about what you can see. When a session has no outcome recorded, say so for that session.".into(),
-    ];
-    let mut detailed = 0;
-    let mut listed = 0;
-    let mut used: usize = text.iter().map(|l| l.chars().count() + 1).sum();
-    if digests.is_empty() {
-        text.push(String::new());
-        text.push(format!(
-            "No sessions the person can see were active in {}.",
-            params.period
-        ));
-    } else {
-        text.push(String::new());
-        text.push(format!("Sessions, newest first ({matched} active):"));
-        let mut detail_chars = 0;
-        let mut rest = 0;
-        for digest in &digests {
-            let handle = handles.of(&digest.key, &digest.title);
-            if detailed < DETAILED && detail_chars < DETAILED_CHARS {
-                let block = detail(&handle, digest);
-                let size = block.chars().count() + 1;
-                if used + size <= TEXT_CHARS - 2_000 {
-                    detail_chars += size;
-                    used += size;
-                    text.push(block);
-                    detailed += 1;
-                    continue;
-                }
-            }
-            if listed == 0 && detailed > 0 {
-                text.push("Also active (one line each):".into());
-            }
-            let line = line(&handle, digest);
-            let size = line.chars().count() + 1;
-            if used + size > TEXT_CHARS - 1_200 {
-                handles.forget(&digest.key);
-                rest += 1;
-                continue;
-            }
-            used += size;
-            text.push(line);
-            listed += 1;
-        }
-        if rest > 0 {
-            text.push(format!("…and {rest} more sessions not shown."));
-        }
-        let overlaps = overlaps(&digests, &handles);
-        if !overlaps.is_empty() {
-            text.push(String::new());
-            text.push("Possible overlaps (several sessions in the period on the same project and branch):".into());
-            for overlap in overlaps {
-                if used + overlap.chars().count() + 1 > TEXT_CHARS - 600 {
-                    break;
-                }
-                used += overlap.chars().count() + 1;
-                text.push(overlap);
-            }
-        }
+    ]
+}
+
+/// The evidence's lines and the characters they use, counting a newline
+/// after each.
+struct Text {
+    lines: Vec<String>,
+    used: usize,
+}
+
+impl Text {
+    fn new(lines: Vec<String>) -> Self {
+        let used = lines.iter().map(|l| l.chars().count() + 1).sum();
+        Self { lines, used }
     }
-    let tasks = tasks(&params.tasks, &handles);
-    if !tasks.is_empty() {
-        text.push(String::new());
-        text.push("Relay tasks the app shows:".into());
-        for task in tasks {
-            if used + task.chars().count() + 1 > TEXT_CHARS {
+
+    /// Adds `line` when the text stays within `limit`.
+    fn fits(&mut self, line: String, limit: usize) -> bool {
+        let size = line.chars().count() + 1;
+        if self.used + size > limit {
+            return false;
+        }
+        self.used += size;
+        self.lines.push(line);
+        true
+    }
+
+    /// A headed list, each item only while the text stays within `limit`.
+    fn section(&mut self, heading: &str, items: Vec<String>, limit: usize) {
+        if items.is_empty() {
+            return;
+        }
+        self.lines.push(String::new());
+        self.lines.push(heading.into());
+        for item in items {
+            if !self.fits(item, limit) {
                 break;
             }
-            used += task.chars().count() + 1;
-            text.push(task);
         }
     }
-    let fallback = fallback(params, &digests, &handles);
-    let text = clip_lines(text.join("\n"), TEXT_CHARS);
-    SkipEvidence {
-        text,
-        references: handles.used(),
-        matched: matched as u32,
-        detailed: detailed as u32,
-        listed: listed as u32,
-        fallback,
-        build_ms: started.elapsed().as_millis() as u64,
+}
+
+/// The sessions, newest first: the first ones in detail, then one line
+/// each, then a count of the ones left out. Returns how many were detailed
+/// and listed.
+fn sessions(
+    out: &mut Text,
+    digests: &[Digest],
+    handles: &mut Handles,
+    matched: usize,
+) -> (usize, usize) {
+    out.lines.push(String::new());
+    out.lines.push(format!("Sessions, newest first ({matched} active):"));
+    let (mut detailed, mut listed, mut rest, mut detail_chars) = (0, 0, 0, 0);
+    for digest in digests {
+        let handle = handles.of(&digest.key, &digest.title);
+        if detailed < DETAILED && detail_chars < DETAILED_CHARS {
+            let block = detail(&handle, digest);
+            let size = block.chars().count() + 1;
+            if out.fits(block, TEXT_CHARS - 2_000) {
+                detail_chars += size;
+                detailed += 1;
+                continue;
+            }
+        }
+        if listed == 0 && detailed > 0 {
+            out.lines.push("Also active (one line each):".into());
+        }
+        if out.fits(line(&handle, digest), TEXT_CHARS - 1_200) {
+            listed += 1;
+        } else {
+            handles.forget(&digest.key);
+            rest += 1;
+        }
     }
+    if rest > 0 {
+        out.lines.push(format!("…and {rest} more sessions not shown."));
+    }
+    (detailed, listed)
 }
 
 fn detail(handle: &str, digest: &Digest) -> String {

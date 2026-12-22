@@ -30,7 +30,7 @@ rust_roots = ["src"]
 "src/ui/app.rs" = 725
 "src/ui/messages.rs" = 639
 "src/ui/session_controls.rs" = 628
-"src/ui/settings_page.rs" = 698
+"src/ui/settings_page.rs" = 595
 "src/ui/widgets.rs" = 610
 "src/updates.rs" = 676
 
@@ -68,6 +68,8 @@ rust_roots = ["src"]
 "src/ui/mod.rs::allow_first_instance_to_come_forward" = 1
 "src/ui/settings_page.rs::platform" = 2
 "src/ui/widgets/accessibility.rs::accessible_property" = 1
+# GTK 4.6 FFI for accessible state (gtk4-rs binds it only from 4.10), as accessible_property.
+"src/ui/widgets/accessibility.rs::accessible_state" = 1
 
 [baseline.panic]
 "src/bridge.rs::Bridge::connect" = 1

@@ -1,18 +1,14 @@
 //! Drawing Home's conversation with Skip, and Skip's switch in Settings ›
 //! Messages.
 
-use super::{busy, turn_row, MARK_ICON};
-use crate::models::{
-    HOME_OPEN_INBOX, HOME_SUGGESTIONS_TITLE, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON,
-    SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
-};
+use super::{busy, turn_row};
+use crate::models::{SkipPageThread, HOME_OPEN_INBOX, HOME_SUGGESTIONS_TITLE};
 use crate::ui::app::App;
-use crate::ui::settings_page::{switch_accessory, toggle_switch};
-use crate::ui::widgets::{self, clear, hbox, settings_divider, settings_row, text, LabelStyle};
-use agent_relay_desktop_core::contract::method;
-use agent_relay_desktop_core::contract::skip_panel::SkipEnabledParams;
+use crate::ui::widgets::{self, clear, hbox, text, LabelStyle};
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
+
+mod setting;
 
 impl App {
     /// Draws Home's conversation from what was last read, for whoever is
@@ -49,35 +45,8 @@ impl App {
         self.render_skip_composer();
         let (thread, partial) =
             self.with_state(|state| (state.skip.thread().cloned(), state.skip.partial.clone()));
-        let answer = thread
-            .as_ref()
-            .and_then(|t| t.turns.last())
-            .filter(|turn| turn.role == "assistant");
-        let mut links = Vec::new();
-        if let Some(turn) = answer.filter(|turn| turn.content.contains("[id: ")) {
-            links = super::context::visible_sessions(self)
-                .into_iter()
-                .filter(|row| turn.content.contains(&format!("[id: {}]", row.key())))
-                .take(4)
-                .map(|row| (row.key(), row.title().to_string()))
-                .collect();
-        }
-        let waiting = self.with_state(|state| {
-            let now = chrono::Utc::now();
-            state
-                .owner_inbox
-                .shown()
-                .into_iter()
-                .filter(|item| !crate::models::owner_inbox_expired(item, now))
-                .take(3)
-                .map(|item| {
-                    let name = crate::models::owner_inbox_requester(item);
-                    let label = crate::models::owner_inbox_requested_at(item, &chrono::Local)
-                        .map_or_else(|| name.to_string(), |at| format!("{name} · {at}"));
-                    (item.request_id.clone(), label)
-                })
-                .collect::<Vec<_>>()
-        });
+        let links = self.skip_answer_links(thread.as_ref());
+        let waiting = self.skip_waiting_rows();
         let signature = format!("{owner}|{enabled}|{thread:?}|{partial}|{links:?}|{waiting:?}");
         if *panel.drawn.borrow() == signature {
             self.place_skip_tray();
@@ -114,11 +83,55 @@ impl App {
             self.append_skip_questions(panel, &owner, turns.is_empty(), follow_ups);
         }
         self.place_skip_tray();
-        let references = thread
-            .as_ref()
-            .map(|thread| thread.references.clone())
-            .unwrap_or_default();
-        let worked = thread.as_ref().and_then(|thread| thread.worked_for_ms);
+        if let Some(thread) = &thread {
+            self.append_skip_turns(panel, thread);
+            append_skip_progress(panel, thread, &partial, name);
+        }
+    }
+
+    /// The sessions the last answer names by id, at most four.
+    fn skip_answer_links(&self, thread: Option<&SkipPageThread>) -> Vec<(String, String)> {
+        let answer = thread
+            .and_then(|t| t.turns.last())
+            .filter(|turn| turn.role == "assistant");
+        let mut links = Vec::new();
+        if let Some(turn) = answer.filter(|turn| turn.content.contains("[id: ")) {
+            links = super::context::visible_sessions(self)
+                .into_iter()
+                .filter(|row| turn.content.contains(&format!("[id: {}]", row.key())))
+                .take(4)
+                .map(|row| (row.key(), row.title().to_string()))
+                .collect();
+        }
+        links
+    }
+
+    /// Up to three Inbox requests still open, with who asked and when.
+    fn skip_waiting_rows(&self) -> Vec<(String, String)> {
+        self.with_state(|state| {
+            let now = chrono::Utc::now();
+            state
+                .owner_inbox
+                .shown()
+                .into_iter()
+                .filter(|item| !crate::models::owner_inbox_expired(item, now))
+                .take(3)
+                .map(|item| {
+                    let name = crate::models::owner_inbox_requester(item);
+                    let label = crate::models::owner_inbox_requested_at(item, &chrono::Local)
+                        .map_or_else(|| name.to_string(), |at| format!("{name} · {at}"));
+                    (item.request_id.clone(), label)
+                })
+                .collect::<Vec<_>>()
+        })
+    }
+
+    /// The conversation's turns, the last answer's time worked over it and
+    /// its citations linked.
+    fn append_skip_turns(&self, panel: &super::SkipPanel, thread: &SkipPageThread) {
+        let turns = thread.turns.as_slice();
+        let references = thread.references.clone();
+        let worked = thread.worked_for_ms;
         for (index, turn) in turns.iter().enumerate() {
             if index + 1 == turns.len() && turn.role == "assistant" {
                 if let Some(ms) = worked {
@@ -138,55 +151,6 @@ impl App {
                 panel.content.append(&row);
             } else {
                 panel.content.append(&turn_row(turn));
-            }
-        }
-        if let Some(thread) = &thread {
-            if thread.asking {
-                if partial.is_empty() {
-                    match thread.asked_at_ms {
-                        Some(at) => {
-                            let thinking = |at: i64| {
-                                format!(
-                                    "{} {}",
-                                    crate::models::ORCHESTRATOR_THINKING,
-                                    crate::models::orchestrator_duration(
-                                        crate::ui::now_ms().saturating_sub(at)
-                                    )
-                                )
-                            };
-                            let row = busy(&thinking(at));
-                            // The seconds count up while the row is shown; a
-                            // re-render or an answer drops the row and stops it.
-                            if let Some(label) = row
-                                .last_child()
-                                .and_then(|child| child.downcast::<gtk::Label>().ok())
-                            {
-                                let weak = label.downgrade();
-                                gtk::glib::timeout_add_seconds_local(1, move || {
-                                    let Some(label) = weak.upgrade() else {
-                                        return gtk::glib::ControlFlow::Break;
-                                    };
-                                    if label.root().is_none() {
-                                        return gtk::glib::ControlFlow::Break;
-                                    }
-                                    label.set_label(&thinking(at));
-                                    gtk::glib::ControlFlow::Continue
-                                });
-                            }
-                            panel.content.append(&row);
-                        }
-                        None => panel.content.append(&busy(&format!("{name} is thinking…"))),
-                    }
-                } else {
-                    panel
-                        .content
-                        .append(&super::super::transcript::markdown_box(&partial));
-                }
-            }
-            if let Some(error) = &thread.error {
-                panel
-                    .content
-                    .append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
             }
         }
     }
@@ -437,107 +401,60 @@ impl App {
             child = widget.next_sibling();
         }
     }
+}
 
-    // Settings › Messages.
-
-    /// The switch that turns the panel on, once the core reports it.
-    pub(in crate::ui) fn append_skip_panel_row(&self, group: &gtk::Box) {
-        let Some((enabled, by_environment, pending, error)) = self.with_state(|state| {
-            let skip = &state.skip;
-            if !skip.available() {
-                return None;
+/// While asking: the answer so far, or the thinking row; then any error.
+fn append_skip_progress(panel: &super::SkipPanel, thread: &SkipPageThread, partial: &str, name: &str) {
+    if thread.asking {
+        if partial.is_empty() {
+            match thread.asked_at_ms {
+                Some(at) => panel.content.append(&thinking_row(at)),
+                None => panel.content.append(&busy(&format!("{name} is thinking…"))),
             }
-            let loaded = skip.state.as_ref()?;
-            Some((
-                loaded.enabled,
-                loaded.enabled_by_environment,
-                skip.setting_pending,
-                skip.error.clone(),
-            ))
-        }) else {
-            return;
-        };
-        let notice: Vec<gtk::Widget> = if by_environment {
-            let words = if enabled {
-                SKIP_ENVIRONMENT_ON
-            } else {
-                SKIP_ENVIRONMENT_OFF
-            };
-            vec![text(words, &["secondary", "caption"]).wrapped().upcast()]
         } else {
-            error
-                .map(|error| widgets::notice(&error, widgets::Tone::Error))
-                .into_iter()
-                .collect()
-        };
-        let weak = self.downgrade();
-        let switch = toggle_switch(
-            SKIP_SETTING_TITLE,
-            enabled,
-            !pending && !by_environment,
-            move |enabled| {
-                if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
-                    app.change_skip_panel(enabled);
-                }
-            },
-        );
-        settings_divider(group, 62);
-        group.append(
-            &settings_row(
-                SKIP_SETTING_TITLE,
-                SKIP_SETTING_DETAIL,
-                MARK_ICON,
-                Some(&switch_accessory(&switch, pending)),
-                &notice,
-            )
-            .0,
-        );
-    }
-
-    pub(super) fn change_skip_panel(&self, enabled: bool) {
-        let owner = self.follow_skip_identity();
-        let generation = self.with_state(|state| state.generation);
-        let started = self.update_state(|state| {
-            if !state.skip.available() || state.skip.setting_pending {
-                return false;
-            }
-            state.skip.setting_pending = true;
-            state.skip.error = None;
-            true
-        });
-        if !started {
-            return;
+            panel
+                .content
+                .append(&super::super::transcript::markdown_box(partial));
         }
-        glib::idle_add_local_once(self.on(|app| app.settings_changed()));
-        self.call::<method::SkipPanelSetEnabled>(
-            SkipEnabledParams { enabled },
-            move |app, result| {
-                if app.projects_identity() != owner
-                    || app.with_state(|state| state.generation) != generation
-                {
-                    return;
-                }
-                app.update_state(|state| {
-                    state.skip.setting_pending = false;
-                    match result {
-                        Ok(saved) => state.skip.state = Some(saved),
-                        Err(error) => state.skip.error = Some(error.message),
-                    }
-                });
-                app.settings_changed();
-                app.render_skip_panel();
-                if !app.skip_enabled() {
-                    app.cancel_local_assistant(true);
-                }
-                app.render_sidebar();
-                app.render_agent_chats();
-                app.render_chat();
-                if !app.skip_enabled() && app.page() == crate::ui::state::Page::Home {
-                    app.go(crate::ui::state::Page::Sessions);
-                }
-            },
-        );
     }
+    if let Some(error) = &thread.error {
+        panel
+            .content
+            .append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
+    }
+}
+
+/// "Thinking 12s", counting up from `at` while the row is shown.
+fn thinking_row(at: i64) -> gtk::Box {
+    let thinking = |at: i64| {
+        format!(
+            "{} {}",
+            crate::models::ORCHESTRATOR_THINKING,
+            crate::models::orchestrator_duration(
+                crate::ui::now_ms().saturating_sub(at)
+            )
+        )
+    };
+    let row = busy(&thinking(at));
+    // The seconds count up while the row is shown; a
+    // re-render or an answer drops the row and stops it.
+    if let Some(label) = row
+        .last_child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok())
+    {
+        let weak = label.downgrade();
+        gtk::glib::timeout_add_seconds_local(1, move || {
+            let Some(label) = weak.upgrade() else {
+                return gtk::glib::ControlFlow::Break;
+            };
+            if label.root().is_none() {
+                return gtk::glib::ControlFlow::Break;
+            }
+            label.set_label(&thinking(at));
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+    row
 }
 
 /// "Suggestions" and "Waiting for you": muted words over rows.

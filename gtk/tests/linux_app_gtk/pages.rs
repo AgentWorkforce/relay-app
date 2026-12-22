@@ -374,6 +374,11 @@ fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::R
     // A redraw with nothing changed keeps the rows, and so the scroll
     // position.
     let first = || named::<gtk::Button>(&chats.root, "agent-chat codex:one").remove(0);
+    // The table redraws each minute for its Updated times: stay clear of a
+    // minute's turn so only this redraw is compared.
+    while chrono::Utc::now().timestamp() % 60 >= 55 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
     case.settle();
     let before = first();
     case.app.render_page();
