@@ -243,17 +243,16 @@ impl App {
                         scopes.push(scope);
                     }
                 }
-                shell.skip.entry.set_text(&prompt);
                 if shell.skip.tray.is_visible() {
                     super::context::close(&app, &shell.skip.tray, &shell.skip.plus);
                 }
+                shell.skip.entry.set_text(&prompt);
                 app.send_skip_message();
             });
             button.add_css_class("skip-question");
             button.set_sensitive(panel.entry.text().is_empty());
             panel.suggestions.append(&button);
         }
-    }
         let app = self.clone();
         panel.suggestions.append(&suggestion_row(
             "dialog-question-symbolic",
@@ -297,6 +296,7 @@ impl App {
         panel
             .suggestions
             .set_visible(panel.suggestions_wanted.get() && !(empty && open));
+    }
 
     /// Send is offered for a typed message once the conversation has been
     /// read, while no send is on its way.
