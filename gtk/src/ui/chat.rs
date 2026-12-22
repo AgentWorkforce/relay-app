@@ -20,6 +20,7 @@ use std::cell::{Cell, RefCell};
 
 mod agents;
 mod ask;
+mod inline;
 mod request;
 mod composer;
 mod controls;
@@ -70,6 +71,7 @@ pub struct ChatPage {
     pub thread: Thread,
     ask: gtk::Entry,
     ask_root: widgets::Column,
+    ask_card: ask::InlineCard,
     /// The request waiting on you from this session (spec Part B §2).
     pub request: gtk::Box,
     pub(super) request_drawn: RefCell<String>,
@@ -220,6 +222,7 @@ impl ChatPage {
             thread,
             ask: ask.entry,
             ask_root: ask.root,
+            ask_card: ask.card,
             request,
             request_drawn: RefCell::default(),
             composer,
@@ -236,54 +239,7 @@ impl ChatPage {
 impl App {
     /// Connects the page's own controls; built once with the shell.
     pub(super) fn connect_chat_page(&self, page: &ChatPage) {
-        let question = page.ask.clone();
-        let app = self.clone();
-        page.ask.connect_activate(move |_| {
-            let text = question.text().trim().to_string();
-            if text.is_empty() || !app.skip_enabled() {
-                return;
-            }
-            if let (Some(agent), Some(shell)) = (app.shown_chat_agent(), app.shell()) {
-                if let Some(row) = agent.row() {
-                    if app.session_hidden(&row.key()) {
-                        return;
-                    }
-                    let scope = crate::models::OrchestratorScope {
-                        kind: "Session".into(),
-                        title: row.title(),
-                        reference: format!("{}:{}", row.source(), row.session_id()),
-                    };
-                    shell.skip.captured_context.borrow_mut().insert(
-                        scope.reference.clone(),
-                        crate::models::skip_session_page(
-                            row,
-                            &shell.pages.chat.thread.latest_entries(40),
-                        )
-                        .text,
-                    );
-                    shell
-                        .skip
-                        .captured_session_keys
-                        .borrow_mut()
-                        .insert(scope.reference.clone(), vec![row.key()]);
-                    {
-                        let mut scopes = shell.skip.scopes.borrow_mut();
-                        if !scopes.contains(&scope) {
-                            scopes.push(scope);
-                        }
-                    }
-                    shell
-                        .skip
-                        .entry
-                        .set_text(&crate::models::skip_direct_restored(
-                            &text,
-                            &shell.skip.entry.text(),
-                        ));
-                }
-            }
-            question.set_text("");
-            app.go(Page::Home);
-        });
+        self.connect_session_ask(&page.ask, &page.ask_card);
         page.filters.connect_changed(self.on(App::render_chat));
         self.connect_chat_composer(&page.composer);
         let send = self.on(App::send_chat_message);
@@ -362,6 +318,7 @@ impl App {
         };
         let page = &shell.pages.chat;
         page.ask_root.set_visible(self.skip_enabled());
+        self.keep_session_ask_current(&page.ask_card);
         super::zoom::margins(
             &page.thread.view,
             if self.skip_enabled() { 0 } else { 40 },

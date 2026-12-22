@@ -536,6 +536,13 @@ button.session-details-fold:hover { background-color: $hover; color: $text; }
 .session-details-ask-entry:focus { border: none; box-shadow: none; outline: none; }
 button.session-details-ask-send { min-width: 26px; min-height: 26px; padding: 0; border: none; border-radius: 6px; }
 button.session-details-ask-key { min-height: 18px; padding: 0 5px; border: 1px solid $border; border-radius: 4px; font-size: 12px; color: $secondary; background: transparent; }
+.session-ask-card { padding: 14px; border-radius: 10px; background-color: $card; box-shadow: inset 0 0 0 1px $border; }
+.session-ask-card-title { font-size: 13px; color: $secondary; }
+.session-ask-card-subtitle { font-size: 12px; }
+.session-ask-card-body { font-size: 14px; }
+.session-ask-card-body.error { color: $red; }
+button.session-ask-card-more { padding: 0; min-height: 0; font-size: 13px; color: $secondary; background: transparent; }
+button.session-ask-suggestion, button.session-ask-action { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 13px; background-color: transparent; box-shadow: inset 0 0 0 1px $border; }
 button.chat-jump { border-radius: 999px; min-width: 36px; min-height: 36px; padding: 0; background-color: $card; border: 1px solid $border; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
 label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 500; min-width: 8px; }
 .relay-turn { border-left: 3px solid $accent; padding-left: 10px; }

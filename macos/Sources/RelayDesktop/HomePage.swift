@@ -9,15 +9,15 @@ enum HomeCopy {
     static let scope = "Uses Claude or Codex signed in on this computer."
     static let dictate = "Dictate"
     static let send = "Send"
-    static let turnOn = "Turn on Skip"
-    static let off = "Skip is off. Turn it on to ask about your agents."
-    static let loading = "Reading your conversation with Skip…"
+    static let turnOn = "Turn on the Orchestrator"
+    static let off = "The Orchestrator is off. Turn it on to ask about your agents."
+    static let loading = "Reading your conversation with the Orchestrator…"
     static let sending = "Sending…"
-    static let awaitingReply = "Sent. Skip's reply shows here."
-    static let unconfirmed = "Not confirmed: this may have reached Skip. Check the conversation before you send it again."
+    static let awaitingReply = "Sent. The Orchestrator's reply shows here."
+    static let unconfirmed = "Not confirmed: this may have reached the Orchestrator. Check the conversation before you send it again."
     static let sendAgain = "Edit and send again"
     static let dismiss = "Dismiss"
-    static let onThisCall = "On calls with Skip"
+    static let onThisCall = "On calls with the Orchestrator"
     static let suggestionsTitle = "Suggestions"
     static let suggestions = [
         "What did the agents get done today?",
@@ -40,7 +40,7 @@ enum HomeCopy {
     static let currentWork = "Current work"
     static let refresh = "Refresh"
     static let reading = "Reading your current work…"
-    static let empty = "No current work yet. Skip groups your sessions into projects as your agents work."
+    static let empty = "No current work yet. The Orchestrator groups your sessions into projects as your agents work."
     static let tryAgain = "Try again"
     static let notOnThisComputer = "That chat isn't on this computer."
 }
@@ -172,7 +172,7 @@ private struct HomeConversation: View {
             }
             TextField(HomeCopy.placeholder, text: ownedDraft, axis: .vertical)
                 .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(2...8)
-                .accessibilityLabel("Ask Skip").focused($composerFocused)
+                .accessibilityLabel("Ask the Orchestrator").focused($composerFocused)
             HStack(spacing: zoom.scale(8)) {
                 let token = panel.contextSelectionToken
                 OrchestratorContextButton(draft: $panel.draft, scopes: $panel.scopes)

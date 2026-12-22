@@ -63,7 +63,7 @@ pub fn task_card(task: &SkipTask) -> gtk::Box {
         card.append(
             &text(
                 &format!(
-                    "{} more agents omitted from this reply. Ask Skip for the rest.",
+                    "{} more agents omitted from this reply. Ask the Orchestrator for the rest.",
                     task.agents_omitted
                 ),
                 &["caption", "secondary"],

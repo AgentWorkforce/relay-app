@@ -10,30 +10,30 @@ enum SkipPanelLayout: String, CaseIterable {
 
 /// The words the Skip panel shows; `gtk/src/models/skip_panel.rs` has the same.
 enum SkipPanelCopy {
-    static let title = "Skip"
-    static let settingTitle = "Skip panel (preview)"
+    static let title = "Orchestrator"
+    static let settingTitle = "Orchestrator panel (preview)"
     static let settingDetail = "Ask about the context you choose using Claude or Codex signed in on this computer. Conversations stay in this window and use your local provider account."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
-    static let collapse = "Collapse Skip"
-    static let expand = "Open Skip"
+    static let collapse = "Collapse the Orchestrator"
+    static let expand = "Open the Orchestrator"
     static let fullWindow = "Fill the window"
     static let exitFullWindow = "Back beside the page"
     static let refresh = "Summarize this page again"
-    static let placeholder = "Ask Skip about this page"
+    static let placeholder = "Ask the Orchestrator about this page"
     static let send = "Ask"
     static let onThisPage = "On this page"
-    static let reading = "Skip is reading this page…"
-    static let thinking = "Skip is thinking…"
-    static let noPage = "Open a page and Skip will summarize it here."
+    static let reading = "The Orchestrator is reading this page…"
+    static let thinking = "The Orchestrator is thinking…"
+    static let noPage = "Open a page and the Orchestrator will summarize it here."
     static let you = "You"
     static let inlineOff = "Turn on the Orchestrator in Settings to ask about this."
     static let inlineChanged = "The connection or account changed before the Orchestrator answered. Ask again."
-    static let skip = "Skip"
+    static let skip = "Orchestrator"
     static let suggestionsTitle = "Ask next"
-    static let actionsTitle = "Skip can open"
-    static let notFound = "Skip could not find that session here."
+    static let actionsTitle = "The Orchestrator can open"
+    static let notFound = "The Orchestrator could not find that session here."
 
     /// What a button for `action` says, when Skip gave no words.
     static func label(_ action: SkipAppAction) -> String {
@@ -47,20 +47,20 @@ enum SkipPanelCopy {
         case .sessionDetails: return action.show == false ? "Hide session details" : "Show session details"
         case .panel:
             switch action.layout {
-            case "collapsed": return "Collapse Skip"
-            case "full_window": return "Fill the window with Skip"
-            default: return "Show Skip beside the page"
+            case "collapsed": return "Collapse the Orchestrator"
+            case "full_window": return "Fill the window with the Orchestrator"
+            default: return "Show the Orchestrator beside the page"
             }
         }
     }
 
     /// The line left in the conversation after Skip did `action`.
-    static func done(_ action: SkipAppAction) -> String { "Skip: \(label(action))" }
+    static func done(_ action: SkipAppAction) -> String { "Orchestrator: \(label(action))" }
 
-    static let about = "About Skip"
-    static let aboutTitle = "Meet Skip"
+    static let about = "About the Orchestrator"
+    static let aboutTitle = "Meet the Orchestrator"
     static let aboutBody = "Your local assistant, powered by Claude or Codex on this computer. It answers questions about the context you choose."
-    static let abilitiesTitle = "What Skip can do"
+    static let abilitiesTitle = "What the Orchestrator can do"
     static let examplesTitle = "Try asking"
 
     /// Read-only help from the context the person chooses.
@@ -664,7 +664,7 @@ final class SkipPanelModel {
     func visiblePage(owner: String, hidden: Set<String> = []) -> SkipPageSnapshot {
         let rows = visibleSessions(owner: owner).filter { !hidden.contains($0.id) }
         let sessions = SkipPageDescriber.sessions(rows, search: "")
-        return SkipPageSnapshot(key: "local-assistant", title: "Skip", text: sessions.text, basis: sessions.basis)
+        return SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: sessions.text, basis: sessions.basis)
     }
 
     @discardableResult

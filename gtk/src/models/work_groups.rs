@@ -17,7 +17,7 @@ pub const WORK_GROUP_SUGGESTED: &str = "Suggested";
 /// Under Topics when they come from the pipeline's work groups.
 pub const TOPICS_FROM_PIPELINE: &str = "From your sessions";
 /// Under Topics when work groups are unavailable and Skip's projects show.
-pub const TOPICS_FROM_SKIP: &str = "Skip's projects";
+pub const TOPICS_FROM_SKIP: &str = "The Orchestrator's projects";
 /// A group the evidence shows finished.
 pub const WORK_GROUP_COMPLETED: &str = "Completed";
 /// Topics from the pipeline when it has no work groups for this person.

@@ -61,13 +61,13 @@ pub const HOME_SCOPE: &str = "Uses Claude or Codex signed in on this computer.";
 pub const HOME_DICTATE: &str = "Dictate";
 pub const HOME_DICTATION_UNAVAILABLE: &str = "Dictation isn't available on this computer.";
 pub const HOME_SEND: &str = "Send";
-pub const HOME_TURN_ON: &str = "Turn on Skip";
-pub const HOME_OFF: &str = "Skip is off. Turn it on to ask about your agents.";
-pub const HOME_LOADING: &str = "Reading your conversation with Skip…";
+pub const HOME_TURN_ON: &str = "Turn on the Orchestrator";
+pub const HOME_OFF: &str = "The Orchestrator is off. Turn it on to ask about your agents.";
+pub const HOME_LOADING: &str = "Reading your conversation with the Orchestrator…";
 pub const HOME_SENDING: &str = "Sending…";
-pub const HOME_AWAITING_REPLY: &str = "Sent. Skip's reply shows here.";
+pub const HOME_AWAITING_REPLY: &str = "Sent. The Orchestrator's reply shows here.";
 pub const HOME_UNCONFIRMED: &str =
-    "Not confirmed: this may have reached Skip. Check the conversation before you send it again.";
+    "Not confirmed: this may have reached the Orchestrator. Check the conversation before you send it again.";
 pub const HOME_SEND_AGAIN: &str = "Edit and send again";
 pub const HOME_DISMISS: &str = "Dismiss";
 pub const HOME_SUGGESTIONS_TITLE: &str = "Suggestions";
@@ -81,7 +81,7 @@ pub const HOME_CURRENT_WORK: &str = "Current work";
 pub const HOME_REFRESH: &str = "Refresh";
 pub const HOME_READING: &str = "Reading your current work…";
 pub const HOME_EMPTY: &str =
-    "No current work yet. Skip groups your sessions into projects as your agents work.";
+    "No current work yet. The Orchestrator groups your sessions into projects as your agents work.";
 pub const HOME_TRY_AGAIN: &str = "Try again";
 pub const HOME_NOT_ON_THIS_COMPUTER: &str = "That chat isn't on this computer.";
 
@@ -96,9 +96,9 @@ pub const AGENT_CHATS_PICK: &str = "Pick a chat to read it.";
 pub const AGENT_CHATS_SHOW_HIDDEN: &str = "Show hidden";
 pub const AGENT_CHATS_HIDDEN: &str = "Hidden";
 pub const AGENT_CHATS_UNHIDE: &str = "Unhide";
-pub const TOPICS_GROUPING: &str = "Skip is grouping your chats into topics…";
+pub const TOPICS_GROUPING: &str = "The Orchestrator is grouping your chats into topics…";
 pub const TOPICS_EMPTY: &str =
-    "No topics yet. Skip groups your chats into topics as your agents work.";
+    "No topics yet. The Orchestrator groups your chats into topics as your agents work.";
 pub const TOPICS_GROUP: &str = "Group my chats";
 
 // Saved views' menu, as the Mac's `WorkspaceNavigation`.

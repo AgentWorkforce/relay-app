@@ -244,7 +244,7 @@ fn topics_come_from_work_groups_only_when_they_were_read() {
     assert_eq!(source, TopicsSource::WorkGroups(topics));
     assert_eq!(source.label(), "From your sessions");
     assert_eq!(TopicsSource::new(None), TopicsSource::SkipProjects);
-    assert_eq!(TopicsSource::new(None).label(), "Skip's projects");
+    assert_eq!(TopicsSource::new(None).label(), "The Orchestrator's projects");
     // An empty traversal is an answer: no topics, not Skip's projects.
     assert_eq!(
         TopicsSource::new(Some(vec![])),

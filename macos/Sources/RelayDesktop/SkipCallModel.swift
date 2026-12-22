@@ -296,7 +296,7 @@ final class SkipCallModel {
         status = SkipVoiceCopy.answering
         _ = transport?.send([
             "type": "session.thinking.append", "event_id": UUID().uuidString,
-            "delegation_id": delegation, "content": "Skip is checking.",
+            "delegation_id": delegation, "content": "The Orchestrator is checking.",
         ])
         mark(.askSent, delegation: delegation)
         answers[delegation] = SkipVoiceAnswerStream()

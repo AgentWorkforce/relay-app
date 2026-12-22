@@ -424,7 +424,7 @@ fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::R
     let mut fields = Vec::new();
     walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
         if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
-            if entry.placeholder_text().as_deref() == Some("Ask Skip about these sessions…") {
+            if entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
                 fields.push(entry.clone());
             }
         }

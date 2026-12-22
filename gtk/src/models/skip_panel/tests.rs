@@ -89,9 +89,9 @@ fn the_copy_matches_the_mac_word_for_word() {
         "Open the session",
         "Hide session details",
         "Show session details",
-        "Collapse Skip",
-        "Fill the window with Skip",
-        "Show Skip beside the page",
+        "Collapse the Orchestrator",
+        "Fill the window with the Orchestrator",
+        "Show the Orchestrator beside the page",
     ] {
         assert!(MAC.contains(&format!("\"{label}\"")), "{label}");
     }
@@ -136,7 +136,7 @@ fn an_action_says_what_it_opens() {
     );
     assert_eq!(
         skip_action_label(&action(SkipAppActionKind::Panel, None), pane),
-        "Fill the window with Skip"
+        "Fill the window with the Orchestrator"
     );
     assert_eq!(
         skip_action_label(

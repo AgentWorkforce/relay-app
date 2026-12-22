@@ -185,7 +185,7 @@ final class WorkGroupsTests: XCTestCase {
         XCTAssertEqual(TopicsSource(workGroups: topics), .workGroups(topics))
         XCTAssertEqual(TopicsSource(workGroups: topics).label, "From your sessions")
         XCTAssertEqual(TopicsSource(workGroups: nil), .skipProjects)
-        XCTAssertEqual(TopicsSource(workGroups: nil).label, "Skip's projects")
+        XCTAssertEqual(TopicsSource(workGroups: nil).label, "The Orchestrator's projects")
         // An empty traversal is an answer: no topics, not Skip's projects.
         XCTAssertEqual(TopicsSource(workGroups: []), .workGroups([]))
     }

@@ -67,7 +67,7 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     watch_table_width(app, panel);
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
-    ask.set_placeholder_text(Some("Ask Skip about these sessions…"));
+    ask.set_placeholder_text(Some("Ask the Orchestrator about these sessions…"));
     let draft_owner = track_ask_owner(app, &ask);
     let send = std::rc::Rc::new(app.on({
         let ask = ask.clone();

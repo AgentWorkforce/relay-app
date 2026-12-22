@@ -29,7 +29,7 @@ final class LocalSpeechIntegrationTests: XCTestCase {
         let running = Task { await model.run(identity: "owner|workspace") }
         defer { running.cancel() }
         _ = await eventually { model.isEnabled }
-        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Only the visible page"))
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: "Only the visible page"))
         model.draft = "Typed draft stays here"
         model.scopes = [OrchestratorScope(kind: "Session", title: "Visible session", reference: "codex:visible")]
         model.captureContext(reference: "codex:visible", text: "Visible chosen facts")
@@ -155,7 +155,7 @@ final class LocalSpeechIntegrationTests: XCTestCase {
         let running = Task { await model.run(identity: "owner|workspace") }
         defer { running.cancel() }
         _ = await eventually { model.isEnabled }
-        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Visible facts"))
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: "Visible facts"))
         await model.startLocalConversation(owner: "owner|workspace", current: { true }, taskTopics: { nil })
         speech.receive?(.utterance("Question"))
         let ended = await eventually { !model.isEnabled && !model.conversation.isOnCall }
@@ -205,7 +205,7 @@ final class LocalSpeechIntegrationTests: XCTestCase {
         defer { running.cancel() }
         let ready = await eventually { model.canStartLocalConversation }
         XCTAssertTrue(ready)
-        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Visible facts"))
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Orchestrator", text: "Visible facts"))
         model.draft = "Typed question"
         let pending = Task { await model.sendLocal() }
         let asked = await eventually { core.callCount("skip_panel.ask") == 1 }

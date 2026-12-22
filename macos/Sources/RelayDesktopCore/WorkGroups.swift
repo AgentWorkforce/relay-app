@@ -16,7 +16,7 @@ public enum WorkGroupsCopy {
     /// Under Topics when they come from the pipeline's work groups.
     public static let pipelineSource = "From your sessions"
     /// Under Topics when work groups are unavailable and Skip's projects show.
-    public static let skipSource = "Skip's projects"
+    public static let skipSource = "The Orchestrator's projects"
     /// A group the evidence shows finished.
     public static let completed = "Completed"
     /// Topics from the pipeline when it has no work groups for this person.
