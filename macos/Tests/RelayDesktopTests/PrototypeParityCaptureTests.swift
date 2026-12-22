@@ -106,5 +106,11 @@ import RelayDesktopCore
         try await capture("agents")
         model.page = .settings(.general)
         try await capture("settings")
+        for (pane, name) in [(SettingsPane.tools, "settings-agents"), (.relay, "settings-messages"),
+                             (.starting, "settings-starting"), (.sharing, "settings-sharing"),
+                             (.account, "settings-account"), (.diagnostics, "settings-diagnostics")] {
+            model.page = .settings(pane)
+            try await capture(name)
+        }
     }
 }

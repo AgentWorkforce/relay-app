@@ -19,7 +19,7 @@ pub const SETTINGS_INDEX: &[(&str, &str)] = &[
     ("Sharing & privacy", "sharing"), ("Automatically connect sessions to Relay", "sharing"),
     ("Upload policy", "sharing"), ("Share diagnostics", "sharing"), ("Keep session history", "sharing"),
     ("Account", "account"), ("Account health", "account"), ("Workspace", "account"), ("Log out…", "account"),
-    ("Updates", "about"), ("Automatically check for updates", "about"), ("Include beta releases", "about"),
+    ("Updates", "about"), ("Check for updates automatically", "about"), ("Include beta releases", "about"),
     ("Diagnostics", "diagnostics"),
 ];
 

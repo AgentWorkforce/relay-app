@@ -772,8 +772,8 @@ private struct SoftwareUpdateSettingsRow: View {
             SettingsDivider()
 
             SettingsToggleRow(
-                title: "Automatically check for updates",
-                detail: "Check once a day while Agent Relay is running. You choose when to install an available update.",
+                title: "Check for updates automatically",
+                detail: "Once a day. You choose when to install.",
                 systemImage: "clock.arrow.circlepath",
                 isOn: $updater.automaticallyChecksForUpdates
             )
