@@ -557,7 +557,20 @@ fn a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted(
     assert_eq!(case.called("owner_inbox.decide").len(), 1);
 }
 
+/// With `PARITY_CAPTURE_DIR` set, saves the Inbox with a request selected.
+fn capture_inbox_parity(runtime: &tokio::runtime::Runtime) {
+    if std::env::var("PARITY_CAPTURE_DIR").is_err() {
+        return;
+    }
+    let (case, _) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    buttons(&case.app.shell().unwrap().sidebar_rows, OWNER_INBOX_TITLE)[0].emit_clicked();
+    case.settle();
+    capture_parity(&case, "gtk-inbox");
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    ("capture_inbox_parity", capture_inbox_parity),
     (
         "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",
         a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,

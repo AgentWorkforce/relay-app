@@ -2557,6 +2557,31 @@ fn session_history_retention_is_chosen_and_warns(runtime: &tokio::runtime::Runti
     assert!(!case.settings_labels().contains(&warning));
 }
 
+/// With `PARITY_CAPTURE_DIR` set, saves the window at 1280×800 as
+/// `<name>.png`, for comparing with the desktop design
+/// (`docs/design/prototype-parity.md`); true when it saved.
+pub fn capture_parity(case: &Case, name: &str) -> bool {
+    let Ok(dir) = std::env::var("PARITY_CAPTURE_DIR") else {
+        return false;
+    };
+    case.app.show_window();
+    case.app.window().set_default_size(1280, 800);
+    case.settle();
+    std::fs::create_dir_all(&dir).unwrap();
+    let window = case.app.window();
+    let paintable = gtk::WidgetPaintable::new(Some(window));
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+    let node = snapshot.to_node().expect("The mapped shell has a render node");
+    window
+        .renderer()
+        .unwrap()
+        .render_texture(&node, None)
+        .save_to_png(std::path::Path::new(&dir).join(format!("{name}.png")))
+        .unwrap();
+    true
+}
+
 /// With `SETTINGS_RENDER_DIR` set, saves the General pane scrolled to
 /// Session history as `<name>.png`, for the change's description.
 fn render_session_history(case: &Case, name: &str) {

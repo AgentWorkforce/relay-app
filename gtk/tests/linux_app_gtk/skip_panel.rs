@@ -639,7 +639,62 @@ fn hidden_captured_session_is_dropped_before_send(runtime: &tokio::runtime::Runt
     no_skip_messages(&case);
 }
 
+/// With `PARITY_CAPTURE_DIR` set, saves the Orchestrator, a Sessions
+/// question answered in place, the Orchestrator after Continue, and
+/// Settings, as `capture_parity` does.
+fn capture_orchestrator_parity(runtime: &tokio::runtime::Runtime) {
+    if std::env::var("PARITY_CAPTURE_DIR").is_err() {
+        return;
+    }
+    let case = Case::with(runtime, local);
+    open(&case);
+    capture_parity(&case, "gtk-orchestrator");
+    case.app.go(Page::Sessions);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let mut toggles = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
+            if toggle.tooltip_text().as_deref() == Some("Ask the Orchestrator about these sessions") {
+                toggles.push(toggle.clone());
+            }
+        }
+    });
+    toggles[0].emit_clicked();
+    case.settle();
+    let mut fields = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            if entry.placeholder_text().as_deref() == Some("Ask the Orchestrator about these sessions…") {
+                fields.push(entry.clone());
+            }
+        }
+    });
+    fields[0].set_text("What needs me?");
+    fields[0].emit_activate();
+    let more = |root: &gtk::Widget| {
+        let mut found = Vec::new();
+        walk(root, &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.has_css_class("session-ask-card-more") && button.is_visible() {
+                    found.push(button.clone());
+                }
+            }
+        });
+        found
+    };
+    case.pump(|_| more(shell.agent_chats.root.upcast_ref()).len() == 1);
+    capture_parity(&case, "gtk-sessions-ask");
+    more(shell.agent_chats.root.upcast_ref())[0].emit_clicked();
+    case.pump(|case| says(case, "Two sessions need you."));
+    capture_parity(&case, "gtk-orchestrator-continued");
+    case.app.go(Page::Settings(Pane::General));
+    case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
+    capture_parity(&case, "gtk-settings");
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    ("capture_orchestrator_parity", capture_orchestrator_parity),
     (
         "failed_status_read_keeps_inflight_answer_until_explicit_unavailable",
         failed_status_read_keeps_inflight_answer_until_explicit_unavailable,

@@ -103,6 +103,9 @@ impl Shell {
         // title bar's left part; the rest is the main surface.
         let header_side = hbox(0, &["header-side"]);
         super::zoom::size(&header_side, 272, -1);
+        // The navigation's spacer expands within the 272 points only; left
+        // to propagate, it would widen this part to share the title bar.
+        header_side.set_hexpand(false);
         header_side.append(&navigation.root);
         header.append(&header_side);
         let breadcrumbs = hbox(6, &["breadcrumbs"]);
@@ -444,10 +447,16 @@ impl App {
         };
         let page = self.page();
         shell.header_search.set_visible(false); // Search lives above the table.
-        // Settings owns one heading in its centered content column.
+        // Settings owns one heading in its centered content column, and the
+        // Inbox starts with its list, as on the Mac.
         let headed = !matches!(
             page,
-            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Settings(_)
+            Page::Home
+                | Page::Sessions
+                | Page::Machine
+                | Page::Chat
+                | Page::Settings(_)
+                | Page::OwnerInbox
         );
         shell.topbar.set_visible(headed);
         shell.topbar_separator.set_visible(headed);

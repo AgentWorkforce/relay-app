@@ -92,3 +92,10 @@ so it is not faked).
 | Tasks, Task | unsupported | The app has the Agents page; a task page needs the workspace's task tree. |
 | Timeline, Report | unsupported | No data source in the app yet. |
 | Overlaps, Overlap | unsupported | Overlap detection is not in the app yet. |
+
+## Screenshots
+
+Both apps save comparable screenshots on request:
+
+- macOS: `PARITY_CAPTURE_DIR=<dir> swift test --package-path macos --filter PrototypeParityCaptureTests` (every page and Settings tab).
+- Linux: `PARITY_CAPTURE_DIR=<dir> xvfb-run -a dbus-run-session -- cargo test --features gtk --test linux_app_gtk -- capture_` (the Orchestrator, a Sessions question answered in place, the Orchestrator after Continue, the Inbox and Settings).
