@@ -135,9 +135,10 @@ pub(super) fn settings_more_starts_collapsed_and_opens(runtime: &tokio::runtime:
     assert_eq!(labels(&more()), ["More"]);
     assert!(!content_shown(), "More starts collapsed");
     assert!(!auto_connect_mapped());
-    // The design's sections show above it.
+    // The design's sections show above it (this core has no history
+    // setting, so On this computer is absent).
     let shown = case.settings_labels();
-    for heading in ["Upload sessions", "On this computer", "Reports"] {
+    for heading in ["Upload sessions", "Reports"] {
         assert!(shown.contains(&heading.to_string()), "{heading} in {shown:?}");
     }
     more().emit_clicked();

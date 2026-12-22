@@ -12,7 +12,9 @@ impl App {
             column.append(&self.diagnostics_copy_button(details));
         }
         let heading = hbox(10, &[]);
-        let title = text(crate::models::DIAGNOSTICS_REQUESTS, &["settings-section-title"]);
+        // Wraps rather than widening the page at a large zoom.
+        let title =
+            text(crate::models::DIAGNOSTICS_REQUESTS, &["settings-section-title"]).wrapped();
         title.set_hexpand(true);
         title.set_xalign(0.0);
         heading.append(&title);
