@@ -47,11 +47,11 @@ impl Pane {
             Pane::Tools => "The coding agents on this computer that Agent Relay reads, messages and starts.",
             Pane::Opening => "Choose where local sessions open.",
             Pane::About => "Keep Agent Relay up to date.",
-            Pane::Diagnostics => "Troubleshoot connections and collect a diagnostic report.",
+            Pane::Diagnostics => "When something isn't working: what the app sent, and what came back.",
             Pane::Relay => "How messages between you, your teammates and your agents get through.",
             Pane::Starting => "Whether agents can be started on this computer — by your agents, by you from elsewhere, or by teammates.",
             Pane::Sharing => "What leaves this computer, and what stays.",
-            Pane::Account => "Your profile and connected workspace.",
+            Pane::Account => "Who you're signed in as, and where your sessions go.",
         }
     }
 

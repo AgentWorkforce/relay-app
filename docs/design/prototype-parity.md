@@ -70,13 +70,19 @@ so it is not faked).
 | List with search and Waiting filter beside the selected request | done | |
 | Session title and agent above the request's title | done | The title of the agent's session on this computer, over its name; the name alone for an agent elsewhere. |
 | Approve and Deny directly under the request rather than pinned to the bottom | done | The answer field for a question moved with them. |
-| The list's search in the title bar row (no empty strip above) | open | |
+| The list's search in the title bar row (no empty strip above) | open | The find-a-setting branch left the Inbox's title bar empty on purpose ("Leave the Inbox's title bar empty"); moving the search up changes that branch's title bar, so it is left for its owner. |
 
 ## Settings
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Tabs: General, Account, Agents, Starting, Messages, Sharing, Diagnostics | open | To compare one by one. |
+| General | done | Same sections and rows; the update check reads "Check for updates automatically: Once a day. You choose when to install." Our beta line keeps what turning it off does. |
+| Agents, Starting agents | done | Same layout. The capture fixture has no agents installed and no starting support, so ours shows the empty and unavailable states. |
+| Messages | open | The prototype has Reply from your phone, Teammates' messages start a turn, New agents join #general and Show relay messages in full; the app has none of these settings (unsupported, not faked). Ours keeps the Orchestrator preview switch here. |
+| Sharing & privacy | open | Owner decision: the prototype drops our explainer and the Automatically connect sessions switch, and shows three upload choices, history and reports. |
+| Account | open | Subtitle matched. Owner decision: the prototype shows profile and workspace only; ours also has Account health and Caller requests. |
+| Diagnostics | open | Subtitle matched. Owner decision: the prototype shows Copy report and a request list; ours also has the log file and the Build, Connections and Workspace sections. |
+| Updates page in the sidebar | open | The prototype folds updates into General and has no Updates page; ours has both. Owner decision. |
 | Find a setting (⌘K in Settings) | done | From the find-a-setting branch. |
 
 ## Pages only in the prototype

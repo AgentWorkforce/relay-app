@@ -105,9 +105,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .relay: return "How messages between you, your teammates and your agents get through."
         case .starting: return "Whether agents can be started on this Mac — by your agents, by you from elsewhere, or by teammates."
         case .sharing: return "What leaves this Mac, and what stays."
-        case .account: return "Your profile and connected workspace."
+        case .account: return "Who you're signed in as, and where your sessions go."
         case .about: return "Keep Agent Relay up to date."
-        case .diagnostics: return "Troubleshoot connections and collect a diagnostic report."
+        case .diagnostics: return "When something isn't working: what the app sent, and what came back."
         }
     }
 
