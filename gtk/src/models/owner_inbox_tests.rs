@@ -527,7 +527,7 @@ fn the_source_line_names_the_harness_and_a_short_session() {
     });
     assert_eq!(
         owner_inbox_source_line(&question).as_deref(),
-        Some("Codex · session 019b2f4e… · request_user_input · relay-app")
+        Some("Agent reports: Codex · session 019b2f4e… · request_user_input · relay-app")
     );
     question.source = Some(OwnerInboxSource {
         harness: Some("some-new-cli".into()),
@@ -536,7 +536,7 @@ fn the_source_line_names_the_harness_and_a_short_session() {
     });
     assert_eq!(
         owner_inbox_source_line(&question).as_deref(),
-        Some("some-new-cli · session abc")
+        Some("Agent reports: some-new-cli · session abc")
     );
 }
 
@@ -546,12 +546,68 @@ fn ticked_choices_belong_to_the_open_question_only() {
     let mut data = OwnerInboxData::default();
     data.apply(state(vec![question.clone()], 1));
     assert!(data.open_item(&question.request_id));
-    data.toggle_choice("a");
-    data.toggle_choice("b");
-    data.toggle_choice("a");
-    assert_eq!(data.picked, vec!["b".to_string()]);
-    data.settle(&question.request_id);
-    assert!(data.picked.is_empty());
+    let id = question.request_id.as_str();
+    data.toggle_choice(id, "a");
+    data.toggle_choice(id, "b");
+    data.toggle_choice(id, "a");
+    assert_eq!(data.picked_on(id), ["b".to_string()]);
+    data.settle(id);
+    assert!(data.picked_on(id).is_empty());
+}
+
+#[test]
+fn ticking_the_question_shown_first_opens_it_and_keeps_the_ticks() {
+    let question = asking(&[("a", "A"), ("b", "B")], true);
+    let id = question.request_id.as_str();
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    // Shown because it is first in the list: nobody selected it.
+    assert_eq!(data.open, None);
+    assert_eq!(data.selected().as_deref(), Some(id));
+    let drawn = format!("{:?}", data.drawn_from());
+    data.toggle_choice(id, "b");
+    assert_eq!(data.open.as_deref(), Some(id));
+    assert_eq!(data.picked_on(id), ["b".to_string()]);
+    assert!(data.can_submit(id, ""));
+    // Ticking alone does not redraw the page.
+    assert_eq!(format!("{:?}", data.drawn_from()), drawn);
+
+    // A more pressing request does not take the ticked question's place,
+    // and never shows its ticks, even with the same choice ids.
+    let mut pressing = asking(&[("a", "A"), ("b", "B")], true);
+    pressing.request_id = "huq_pressing01".into();
+    pressing.severity = OwnerInboxSeverity::Blocking;
+    data.apply(state(vec![pressing.clone(), question.clone()], 2));
+    assert_eq!(data.selected().as_deref(), Some(id));
+    assert_eq!(data.picked_on(id), ["b".to_string()]);
+    assert!(data.picked_on(&pressing.request_id).is_empty());
+    assert!(!data.can_submit(&pressing.request_id, ""));
+
+    // Neither an unlisted request nor a choice it does not offer is ticked.
+    data.toggle_choice("huq_unlisted01", "a");
+    data.toggle_choice(id, "deploy");
+    assert_eq!(data.picked_on(id), ["b".to_string()]);
+}
+
+#[test]
+fn words_that_cannot_be_sent_hold_the_ticks_back() {
+    let mut question = asking(&[("a", "A"), ("b", "B")], true);
+    question.allow_other = true;
+    let id = question.request_id.clone();
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    assert!(!data.can_submit(&id, "words"), "Nothing is ticked");
+    data.toggle_choice(&id, "a");
+    let long = "x".repeat(OWNER_INBOX_MAX_ANSWER + 1);
+    assert!(data.can_submit(&id, "  "));
+    assert!(data.can_submit(&id, " only after QA "));
+    assert!(!data.can_submit(&id, &long));
+    assert_eq!(owner_inbox_words_beside(&question, "  "), Ok(None));
+    assert_eq!(
+        owner_inbox_words_beside(&question, " only after QA "),
+        Ok(Some("only after QA".into()))
+    );
+    assert_eq!(owner_inbox_words_beside(&question, &long), Err(OwnerInboxWordsRefused));
 }
 
 #[test]

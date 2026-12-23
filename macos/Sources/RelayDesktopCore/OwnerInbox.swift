@@ -36,7 +36,11 @@ public enum OwnerInboxCopy {
     public static let no = "No"
     public static let submit = "Submit"
     public static let otherPlaceholder = "Or type another answer"
+    /// The field beside tick boxes, where Submit sends both.
+    public static let tickOtherPlaceholder = "Add your own words. Submit sends them with your ticks; Send sends only the words."
     public static let session = "session"
+    /// Leads the source line: the agent says it, the site does not check it.
+    public static let reported = "Agent reports:"
 }
 
 /// How a question is answered in the window. `gtk/src/models/owner_inbox.rs`'s
@@ -169,6 +173,14 @@ public enum OwnerInbox {
         item.kind == .question && (answerStyle(item) == .text || item.allowOther)
     }
 
+    /// Whether what is typed can go beside `item`'s ticks: it takes no
+    /// words, nothing is typed, or the words are an answer the core takes.
+    /// Otherwise Submit waits, so words are never left out unsaid.
+    public static func wordsBesideOK(_ item: OwnerInboxItem, _ typed: String) -> Bool {
+        let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !(item.multiSelect && item.allowOther) || words.isEmpty || answerOK(words)
+    }
+
     /// What shows under a choice titled `title`: the agent's own label
     /// when the title is Yes or No and says otherwise, then its
     /// description. nil when there is neither.
@@ -182,8 +194,8 @@ public enum OwnerInbox {
         return parts.isEmpty ? nil : parts.joined(separator: " — ")
     }
 
-    /// Where the question was asked: "Codex · session 019b2f4e… · Bash ·
-    /// relay-app". nil when the site said nothing.
+    /// Where the agent says the question was asked: "Agent reports: Codex ·
+    /// session 019b2f4e… · Bash · relay-app". nil when the site said nothing.
     public static func sourceLine(_ item: OwnerInboxItem) -> String? {
         guard let source = item.source else { return nil }
         var parts: [String] = []
@@ -193,7 +205,7 @@ public enum OwnerInbox {
         }
         if let tool = source.tool { parts.append(tool) }
         if let cwd = source.cwdLabel { parts.append(cwd) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : "\(OwnerInboxCopy.reported) " + parts.joined(separator: " · ")
     }
 
     /// A harness as people name it; one this build does not know, as sent.
@@ -281,13 +293,21 @@ public struct OwnerInboxList: Equatable, Sendable {
     public var sending: String?
     /// "Request expired", or why the last action failed.
     public var notice: String?
-    /// The choices ticked on the open multi-select question, by id.
+    /// The choices ticked on the open multi-select question, by id. The
+    /// detail reads them with `picked(on:)`.
     public private(set) var picked: [String] = []
 
     public init() {}
 
-    /// Ticks or unticks one of the open question's choices.
-    public mutating func toggleChoice(_ id: String) {
+    /// The choices ticked on `requestId`; none when it is not the one open.
+    public func picked(on requestId: String) -> [String] { open == requestId ? picked : [] }
+
+    /// Ticks or unticks a choice of `requestId`, the question shown. It is
+    /// opened first: a question shown only because it is first in the list
+    /// is not open yet, and must stay the one shown once it has ticks.
+    public mutating func toggleChoice(_ id: String, on requestId: String) {
+        guard item(requestId)?.choices.contains(where: { $0.id == id }) == true else { return }
+        open = requestId
         if let at = picked.firstIndex(of: id) { picked.remove(at: at) } else { picked.append(id) }
     }
 

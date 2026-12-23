@@ -71,7 +71,7 @@ private struct OwnerInboxCard: View {
                     Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
                         .foregroundStyle(CloudTheme.foreground)
                 }
-                // Where it was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+                // Where it was asked: "Agent reports: Codex · session 019b2f4e… · Bash · relay-app".
                 if let source = OwnerInbox.sourceLine(item) {
                     Text(source).zoomFont(size: 12).foregroundStyle(CloudTheme.placeholder)
                         .fixedSize(horizontal: false, vertical: true)
@@ -310,18 +310,18 @@ private struct OwnerInboxDecisionBar: View {
         case .tick:
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(item.choices, id: \.id) { choice in
-                    Toggle(isOn: Binding(get: { inbox.list.picked.contains(choice.id) },
-                                         set: { _ in inbox.toggleChoice(choice.id) })) {
+                    Toggle(isOn: Binding(get: { inbox.list.picked(on: id).contains(choice.id) },
+                                         set: { _ in inbox.toggleChoice(id, choice.id) })) {
                         choiceLabel(choice, title: choice.label, detail: true)
                     }
                     .toggleStyle(.checkbox)
                 }
                 Button(OwnerInboxCopy.submit) { inbox.submitChoices(id) }
                     .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13, expands: true))
-                    .disabled(inbox.list.picked.isEmpty)
+                    .disabled(!inbox.canSubmitChoices(item))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }
+            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.tickOtherPlaceholder) }
         }
     }
 

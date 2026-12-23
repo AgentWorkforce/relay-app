@@ -53,7 +53,12 @@ pub const OWNER_INBOX_YES: &str = "Yes";
 pub const OWNER_INBOX_NO: &str = "No";
 pub const OWNER_INBOX_SUBMIT: &str = "Submit";
 pub const OWNER_INBOX_OTHER_PLACEHOLDER: &str = "Or type another answer";
+/// The field beside tick boxes, where Submit sends both.
+pub const OWNER_INBOX_TICK_OTHER_PLACEHOLDER: &str =
+    "Add your own words. Submit sends them with your ticks; Send sends only the words.";
 pub const OWNER_INBOX_SESSION: &str = "session";
+/// Leads the source line: the agent says it, the site does not check it.
+pub const OWNER_INBOX_REPORTED: &str = "Agent reports:";
 
 // The Inbox card from the desktop design (Part B §1), drawn from what a
 // request carries today; the Mac's `OwnerInboxCardCopy`.
@@ -272,8 +277,8 @@ pub struct OwnerInboxData {
     pub sending: Option<String>,
     /// "Request expired", or why the last action failed.
     pub notice: Option<String>,
-    /// The choices ticked on the open multi-select question, by id. Read
-    /// them with `picked()`: they belong to the request they were ticked on.
+    /// The choices ticked on a multi-select question, by id. Read them with
+    /// `picked_on()`: they belong to the request they were ticked on.
     pub picked: Vec<String>,
     picked_for: Option<String>,
 }

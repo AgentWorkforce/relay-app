@@ -115,6 +115,27 @@ fn strange_flags_and_severities_never_drop_a_card() {
 }
 
 #[test]
+fn bidi_controls_are_written_out_in_choices_and_the_source() {
+    let item = one(question(json!({
+        "choices": [
+            { "id": "yes", "label": "Keep \u{202E}eteleD", "description": "\u{2066}Safe\u{2069}" },
+            { "id": "no", "label": "العربية" },
+        ],
+        "source": { "harness": "codex\u{200F}", "cwd_label": "\u{061C}app" },
+    })));
+    assert_eq!(item.choices[0].label, "Keep \\u{202E}eteleD");
+    assert_eq!(
+        item.choices[0].description.as_deref(),
+        Some("\\u{2066}Safe\\u{2069}")
+    );
+    // Right-to-left text itself stays as it is.
+    assert_eq!(item.choices[1].label, "العربية");
+    let source = item.source.unwrap();
+    assert_eq!(source.harness.as_deref(), Some("codex\\u{200F}"));
+    assert_eq!(source.cwd_label.as_deref(), Some("\\u{061C}app"));
+}
+
+#[test]
 fn source_parts_are_optional_and_one_line() {
     let item = one(question(json!({
         "source": { "harness": "codex", "session_id": "019b-abc", "tool": null, "cwd_label": "relay\napp", "extra": 1 },

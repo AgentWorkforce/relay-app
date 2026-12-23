@@ -604,7 +604,7 @@ fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
     quick(&case);
 
     page_button(&case, "yes-asker").emit_clicked();
-    assert!(page_labels(&case).contains(&"Codex · session 019b2f4e…".to_string()));
+    assert!(page_labels(&case).contains(&"Agent reports: Codex · session 019b2f4e…".to_string()));
     assert!(buttons(&case.app.shell().unwrap().owner_inbox.root, OWNER_INBOX_SEND_SHORT).is_empty());
     page_button(&case, OWNER_INBOX_NO);
     page_button(&case, OWNER_INBOX_YES).emit_clicked();
@@ -619,7 +619,7 @@ fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
     page_button(&case, "pick-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Run the linters".to_string()));
     assert!(!page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
-    // Each tick redraws the page: find the box again every time.
+    // A tick updates Submit in place.
     tick_box(&case, "Docs").set_active(true);
     case.settle();
     tick_box(&case, "Lint").set_active(true);
@@ -662,7 +662,51 @@ fn yes_no_keeps_labels_and_other_sends_words_alone(runtime: &tokio::runtime::Run
     assert_eq!(sent["choice_ids"], json!([]));
 }
 
+/// The question shown first takes ticks before anyone selects its row, and
+/// a tick keeps the page's own widgets. Words too long to send hold Submit
+/// and Send back.
+fn the_question_shown_first_takes_ticks_without_being_selected(runtime: &tokio::runtime::Runtime) {
+    let mut several = item(Q_BLOCKING, "normal", "2026-12-01T00:00:05Z", "pick-asker");
+    several["choices"] = json!([{ "id": "lint", "label": "Lint" }, { "id": "test", "label": "Test" }]);
+    several["multi_select"] = json!(true);
+    several["allow_other"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![several]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+
+    let submit = page_button(&case, OWNER_INBOX_SUBMIT);
+    let send = page_button(&case, OWNER_INBOX_SEND_SHORT);
+    assert!(!submit.is_sensitive() && !send.is_sensitive());
+    let lint = tick_box(&case, "Lint");
+    lint.set_active(true);
+    case.settle();
+    assert!(lint.is_active() && lint.root().is_some(), "The tick stays, on the same widget");
+    assert!(submit.is_sensitive() && !send.is_sensitive());
+
+    let page = |case: &Case| case.app.shell().unwrap();
+    page(&case).owner_inbox.set_answer_text(&"x".repeat(4001));
+    assert!(!submit.is_sensitive() && !send.is_sensitive());
+    submit.emit_clicked();
+    case.settle();
+    assert!(case.called("owner_inbox.answer").is_empty(), "The words are not left out unsaid");
+    assert_eq!(page(&case).owner_inbox.answer_text().len(), 4001);
+
+    page(&case).owner_inbox.set_answer_text("only after QA");
+    assert!(submit.is_sensitive() && send.is_sensitive());
+    submit.emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["choice_ids"], json!(["lint"]));
+    assert_eq!(sent["answer"], json!("only after QA"));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "the_question_shown_first_takes_ticks_without_being_selected",
+        the_question_shown_first_takes_ticks_without_being_selected,
+    ),
     ("capture_inbox_parity", capture_inbox_parity),
     (
         "ready_answers_are_sent_as_choice_ids",

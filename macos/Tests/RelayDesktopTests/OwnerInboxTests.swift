@@ -681,7 +681,7 @@ extension OwnerInboxTests {
     func testTheSourceLineNamesTheHarnessAndAShortSession() throws {
         let json = #"{"kind":"question","request_id":"huq_choices001","severity":"normal","created_at":"2026-12-21T10:00:00Z","alerted":false,"source":{"harness":"codex","session_id":"019b2f4e-77aa-4c1d","tool":"request_user_input","cwd_label":"relay-app"}}"#
         let item = try JSONDecoder().decode(OwnerInboxItem.self, from: Data(json.utf8))
-        XCTAssertEqual(OwnerInbox.sourceLine(item), "Codex · session 019b2f4e… · request_user_input · relay-app")
+        XCTAssertEqual(OwnerInbox.sourceLine(item), "Agent reports: Codex · session 019b2f4e… · request_user_input · relay-app")
         XCTAssertEqual(item.choices, [])
         XCTAssertFalse(item.multiSelect)
         XCTAssertFalse(item.allowOther)
@@ -702,6 +702,64 @@ extension OwnerInboxTests {
         XCTAssertFalse(OwnerInbox.takesWords(Self.asking([("yes", "Yes"), ("no", "No")])))
         XCTAssertTrue(OwnerInbox.takesWords(Self.asking([("yes", "Yes"), ("no", "No")], other: true)))
         XCTAssertFalse(OwnerInbox.takesWords(Self.asking([("a", "A"), ("b", "B")], multi: true)))
+    }
+
+    func testTheQuestionShownFirstTakesTicksWithoutBeingSelected() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        let several = Self.asking([("lint", "Lint"), ("test", "Test")], multi: true, other: true, id: "huq_several0001")
+        let pressing = OwnerInboxItem(alerted: false, allowOther: false, choices: several.choices,
+                                      createdAt: "2026-12-21T10:00:00Z", kind: .question, multiSelect: true,
+                                      question: "More pressing?", requestId: "huq_pressing0001", requesterName: "builder",
+                                      severity: .blocking)
+        var held = [several]
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(held, revision) } }
+        core.on("owner_inbox.answer") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return Self.listing(held, revision)
+            }
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(100)
+        await inbox.refresh()
+        // Shown because it is first in the list: nobody selected it.
+        XCTAssertNil(inbox.list.open)
+        XCTAssertEqual(inbox.list.selected, several.requestId)
+        XCTAssertFalse(inbox.canSubmitChoices(several))
+
+        inbox.toggleChoice(several.requestId, "lint")
+        XCTAssertEqual(inbox.list.open, several.requestId)
+        XCTAssertEqual(inbox.list.picked(on: several.requestId), ["lint"])
+        XCTAssertTrue(inbox.canSubmitChoices(several))
+
+        // A more pressing question does not take its place or its ticks.
+        lock.withLock { held.append(pressing); revision += 1 }
+        await inbox.refresh()
+        XCTAssertEqual(inbox.list.selected, several.requestId)
+        XCTAssertEqual(inbox.list.picked(on: several.requestId), ["lint"])
+        XCTAssertEqual(inbox.list.picked(on: pressing.requestId), [])
+
+        // Words that cannot be sent hold the ticks back.
+        let long = String(repeating: "x", count: OwnerInbox.maxAnswer + 1)
+        inbox.answer = long
+        XCTAssertFalse(inbox.canSubmitChoices(several))
+        inbox.submitChoices(several.requestId)
+        XCTAssertNil(inbox.list.held)
+        XCTAssertEqual(inbox.answer, long)
+
+        inbox.answer = " only after QA "
+        XCTAssertTrue(inbox.canSubmitChoices(several))
+        inbox.submitChoices(several.requestId)
+        let sentOnce = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(sentOnce)
+        let sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["request_id"] as? String, several.requestId)
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["lint"])
+        XCTAssertEqual(sent["answer"] as? String, "only after QA")
     }
 
     func testChoicesAreSentAsIdsThroughTheCore() async throws {
@@ -746,8 +804,8 @@ extension OwnerInboxTests {
         XCTAssertTrue(one)
 
         inbox.select(several.requestId)
-        inbox.toggleChoice("docs")
-        inbox.toggleChoice("lint")
+        inbox.toggleChoice(several.requestId, "docs")
+        inbox.toggleChoice(several.requestId, "lint")
         // A multi-select question that allows another answer takes the words
         // typed beside the ticks too, shown as the site records it.
         inbox.answer = "  and the changelog "
