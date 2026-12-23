@@ -431,3 +431,9 @@ enum AppInfo {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 }
+
+extension BetaFeatures {
+    /// Whether this build shows beta features, from its bundle version
+    /// (`AppInfo.version`). Read in views only.
+    static var enabled: Bool { isBeta(version: AppInfo.version) }
+}

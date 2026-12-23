@@ -1,0 +1,21 @@
+{
+  "comment": "Which build versions show beta features. gtk/src/beta_features.rs and macos/Sources/RelayDesktopCore/BetaFeatures.swift test every case. A beta release is YYYY.M.N-beta.K; a stable release has no suffix; local and CI builds are development builds and count as beta; anything else, an empty version included, is stable.",
+  "cases": [
+    {"version": "2026.12.5-beta.1", "beta": true},
+    {"version": "2026.12.10-beta.12", "beta": true},
+    {"version": " 2026.12.5-beta.1\n", "beta": true},
+    {"version": "2026.12.5-dev+504b508b", "beta": true},
+    {"version": "2026.12.5-dev", "beta": true},
+    {"version": "0.0.0", "beta": true},
+    {"version": "development build", "beta": true},
+    {"version": "", "beta": false},
+    {"version": "2026.12.5", "beta": false},
+    {"version": "2026.11.28", "beta": false},
+    {"version": "2026.10.9-rc.1", "beta": false},
+    {"version": "2026.12.5-beta", "beta": false},
+    {"version": "2026.12.5+beta.1", "beta": false},
+    {"version": "2026.12.5-betas.1", "beta": false},
+    {"version": "2026.12.5-beta.x", "beta": false},
+    {"version": "unknown", "beta": false}
+  ]
+}
