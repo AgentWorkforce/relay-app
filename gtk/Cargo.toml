@@ -97,6 +97,11 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
+# 9375598 (#2539) tells apart Antigravity chats that start a command moments
+# apart on macOS and Linux, looking again for up to 3 seconds before refusing,
+# and accepts a send token only from the process that sent the request. It is
+# on top of 9f55aef (#2537: a session can lease short-lived provider
+# credentials from the workspace's broker, held in the core's memory only).
 # 9f4ea00 (#2535) identifies the Windows Antigravity chat that started a
 # trusted PowerShell command while other chats remain open; f5ba2d6 stops a
 # background command from blocking another chat. 540954b (#2418) sends the
@@ -104,7 +109,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9f4ea0036197b8d35086a3ba72106ba937c7b1d1", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9375598936fab1a02f66a87b320c8cadd59bd596", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
