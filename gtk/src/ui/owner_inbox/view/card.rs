@@ -87,7 +87,7 @@ impl App {
         } else {
             head.append(&text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized());
         }
-        // Where it was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+        // Where it was asked: "Agent reports: Codex · session 019b2f4e… · Bash · relay-app".
         if let Some(source) = owner_inbox_source_line(item) {
             head.append(&text(&source, &["caption", "tertiary"]).wrapped());
         }
@@ -248,7 +248,12 @@ impl App {
         send.add_css_class("primary");
         send.set_valign(gtk::Align::End);
         widgets::action_cursor(&send);
-        send.set_sensitive(!busy);
+        {
+            // `update_owner_inbox_controls` turns it on once the words can go.
+            let mut controls = page.controls.borrow_mut();
+            controls.request_id = item.request_id.clone();
+            controls.send = Some(send.clone());
+        }
         let id = item.request_id.clone();
         let answer = self.on(move |app| app.hold_owner_inbox_answer(&id));
         let send_answer = std::rc::Rc::new(answer);

@@ -387,7 +387,9 @@ extension OwnerApprovalServing {
         let card: OwnerApprovalConfirmation
         let answer: String?
         let choiceIDs: [String]?
-        var answerLabel: String? { OwnerApprovalText.choiceLabels(choiceIDs, of: card.request) ?? answer }
+        var answerLabel: String? { OwnerApprovalText.answerLabel(answer, choiceIDs: choiceIDs, of: card.request) }
+        /// The answer to confirm, a line per choice with what it means, then the typed words.
+        var answerLines: [String] { OwnerApprovalText.answerLines(answer, choiceIDs: choiceIDs, of: card.request) }
         var id: String { card.confirmation_id }
     }
     @Published private(set) var items: [OwnerApprovalRequest] = []
@@ -719,14 +721,29 @@ enum OwnerApprovalText {
             .components(separatedBy: "\n").map(visible).joined(separator: "\n")
     }
 
-    /// The labels of `ids` in the request's own order, or nil without readable choices.
-    static func choiceLabels(_ ids: [String]?, of request: OwnerApprovalRequest) -> String? {
-        guard let ids, let options = request.structuredChoices else { return nil }
-        let labels = options.filter { ids.contains($0.id) }.map(\.label)
-        return labels.isEmpty ? nil : labels.joined(separator: ", ")
+    /// The whole answer: the picked labels in the request's own order, then the words typed
+    /// beside them. nil when there is neither.
+    static func answerLabel(_ answer: String?, choiceIDs: [String]?, of request: OwnerApprovalRequest) -> String? {
+        let parts = picked(choiceIDs, of: request).map(\.label) + [answer].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// Where the question was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+    /// The same answer, a line per choice with its description, then the typed words.
+    static func answerLines(_ answer: String?, choiceIDs: [String]?, of request: OwnerApprovalRequest) -> [String] {
+        picked(choiceIDs, of: request).map(choiceLine) + [answer].compactMap { $0 }
+    }
+
+    /// "Label — what it means", or the label alone.
+    static func choiceLine(_ choice: OwnerApprovalRequest.Choice) -> String {
+        choice.description.map { choice.label + " — " + $0 } ?? choice.label
+    }
+
+    private static func picked(_ ids: [String]?, of request: OwnerApprovalRequest) -> [OwnerApprovalRequest.Choice] {
+        guard let ids, let options = request.structuredChoices else { return [] }
+        return options.filter { ids.contains($0.id) }
+    }
+
+    /// Where the agent says the question was asked: "Agent reports: Codex · session 019b2f4e… · Bash · relay-app".
     /// The desktop apps' `OwnerInbox.sourceLine` matches.
     static func sourceLine(_ source: OwnerApprovalRequest.Source?) -> String? {
         guard let source else { return nil }
@@ -735,7 +752,7 @@ enum OwnerApprovalText {
         if let session = source.session_id { parts.append("session \(session.prefix(8))\(session.count > 8 ? "…" : "")") }
         if let tool = source.tool { parts.append(tool) }
         if let cwd = source.cwd_label { parts.append(cwd) }
-        return parts.isEmpty ? nil : visible(parts.joined(separator: " · "))
+        return parts.isEmpty ? nil : "Agent reports: " + visible(parts.joined(separator: " · "))
     }
 
     static func harnessName(_ harness: String) -> String {

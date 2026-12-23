@@ -198,19 +198,31 @@ final class OwnerInboxModel {
     /// Undo window like a typed answer.
     func answerChoice(_ id: String, _ choiceId: String) { holdChoices(id, [choiceId]) }
 
-    /// Sends the choices ticked on the open multi-select question, after
-    /// the Undo window.
-    /// A multi-select question that allows another answer sends the words
-    /// typed beside the ticks too, as the site records them.
-    func submitChoices(_ id: String) {
-        let typed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowsOther = list.item(id)?.allowOther == true
-        let other = allowsOther && answerFor == id && OwnerInbox.answerOK(typed) ? typed : nil
-        if holdChoices(id, list.open == id ? list.picked : [], other: other), other != nil { answer = "" }
+    /// Whether Submit can send this question's ticks: something is ticked,
+    /// and any words typed beside them can be sent.
+    func canSubmitChoices(_ item: OwnerInboxItem) -> Bool {
+        !list.picked(on: item.requestId).isEmpty
+            && (answerFor != item.requestId || OwnerInbox.wordsBesideOK(item, answer))
     }
 
-    /// Ticks or unticks a choice of the open multi-select question.
-    func toggleChoice(_ choiceId: String) { list.toggleChoice(choiceId) }
+    /// Sends the choices ticked on the multi-select question shown, after
+    /// the Undo window.
+    /// A multi-select question that allows another answer sends the words
+    /// typed beside the ticks too, as the site records them. Words that
+    /// cannot be sent hold everything back.
+    func submitChoices(_ id: String) {
+        let typed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let item = list.item(id), canSubmitChoices(item) else { return }
+        let other = item.allowOther && answerFor == id && !typed.isEmpty ? typed : nil
+        if holdChoices(id, list.picked(on: id), other: other), other != nil { answer = "" }
+    }
+
+    /// Ticks or unticks a choice of the multi-select question shown, which
+    /// stays selected from then on, with what is typed for it.
+    func toggleChoice(_ id: String, _ choiceId: String) {
+        list.toggleChoice(choiceId, on: id)
+        keepAnswer()
+    }
 
     /// Holds picked choices, shown as their labels then any words typed
     /// beside them. Only ids the question offers are sent, and words only
