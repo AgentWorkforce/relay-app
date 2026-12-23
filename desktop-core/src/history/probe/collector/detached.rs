@@ -1,6 +1,7 @@
 //! Starting a collector process that outlives the one starting it.
 use super::{append_log, now, open_log, read_config, user_error};
 use crate::history::cloud;
+use crate::history::probe::start_stage::at_stage;
 use anyhow::Result;
 use std::{
     fs,
@@ -41,11 +42,23 @@ fn detached_command(executable: PathBuf) -> Command {
     command
 }
 
+/// Starts the collector and waits for it to report ready. Each step names
+/// itself in a failure (`start_stage`).
 pub fn start_background(directory: &Path) -> Result<()> {
-    let executable = collector_executable(std::env::current_exe()?);
+    let executable = collector_executable(at_stage(
+        "collector_executable",
+        std::env::current_exe().map_err(Into::into),
+    )?);
+    at_stage("collector_launch", launch(directory, executable))
+}
+
+fn launch(directory: &Path, executable: PathBuf) -> Result<()> {
     let startup_id = format!("{}-{}", std::process::id(), now());
-    let mut log = open_log(directory)?;
-    writeln!(log, "Starting Agent Relay Probe")?;
+    let mut log = at_stage("collector_log", open_log(directory))?;
+    at_stage(
+        "collector_log",
+        writeln!(log, "Starting Agent Relay Probe").map_err(Into::into),
+    )?;
     let mut command = detached_command(executable);
     command
         .arg("run")
@@ -60,6 +73,19 @@ pub fn start_background(directory: &Path) -> Result<()> {
     // process group of its own and no window.
     agent_relay_node::platform::process::new_session(&mut command);
     let mut child = command.spawn()?;
+    at_stage(
+        "collector_startup",
+        wait_until_ready(directory, &startup_id, &mut child),
+    )
+}
+
+/// Waits up to a minute for the collector started as `startup_id` to
+/// report ready in `runtime.json`.
+fn wait_until_ready(
+    directory: &Path,
+    startup_id: &str,
+    child: &mut std::process::Child,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if child.try_wait()?.is_some() {

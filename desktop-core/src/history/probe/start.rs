@@ -1,6 +1,6 @@
 //! The `start` command's arguments: the install, and whether to replace a
 //! collector another build of this release launched.
-use super::{bridge, Target};
+use super::{bridge, start_stage::at_stage, Target};
 use anyhow::Result;
 use clap::Args;
 
@@ -17,6 +17,7 @@ pub(super) struct Start {
 
 impl Start {
     pub(super) fn run(&self) -> Result<()> {
-        bridge::start(&self.target.directory()?, self.replace_same_release)
+        let directory = at_stage("install_directory", self.target.directory())?;
+        bridge::start(&directory, self.replace_same_release)
     }
 }

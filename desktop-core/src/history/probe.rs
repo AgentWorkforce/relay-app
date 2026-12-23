@@ -27,6 +27,7 @@ pub(crate) mod remote_sources;
 mod session_metadata;
 mod session_reset;
 mod start;
+mod start_stage;
 pub mod surface;
 mod transcript;
 mod transcript_display;
@@ -172,6 +173,8 @@ pub fn main() {
         } else if let Some(safe) = error.downcast_ref::<cloud::CloudAuthError>() {
             eprintln!("{safe}");
         } else if let Some(safe) = local_failure_message(&error) {
+            eprintln!("{safe}");
+        } else if let Some(safe) = start_stage::message(&error) {
             eprintln!("{safe}");
         } else {
             eprintln!("Probe could not finish. Check your connection and run setup again. Credentials and session content were not logged.");

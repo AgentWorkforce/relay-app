@@ -17,6 +17,7 @@ mod deletion_check;
 use deletion_check::deletion_check_error;
 mod new_baseline;
 use super::session_metadata::SessionMetadata;
+use super::start_stage::at_stage;
 use super::{collector, lock, read_config, save_json, user_error, Config, Target};
 use crate::history::delivery::{self, DeliveryJobConfig, SessionIdentity};
 pub use crate::history::delivery_status::mode;
@@ -352,18 +353,23 @@ fn newer_install(directory: &Path) -> Option<Value> {
 /// `replace_same_release` (`start --replace-same-release`, which the desktop
 /// passes when its core is the default one) also replaces another build of
 /// this release (`collector::outdated`).
+///
+/// Each step names itself in a failure (`start_stage`), so a start that fails
+/// before the collector writes its log says where.
 pub fn start(directory: &Path, replace_same_release: bool) -> Result<()> {
-    let _control = control_lock(directory)?;
+    let _control = at_stage("control_lock", control_lock(directory))?;
     // A collector keeps running the build that launched it, so an update
     // reaches uploads only once that collector is replaced.
-    if collector::running(directory)? && collector::outdated(directory, replace_same_release) {
-        collector::stop_for_replacement(directory)?;
+    if at_stage("collector_state", collector::running(directory))?
+        && collector::outdated(directory, replace_same_release)
+    {
+        at_stage("collector_replacement", collector::stop_for_replacement(directory))?;
     }
-    let running = collector::running(directory)?;
+    let running = at_stage("collector_state", collector::running(directory))?;
     if !running {
         // A live newer build claims this collector and may have upgraded its
         // store past what this build reads; a dead claim refuses nothing.
-        collector::ensure_no_live_newer_claim(directory)?;
+        at_stage("newer_build_check", collector::ensure_no_live_newer_claim(directory))?;
         start_stopped(directory)?;
     }
     emit(json!({"running":true, "started":!running}));
@@ -371,9 +377,9 @@ pub fn start(directory: &Path, replace_same_release: bool) -> Result<()> {
 }
 
 pub fn start_stopped(directory: &Path) -> Result<()> {
-    let guard = lock(directory)?;
-    recover(directory)?;
-    read_config(directory)?;
+    let guard = at_stage("collector_lock", lock(directory))?;
+    at_stage("pending_change_recovery", recover(directory))?;
+    at_stage("install_config", read_config(directory))?;
     drop(guard);
     collector::start_background(directory)
 }
