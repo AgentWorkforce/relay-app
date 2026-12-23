@@ -1,6 +1,6 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
+CI and release builds default to GitHub-hosted runners. Each job picks its runner
 from a repository Actions variable and falls back to the GitHub-hosted label
 below when the variable is unset, so moving a lane is a settings change.
 Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
@@ -23,7 +23,17 @@ repository variable.
 | `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
-The macOS variables also choose the runners that sign and notarize release
+Direct Desktop CI runs can override these defaults for trusted checks.
+Changes, Shell scripts, Probe, compatibility gates and snapshot evidence use
+`CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
+`CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
+matrix keeps its native Ubuntu 24.04 runners. For macOS arm64,
+`CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
+and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests. Unset overrides
+fall back to the table above. Fork checks and public source checks stay
+GitHub-hosted. Desktop Release ignores these four overrides.
+
+The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
 toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
