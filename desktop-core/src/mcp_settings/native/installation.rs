@@ -55,6 +55,9 @@ impl Installer {
             );
         }
         let files = self.native_files(id)?;
+        if id == "aside" {
+            return install_every(&files, config);
+        }
         // Validate every effective file before making any edits. Legacy entries
         // in higher-precedence files must not override the installed credential.
         files
@@ -101,4 +104,17 @@ impl Installer {
         }
         Ok(())
     }
+}
+
+/// Aside keeps one settings file per account and reads each only for its
+/// own account, so every file gets the server. Validate all before writing any.
+fn install_every(files: &[ProviderFile], config: &HostedConfig) -> Result<(), String> {
+    if files.is_empty() {
+        return Err("Open Aside and sign in once, then connect it again.".into());
+    }
+    for file in files {
+        file.validate_install(config)?;
+        file.inspect(Some(config))?;
+    }
+    files.iter().try_for_each(|file| file.install(config))
 }

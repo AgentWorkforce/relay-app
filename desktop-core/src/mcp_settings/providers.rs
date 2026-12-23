@@ -35,6 +35,9 @@ pub(crate) enum Provider {
     Droid,
     /// GitHub Copilot in VS Code: the user `mcp.json` under `servers`.
     Copilot,
+    /// Aside: each account's `settings.json` under `mcp.servers`, in Aside's
+    /// strict server schema (`transport`, `url`, `auth`).
+    Aside,
 }
 
 impl Provider {
@@ -144,6 +147,13 @@ impl HostedConfig {
             Provider::Hermes => entry["enabled"] = json!(true),
             Provider::Droid => entry["type"] = json!("http"),
             Provider::Copilot => entry["type"] = json!("http"),
+            Provider::Aside => {
+                // Aside accepts only `{enabled, transport, url, auth}`; headers
+                // belong to `auth`, never beside `url`.
+                let headers = entry["headers"].take();
+                entry = json!({"enabled":true,"transport":"streamable-http","url":self.endpoint,
+                    "auth":{"type":"headers","headers":headers}});
+            }
             Provider::Antigravity => {
                 if let Some(object) = entry.as_object_mut() {
                     let url = object.remove("url").unwrap_or_default();
@@ -426,7 +436,8 @@ fn managed_with_helper(entry: &Value, endpoint: Option<&str>, helper: Option<&Pa
 /// Agent Relay's own remote entry: its owner header and the hosted route, at
 /// `url`, or `serverUrl` where Antigravity keeps a remote server's address.
 fn owned_http(entry: &Value) -> bool {
-    entry["headers"][OWNER_HEADER] == OWNER
+    (entry["headers"][OWNER_HEADER] == OWNER
+        || (entry["auth"]["type"] == "headers" && entry["auth"]["headers"][OWNER_HEADER] == OWNER))
         && entry["url"]
             .as_str()
             .or_else(|| entry["serverUrl"].as_str())

@@ -225,6 +225,7 @@ fn client_profiles_are_private_without_overriding_home_or_copying_credentials() 
         "FACTORY_HOME_OVERRIDE",
         "OPENCLAW_STATE_DIR",
         "PI_CODING_AGENT_DIR",
+        "ASIDE_HOME",
     ] {
         assert!(
             Path::new(&clients.env[key]).starts_with(&clients.home),

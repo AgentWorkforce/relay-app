@@ -315,6 +315,16 @@ impl Installer {
         }
         let files = self.native_files(id)?;
         let mut proof = Inspection::default();
+        if id == "aside" {
+            // Every Aside account is configured alike; none is a fallback.
+            proof.configured = !files.is_empty();
+            for file in &files {
+                let current = file.inspect(config.as_ref())?;
+                proof.present |= current.present;
+                proof.configured &= current.configured;
+            }
+            return Ok(proof);
+        }
         for (index, file) in files.iter().enumerate() {
             let current = file.inspect(config.as_ref())?;
             proof.present |= current.present;
@@ -372,6 +382,7 @@ impl Installer {
             "openclaw" => vec![file(Provider::OpenClaw, &locations.openclaw)],
             "hermes" => vec![file(Provider::Hermes, &locations.hermes)],
             "droid" => vec![file(Provider::Droid, &locations.droid)],
+            "aside" => aside_files(&locations.aside),
             "opencode" => self.opencode_files()?,
             "devin" => {
                 let modern = self
@@ -467,4 +478,30 @@ pub(super) fn machine_executables(
     env: &impl Fn(&str) -> Option<String>,
 ) -> BTreeMap<String, PathBuf> {
     discovery::Search::new(home, env).all()
+}
+
+/// Each Aside account's settings file, `u/<account>/settings.json`, for the
+/// numbered account directories Aside has created, in account order. Aside
+/// creates an account's directory when it is first signed in, so a missing
+/// one is never created here.
+fn aside_files(home: &Path) -> Vec<ProviderFile> {
+    let Ok(entries) = fs::read_dir(home.join("u")) else {
+        return Vec::new();
+    };
+    let mut accounts: Vec<(u64, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let number = (!name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| name.parse::<u64>().ok())
+                .flatten()?;
+            Some((number, entry.path().join("settings.json")))
+        })
+        .collect();
+    accounts.sort();
+    accounts
+        .into_iter()
+        .map(|(_, path)| ProviderFile::new(Provider::Aside, path))
+        .collect()
 }

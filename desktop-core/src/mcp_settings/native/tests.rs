@@ -454,3 +454,65 @@ fn copilot_reports_detection_and_supports_scoped_provider_setup() {
     assert_eq!(app.provider_ids(), vec!["copilot"]);
     assert!(!app.native.locations.copilot.exists());
 }
+
+#[test]
+fn aside_is_set_up_in_every_signed_in_account_and_removed_from_all() {
+    let root = tempfile::tempdir().unwrap();
+    let accounts = root.path().join(".aside/u");
+    for dir in ["0", "1", "10", "tmp"] {
+        fs::create_dir_all(accounts.join(dir)).unwrap();
+    }
+    fs::write(accounts.join("0/settings.json"), r#"{"version":1,"timezone":"UTC"}"#).unwrap();
+    let app = installer(root.path());
+    assert_eq!(
+        app.native_files("aside")
+            .unwrap()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>(),
+        ["0", "1", "10"].map(|n| accounts.join(n).join("settings.json"))
+    );
+    let binding = binding("alice");
+    app.select(vec!["aside".into()], Some(&binding), None).unwrap();
+    app.set_provider_credentials(&binding, credentials(&["aside"]));
+    assert!(app.refresh(Some(&binding)).is_empty());
+    let report = app.report(Some(&binding), Some("ready".into()));
+    let row = report.tools.iter().find(|row| row.id == "aside").unwrap();
+    assert!(row.supported && row.selected && row.detected);
+    assert_eq!(row.state, "installed", "{}", row.detail);
+    for n in ["0", "1", "10"] {
+        let text = fs::read_to_string(accounts.join(n).join("settings.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["mcp"]["servers"][NAME]["transport"], "streamable-http", "{n}");
+        assert_eq!(
+            value["mcp"]["servers"][NAME]["auth"]["headers"]["Authorization"],
+            "Bearer fixture-aside",
+            "{n}"
+        );
+    }
+    let first: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(accounts.join("0/settings.json")).unwrap()).unwrap();
+    assert_eq!(first["timezone"], "UTC");
+    assert!(!accounts.join("tmp/settings.json").exists());
+    app.manage("aside", "uninstall", Some(&binding), None).unwrap();
+    for n in ["0", "1", "10"] {
+        let text = fs::read_to_string(accounts.join(n).join("settings.json")).unwrap();
+        assert!(!text.contains("fixture-aside"), "{n}");
+    }
+}
+
+#[test]
+fn aside_without_a_signed_in_account_is_not_detected_and_asks_to_open_it() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".aside/cli")).unwrap();
+    let app = installer(root.path());
+    let binding = binding("alice");
+    app.select(vec!["aside".into()], Some(&binding), None).unwrap();
+    app.set_provider_credentials(&binding, credentials(&["aside"]));
+    let warnings = app.refresh(Some(&binding));
+    assert!(warnings.iter().any(|text| text.contains("Open Aside")), "{warnings:?}");
+    let report = app.report(Some(&binding), None);
+    let row = report.tools.iter().find(|row| row.id == "aside").unwrap();
+    assert!(!row.detected);
+    assert!(!root.path().join(".aside/u").exists());
+}

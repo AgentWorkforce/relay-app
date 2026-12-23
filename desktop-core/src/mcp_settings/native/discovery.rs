@@ -167,6 +167,9 @@ impl Installer {
             "cursor" => super::external::cursor_installed(&self.native.cursor_detection_home),
             "copilot" => self.native.copilot.detect().ready(),
             antigravity::ID => self.antigravity_detected(),
+            // The Aside app creates `u/<account>` on first sign-in; the CLI
+            // alone (as on a Linux Remote Control client) has no MCP settings.
+            "aside" => self.native.locations.aside.join("u").is_dir(),
             _ => self.native.executables.resolve(id).is_some(),
         }
     }

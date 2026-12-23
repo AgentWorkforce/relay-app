@@ -25,11 +25,12 @@ pub(super) const TOOLS: &[(&str, &str)] = &[
     ("factory", "Factory"),
     ("copilot", "GitHub Copilot"),
     ("amp", "Amp"),
+    ("aside", "Aside"),
 ];
 
 /// Providers set up from a native config file with an app-issued credential.
 pub(super) const CREDENTIAL_PROVIDERS: &[&str] = &[
-    "cursor", "opencode", "grok", "devin", "muse", "pi", "openclaw", "hermes", "droid",
+    "cursor", "opencode", "grok", "devin", "muse", "pi", "openclaw", "hermes", "droid", "aside",
 ];
 
 impl Installer {

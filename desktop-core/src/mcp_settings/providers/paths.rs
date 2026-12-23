@@ -21,6 +21,9 @@ pub(crate) struct Locations {
     pub pi: PathBuf,
     /// VS Code's user MCP file, which GitHub Copilot Chat reads.
     pub copilot: PathBuf,
+    /// Aside's home (`ASIDE_HOME`, else `~/.aside`). Each Aside account keeps
+    /// its MCP servers in `u/<account>/settings.json` under `mcp.servers`.
+    pub aside: PathBuf,
 }
 
 impl Locations {
@@ -58,6 +61,7 @@ impl Locations {
                 .join("mcp.json"),
             pi: directory(env("PI_CODING_AGENT_DIR"), home, home.join(".pi/agent")),
             copilot: vscode_user_directory(home, env).join("mcp.json"),
+            aside: directory(env("ASIDE_HOME"), home, home.join(".aside")),
         }
     }
 }

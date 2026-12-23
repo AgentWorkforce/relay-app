@@ -117,6 +117,10 @@ fn native_adapters_install_rotate_and_remove_without_changing_other_servers() {
             Provider::Copilot,
             "{ // keep\n inputs: [], servers: {other:{type:'stdio',command:'other'}}}",
         ),
+        (
+            Provider::Aside,
+            "{ // keep\n version: 1, mcp: {toolInventoryMigrationVersion: 1, servers: {other:{enabled:true,transport:'stdio',command:'other',args:[],env:{}}}, inventories: {}}}",
+        ),
     ] {
         let root = tempfile::tempdir().unwrap();
         let file = ProviderFile::new(provider, root.path().join("config"));
@@ -162,6 +166,7 @@ fn empty_configs_install_and_muse_keeps_legacy_schema_unambiguous() {
         Provider::OpenClaw,
         Provider::Hermes,
         Provider::Droid,
+        Provider::Aside,
     ] {
         let root = tempfile::tempdir().unwrap();
         let file = ProviderFile::new(provider, root.path().join("sub/config"));
@@ -268,6 +273,7 @@ fn signed_out_uninstall_recognizes_owned_development_endpoints() {
         Provider::Devin,
         Provider::Hermes,
         Provider::Droid,
+        Provider::Aside,
     ] {
         let root = tempfile::tempdir().unwrap();
         let file = ProviderFile::new(provider, root.path().join("config"));
@@ -554,4 +560,78 @@ fn droid_config_lives_in_factory_home_and_follows_the_override() {
         home.join("alternate").join(".factory").join("mcp.json")
     );
     assert_eq!(resolve(Some("~")), default);
+}
+
+#[test]
+fn aside_writes_its_strict_server_schema_and_keeps_its_own_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let file = ProviderFile::new(Provider::Aside, root.path().join(".aside/u/0/settings.json"));
+    let other = json!({"enabled": true, "transport": "stdio", "command": "other", "args": [], "env": {}});
+    let inventories = json!({"other": {"tools": [], "refreshedAt": "2026-12-22T00:00:00.000Z"}});
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    fs::write(
+        &file.path,
+        serde_json::to_string_pretty(&json!({
+            "version": 1,
+            "timezone": "Europe/Amsterdam",
+            "mcp": {"toolInventoryMigrationVersion": 1, "servers": {"other": other}, "inventories": inventories},
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let config = hosted();
+    file.install(&config).unwrap();
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    assert_eq!(
+        written["mcp"]["servers"][NAME],
+        json!({
+            "enabled": true,
+            "transport": "streamable-http",
+            "url": config.endpoint,
+            "auth": {"type": "headers", "headers": {
+                "Authorization": "Bearer fixture-grant",
+                OWNER_HEADER: OWNER,
+            }},
+        })
+    );
+    assert!(written["mcp"]["servers"][NAME].get("headers").is_none());
+    assert_eq!(written["mcp"]["servers"]["other"], other);
+    assert_eq!(written["mcp"]["inventories"], inventories);
+    assert_eq!(written["mcp"]["toolInventoryMigrationVersion"], 1);
+    assert_eq!(written["timezone"], "Europe/Amsterdam");
+    file.remove(Some(&config.endpoint)).unwrap();
+    let removed: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    assert!(removed["mcp"]["servers"].get(NAME).is_none());
+    assert_eq!(removed["mcp"]["servers"]["other"], other);
+    assert_eq!(removed["mcp"]["inventories"], inventories);
+}
+
+#[test]
+fn aside_never_claims_a_custom_server_with_the_relay_name() {
+    let root = tempfile::tempdir().unwrap();
+    let file = ProviderFile::new(Provider::Aside, root.path().join("settings.json"));
+    let custom = json!({"enabled": true, "transport": "streamable-http",
+        "url": "https://example.com/mcp", "auth": {"type": "none"}});
+    fs::write(&file.path, json!({"mcp": {"servers": {NAME: custom}}}).to_string()).unwrap();
+    assert!(file.install(&hosted()).is_err());
+    file.remove(None).unwrap();
+    let kept: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    assert_eq!(kept["mcp"]["servers"][NAME], custom);
+}
+
+#[test]
+fn aside_home_follows_its_override() {
+    let home = Path::new(if cfg!(windows) { "C:\\Users\\person" } else { "/home/person" });
+    let resolve = |value: Option<&str>| {
+        Locations::from_env(home, &|key| {
+            (key == "ASIDE_HOME").then(|| value.map(str::to_string)).flatten()
+        })
+        .aside
+    };
+    assert_eq!(resolve(None), home.join(".aside"));
+    assert_eq!(resolve(Some(" ")), home.join(".aside"));
+    assert_eq!(resolve(Some("relative/aside")), home.join(".aside"));
+    let custom = if cfg!(windows) { "C:\\Aside" } else { "/srv/aside" };
+    assert_eq!(resolve(Some(custom)), PathBuf::from(custom));
 }

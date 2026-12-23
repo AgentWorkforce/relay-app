@@ -42,6 +42,7 @@ pub fn source_name(source: &str) -> String {
         "droid" | "factory" => "Factory Droid",
         "pi" => "Pi",
         "omp" => "Oh My Pi",
+        "aside" => "Aside",
         _ => return super::capitalized(source),
     }
     .to_string()

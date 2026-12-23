@@ -82,6 +82,7 @@ impl Clients {
             ("OPENCODE_CONFIG_DIR", ".config/opencode"),
             ("PI_CODING_AGENT_DIR", ".pi/agent"),
             ("PASEO_HOME", ".paseo"),
+            ("ASIDE_HOME", ".aside"),
         ] {
             env.insert(
                 key.into(),
