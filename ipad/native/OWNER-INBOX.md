@@ -111,9 +111,13 @@ approval class is gated except `pr_ops`, `external_comms` and `prompt_approval`,
 so a new class is gated until someone decides otherwise. Those three, and
 questions, are gated too when the target, question or an option names a merge,
 deploy, delete, release, secret, IAM or production. See `needsConfirmation`.
+Once its card is prepared, a gated swipe opens its Review on its own
+(`awaitingReview`): Confirm sends it and the row is gone; Cancel, or swiping the
+sheet away, returns it to the list unsent. Left in the toast, it waited unsent
+and came back with the next swipe, so approved cards never went away (Build 80).
 A gated decision waiting for its Review does not hold the other cards back:
-deciding another card returns it to the list unsent, since nothing gated is sent
-without the Review, and the new decision goes ahead.
+deciding another card before the Review opens returns it to the list unsent,
+since nothing gated is sent without the Review, and the new decision goes ahead.
 
 **Yes/no questions** are recognised in `OwnerYesNo.swift`:
 

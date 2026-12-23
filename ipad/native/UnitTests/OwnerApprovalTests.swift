@@ -807,6 +807,73 @@ import Combine
         XCTAssertEqual(inbox.waiting.map(\.id), [gated.id])
         XCTAssertTrue(inbox.canDecide)
     }
+    // Build 80: a swiped gated card waited unsent in the toast and came back with the next
+    // swipe, so approved cards never went away. Its Review now asks at once.
+    func testGatedSwipeAsksForItsReviewAndConfirmingClearsTheCard() async throws {
+        let gated = try Self.item(overrides: ["request_id": "apq_gatedrequest"])
+        let other = try Self.item(overrides: ["request_id": "apq_othergated"])
+        XCTAssertTrue(gated.needsConfirmation)
+        let service = Service(item: gated)
+        service.others = [other]
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        XCTAssertNil(inbox.awaitingReview)
+        await inbox.decide(gated, decision: .approve)
+        XCTAssertEqual(inbox.awaitingReview?.card.request.id, gated.id, "The swipe must ask for its Review, not wait in the toast")
+        XCTAssertEqual(inbox.waiting.map(\.id), [other.id])
+        XCTAssertEqual(service.confirmations, 0)
+        await inbox.confirm()
+        XCTAssertNil(inbox.awaitingReview)
+        XCTAssertEqual(service.confirmed, [gated.id])
+        XCTAssertFalse(inbox.items.contains { $0.id == gated.id }, "A confirmed card is gone, not back in the list")
+        XCTAssertEqual(inbox.waiting.map(\.id), [other.id])
+        XCTAssertEqual(inbox.done.map(\.id), [gated.id])
+        // The next gated card gets its own Review, and the first stays gone.
+        await inbox.decide(other, decision: .deny)
+        XCTAssertEqual(inbox.awaitingReview?.card.request.id, other.id)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmed, [gated.id, other.id])
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertEqual(Set(inbox.done.map(\.id)), [gated.id, other.id])
+    }
+    func testRoutineSwipeNeverAsksForAReview() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(200))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        XCTAssertNotNil(inbox.held)
+        XCTAssertNil(inbox.awaitingReview, "A routine decision is sent after its Undo window")
+        await swipe.value
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertNil(inbox.awaitingReview)
+    }
+    func testCancellingAGatedReviewReturnsTheCardUnsent() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertNotNil(inbox.awaitingReview)
+        inbox.discard()
+        XCTAssertNil(inbox.awaitingReview)
+        XCTAssertEqual(inbox.waiting.map(\.id), [service.item.id])
+        XCTAssertEqual(service.confirmations, 0)
+    }
+    func testAGatedCardStillBeingPreparedAsksForNoReviewYet() async throws {
+        let service = Service(item: try Self.item())
+        service.pausePrepare = true
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { service.prepareContinuation != nil }
+        XCTAssertNil(inbox.awaitingReview, "No Review before its card is prepared")
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        service.prepareContinuation?.resume()
+        await swipe.value
+        XCTAssertEqual(inbox.awaitingReview?.card.request.id, service.item.id)
+    }
     func testYesNoSwipeSendsLiteralAnswerThroughTheSamePath() async throws {
         let service = Service(item: try Self.item(question: true, overrides: ["question": "Should I retry?"]))
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
