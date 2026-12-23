@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: session uploads no longer get stuck on sites that take direct uploads only.** When a batch could not go straight to the upload inbox, or was retried after part of it was accepted, Agent Relay posted it to a route those sites do not have, and the batch stayed blocked even after **Retry**. It now sends what is left of the batch as a direct upload, or waits and tries direct again later.
 - **macOS, Linux and Windows: Codex chats keep their Relay identity during automatic approval reviews.** When Codex runs an automatic Guardian approval review, Agent Relay still identifies the root chat and applies its usual authorization checks.
 - **macOS, Linux and Windows: the Chat and Agents tabs are back in beta only.** Stable releases no longer show the **Chat** and **Agents** tabs in the window's header; they reached stable before they were ready (on Linux and Windows, the **Agents** tab; there was no Chat tab there). Beta builds keep both. Opening a session from the Sessions table works as before.
 - **macOS and Linux: background commands no longer block other Antigravity chats.** While one chat has a command running in the background, such as a dev server or watcher, Relay commands from other open chats keep working. Before, they were refused with `not_a_relay_session` until the command ended. A command that has not finished or moved to the background, or an unfinished tool step or workflow, can still make the caller ambiguous.
