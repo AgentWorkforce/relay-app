@@ -18,6 +18,7 @@ pub fn kind_label(kind: SessionKind) -> &'static str {
         SessionKind::Pi => "Pi",
         SessionKind::Omp => "Oh My Pi",
         SessionKind::Antigravity => "Antigravity",
+        SessionKind::Aside => "Aside",
     }
 }
 
@@ -109,5 +110,11 @@ mod kind_label_tests {
         assert_eq!(kind_label(SessionKind::Droid), "Factory Droid");
         assert_eq!(kind_icon_source(SessionKind::Droid), "droid");
         assert_eq!(source_name(kind_icon_source(SessionKind::Droid)), "Factory Droid");
+    }
+
+    #[test]
+    fn aside_is_named_from_its_kind_and_its_source() {
+        assert_eq!(kind_label(SessionKind::Aside), "Aside");
+        assert_eq!(source_name(kind_icon_source(SessionKind::Aside)), "Aside");
     }
 }

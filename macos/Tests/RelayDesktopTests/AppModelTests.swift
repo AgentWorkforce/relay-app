@@ -5207,6 +5207,49 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    /// Linux's `an_aside_chat_joins_only_after_the_person_agrees`.
+    func testAnAsideChatJoinsOnlyAfterThePersonAgrees() async throws {
+        core.on("sessions.list") { _ in
+            ["sessions": ["chat-1", "chat-2"].map {
+                ["target": ["kind": "aside", "id": $0], "title": "Aside chat",
+                 "live": true, "running": true, "suggested_name": "aside-chat"] as [String: Any]
+            }]
+        }
+        core.on("agents.register") { _ in ["name": "aside-chat", "address": "aside-chat@mac", "already_registered": false] }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let listed = await eventually { model.relay.sessions.count == 2 }
+        XCTAssertTrue(listed)
+        let relay = model.relay
+        let sessions = relay.sessions
+        XCTAssertEqual(sessions[0].title, "Aside chat")
+        XCTAssertEqual(sessions[0].target.kind.label, "Aside")
+        XCTAssertEqual(AgentIconView.name(for: sessions[0].target.kind.iconSource), "Aside")
+        XCTAssertNil(sessions[0].directory)
+        XCTAssertNil(sessions[0].uploadKey)
+
+        let sent = await relay.sendChatMessage(toLocalSession: sessions[0].id, text: "hi", account: relay.sendAccountToken) { _ in }
+        XCTAssertEqual(sent, .notSubmitted(AsideChatCopy.sendNeedsReceive))
+
+        for session in sessions { relay.requestRelay(true, for: session) }
+        XCTAssertEqual(relay.asideToConfirm.map(\.id), sessions.map(\.id), "One question for the whole selection")
+        XCTAssertEqual(relay.presence(of: sessions[0]), .off)
+        relay.answerAsideConfirmation(false)
+        XCTAssertTrue(relay.asideToConfirm.isEmpty)
+        relay.requestRelay(true, for: sessions[0])
+        relay.requestRelay(false, for: sessions[0])
+        XCTAssertTrue(relay.asideToConfirm.isEmpty, "Turning it off withdraws the question")
+        await relay.settled(sessions[0].id)
+        XCTAssertEqual(core.callCount("agents.register"), 0)
+
+        relay.requestRelay(true, for: sessions[1])
+        relay.answerAsideConfirmation(true)
+        await relay.settled(sessions[1].id)
+        XCTAssertEqual(core.callCount("agents.register"), 1)
+        XCTAssertEqual((core.lastParams("agents.register")?["target"] as? [String: Any])?["id"] as? String, sessions[1].target.id)
+    }
+
     func testReceiveMessagesKeepsAcknowledgedRegistrationWhenRefreshFails() async {
         let model = model()
         await model.bootstrapIfNeeded()

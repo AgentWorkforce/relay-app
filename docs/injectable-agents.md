@@ -11,6 +11,9 @@ Agents on this machine come two ways:
   addressable by name on Relaycast, without launching them through a spawner
   or a PTY wrapper.
 
+Chats in the Aside browser are injectable agents too, on macOS: see
+[aside.md](aside.md).
+
 ## What the user does
 
 1. Open the **Agents** tab (the first tab). It lists every Codex thread

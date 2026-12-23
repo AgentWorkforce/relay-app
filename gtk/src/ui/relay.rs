@@ -5,6 +5,7 @@
 //! the relay.
 
 use super::app::App;
+use super::desktop::Confirmation;
 use super::state::{Page, Pane, Section};
 use crate::bridge::CoreError;
 use crate::models::session_key;
@@ -368,6 +369,60 @@ impl App {
         {
             return;
         }
+        if on && crate::models::asks_before_joining(session) {
+            self.confirm_aside(vec![session.clone()]);
+            return;
+        }
+        self.request_relay(session, on);
+    }
+
+    /// [`App::toggle_relay`] for a selection, with one question for all the
+    /// Aside chats in it.
+    pub(super) fn toggle_relays(&self, sessions: &[LocalSession], on: bool) {
+        let (ask, rest): (Vec<_>, Vec<_>) = sessions
+            .iter()
+            .cloned()
+            .partition(|session| on && crate::models::asks_before_joining(session));
+        for session in &rest {
+            self.toggle_relay(session, on);
+        }
+        self.confirm_aside(ask);
+    }
+
+    /// Puts the chats on the relay once the person agrees that their messages
+    /// act with the person's own browser. Until then the switches stay off.
+    fn confirm_aside(&self, sessions: Vec<LocalSession>) {
+        if sessions.is_empty() {
+            return;
+        }
+        // The switch pressed moved by itself; draw it off again.
+        self.relay_changed();
+        let answer = self.confirm(Confirmation::new(
+            crate::models::aside_chat_title(sessions.len()),
+            crate::models::ASIDE_CHAT_DETAIL,
+            crate::models::ASIDE_CHAT_CONFIRM,
+        ));
+        let generation = self.with_state(|state| state.generation);
+        let weak = self.downgrade();
+        gtk4::glib::spawn_future_local(async move {
+            let (true, Some(app)) = (answer.await, weak.upgrade()) else {
+                return;
+            };
+            if app.with_state(|state| state.generation) != generation {
+                return;
+            }
+            for session in &sessions {
+                let key = session
+                    .upload_key()
+                    .unwrap_or_else(|| session.target.key());
+                if !app.session_hidden(&key) {
+                    app.request_relay(session, true);
+                }
+            }
+        });
+    }
+
+    fn request_relay(&self, session: &LocalSession, on: bool) {
         let key = session.target.key();
         let running = self.update_state(|state| {
             state.wanted.insert(key.clone(), on);

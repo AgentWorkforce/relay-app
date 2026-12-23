@@ -42,6 +42,7 @@ const DESKTOP_COMMANDS: &[(&str, &str)] = &[
     ("cursor-guide-hook", "Agent Relay's Cursor hook naming a chat's relay commands"),
     ("cursor-mcp", "Agent Relay's attested Cursor MCP transport"),
     ("antigravity-mcp", "Agent Relay's Antigravity MCP transport"),
+    ("aside-mcp", "Agent Relay's MCP server for Aside chats"),
 ];
 
 /// Every command the helper answers, for `--help`.

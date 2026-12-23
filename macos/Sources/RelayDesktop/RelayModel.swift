@@ -66,6 +66,9 @@ final class RelayModel {
     /// Why the last change to a session failed, by target key.
     private(set) var errors: [String: String] = [:]
     var receiveMessagesError: String?
+    /// Aside chats to put on the relay once the person has agreed that their
+    /// messages act with the person's own browser.
+    private(set) var asideToConfirm: [LocalSession] = []
     /// Why taking a spawned agent over failed, by `LocalSession.id`, until it
     /// is tried again.
     var takeOverErrors: [String: String] = [:]
@@ -418,6 +421,7 @@ final class RelayModel {
 
     func accountChanged() {
         account = UUID()
+        asideToConfirm = []
         model?.selectedChatAgent = nil
         chatEndpoint = nil
         chatUnread = [:]
@@ -585,6 +589,25 @@ final class RelayModel {
     /// state asked for wins.
     func requestRelay(_ on: Bool, for session: LocalSession, account expectedAccount: UUID? = nil) {
         guard !on || model?.hiddenSessionIDs.contains(session.uploadKey ?? session.id) != true else { return }
+        asideToConfirm.removeAll { $0.id == session.id }
+        if on, session.target.kind == .aside, session.registration == nil {
+            asideToConfirm.append(session)
+            return
+        }
+        request(on, for: session, account: expectedAccount)
+    }
+
+    /// The person's answer for every chat in `asideToConfirm`.
+    func answerAsideConfirmation(_ agreed: Bool) {
+        let sessions = asideToConfirm
+        asideToConfirm = []
+        guard agreed else { return }
+        for session in sessions where model?.hiddenSessionIDs.contains(session.uploadKey ?? session.id) != true {
+            request(true, for: session, account: account)
+        }
+    }
+
+    private func request(_ on: Bool, for session: LocalSession, account expectedAccount: UUID?) {
         wanted[session.id] = on
         errors[session.id] = nil
         receiveMessagesError = nil
@@ -1039,7 +1062,11 @@ final class RelayModel {
             guard session.live, workspace != nil else {
                 return .notSubmitted(switchHelp(session, presence: presence(of: session)))
             }
-            requestRelay(true, for: session, account: current)
+            if session.target.kind != .aside {
+                requestRelay(true, for: session, account: current)
+            } else if wanted[id] != true {
+                return .notSubmitted(AsideChatCopy.sendNeedsReceive)
+            }
         }
         await settled(id)
         guard current == account else {

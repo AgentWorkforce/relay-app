@@ -1432,9 +1432,7 @@ impl App {
         messaging.set_sensitive(!message_sessions.is_empty());
         messaging.set_valign(gtk::Align::Center);
         let action = self.on(move |app| {
-            for session in &message_sessions {
-                app.toggle_relay(session, !messaging_on);
-            }
+            app.toggle_relays(&message_sessions, !messaging_on);
         });
         messaging.connect_state_set(move |_, _| {
             action();

@@ -59,6 +59,9 @@ fn main() {
             agent_relay_desktop_core::cursor_guide::SUBCOMMAND => {
                 std::process::exit(agent_relay_desktop_core::cursor_guide::main(rest))
             }
+            "aside-mcp" => {
+                std::process::exit(agent_relay_desktop_core::aside_bridge::main(rest))
+            }
             "teammate-context-hook" => {
                 std::process::exit(agent_relay_desktop_core::teammate_context::main(rest))
             }

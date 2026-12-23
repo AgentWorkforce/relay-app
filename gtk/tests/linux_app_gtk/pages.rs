@@ -1499,6 +1499,38 @@ fn bulk_messaging_mixed_selection_turns_all_on_then_off(runtime: &tokio::runtime
     assert!(!named::<gtk::Switch>(&page.selection_bar, "bulk-messaging")[0].is_active());
 }
 
+/// The Mac's `testAnAsideChatJoinsOnlyAfterThePersonAgrees`.
+fn an_aside_chat_joins_only_after_the_person_agrees(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.answer(
+        "sessions.list",
+        json!({"sessions": [local_session("aside", "chat-1", "Aside chat", true, Value::Null)]}),
+    );
+    case.sign_in();
+    case.app.refresh_local();
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.local_sessions.len() == 1 && state.local_sessions[0].target.id == "chat-1"
+        })
+    });
+    let session = case.app.with_state(|state| state.local_sessions[0].clone());
+    case.desktop.answer.set(false);
+    case.app.toggle_relay(&session, true);
+    case.settle();
+    {
+        let asked = case.desktop.asked.borrow();
+        let last = asked.last().unwrap();
+        assert_eq!(last.title, "Put this Aside chat on Agent Relay?");
+        assert_eq!(last.action, "Put on Agent Relay");
+    }
+    assert!(case.called("agents.register").is_empty());
+    assert!(!case.app.with_state(|state| state.presence_of(&session).is_on()));
+    case.desktop.answer.set(true);
+    case.app.toggle_relay(&session, true);
+    case.pump(|case| !case.called("agents.register").is_empty());
+    assert_eq!(case.called("agents.register")[0]["target"]["kind"], "aside");
+}
+
 fn local_sessions_group_search_and_toggle_relay(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3617,6 +3649,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "bulk_messaging_mixed_selection_turns_all_on_then_off",
         bulk_messaging_mixed_selection_turns_all_on_then_off,
+    ),
+    (
+        "an_aside_chat_joins_only_after_the_person_agrees",
+        an_aside_chat_joins_only_after_the_person_agrees,
     ),
     (
         "local_sessions_group_search_and_toggle_relay",

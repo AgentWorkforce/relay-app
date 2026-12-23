@@ -43,6 +43,16 @@ struct WorkspaceShell<Content: View>: View {
         } message: {
             Text(relay.receiveMessagesError ?? "")
         }
+        .alert(AsideChatCopy.title(count: relay.asideToConfirm.count), isPresented: Binding(
+            get: { !relay.asideToConfirm.isEmpty },
+            // The buttons answer; closing before one runs must not.
+            set: { _ in }
+        )) {
+            Button("Cancel", role: .cancel) { relay.answerAsideConfirmation(false) }
+            Button(AsideChatCopy.confirm) { relay.answerAsideConfirmation(true) }
+        } message: {
+            Text(AsideChatCopy.detail)
+        }
         .overlay(alignment: .bottomTrailing) {
             if let upgrade = model.relaycastUpgrade {
                 VStack(alignment: .leading, spacing: 10) {

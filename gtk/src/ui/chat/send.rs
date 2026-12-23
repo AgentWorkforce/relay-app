@@ -6,8 +6,9 @@
 use super::super::app::App;
 use crate::bridge::CoreError;
 use crate::models::{
-    chat_attachment_lines, delivery_note, recipient_params, CHAT_FILES_NEED_CORE, CHAT_JOINING,
-    CHAT_NO_ROUTE, CHAT_SENDING, CHAT_SEND_UNCONFIRMED,
+    asks_before_joining, chat_attachment_lines, delivery_note, recipient_params,
+    ASIDE_CHAT_SEND_NEEDS_RECEIVE, CHAT_FILES_NEED_CORE, CHAT_JOINING, CHAT_NO_ROUTE, CHAT_SENDING,
+    CHAT_SEND_UNCONFIRMED,
 };
 use agent_relay_node::relay::contract::agents::RegisterParams;
 use agent_relay_node::relay::contract::directory::{SendParams, SentMessage};
@@ -39,6 +40,10 @@ impl App {
         // stays usable.
         let route = match (agent.address(), agent.local()) {
             (Some(address), _) => Route::Address(address),
+            (None, Some((_, session))) if asks_before_joining(session) => {
+                self.with_chat(|page| page.composer.note.set_text(ASIDE_CHAT_SEND_NEEDS_RECEIVE));
+                return;
+            }
             (None, Some((_, session))) => Route::Join(session.target.clone()),
             (None, None) => {
                 self.with_chat(|page| page.composer.note.set_text(CHAT_NO_ROUTE));

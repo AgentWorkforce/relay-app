@@ -74,7 +74,7 @@ fn identifier(request: &Value) -> Option<String> {
     }
 }
 
-fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
+pub(crate) fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
     serde_json::to_writer(&mut *output, value).map_err(|_| ())?;
     output
         .write_all(b"\n")
@@ -82,7 +82,9 @@ fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
         .map_err(|_| ())
 }
 
-fn frame(input: &mut impl BufRead) -> Result<Option<Option<Value>>, ()> {
+/// One newline-delimited message: `None` at the end of input, and an inner
+/// `None` for a line that is not JSON.
+pub(crate) fn frame(input: &mut impl BufRead) -> Result<Option<Option<Value>>, ()> {
     let mut line = String::new();
     if input.take(FRAME + 1).read_line(&mut line).map_err(|_| ())? == 0 {
         return Ok(None);
