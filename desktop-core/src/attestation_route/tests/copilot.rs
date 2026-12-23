@@ -286,6 +286,21 @@ async fn ask_user_is_answered_by_the_cores_question_route() -> anyhow::Result<()
     for (pid, uid) in [(9999, uid), (IN_UNREGISTERED, uid), (IN_REGISTERED, uid + 1)] {
         assert_eq!(f.outbound.handle(pid, uid, &owner).await.unwrap_err().status, 403);
     }
+    // Any other name stays with Desktop, which answers `{}` before the
+    // native proof: from this caller the core would answer 403.
+    for name in [json!("Ask_User"), json!("ASK_USER"), json!("ask_user "), json!("ask_user_question"),
+        json!("other-ask_user"), json!("bash"), json!(""), Value::Null, json!(3), json!(["ask_user"])] {
+        let mut other = owner.clone();
+        let mut body: Value = serde_json::from_slice(&owner.body)?;
+        body["toolName"] = name.clone();
+        other.body = serde_json::to_vec(&body)?;
+        assert_eq!(f.outbound.handle(9999, uid, &other).await.unwrap(), json!({}), "{name}");
+    }
+    let mut unnamed = owner.clone();
+    let mut body: Value = serde_json::from_slice(&owner.body)?;
+    body.as_object_mut().unwrap().remove("toolName");
+    unnamed.body = serde_json::to_vec(&body)?;
+    assert_eq!(f.outbound.handle(9999, uid, &unnamed).await.unwrap(), json!({}));
     // Off the relay, so the core has no agent to ask as.
     f.core.store.update(|store| {
         store.registrations.retain(|r| r.target.kind != SessionKind::Copilot);
