@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.
+
 - **macOS: Agent Relay tools work across concurrent Antigravity chats.** When Antigravity keeps several conversations open, each chat can use its own Relay MCP tools. Agent Relay checks the helper's stdio pipes against Antigravity before accepting the chat ID. On Linux and Windows, MCP calls with several open conversations still report that chat verification is unavailable.
 - **macOS and Linux: Antigravity socket commands keep working beside long turns.** A sibling chat whose current turn exceeds 256 KiB no longer makes `agent-relay-probe` reject every chat. Windows still identifies socket callers only when Antigravity has one conversation open.
 - **macOS and Linux: simple Relay commands work on their own in Antigravity.** `agent-relay-probe whoami`, or `send` with its message written out in `--body`, no longer needs another command after it to be recognized as coming from its Antigravity chat. Agent Relay refuses a command rather than guess which chat ran it, for example while another open chat has a command, workflow or tool step unfinished, or when the command uses shell variables or reads its message from a file. Adding `; echo done` after the command avoids this.
