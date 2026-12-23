@@ -14,9 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: questions your agents ask go to Needs your input.** When an agent's session asks you a question, Agent Relay now files it there as blocking, along with its Yes/No or other choices, instead of sending you a direct message, and passes your answer back to the session. If the inbox does not take the question, it still comes as a direct message.
+- **macOS, Linux and Windows: questions your agents ask go to Needs your input.** While **Send agents' questions to you** is on in Settings, a question an agent's session asks now goes there by default, marked blocking, with its Yes/No or other choices, instead of as a direct message, and your answer is passed back to the session. If the inbox does not take the question, Agent Relay tries to send it as a direct message. If you set an agent to receive questions, they still go to that agent as direct messages.
 
-- **More kinds of agents send their questions to you.** Questions from OpenCode, Pi and Oh My Pi sessions now go to Needs your input: on macOS and Linux for sessions in a terminal, and on Windows too for OpenCode sessions Agent Relay runs. Antigravity CLI questions while its Agent Relay hooks are on, and Devin questions in sessions Agent Relay starts, can go there too; these are not yet proven in live sessions. Settings lists which sessions this reaches.
+- **More kinds of agents send their questions to you.** Questions from OpenCode, Pi and Oh My Pi sessions now go the same way: on macOS and Linux for sessions in a terminal, and on Windows too for OpenCode sessions Agent Relay runs. Antigravity CLI questions while its Agent Relay hooks are on, and Devin questions in sessions Agent Relay starts, can go that way too; these are not yet proven in live sessions. Settings lists which sessions this reaches.
 
 - **macOS, Linux and Windows: agents can raise a blocker in Needs your input themselves,** marked blocking, urgent or normal, with ready answers for you when the question has fixed ones.
 
