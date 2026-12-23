@@ -59,8 +59,8 @@ impl App {
             tick.set_active(picked.contains(&choice.id));
             tick.set_sensitive(!busy);
             widgets::action_cursor(&tick);
-            let choice_id = choice.id.clone();
-            let toggle = self.on(move |app| app.toggle_owner_inbox_choice(&choice_id));
+            let (request_id, choice_id) = (id.to_string(), choice.id.clone());
+            let toggle = self.on(move |app| app.toggle_owner_inbox_choice(&request_id, &choice_id));
             tick.connect_toggled(move |_| toggle());
             column.append(&tick);
             if let Some(note) = owner_inbox_choice_note(choice, &choice.label) {

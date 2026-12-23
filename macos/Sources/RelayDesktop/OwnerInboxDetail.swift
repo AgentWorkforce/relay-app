@@ -310,15 +310,15 @@ private struct OwnerInboxDecisionBar: View {
         case .tick:
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(item.choices, id: \.id) { choice in
-                    Toggle(isOn: Binding(get: { inbox.list.picked.contains(choice.id) },
-                                         set: { _ in inbox.toggleChoice(choice.id) })) {
+                    Toggle(isOn: Binding(get: { inbox.list.open == id && inbox.list.picked.contains(choice.id) },
+                                         set: { _ in inbox.toggleChoice(id, choice.id) })) {
                         choiceLabel(choice, title: choice.label, detail: true)
                     }
                     .toggleStyle(.checkbox)
                 }
                 Button(OwnerInboxCopy.submit) { inbox.submitChoices(id) }
                     .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13, expands: true))
-                    .disabled(inbox.list.picked.isEmpty)
+                    .disabled(inbox.list.open != id || inbox.list.picked.isEmpty)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }

@@ -231,6 +231,23 @@ impl App {
         if !owner_inbox_answer_ok(&answer) || !question {
             return;
         }
+        // Words sent beside ticked choices go with them, as Submit sends them.
+        let picked = self.with_state(|state| {
+            let data = &state.owner_inbox;
+            let ticks = data.open.as_deref() == Some(id)
+                && data.item(id).is_some_and(|item| item.multi_select && item.allow_other);
+            if ticks {
+                data.picked().to_vec()
+            } else {
+                Vec::new()
+            }
+        });
+        if !picked.is_empty() {
+            if self.hold_owner_inbox_choices(id, picked, Some(answer.trim().to_string())) {
+                shell.owner_inbox.set_answer_text("");
+            }
+            return;
+        }
         self.send_held_owner_inbox_now();
         let held = self.update_state(|state| {
             let data = &mut state.owner_inbox;

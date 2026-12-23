@@ -546,12 +546,25 @@ fn ticked_choices_belong_to_the_open_question_only() {
     let mut data = OwnerInboxData::default();
     data.apply(state(vec![question.clone()], 1));
     assert!(data.open_item(&question.request_id));
-    data.toggle_choice("a");
-    data.toggle_choice("b");
-    data.toggle_choice("a");
+    data.toggle_choice(&question.request_id, "a");
+    data.toggle_choice(&question.request_id, "b");
+    data.toggle_choice(&question.request_id, "a");
     assert_eq!(data.picked, vec!["b".to_string()]);
     data.settle(&question.request_id);
     assert!(data.picked.is_empty());
+}
+
+#[test]
+fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
+    let question = asking(&[("a", "A"), ("b", "B")], true);
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    // Nothing opened yet: the detail shows the first row.
+    assert_eq!(data.open, None);
+    assert_eq!(data.selected().as_deref(), Some(question.request_id.as_str()));
+    data.toggle_choice(&question.request_id, "b");
+    assert_eq!(data.open.as_deref(), Some(question.request_id.as_str()));
+    assert_eq!(data.picked(), ["b".to_string()]);
 }
 
 #[test]

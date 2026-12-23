@@ -41,7 +41,7 @@ impl App {
     }
 
     /// True when the choices are held for the Undo window.
-    fn hold_owner_inbox_choices(&self, id: &str, choice_ids: Vec<String>, other: Option<String>) -> bool {
+    pub(super) fn hold_owner_inbox_choices(&self, id: &str, choice_ids: Vec<String>, other: Option<String>) -> bool {
         let now = chrono::Utc::now();
         let ok = !choice_ids.is_empty()
             && self.with_state(|state| {
@@ -63,8 +63,8 @@ impl App {
     }
 
     /// Ticks or unticks a choice of the open multi-select question.
-    pub(super) fn toggle_owner_inbox_choice(&self, choice_id: &str) {
-        self.update_state(|state| state.owner_inbox.toggle_choice(choice_id));
+    pub(super) fn toggle_owner_inbox_choice(&self, id: &str, choice_id: &str) {
+        self.update_state(|state| state.owner_inbox.toggle_choice(id, choice_id));
         self.render_owner_inbox();
     }
 }

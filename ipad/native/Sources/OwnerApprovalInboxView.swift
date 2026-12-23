@@ -615,7 +615,8 @@ private struct OwnerAnswerControls: View {
                 Button { send(answer); if words != nil { text = "" } } label: { Text("Submit").frame(maxWidth: .infinity, minHeight: 36) }
                     .buttonStyle(.borderedProminent).disabled(picked.isEmpty || !permitted(answer))
                     .accessibilityIdentifier("Submit choices")
-                if item.allow_other { field("Or type another answer") }
+                // Words sent beside ticks go with them, as Submit sends them.
+                if item.allow_other { field("Or type another answer", ticked: picked.isEmpty ? nil : answer) }
             case .open:
                 field("Type your answer")
             case .unavailable:
@@ -656,9 +657,9 @@ private struct OwnerAnswerControls: View {
         }.buttonStyle(.plain).foregroundStyle(ink).background(fill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             .disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
-    @ViewBuilder private func field(_ prompt: String) -> some View {
+    @ViewBuilder private func field(_ prompt: String, ticked: OwnerQuestionStyle.Answer? = nil) -> some View {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let answer = OwnerQuestionStyle.Answer(label: typed, text: typed, choiceIDs: nil)
+        let answer = ticked ?? OwnerQuestionStyle.Answer(label: typed, text: typed, choiceIDs: nil)
         TextField(prompt, text: $text, axis: .vertical).lineLimit(2...8).padding(14)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityIdentifier("Owner question answer")
