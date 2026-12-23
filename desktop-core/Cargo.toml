@@ -29,7 +29,14 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main e7e3348: #2523 (a question's inbox items stay with the account they were
+# main d4936b3: #2540 (words an owner types beside ticked choices reach the
+# session), #2522 (model and reasoning effort for every natively spawned
+# harness), #2525 (Relay Connect rooms made through MCP are followed), #2527
+# (Codex guardian review threads are recognized), #2528 (relay init --tools
+# leaves Devin's config alone unless Devin is selected), #2537 (`relay auth
+# lease` lends short-lived provider credentials) and #2524, #2530, #2534,
+# #2535 and #2539 (Antigravity chats are told apart), over
+# e7e3348: #2523 (a question's inbox items stay with the account they were
 # filed under, and a restart cancels the ones nobody can answer any more) and
 # #2518 (a spawn can name its model and reasoning effort), over
 # 29501fc: #2521 (owner-inbox follow-ups: lost filings are found and
@@ -111,7 +118,7 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e7e3348f8e7f6e7cd9580a464b20773f17152ffa", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "d4936b3195c9666d6e659cdbe2bf0dd70b0d5a5b", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

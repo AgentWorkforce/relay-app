@@ -37,7 +37,14 @@ gtk = ["dep:gtk4", "dep:ksni"]
 [dependencies]
 unicode-normalization = "0.1"
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main e7e3348: #2523 (a question's inbox items stay with the account they were
+# main d4936b3: #2540 (words an owner types beside ticked choices reach the
+# session), #2522 (model and reasoning effort for every natively spawned
+# harness), #2525 (Relay Connect rooms made through MCP are followed), #2527
+# (Codex guardian review threads are recognized), #2528 (relay init --tools
+# leaves Devin's config alone unless Devin is selected), #2537 (`relay auth
+# lease` lends short-lived provider credentials) and #2524, #2530, #2534,
+# #2535 and #2539 (Antigravity chats are told apart), over
+# e7e3348: #2523 (a question's inbox items stay with the account they were
 # filed under, and a restart cancels the ones nobody can answer any more) and
 # #2518 (a spawn can name its model and reasoning effort), over
 # 29501fc: #2521 (owner-inbox follow-ups: lost filings are found and
@@ -109,7 +116,7 @@ unicode-normalization = "0.1"
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e7e3348f8e7f6e7cd9580a464b20773f17152ffa", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "d4936b3195c9666d6e659cdbe2bf0dd70b0d5a5b", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

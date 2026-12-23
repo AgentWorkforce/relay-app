@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=e7e3348f8e7f6e7cd9580a464b20773f17152ffa#e7e3348f8e7f6e7cd9580a464b20773f17152ffa"
+source = "git+https://github.com/AgentWorkforce/relay?rev=d4936b3195c9666d6e659cdbe2bf0dd70b0d5a5b#d4936b3195c9666d6e659cdbe2bf0dd70b0d5a5b"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -141,6 +141,7 @@ dependencies = [
  "url",
  "windows-sys 0.60.2",
  "xattr",
+ "zeroize",
 ]
 
 [[package]]
