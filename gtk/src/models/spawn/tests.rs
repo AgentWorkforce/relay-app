@@ -125,7 +125,7 @@ fn opencode_is_drawn_from_its_descriptor() {
     assert_eq!(spawn_full_access_title(&opencode), "OpenCode: full access");
     assert_eq!(
         spawn_full_access_detail(&opencode),
-        "Spawned OpenCode runs with every permission set to allow. Off lets it read and edit files in its folder and refuses everything else, shell commands included."
+        "Spawned OpenCode runs with every permission set to allow. Off allows file work in its folder and questions in the owner's Agent Relay inbox."
     );
     assert!(spawn_full_access(None, &opencode));
     let descriptors = core_descriptors();
