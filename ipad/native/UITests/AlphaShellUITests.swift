@@ -1,14 +1,16 @@
 import XCTest
 
 final class AlphaShellUITests: XCTestCase {
-    func testNativeSignInKeepsAllFourTabsLive() {
+    func testNativeSignInKeepsAllFourTabsLive() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset",
                                "-RelayUITestNativeFullSession", "-RelayUITestOwnerApprovals"]
         app.launch()
         let receipt = app.staticTexts["Native session bootstrap"]
-        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20))
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
         XCTAssertTrue(receipt.exists)
         XCTAssertTrue(receipt.label.contains("start token whoami resolve messaging"), receipt.label)
         XCTAssertTrue(receipt.label.contains("kind=ios_native paired=true"), receipt.label)
@@ -31,13 +33,15 @@ final class AlphaShellUITests: XCTestCase {
         }
     }
 
-    func testInboxProseHasShortHeadlineAndReadableParagraphs() {
+    func testInboxProseHasShortHeadlineAndReadableParagraphs() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset",
                                "-RelayUITestNativeFullSession", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerProse"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20))
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
         openDrawer(app)
         app.buttons["Inbox"].firstMatch.tap()
         let headline = app.staticTexts["Owner prompt headline huq_fixturequestion"]

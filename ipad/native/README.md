@@ -115,6 +115,9 @@ its original identity and appearance. Staging Debug defines both `DEBUG` and
 `RELAY_STAGING`, including the offline simulator fixtures. The Alpha scheme's
 test action selects its drawer/Sessions and owner Inbox UI cases; production
 keeps its existing UI cases, and Alpha-only cases skip there.
+Mobile CI runs the production scheme. To run Alpha-only classes under the Alpha
+scheme, dispatch Mobile CI with `staging-alpha-ui-tests` set, for example
+`AlphaShellUITests`; that step fails if a selected test skips or none runs.
 
 The alpha signs in at `https://app.public-staging.agentrelay.com` and calls
 `https://api.public-staging.agentrelay.com/cloud/api/v1`. Relaycast's origin comes

@@ -22,6 +22,14 @@ on:
         type: string
         required: false
         default: ''
+      staging-alpha-ui-tests:
+        description: >-
+          Comma-separated AgentRelayUITests classes to run under the
+          AgentRelayiPadStagingAlpha scheme, for example AlphaShellUITests.
+          The step fails if any selected test skips or none runs.
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -60,24 +68,30 @@ jobs:
       - name: Validate extra UI test classes
         id: extra
         env:
-          # Empty on push and pull_request; only a manual dispatch sets it.
+          # Empty on push and pull_request; only a manual dispatch sets them.
           EXTRA_UI_TESTS: ${{ inputs.extra-ui-tests }}
+          STAGING_ALPHA_UI_TESTS: ${{ inputs.staging-alpha-ui-tests }}
         run: |
-          classes=()
-          IFS=',' read -r -a extra_classes <<< "${EXTRA_UI_TESTS:-}"
-          for raw in "${extra_classes[@]}"; do
-            class="${raw//[[:space:]]/}"
-            if [ -z "$class" ]; then
-              continue
-            fi
-            if ! [[ "$class" =~ ^[A-Za-z0-9_]+$ ]]; then
-              echo "::error::extra-ui-tests entry '$class' is not a test class name (letters, digits and _ only)"
-              exit 1
-            fi
-            classes+=("$class")
-          done
-          # Only validated class names reach the output.
-          (IFS=','; echo "classes=${classes[*]}") >> "$GITHUB_OUTPUT"
+          validate() {
+            local input="$1" output="$2" raw class
+            local classes=()
+            IFS=',' read -r -a entries <<< "${3:-}"
+            for raw in "${entries[@]}"; do
+              class="${raw//[[:space:]]/}"
+              if [ -z "$class" ]; then
+                continue
+              fi
+              if ! [[ "$class" =~ ^[A-Za-z0-9_]+$ ]]; then
+                echo "::error::$input entry '$class' is not a test class name (letters, digits and _ only)"
+                exit 1
+              fi
+              classes+=("$class")
+            done
+            # Only validated class names reach the output.
+            (IFS=','; echo "$output=${classes[*]}") >> "$GITHUB_OUTPUT"
+          }
+          validate extra-ui-tests classes "${EXTRA_UI_TESTS:-}"
+          validate staging-alpha-ui-tests alpha_classes "${STAGING_ALPHA_UI_TESTS:-}"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -225,6 +239,57 @@ jobs:
             "${only_testing[@]}" \
             CODE_SIGNING_ALLOWED=NO
 
+      # Alpha-only UI (the Orchestrator shell, the build label) is compiled
+      # into the Staging Alpha scheme alone, so these classes skip under
+      # AgentRelayiPad. Only a manual dispatch that names classes runs this
+      # step; it builds the Staging Debug app on the iPhone simulator and
+      # fails if a selected test skips or no test runs at all.
+      - name: Test the Staging Alpha shell
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && steps.extra.outputs.alpha_classes != '' }}
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+          ALPHA_UI_CLASSES: ${{ steps.extra.outputs.alpha_classes }}
+        run: |
+          only_testing=()
+          IFS=',' read -r -a alpha_classes <<< "$ALPHA_UI_CLASSES"
+          for class in "${alpha_classes[@]}"; do
+            only_testing+=("-only-testing:AgentRelayUITests/$class")
+          done
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          status=0
+          xcodebuild test \
+            -project ipad/native/AgentRelayiPad.xcodeproj \
+            -scheme AgentRelayiPadStagingAlpha \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MobileStagingAlpha.xcresult" \
+            -parallel-testing-enabled NO \
+            -skipPackagePluginValidation \
+            "${only_testing[@]}" \
+            CODE_SIGNING_ALLOWED=NO || status=$?
+          if [ ! -d "$RUNNER_TEMP/MobileStagingAlpha.xcresult" ]; then
+            echo "::error::Staging Alpha UI tests produced no result bundle"
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary \
+            --path "$RUNNER_TEMP/MobileStagingAlpha.xcresult" > "$RUNNER_TEMP/MobileStagingAlpha-summary.json"
+          python3 - "$RUNNER_TEMP/MobileStagingAlpha-summary.json" <<'PY'
+          import json, sys
+          summary = json.load(open(sys.argv[1]))
+          total = summary.get("totalTestCount", 0)
+          passed = summary.get("passedTests", 0)
+          failed = summary.get("failedTests", 0)
+          skipped = summary.get("skippedTests", 0)
+          print(f"Staging Alpha UI tests: total={total} passed={passed} failed={failed} skipped={skipped}")
+          if total == 0:
+              print("::error::No Staging Alpha UI test ran; check the class names")
+              sys.exit(1)
+          if skipped:
+              print(f"::error::{skipped} Staging Alpha UI test(s) skipped; under this scheme they must run")
+              sys.exit(1)
+          PY
+          exit "$status"
+
       # The sidebar toggle exists only at iPad width, so its UI test runs on
       # an iPad simulator, from the same build, after the iPhone tests.
       - name: Select an available iPad simulator
@@ -344,7 +409,7 @@ jobs:
               --output-path "$RUNNER_TEMP/$1-attachments" || return 1
           }
           failed=0
-          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit; do
+          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit MobileStagingAlpha; do
             if [ -d "$RUNNER_TEMP/$bundle.xcresult" ]; then
               export_attachments "$bundle" || failed=1
             fi
@@ -368,7 +433,7 @@ jobs:
             fi
           }
           failed=0
-          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit; do
+          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit MobileStagingAlpha; do
             if [ -d "$RUNNER_TEMP/$bundle.xcresult" ]; then
               export_diagnostics "$bundle" || failed=1
             fi
@@ -398,5 +463,10 @@ jobs:
             ${{ runner.temp }}/MobileStagingUnit-attachments
             ${{ runner.temp }}/MobileStagingUnit-diagnostics
             ${{ runner.temp }}/MobileStagingUnit-console.json
+            ${{ runner.temp }}/MobileStagingAlpha.xcresult
+            ${{ runner.temp }}/MobileStagingAlpha-summary.json
+            ${{ runner.temp }}/MobileStagingAlpha-attachments
+            ${{ runner.temp }}/MobileStagingAlpha-diagnostics
+            ${{ runner.temp }}/MobileStagingAlpha-console.json
           if-no-files-found: ignore
           retention-days: 7
