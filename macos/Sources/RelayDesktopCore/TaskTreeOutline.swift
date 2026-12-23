@@ -192,21 +192,27 @@ public enum TaskTreeOutline {
             agentEndpoint: endpoint(root), sessionID: root.sessionId, sessionSource: root.sessionSource,
             group: id, dimmed: isWaiting(accessory)
         )
-        let owner = TaskTreeRow(
-            id: "\(id)|agent:\(root.id)", kind: .agent, depth: 1, title: root.ownerAgentName ?? unassigned,
-            detail: nil, trailing: nil, accessory: nil, agentEndpoint: endpoint(root),
-            sessionID: root.sessionId, sessionSource: root.sessionSource, group: id, dimmed: root.ownerAgentName == nil
-        )
-        return TaskTreeGroup(id: id, heading: heading, rows: [owner] + agentRows(root.children, depth: 1, group: id),
-                             collapsedByDefault: collapsed)
+        // A task nobody owns yet has no agent row: "Unassigned" is not an agent.
+        let owner = root.ownerAgentName.map { name in
+            TaskTreeRow(
+                id: "\(id)|agent:\(root.id)", kind: .agent, depth: 1, title: name,
+                detail: nil, trailing: nil, accessory: nil, agentEndpoint: endpoint(root),
+                sessionID: root.sessionId, sessionSource: root.sessionSource, group: id, dimmed: false
+            )
+        }
+        let rows = (owner.map { [$0] } ?? []) + agentRows(root.children, depth: 1, group: id)
+        return TaskTreeGroup(id: id, heading: heading, rows: rows, collapsedByDefault: collapsed)
     }
 
     private static func agentRows(_ nodes: [TaskTreeNode], depth: Int, group: String) -> [TaskTreeRow] {
         nodes.flatMap { node -> [TaskTreeRow] in
             let accessory = TaskTreeAccessory.of(node)
+            // A sub-task nobody owns yet shows as the task itself, not as an agent.
+            let owned = node.ownerAgentName != nil
             let row = TaskTreeRow(
-                id: "\(group)|agent:\(node.id)", kind: .agent, depth: depth, title: node.ownerAgentName ?? unassigned,
-                detail: node.title, trailing: nil, accessory: accessory, agentEndpoint: endpoint(node),
+                id: "\(group)|agent:\(node.id)", kind: owned ? .agent : .task, depth: depth,
+                title: node.ownerAgentName ?? node.title, detail: owned ? node.title : nil, trailing: nil,
+                accessory: accessory, agentEndpoint: endpoint(node),
                 sessionID: node.sessionId, sessionSource: node.sessionSource, group: group, dimmed: isWaiting(accessory)
             )
             return [row] + agentRows(node.children, depth: depth + 1, group: group)

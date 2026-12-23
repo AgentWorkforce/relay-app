@@ -124,8 +124,8 @@ fn by_task_heads_each_active_root_with_its_owner_then_its_sub_agents() {
     );
     assert_eq!(docs.rows[0].accessory, None);
     let audit = &groups[2];
-    assert_eq!(audit.rows[0].title, UNASSIGNED);
-    assert!(audit.rows[0].dimmed);
+    // A task nobody owns has no "Unassigned" agent row.
+    assert!(audit.rows.is_empty());
     // An unmanaged root has no orchestrator line.
     assert_eq!(groups[4].heading.detail, None);
     assert!(groups[5].collapsed_by_default);
