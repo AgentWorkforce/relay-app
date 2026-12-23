@@ -2117,8 +2117,15 @@ Linux and Windows keep the single-open-conversation requirement for MCP calls;
 with several conversations open, chat verification is reported unavailable.
 The session socket's `agent-relay-probe` commands on macOS and Linux identify
 the caller from its live command witness even when a sibling turn has grown
-past the former 256 KiB transcript window. On Windows, socket calls still
-require one open conversation.
+past the former 256 KiB transcript window. Another chat's command stops
+blocking the caller once it exits or moves to the background. On Windows, PowerShell socket
+commands identify their chat from the recorded command and process start time
+while several conversations are open. A foreground command in another chat
+can still make the caller ambiguous; a command moved to the background does not.
+This Windows witness is not an attestation from Antigravity. A chat deliberately
+trying to deceive Relay could impersonate another chat while that chat has a
+command starting, then read or send messages as that chat. Closing that window
+requires Antigravity to attest the command's origin.
 
 **Settings → Providers** lists the providers and their current configuration and shared
 authentication status. **Check health** refreshes the checks. **Install**,
