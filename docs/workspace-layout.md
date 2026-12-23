@@ -2117,8 +2117,19 @@ Linux and Windows keep the single-open-conversation requirement for MCP calls;
 with several conversations open, chat verification is reported unavailable.
 The session socket's `agent-relay-probe` commands on macOS and Linux identify
 the caller from its live command witness even when a sibling turn has grown
-past the former 256 KiB transcript window. On Windows, socket calls still
-require one open conversation.
+past the former 256 KiB transcript window. Another chat's command stops
+blocking the caller once it exits or moves to the background. On Windows,
+Windows PowerShell commands in the Antigravity app identify their chat from
+the recorded command and process start time while several conversations are
+open. While another chat has a command that has not finished or moved to the
+background, or an unfinished tool step or workflow, Agent Relay may refuse
+the call. A chat, hook, MCP server or other program running as you that sets
+out to deceive Relay could act as another chat, reading and sending messages
+as it, from when that chat's command is recorded as running until it exits or
+moves to the background. Antigravity does not attest which chat started a
+command. Antigravity runs each command in its sandbox first, where Relay
+commands cannot connect; it can then ask to run the command again outside
+the sandbox.
 
 **Settings → Providers** lists the providers and their current configuration and shared
 authentication status. **Check health** refreshes the checks. **Install**,

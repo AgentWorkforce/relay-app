@@ -28,8 +28,12 @@ test-site = []
 service-callers-dev-attest = []
 
 [dependencies]
-# Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
+# Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
+# 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
+# 40c8438: #2528 (CLI-managed Devin question hook), f5ba2d6: #2534
+# (background Antigravity commands), and 9a19778: #2527 (Codex Guardian
+# review threads), over relay main 74aec4b: #2386 (fresh Codex chats use
+# Relay MCP for their first join;
 # renamed chats link with their original registered address), over
 # e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
 # main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
@@ -96,11 +100,14 @@ service-callers-dev-attest = []
 # (sdk_owners_wait_for_native_input_while_peers_keep_the_inbox,
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
-# 540954b (#2418) sends the owner's fresh DM to a person-opened Antigravity
-# chat through its hook inbox instead of refusing it (delivery/session_text/
+# 9f4ea00 (#2535) identifies the Windows Antigravity chat that started a
+# trusted PowerShell command while other chats remain open; f5ba2d6 stops a
+# background command from blocking another chat. 540954b (#2418) sends the
+# owner's fresh DM to a person-opened Antigravity chat through its hook inbox
+# instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "01af78d66cfc8c7173bc8e6fcf3296f2f1f7eeb9", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9f4ea0036197b8d35086a3ba72106ba937c7b1d1", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
