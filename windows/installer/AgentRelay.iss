@@ -240,14 +240,16 @@ begin
 end;
 
 { Ends the programs running from the install root that Filter, a PowerShell
-  condition on $_ (a Win32_Process), holds for. Script runs first and may
-  set variables Filter uses. }
+  condition on $_ (a Win32_Process), holds for, and waits up to 15 seconds
+  for them to exit, so the files they ran from are free before Setup writes
+  or removes them. Script runs first and may set variables Filter uses. }
 procedure StopWhere(Script: String; Filter: String);
 begin
   PowerShell('$root = ' + PsQuote(InstallRoot) + '; ' + Script +
-    'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
+    '$ended = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
     '$_.ExecutablePath.ToLower().StartsWith($root) -and ' + Filter + ' } | ' +
-    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }');
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }); ' +
+    'if ($ended) { Wait-Process -Id $ended -Timeout 15 -ErrorAction SilentlyContinue }');
 end;
 
 { Ends the Agent Relay programs running from the install root: the window
@@ -268,21 +270,22 @@ begin
     'if ($task -and $task.State -eq ''Running'') { exit 10 }; exit 0') = 10;
 end;
 
-{ Ends what an upgrade replaces, from the install root: the window
-  (agent-relay.exe without --headless), every gdbus.exe, and the core
-  (agent-relay.exe --headless) and agent-relay-probe.exe of every version
-  but this Setup's own. A window ended by force records no core left
-  running, and nothing on Windows restarts a core that exits, so a core of
-  the old version left serving would be the one the new window attaches
-  to. }
+{ Ends what an upgrade replaces, from the install root: the window, the
+  core (agent-relay.exe, with --headless or without), every
+  agent-relay-probe.exe and every gdbus.exe, of every version. A window
+  ended by force records no core left running, and nothing on Windows
+  restarts a core that exits, so a core of the old version left serving
+  would be the one the new window attaches to. This Setup's own version
+  folder is included: an in-app update may have installed this version
+  there and started it already, and Setup writes every file in that folder.
+  Restart Manager cannot close a core or probe, which have no window, so one
+  left running there holds its files and Setup rolls back. A logon task
+  ended here is started again by RepointTask. }
 procedure StopForUpgrade;
 begin
-  StopWhere('$own = ' + PsQuote(Lowercase(AddBackslash(ExpandConstant('{app}')))) + '; ',
-    '(($_.Name -ieq ''agent-relay.exe'' -and $_.CommandLine -notmatch ''--headless'') -or ' +
-    '$_.Name -ieq ''gdbus.exe'' -or ' +
-    '(-not $_.ExecutablePath.ToLower().StartsWith($own) -and ' +
-    '($_.Name -ieq ''agent-relay-probe.exe'' -or ' +
-    '($_.Name -ieq ''agent-relay.exe'' -and $_.CommandLine -match ''--headless''))))');
+  StopWhere('',
+    '($_.Name -ieq ''agent-relay.exe'' -or $_.Name -ieq ''agent-relay-probe.exe'' -or ' +
+    '$_.Name -ieq ''gdbus.exe'')');
 end;
 
 { The product a Setup install already here was made by, when it is not
