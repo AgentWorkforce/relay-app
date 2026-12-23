@@ -916,6 +916,7 @@ other in the same commit:
 | `MainWindowView.swift` (sessions), `SessionsTable.swift`, `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
 | `MessageSheet.swift` | `gtk/src/ui/messages.rs` |
 | `AgentTasksPage.swift`, `RelayDesktopCore/TaskTreeOutline.swift` (the Agents page, `tasks.tree`) | `gtk/src/ui/agents_page.rs`, `gtk/src/models/task_tree.rs` |
+| `RelayDesktopCore/PreviewTabs.swift` (stable builds hide the header's Chat and Agents tabs; `-beta.N` and development builds show them) | `gtk/src/models/preview_tabs.rs` (the header's Agents tab) |
 | `SettingsView.swift`, `AboutView.swift` | `gtk/src/ui/settings_page.rs`; About's build identity (`BuildIdentitySection`): `gtk/src/ui/settings_build_identity.rs` |
 | `SignInView.swift`, `AppModel.swift` (sign-in, links) | `gtk/src/ui/app.rs`, `gtk/src/ui/app/links.rs` |
 | `MenuPanelView.swift` | `gtk/src/ui/tray.rs` |
