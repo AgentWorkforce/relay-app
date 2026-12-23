@@ -191,28 +191,15 @@ pub(crate) async fn registered_copilot() -> anyhow::Result<Fixture> {
 }
 
 #[tokio::test]
-async fn first_verified_join_does_not_issue_an_mcp_ticket_if_registration_fails(
-) -> anyhow::Result<()> {
+async fn first_verified_join_does_not_issue_an_mcp_ticket_if_registration_fails() -> anyhow::Result<()> {
     let f = fixture_with(|_| Arc::new(CopilotDirectory));
     f.core.rediscover_workspace();
-    f.negotiate(json!({"native_session_identity":1,"copilot_session_attestation":1}))
-        .await;
+    f.negotiate(json!({"native_session_identity":1,"copilot_session_attestation":1})).await;
     let request = hook_request("agentrelay-join_relay", json!({}))?;
-    let error = f
-        .outbound
-        .handle(
-            IN_REGISTERED,
-            agent_relay_node::relay::peer::current_uid(),
-            &request,
-        )
-        .await
-        .unwrap_err();
+    let error = f.outbound.handle(IN_REGISTERED, agent_relay_node::relay::peer::current_uid(), &request).await.unwrap_err();
     assert_eq!(error.code, "attestation_unavailable");
     let target = Target::new(SessionKind::Copilot, REGISTERED.to_ascii_lowercase());
-    assert!(f
-        .core
-        .store
-        .read(|store| store.registration_for(&target).is_none()));
+    assert!(f.core.store.read(|store| store.registration_for(&target).is_none()));
     Ok(())
 }
 /// The fixture with a Cursor chat registered under `REGISTERED` and Cloud
@@ -298,15 +285,9 @@ async fn joins_refuse_another_name_and_sign_matching_or_absent_names_without_des
 ) -> anyhow::Result<()> {
     let f = registered_copilot().await?;
     let uid = agent_relay_node::relay::peer::current_uid();
-    let address = f.core.store.read(|store| {
-        store
-            .registration_for(&Target::new(
-                SessionKind::Copilot,
-                REGISTERED.to_ascii_lowercase(),
-            ))
-            .unwrap()
-            .current_address(&f.core.machine_prefix)
-    });
+    let address = f.core.store.read(|store| store.registration_for(&Target::new(
+        SessionKind::Copilot, REGISTERED.to_ascii_lowercase())).unwrap()
+        .current_address(&f.core.machine_prefix));
     let refused = hook_request(
         "agentrelay-join_relay",
         json!({"name":"another-chat","description":"must not rename"}),
@@ -410,28 +391,12 @@ async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registration
     Ok(())
 }
 
-async fn before_with_budget(
-    f: &Fixture,
-    request: &Request,
-    budget: Duration,
-) -> Result<Value, OutboundError> {
-    let account = f
-        .core
-        .plugins
-        .account
-        .as_ref()
-        .unwrap()
-        .clone()
-        .as_any()
-        .downcast::<crate::account::Account>()
-        .unwrap();
+async fn before_with_budget(f: &Fixture, request: &Request, budget: Duration) -> Result<Value, OutboundError> {
+    let account = f.core.plugins.account.as_ref().unwrap().clone().as_any()
+        .downcast::<crate::account::Account>().unwrap();
     crate::copilot_attestation::route_with_presence_budget(
-        &f.outbound,
-        account,
-        IN_REGISTERED,
+        &f.outbound, account, IN_REGISTERED,
         agent_relay_node::relay::peer::current_uid(),
-        serde_json::from_slice(&request.body).unwrap(),
-        budget,
-    )
-    .await
+        serde_json::from_slice(&request.body).unwrap(), budget,
+    ).await
 }

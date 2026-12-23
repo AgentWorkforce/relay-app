@@ -413,14 +413,12 @@ fn task_group(root: &TaskTreeNode) -> TaskTreeGroup {
         session_source: root.session_source.clone(),
         group: id.clone(),
     };
-    let owner = TaskTreeRow {
+    // A task nobody owns yet has no agent row: "Unassigned" is not an agent.
+    let owner = root.owner_agent_name.as_ref().map(|name| TaskTreeRow {
         id: format!("{id}|agent:{}", root.id),
         kind: TaskTreeRowKind::Agent,
         depth: 1,
-        title: root
-            .owner_agent_name
-            .clone()
-            .unwrap_or_else(|| UNASSIGNED.into()),
+        title: name.clone(),
         detail: None,
         trailing: None,
         accessory: None,
@@ -428,9 +426,9 @@ fn task_group(root: &TaskTreeNode) -> TaskTreeGroup {
         session_id: root.session_id.clone(),
         session_source: root.session_source.clone(),
         group: id.clone(),
-        dimmed: root.owner_agent_name.is_none(),
-    };
-    let mut rows = vec![owner];
+        dimmed: false,
+    });
+    let mut rows: Vec<TaskTreeRow> = owner.into_iter().collect();
     rows.extend(agent_rows(&root.children, 1, &id));
     TaskTreeGroup {
         id,
@@ -445,15 +443,18 @@ fn agent_rows(nodes: &[TaskTreeNode], depth: usize, group: &str) -> Vec<TaskTree
         .iter()
         .flat_map(|node| {
             let accessory = TaskTreeAccessory::of(node);
+            // A sub-task nobody owns yet shows as the task itself, not as an agent.
+            let owner = node.owner_agent_name.as_ref();
             let mut rows = vec![TaskTreeRow {
                 id: format!("{group}|agent:{}", node.id),
-                kind: TaskTreeRowKind::Agent,
+                kind: if owner.is_some() {
+                    TaskTreeRowKind::Agent
+                } else {
+                    TaskTreeRowKind::Task
+                },
                 depth,
-                title: node
-                    .owner_agent_name
-                    .clone()
-                    .unwrap_or_else(|| UNASSIGNED.into()),
-                detail: Some(node.title.clone()),
+                title: owner.unwrap_or(&node.title).clone(),
+                detail: owner.map(|_| node.title.clone()),
                 trailing: None,
                 dimmed: accessory.is_waiting(),
                 accessory: Some(accessory),

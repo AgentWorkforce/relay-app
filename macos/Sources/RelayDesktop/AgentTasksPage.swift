@@ -228,14 +228,17 @@ private struct TaskTreeHeadingRow: View {
             .buttonStyle(.plain)
             .disabled(row.kind == .section)
             .help(row.kind == .section ? "" : "Message \(row.title)")
-            Button(action: toggle) {
-                Image(systemName: "chevron.down").zoomFont(size: 11, weight: .semibold)
-                    .rotationEffect(.degrees(folded ? -90 : 0)).foregroundStyle(CloudTheme.secondary)
-                    .zoomFrame(width: 20, height: 20).contentShape(Rectangle())
+            // A task with nothing under it has nothing to fold.
+            if count > 0 {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.down").zoomFont(size: 11, weight: .semibold)
+                        .rotationEffect(.degrees(folded ? -90 : 0)).foregroundStyle(CloudTheme.secondary)
+                        .zoomFrame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(folded ? "Expand \(row.title)" : "Collapse \(row.title)")
+                .help(folded ? "Show \(count) \(count == 1 ? "row" : "rows")" : "Hide")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(folded ? "Expand \(row.title)" : "Collapse \(row.title)")
-            .help(folded ? "Show \(count) \(count == 1 ? "row" : "rows")" : "Hide")
             Spacer(minLength: 8)
             if let accessory = row.accessory { TaskTreeAccessoryView(accessory: accessory) }
             if let trailing = row.trailing {

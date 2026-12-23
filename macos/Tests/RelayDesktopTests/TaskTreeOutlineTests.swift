@@ -58,8 +58,7 @@ final class TaskTreeOutlineTests: XCTestCase {
         XCTAssertEqual(docs.rows.map(\.detail), [nil, "Review the docs removal"])
         XCTAssertEqual(docs.rows.map(\.depth), [1, 1])
         XCTAssertNil(docs.rows[0].accessory)
-        XCTAssertEqual(groups[2].rows.first?.title, "Unassigned")
-        XCTAssertTrue(groups[2].rows.first?.dimmed ?? false)
+        XCTAssertEqual(groups[2].rows, [], "a task nobody owns has no Unassigned agent row")
         XCTAssertNil(groups[4].heading.detail, "an unmanaged task has no orchestrator to name")
     }
 

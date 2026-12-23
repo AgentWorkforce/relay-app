@@ -161,10 +161,7 @@ async fn before_its_first_declaration_a_restarted_core_still_marks_refused_calls
     let f = fixture();
     f.negotiate(serde_json::from_str(ALL).unwrap()).await;
     let identities = Identities::new(f.core.clone());
-    assert!(
-        !identities.claude_async_handoff(),
-        "no proof goes out async"
-    );
+    assert!(!identities.claude_async_handoff(), "no proof goes out async");
     assert!(identities.claude_markers_expected());
     f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
         .await
@@ -180,10 +177,7 @@ async fn a_declaration_whose_answer_was_lost_still_gets_markers() {
     let identities = Identities::new(f.core.clone());
     identities.maintain_async_handoff().await;
     assert_eq!(posts(&f), vec![json!({"async_handoff": true})]);
-    assert!(
-        !identities.claude_async_handoff(),
-        "not confirmed: synchronous"
-    );
+    assert!(!identities.claude_async_handoff(), "not confirmed: synchronous");
     *f.cloud.failure.lock().unwrap() = None;
 
     // Cloud may have taken it, so it may wait on this login's calls.
@@ -251,9 +245,7 @@ async fn a_refused_background_proof_is_neither_retried_nor_marked() {
     // The call needs this chat's identity: a marker would let Cloud run it
     // without one, so Cloud's wait ends it instead.
     assert!(
-        posts(&f)
-            .iter()
-            .all(|body| body.get("unattested").is_none()),
+        posts(&f).iter().all(|body| body.get("unattested").is_none()),
         "a refused proof is not followed by a marker"
     );
 }

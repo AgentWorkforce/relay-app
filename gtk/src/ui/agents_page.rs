@@ -274,7 +274,12 @@ impl App {
             app.render_agents();
         });
         if let Some(chevron) = heading.last_child() {
-            chevron.add_controller(toggle);
+            // A task with nothing under it has nothing to fold.
+            if group.rows.is_empty() {
+                heading.remove(&chevron);
+            } else {
+                chevron.add_controller(toggle);
+            }
         }
         page.body.append(&heading);
         if !open {
