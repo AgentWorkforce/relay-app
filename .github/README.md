@@ -27,7 +27,8 @@ Direct Desktop CI runs can override these defaults for trusted checks.
 Changes, Shell scripts, Probe, compatibility gates and snapshot evidence use
 `CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
 `CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
-matrix keeps its native Ubuntu 24.04 runners. For macOS arm64,
+matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
+`CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
 `CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
 and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests. Unset overrides
 fall back to the table above. Fork checks and public source checks stay
@@ -44,8 +45,8 @@ Desktop Release's own Windows jobs, which build and sign the installers, keep
 `CI_WINDOWS_RUNNER`.
 
 Keep GTK app builds on Ubuntu 22.04: its GTK 4.6 is the supported minimum.
-Each architecture builds and tests natively. Standalone probe CI uses Ubuntu
-24.04 with Zig targeting glibc 2.34. Do not point an ARM variable at an x64
+Each architecture builds and tests natively. Standalone probe CI uses the general Linux
+runners with Zig targeting glibc 2.34. Do not point an ARM variable at an x64
 runner or use the general Ubuntu 24.04 variable for GTK builds.
 
 Set a variable under repository Settings → Secrets and variables → Actions →
@@ -92,7 +93,9 @@ GitHub's run metadata and the run's `desktop-ci-evidence-<attempt>` artifact.
 The producer records proof only after every selected native lane and completion
 gate succeeds, on both architectures with the ordinary CI inputs. Main requires
 that proof to cover every lane its own last-green comparison selects, including
-Linux integration and packaging, with identical runner matrices. It checks the
+Linux integration and packaging, with identical runner matrices. Evidence
+includes the shared Shell and Probe label and both macOS runner labels per
+architecture. Missing or changed labels force a fresh run. It checks the
 same repository, workflow, snapshot SHA, successful run and latest run attempt
 independently through the Actions API. Deleted snapshot branches are irrelevant.
 

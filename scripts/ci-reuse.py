@@ -53,6 +53,14 @@ def matrices(raw):
     for rows in result.values():
         if not isinstance(rows, list) or {row["arch"] for row in rows} != {"arm64", "x64"} or len(rows) != 2:
             raise ValueError("evidence needs both architectures on every platform")
+    # Shell and Probe share one label. macOS packaging and Swift use
+    # runner, while core tests use core_runner on each architecture.
+    result["linux-checks-runner"] = raw["linux-checks-runner"]
+    labels = [result["linux-checks-runner"]]
+    for row in result["macos-matrix"]:
+        labels.extend((row["runner"], row["core_runner"]))
+    if not all(isinstance(label, str) and label.strip() for label in labels):
+        raise ValueError("missing effective check runner")
     return result
 
 
@@ -161,6 +169,7 @@ def main(argv=None):
         raw = json.loads(os.environ["SELECTION_JSON"])
         runner_outputs = json.loads(os.environ["MATRICES_JSON"])
         raw.update({key: runner_outputs[name] for key, name in zip(MATRICES, ("macos", "linux", "linux_probe", "windows"))})
+        raw["linux-checks-runner"] = runner_outputs["linux_checks"]
         run_id = find(repo, tree, raw, lambda path: command("gh", "api", path))
         if run_id is not None:
             url = f"https://github.com/{repo}/actions/runs/{run_id}"
