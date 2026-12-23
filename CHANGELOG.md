@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: session uploads no longer get stuck on sites that take direct uploads only.** When a batch could not go straight to the upload inbox, or was retried after part of it was accepted, Agent Relay posted it to a route those sites do not have, and the batch stayed blocked even after **Retry**. It now sends what is left of the batch as a direct upload, or waits and tries direct again later.
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.
 
 - **macOS, Linux and Windows: provider setup explains when Agent Relay needs a fresh app sign-in.** When the hosted service requires a verified desktop login, the provider shows the sign-in action instead of a generic authorization error.
