@@ -415,6 +415,13 @@ extension OwnerApprovalServing {
     /// The next card can always be decided. A routine decision still in its window is sent at
     /// once; a gated one waiting for its Review goes back to the list unsent (see `decide`).
     var canDecide: Bool { !needsRefresh && supportsDecisions && (review == nil || held != nil) }
+    /// The prepared card of a gated decision that only its Review can send. The Inbox opens
+    /// that Review as soon as this is set: left in the toast, the swiped card would wait
+    /// unsent and come back with the next swipe.
+    var awaitingReview: Review? {
+        guard let held, held.needsConfirmation, let review, review.card.request.id == held.item.id else { return nil }
+        return review
+    }
     var undoWindow: Duration
     private var running: Held?
     private var tail: Task<Void, Never>?

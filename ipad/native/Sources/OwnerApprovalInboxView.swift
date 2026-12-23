@@ -113,6 +113,15 @@ struct OwnerApprovalInboxView: View {
             OwnerWhyView(item: item, routes: routes) { opening = $0; why = nil }
         }
         .onChange(of: inbox.review?.id) { _, id in if id == nil { reviewing = false } }
+        // A swiped gated card goes straight to its Review, so it is confirmed or comes back
+        // visibly instead of waiting unsent in the toast.
+        .task(id: inbox.awaitingReview?.id) {
+            guard inbox.awaitingReview != nil else { return }
+            // Let a details or answer sheet that just closed finish leaving first.
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, inbox.awaitingReview != nil else { return }
+            reviewing = true
+        }
         .onChange(of: scenePhase) { _, phase in
             // A passing alert leaves a typed reply alone; leaving the app closes it.
             if phase == .background { why = nil }
@@ -674,7 +683,7 @@ private struct OwnerChoiceLabel: View {
     }
 }
 
-/// The last decision, still unsent: a few seconds to take it back. Gated actions wait here for a review.
+/// The last decision, still unsent: a few seconds to take it back. A gated one opens its Review on its own.
 private struct OwnerHeldToast: View {
     let held: OwnerApprovalInbox.Held
     let ready: Bool

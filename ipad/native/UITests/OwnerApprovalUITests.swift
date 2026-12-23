@@ -213,12 +213,19 @@ final class OwnerApprovalUITests: XCTestCase {
         let app = try open(undo: 1)
         swipe(app, approve: true)
         XCTAssertTrue(app.staticTexts["Approval queued"].waitForExistence(timeout: 5))
+        // The swipe opens its Review on its own; nothing is sent until Confirm.
+        let button = app.buttons["Confirm owner decision"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
         sleep(3)
         report(app, contains: "prepares=1 confirms=0")
-        attach(app, "gated-queued")
-        app.buttons["Review"].tap()
-        XCTAssertTrue(app.buttons["Confirm owner decision"].waitForExistence(timeout: 10))
         attach(app, "gated-confirm")
+        if !button.isHittable { app.swipeUp() }
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        report(app, contains: "prepares=1 confirms=1")
+        // Build 80 left a swiped card in the toast, to come back with the next swipe.
+        XCTAssertFalse(element(app, "Owner request apq_fixtureapproval").exists, "A confirmed card leaves the list")
+        attach(app, "gated-confirmed")
     }
     func testPeekShowsBothSidesWithoutDeciding() throws {
         // The peek is over before the app is idle, so photograph it from another thread.
@@ -308,8 +315,6 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Why open session"].exists)
         app.buttons["Done"].tap()
         swipe(app, approve: true)
-        XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 5))
-        app.buttons["Review"].tap()
         XCTAssertTrue(app.buttons["Confirm owner decision"].waitForExistence(timeout: 10))
         let session = app.buttons["Why open session"]
         for _ in 0..<5 where !session.isHittable { app.swipeUp() }
@@ -326,10 +331,8 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Why open session"].exists)
         XCTAssertFalse(element(app, "Why reply").exists)
     }
+    /// A gated decision opens its Review on its own.
     private func confirm(_ app: XCUIApplication) {
-        let review = app.buttons["Review"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        review.tap()
         let button = app.buttons["Confirm owner decision"]
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         if !button.isHittable { app.swipeUp() }
@@ -339,13 +342,16 @@ final class OwnerApprovalUITests: XCTestCase {
         let app = try open()
         attach(app, "pending-owner-inbox")
         swipe(app, approve: true)
-        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Confirm owner decision"].exists)
-        attach(app, "queued-approval-toast")
-        // Undo cancels the queued capability, without sending a decision.
-        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.staticTexts["Approval queued"].waitForExistence(timeout: 10))
+        let review = app.navigationBars["Queued decision"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        attach(app, "queued-approval-review")
+        // Cancel discards the queued capability, without sending a decision.
+        review.buttons["Cancel"].tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Undo"].exists)
         report(app, contains: "confirms=0")
-        XCTAssertTrue(app.navigationBars["Inbox"].exists, "Undo must keep the current destination while the shared Inbox updates")
+        XCTAssertTrue(app.navigationBars["Inbox"].exists, "Cancel must keep the current destination while the shared Inbox updates")
         XCTAssertFalse(app.navigationBars["Request details"].exists, "A swipe must not also open the detail button beneath it")
         XCTAssertFalse(app.staticTexts["What should your agents do?"].exists)
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
