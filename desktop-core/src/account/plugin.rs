@@ -461,7 +461,11 @@ impl AccountPlugin for Plugin {
         }
         if request.path == "/copilot/hook" {
             let input: serde_json::Value = serde_json::from_slice(&request.body).ok()?;
-            if input["relayEvent"] == "before" {
+            // The core answers Copilot's own question tool: it proves the
+            // caller itself, and no question carries a chat proof.
+            if input["relayEvent"] == "before"
+                && input["toolName"] != agent_relay_node::relay::copilot::QUESTION_TOOL
+            {
                 return Some(Box::pin(crate::copilot_attestation::route(
                     outbound,
                     self.0.clone(),
