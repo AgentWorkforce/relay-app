@@ -107,6 +107,12 @@ final class OwnerInboxModel {
     func holdAnswer(_ id: String) {
         let text = answer
         guard OwnerInbox.answerOK(text), let item = list.item(id), item.kind == .question else { return }
+        // Words sent beside ticked choices go with them, as Submit sends them.
+        if item.multiSelect, item.allowOther, list.open == id, !list.picked.isEmpty {
+            let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if holdChoices(id, list.picked, other: typed) { answer = "" }
+            return
+        }
         sendHeldNow()
         guard let staged = list.hold(id, .answered, answer: text) else { return }
         if answerFor == id { answer = "" }
@@ -209,8 +215,13 @@ final class OwnerInboxModel {
         if holdChoices(id, list.open == id ? list.picked : [], other: other), other != nil { answer = "" }
     }
 
-    /// Ticks or unticks a choice of the open multi-select question.
-    func toggleChoice(_ choiceId: String) { list.toggleChoice(choiceId) }
+    /// Ticks or unticks a choice of the shown multi-select question. The
+    /// detail can show the first row before any row is opened: a tick opens
+    /// it, so the ticks and Submit belong to the question they were made on.
+    func toggleChoice(_ id: String, _ choiceId: String) {
+        if list.open != id { list.open = id }
+        list.toggleChoice(choiceId)
+    }
 
     /// Holds picked choices, shown as their labels then any words typed
     /// beside them. Only ids the question offers are sent, and words only

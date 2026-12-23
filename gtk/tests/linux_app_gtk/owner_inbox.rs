@@ -633,6 +633,37 @@ fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
     case.pump(|case| count(case) == 0);
 }
 
+/// Ticks work on the first question shown before its row is clicked, and
+/// words sent from the field beside ticks go with them, as Submit sends them.
+fn ticks_on_the_first_row_go_with_words_sent_from_the_field(runtime: &tokio::runtime::Runtime) {
+    let mut several = item(Q_BLOCKING, "normal", "2026-12-01T00:00:05Z", "pick-asker");
+    several["choices"] = json!([
+        { "id": "lint", "label": "Lint" },
+        { "id": "test", "label": "Test" },
+        { "id": "docs", "label": "Docs" },
+    ]);
+    several["multi_select"] = json!(true);
+    several["allow_other"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![several]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+
+    // No row clicked: the detail shows the first one, and its ticks hold.
+    tick_box(&case, "Docs").set_active(true);
+    case.settle();
+    assert!(tick_box(&case, "Docs").is_active());
+    assert!(page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
+    case.app.shell().unwrap().owner_inbox.set_answer_text("  and the changelog ");
+    page_button(&case, OWNER_INBOX_SEND_SHORT).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["request_id"], json!(Q_BLOCKING));
+    assert_eq!(sent["choice_ids"], json!(["docs"]));
+    assert_eq!(sent["answer"], json!("and the changelog"));
+}
+
 /// Yes and No keep the agent's labels under them, and a question that also
 /// takes words sends the typed answer alone, never with a choice.
 fn yes_no_keeps_labels_and_other_sends_words_alone(runtime: &tokio::runtime::Runtime) {
@@ -667,6 +698,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "ready_answers_are_sent_as_choice_ids",
         ready_answers_are_sent_as_choice_ids,
+    ),
+    (
+        "ticks_on_the_first_row_go_with_words_sent_from_the_field",
+        ticks_on_the_first_row_go_with_words_sent_from_the_field,
     ),
     (
         "yes_no_keeps_labels_and_other_sends_words_alone",

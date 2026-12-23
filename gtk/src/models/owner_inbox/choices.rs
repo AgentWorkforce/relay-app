@@ -184,8 +184,13 @@ impl OwnerInboxData {
         Some(held)
     }
 
-    /// Ticks or unticks one of the open question's choices.
-    pub fn toggle_choice(&mut self, choice_id: &str) {
+    /// Ticks or unticks one of the shown question's choices. The detail can
+    /// show the first row before any row is opened: a tick opens it, so the
+    /// ticks and Submit belong to the question they were made on.
+    pub fn toggle_choice(&mut self, request_id: &str, choice_id: &str) {
+        if self.open.as_deref() != Some(request_id) {
+            self.open = Some(request_id.to_string());
+        }
         if self.picked_for != self.open {
             self.picked.clear();
             self.picked_for = self.open.clone();

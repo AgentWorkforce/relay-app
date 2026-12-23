@@ -704,6 +704,45 @@ extension OwnerInboxTests {
         XCTAssertFalse(OwnerInbox.takesWords(Self.asking([("a", "A"), ("b", "B")], multi: true)))
     }
 
+    func testTicksOnTheFirstRowGoWithWordsSentFromTheField() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        let several = Self.asking([("lint", "Lint"), ("test", "Test"), ("docs", "Docs")], multi: true, other: true,
+                                  id: "huq_several0002")
+        var held = [several]
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(held, revision) } }
+        core.on("owner_inbox.answer") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return Self.listing(held, revision)
+            }
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(100)
+        await inbox.refresh()
+
+        // No row opened: the detail shows the first one, and a tick there holds.
+        XCTAssertNil(inbox.list.open)
+        XCTAssertEqual(inbox.list.selected, several.requestId)
+        inbox.toggleChoice(several.requestId, "docs")
+        XCTAssertEqual(inbox.list.open, several.requestId)
+        XCTAssertEqual(inbox.list.picked, ["docs"])
+        // Words sent from the field beside the ticks go with them.
+        inbox.answer = "  and the changelog "
+        inbox.holdAnswer(several.requestId)
+        XCTAssertEqual(inbox.list.held?.answer, "Docs, and the changelog")
+        XCTAssertEqual(inbox.list.held?.other, "and the changelog")
+        XCTAssertEqual(inbox.answer, "")
+        let sentOnce = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(sentOnce)
+        let sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["docs"])
+        XCTAssertEqual(sent["answer"] as? String, "and the changelog")
+    }
+
     func testChoicesAreSentAsIdsThroughTheCore() async throws {
         let core = FakeCore()
         defer { core.stop() }
@@ -746,8 +785,8 @@ extension OwnerInboxTests {
         XCTAssertTrue(one)
 
         inbox.select(several.requestId)
-        inbox.toggleChoice("docs")
-        inbox.toggleChoice("lint")
+        inbox.toggleChoice(several.requestId, "docs")
+        inbox.toggleChoice(several.requestId, "lint")
         // A multi-select question that allows another answer takes the words
         // typed beside the ticks too, shown as the site records it.
         inbox.answer = "  and the changelog "
