@@ -103,15 +103,15 @@ pub(super) fn build(app: &App) -> OwnerInboxPage {
         let Some(app) = weak.upgrade() else {
             return;
         };
-        if buffer.char_count() == 0 {
-            return;
+        if buffer.char_count() > 0 {
+            app.update_state(|state| {
+                let data = &mut state.owner_inbox;
+                if data.open.is_none() {
+                    data.open = data.selected();
+                }
+            });
         }
-        app.update_state(|state| {
-            let data = &mut state.owner_inbox;
-            if data.open.is_none() {
-                data.open = data.selected();
-            }
-        });
+        app.update_owner_inbox_controls();
     });
 
     let keys = gtk::EventControllerKey::new();
@@ -136,6 +136,7 @@ pub(super) fn build(app: &App) -> OwnerInboxPage {
         drawn: RefCell::default(),
         answer,
         answer_for: RefCell::default(),
+        controls: RefCell::default(),
         details: Cell::new(false),
         raw: Cell::new(false),
         undo_window: Cell::new(OWNER_INBOX_UNDO_WINDOW),
@@ -217,7 +218,8 @@ impl App {
             .map(|item| owner_inbox_expired(item, now))
             .collect();
         let signature = format!(
-            "{data:?}|{expired:?}|{}|{}|{}",
+            "{:?}|{expired:?}|{}|{}|{}",
+            data.drawn_from(),
             page.details.get(),
             page.raw.get(),
             now.timestamp() / 60
@@ -251,7 +253,9 @@ impl App {
         clear(&page.list);
         page.list.append(&self.owner_inbox_rows(&data, now));
         clear(&page.detail);
+        page.controls.take();
         self.owner_inbox_detail(page, &data, selected.as_deref(), now);
+        self.update_owner_inbox_controls();
         clear(&page.undo);
         if let Some(held) = data.held() {
             page.undo.append(&self.owner_inbox_undo_bar(held));

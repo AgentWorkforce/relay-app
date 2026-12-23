@@ -88,9 +88,9 @@ carry the selected IDs.
   order with descriptions; a tap answers, with the same Undo window.
 - `multi_select` questions open **Answer**: a tick box per choice and Submit.
 - `allow_other` adds **Other answer** and a text field; on a `multi_select`
-  question, words typed there go with the ticked choices on Submit.
+  question, words typed there go with the ticked choices, on Submit or **Send answer**.
 - Yes and No show the agent's description under the label.
-- `source` shows under the question, for example "Codex · session 019b2f4e…".
+- `source` shows under the question, led by "Agent reports:" because the site does not check it, for example "Agent reports: Codex · session 019b2f4e…".
 
 ## Swipes, buttons and the confirm step
 

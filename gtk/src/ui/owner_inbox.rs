@@ -34,6 +34,14 @@ use std::cell::{Cell, RefCell};
 mod choices;
 mod view;
 
+/// The selected question's Send and Submit, as last drawn.
+#[derive(Clone, Default)]
+struct OwnerInboxControls {
+    request_id: String,
+    send: Option<gtk::Button>,
+    submit: Option<gtk::Button>,
+}
+
 /// The page's widgets. The search field and the columns are built once, so
 /// a redraw takes no focus from what the person types.
 pub struct OwnerInboxPage {
@@ -53,6 +61,7 @@ pub struct OwnerInboxPage {
     answer: gtk::TextBuffer,
     /// The item `answer` is for.
     answer_for: RefCell<Option<String>>,
+    controls: RefCell<OwnerInboxControls>,
     /// Details and Raw request, open for the request shown.
     details: Cell<bool>,
     raw: Cell<bool>,

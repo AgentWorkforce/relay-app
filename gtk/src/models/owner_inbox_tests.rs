@@ -527,7 +527,7 @@ fn the_source_line_names_the_harness_and_a_short_session() {
     });
     assert_eq!(
         owner_inbox_source_line(&question).as_deref(),
-        Some("Codex · session 019b2f4e… · request_user_input · relay-app")
+        Some("Agent reports: Codex · session 019b2f4e… · request_user_input · relay-app")
     );
     question.source = Some(OwnerInboxSource {
         harness: Some("some-new-cli".into()),
@@ -536,7 +536,7 @@ fn the_source_line_names_the_harness_and_a_short_session() {
     });
     assert_eq!(
         owner_inbox_source_line(&question).as_deref(),
-        Some("some-new-cli · session abc")
+        Some("Agent reports: some-new-cli · session abc")
     );
 }
 
@@ -555,6 +555,27 @@ fn ticked_choices_belong_to_the_open_question_only() {
 }
 
 #[test]
+fn words_that_cannot_be_sent_hold_the_ticks_back() {
+    let mut question = asking(&[("a", "A"), ("b", "B")], true);
+    question.allow_other = true;
+    let id = question.request_id.clone();
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    assert!(!data.can_submit(&id, "words"), "Nothing is ticked");
+    data.toggle_choice(&id, "a");
+    let long = "x".repeat(OWNER_INBOX_MAX_ANSWER + 1);
+    assert!(data.can_submit(&id, "  "));
+    assert!(data.can_submit(&id, " only after QA "));
+    assert!(!data.can_submit(&id, &long));
+    assert_eq!(owner_inbox_words_beside(&question, "  "), Ok(None));
+    assert_eq!(
+        owner_inbox_words_beside(&question, " only after QA "),
+        Ok(Some("only after QA".into()))
+    );
+    assert_eq!(owner_inbox_words_beside(&question, &long), Err(OwnerInboxWordsRefused));
+}
+
+#[test]
 fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
     let question = asking(&[("a", "A"), ("b", "B")], true);
     let mut data = OwnerInboxData::default();
@@ -562,9 +583,12 @@ fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
     // Nothing opened yet: the detail shows the first row.
     assert_eq!(data.open, None);
     assert_eq!(data.selected().as_deref(), Some(question.request_id.as_str()));
+    let drawn = format!("{:?}", data.drawn_from());
     data.toggle_choice(&question.request_id, "b");
     assert_eq!(data.open.as_deref(), Some(question.request_id.as_str()));
     assert_eq!(data.picked(), ["b".to_string()]);
+    // A tick alone does not redraw the page.
+    assert_eq!(format!("{:?}", data.drawn_from()), drawn);
 }
 
 #[test]

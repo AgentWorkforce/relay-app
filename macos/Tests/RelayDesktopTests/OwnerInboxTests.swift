@@ -681,7 +681,7 @@ extension OwnerInboxTests {
     func testTheSourceLineNamesTheHarnessAndAShortSession() throws {
         let json = #"{"kind":"question","request_id":"huq_choices001","severity":"normal","created_at":"2026-12-21T10:00:00Z","alerted":false,"source":{"harness":"codex","session_id":"019b2f4e-77aa-4c1d","tool":"request_user_input","cwd_label":"relay-app"}}"#
         let item = try JSONDecoder().decode(OwnerInboxItem.self, from: Data(json.utf8))
-        XCTAssertEqual(OwnerInbox.sourceLine(item), "Codex · session 019b2f4e… · request_user_input · relay-app")
+        XCTAssertEqual(OwnerInbox.sourceLine(item), "Agent reports: Codex · session 019b2f4e… · request_user_input · relay-app")
         XCTAssertEqual(item.choices, [])
         XCTAssertFalse(item.multiSelect)
         XCTAssertFalse(item.allowOther)
@@ -730,6 +730,14 @@ extension OwnerInboxTests {
         inbox.toggleChoice(several.requestId, "docs")
         XCTAssertEqual(inbox.list.open, several.requestId)
         XCTAssertEqual(inbox.list.picked, ["docs"])
+        // Words that cannot be sent hold the ticks back, and stay typed.
+        let long = String(repeating: "x", count: OwnerInbox.maxAnswer + 1)
+        XCTAssertTrue(inbox.canSubmitChoices(several))
+        inbox.answer = long
+        XCTAssertFalse(inbox.canSubmitChoices(several))
+        inbox.submitChoices(several.requestId)
+        XCTAssertNil(inbox.list.held)
+        XCTAssertEqual(inbox.answer, long)
         // Words sent from the field beside the ticks go with them.
         inbox.answer = "  and the changelog "
         inbox.holdAnswer(several.requestId)

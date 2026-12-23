@@ -173,8 +173,9 @@ fn choices(value: &Value) -> Vec<OwnerInboxChoice> {
         }
         choices.push(OwnerInboxChoice {
             id: id.to_string(),
-            label: bounded(&label, MAX_LABEL),
-            description: text(&row["description"]).map(|text| bounded(&text, MAX_DESCRIPTION)),
+            label: visible(&bounded(&label, MAX_LABEL)),
+            description: text(&row["description"])
+                .map(|text| visible(&bounded(&text, MAX_DESCRIPTION))),
         });
     }
     choices
@@ -182,7 +183,7 @@ fn choices(value: &Value) -> Vec<OwnerInboxChoice> {
 
 /// Where a question was asked; `None` when nothing usable was sent.
 fn source(value: &Value) -> Option<OwnerInboxSource> {
-    let part = |key: &str| text(&value[key]).map(|text| bounded(&text, MAX_SOURCE));
+    let part = |key: &str| text(&value[key]).map(|text| visible(&bounded(&text, MAX_SOURCE)));
     let source = OwnerInboxSource {
         harness: part("harness"),
         session_id: part("session_id"),
@@ -206,6 +207,22 @@ fn text(value: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string)
+}
+
+/// `text` with its bidi format controls written out (`\u{202E}`), so they
+/// cannot reorder what a person reads before answering. The iOS app's
+/// `OwnerApprovalText.visible` matches.
+pub(super) fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        {
+            shown.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
 }
 
 /// `text` on one line, at most `max` characters.

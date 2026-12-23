@@ -2,7 +2,10 @@
 //! per choice, tick boxes, or words; and where the question was asked.
 //! The Mac's `OwnerInbox.answerStyle`, `sourceLine` and `choiceNote` match.
 
-use super::{OwnerInboxData, OwnerInboxHeld, OwnerInboxOutcomeWord, OWNER_INBOX_SESSION};
+use super::{
+    owner_inbox_answer_ok, OwnerInboxData, OwnerInboxHeld, OwnerInboxOutcomeWord,
+    OWNER_INBOX_MAX_ANSWER, OWNER_INBOX_REPORTED, OWNER_INBOX_SESSION,
+};
 use agent_relay_desktop_core::contract::owner_inbox::{
     OwnerInboxChoice, OwnerInboxItem, OwnerInboxKind,
 };
@@ -60,8 +63,8 @@ pub fn owner_inbox_answer_style(item: &OwnerInboxItem) -> OwnerInboxAnswerStyle<
     OwnerInboxAnswerStyle::Pick
 }
 
-/// Where the question was asked: "Codex · session 019b2f4e… · Bash ·
-/// relay-app". `None` when the site said nothing. The Mac's
+/// Where the agent says the question was asked: "Agent reports: Codex ·
+/// session 019b2f4e… · Bash · relay-app". `None` when the site said nothing. The Mac's
 /// `OwnerInbox.sourceLine` matches.
 pub fn owner_inbox_source_line(item: &OwnerInboxItem) -> Option<String> {
     let source = item.source.as_ref()?;
@@ -80,7 +83,7 @@ pub fn owner_inbox_source_line(item: &OwnerInboxItem) -> Option<String> {
     }
     parts.extend(source.tool.clone());
     parts.extend(source.cwd_label.clone());
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    (!parts.is_empty()).then(|| format!("{OWNER_INBOX_REPORTED} {}", parts.join(" · ")))
 }
 
 /// A harness as people name it; one this build does not know, as sent.
@@ -129,6 +132,32 @@ pub fn owner_inbox_choice_note(choice: &OwnerInboxChoice, title: &str) -> Option
     (!parts.is_empty()).then(|| parts.join(" \u{2014} "))
 }
 
+/// What is typed is not an answer the core takes (too long).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerInboxWordsRefused;
+
+impl std::fmt::Display for OwnerInboxWordsRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "An answer is 1 to {OWNER_INBOX_MAX_ANSWER} characters.")
+    }
+}
+
+impl std::error::Error for OwnerInboxWordsRefused {}
+
+/// The words to send beside `item`'s ticks: `Ok(None)` when it takes none or
+/// nothing is typed, `Err` when what is typed cannot be sent, so it is never
+/// left out unsaid. The Mac's `OwnerInbox.wordsBesideOK` matches.
+pub fn owner_inbox_words_beside(item: &OwnerInboxItem, typed: &str) -> Result<Option<String>, OwnerInboxWordsRefused> {
+    let words = typed.trim();
+    if !(item.multi_select && item.allow_other) || words.is_empty() {
+        Ok(None)
+    } else if owner_inbox_answer_ok(words) {
+        Ok(Some(words.to_string()))
+    } else {
+        Err(OwnerInboxWordsRefused)
+    }
+}
+
 impl OwnerInboxHeld {
     /// The words typed for this answer: the answer itself when no choice was
     /// picked, otherwise only what was typed beside the choices. The Mac's
@@ -149,6 +178,28 @@ impl OwnerInboxData {
             &self.picked
         } else {
             &[]
+        }
+    }
+
+    /// Whether Submit can send `request_id`'s ticks, with `typed` in its
+    /// field: something is ticked, and the words can be sent or there are none.
+    pub fn can_submit(&self, request_id: &str, typed: &str) -> bool {
+        self.open.as_deref() == Some(request_id)
+            && !self.picked().is_empty()
+            && self
+                .item(request_id)
+                .is_some_and(|item| owner_inbox_words_beside(item, typed).is_ok())
+    }
+
+    /// What the page is drawn from. Ticks are left out, and the request
+    /// shown stands for the one opened: ticking updates its own controls, and
+    /// a redraw would lose the scroll position and the focus.
+    pub fn drawn_from(&self) -> OwnerInboxData {
+        OwnerInboxData {
+            open: self.selected(),
+            picked: Vec::new(),
+            picked_for: None,
+            ..self.clone()
         }
     }
 

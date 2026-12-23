@@ -82,6 +82,15 @@ final class OwnerYesNoTests: XCTestCase {
         }
         XCTAssertEqual(try item(["choices": [["id": "../x", "label": "Yes"], ["id": "n", "label": "No"]]]).questionStyle, .unavailable)
     }
+    @MainActor func testOnlyAPickedSideIsYesOrNoAndDescriptionsShow() throws {
+        let swipe = try XCTUnwrap(OwnerSwipe(try item([
+            "question": "Which one?", "allow_other": true,
+            "choices": [["id": "yes", "label": "Yes", "description": "Runs on staging"], ["id": "no", "label": "Hold"]]])))
+        XCTAssertEqual(swipe.meaning, ["Yes — Runs on staging", "Hold"])
+        XCTAssertEqual(swipe.side(answer: nil, choiceIDs: ["yes"])?.title, "Yes")
+        XCTAssertEqual(swipe.side(answer: nil, choiceIDs: ["no"])?.title, "No")
+        XCTAssertNil(swipe.side(answer: "Only after lunch", choiceIDs: nil), "The person's own words are neither")
+    }
     @MainActor func testSwipeSidesMatchTheAnswerAndOpenQuestionsHaveNone() throws {
         let question = try XCTUnwrap(OwnerSwipe(try item(["question": "Should I retry?"])))
         XCTAssertEqual(question.right.answer?.text, "yes")
