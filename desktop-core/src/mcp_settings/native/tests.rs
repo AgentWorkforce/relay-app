@@ -480,6 +480,7 @@ fn aside_is_set_up_in_every_signed_in_account_and_removed_from_all() {
     let row = report.tools.iter().find(|row| row.id == "aside").unwrap();
     assert!(row.supported && row.selected && row.detected);
     assert_eq!(row.state, "installed", "{}", row.detail);
+    assert!(row.detail.contains("Quit and reopen Aside"), "{}", row.detail);
     for n in ["0", "1", "10"] {
         let text = fs::read_to_string(accounts.join(n).join("settings.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();

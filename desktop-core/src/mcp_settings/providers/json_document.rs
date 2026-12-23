@@ -109,6 +109,10 @@ pub(super) fn render(
         set(&mut value, &route, new.clone())?;
         result = spans::replace(&result, &route, &new)?;
     }
+    if provider == Provider::Aside && hosted.is_some() && aside_needs_inventory(&value) {
+        value["mcp"]["toolInventoryMigrationVersion"] = json!(0);
+        result = spans::replace(&result, &["mcp", "toolInventoryMigrationVersion"], &json!(0))?;
+    }
     if provider == Provider::Muse && hosted.is_some() && value.get("schema_version").is_none() {
         value["schema_version"] = json!(1);
         result = spans::replace(&result, &["schema_version"], &json!(1))?;
@@ -169,4 +173,22 @@ fn set(value: &mut Value, path: &[&str], replacement: Value) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Aside gives a task only the tools it has cached for a server in
+/// `mcp.inventories`. With `toolInventoryMigrationVersion` 0 it connects every
+/// enabled server that has none before the next task and caches its tools, as
+/// it does for imported servers, but it also turns off any that fail. So ask
+/// only while Agent Relay's server is the sole enabled one without tools;
+/// otherwise the person connects it in Aside's MCP settings.
+fn aside_needs_inventory(value: &Value) -> bool {
+    let mcp = &value["mcp"];
+    let inventoried = |name: &str| mcp["inventories"].get(name).is_some();
+    mcp["toolInventoryMigrationVersion"] != json!(0)
+        && !inventoried(NAME)
+        && mcp["servers"].as_object().is_some_and(|servers| {
+            servers.iter().all(|(name, server)| {
+                name == NAME || server["enabled"] == json!(false) || inventoried(name)
+            })
+        })
 }

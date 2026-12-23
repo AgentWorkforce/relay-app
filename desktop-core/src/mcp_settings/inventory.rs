@@ -96,6 +96,8 @@ impl Installer {
             ("action_required", "Messaging unavailable", "Copilot configuration is installed. Hosted Copilot chat verification is unavailable for this account; availability refreshes automatically.")
         } else if self.copilot_configuration_connected(id, configured) {
             ("configured", "Connected", "Copilot MCP configuration is installed. Local chat wake and verified messaging are unavailable on this platform.")
+        } else if configured && id == "aside" {
+            ("installed", "Setup saved", ASIDE_READY)
         } else if configured && self.needs_runtime_verification(id, binding, selected) {
             ("installed", "Setup saved", "Agent Relay MCP configuration is installed. Running chats have not yet been verified.")
         } else if configured && id == "claude" && !self.claude_attestation() {
@@ -462,3 +464,7 @@ fn failure_detail<'a>(state: &str, failure: Option<&'a str>, fallback: &'a str) 
         fallback
     }
 }
+
+/// Aside reads its MCP settings when it starts and gives a task only tools it
+/// has already listed for a server.
+const ASIDE_READY: &str = "Agent Relay's MCP server is set up in every signed-in Aside account. Quit and reopen Aside to load it, then start a new task and ask it to go on the relay. If the task has no Agent Relay tools, open Aside Settings › Capabilities › MCPs and connect agent-relay. Aside tasks get messages when they check their Relay inbox; Agent Relay does not wake an idle Aside task yet.";

@@ -598,7 +598,8 @@ fn aside_writes_its_strict_server_schema_and_keeps_its_own_settings() {
     assert!(written["mcp"]["servers"][NAME].get("headers").is_none());
     assert_eq!(written["mcp"]["servers"]["other"], other);
     assert_eq!(written["mcp"]["inventories"], inventories);
-    assert_eq!(written["mcp"]["toolInventoryMigrationVersion"], 1);
+    // Every other enabled server has tools, so Aside is asked to list Relay's.
+    assert_eq!(written["mcp"]["toolInventoryMigrationVersion"], 0);
     assert_eq!(written["timezone"], "Europe/Amsterdam");
     file.remove(Some(&config.endpoint)).unwrap();
     let removed: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
@@ -634,4 +635,37 @@ fn aside_home_follows_its_override() {
     assert_eq!(resolve(Some("relative/aside")), home.join(".aside"));
     let custom = if cfg!(windows) { "C:\\Aside" } else { "/srv/aside" };
     assert_eq!(resolve(Some(custom)), PathBuf::from(custom));
+}
+
+#[test]
+fn aside_is_asked_to_list_relay_tools_only_when_that_disturbs_no_other_server() {
+    let install = |mcp: Value| {
+        let root = tempfile::tempdir().unwrap();
+        let file = ProviderFile::new(Provider::Aside, root.path().join("settings.json"));
+        fs::write(&file.path, json!({"version": 1, "mcp": mcp}).to_string()).unwrap();
+        file.install(&hosted()).unwrap();
+        let written: Value =
+            serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+        written["mcp"]["toolInventoryMigrationVersion"].clone()
+    };
+    let stdio = |enabled: bool| json!({"enabled": enabled, "transport": "stdio", "command": "x", "args": [], "env": {}});
+    let tools = json!({"tools": [], "refreshedAt": "2026-12-22T00:00:00.000Z"});
+    // No servers yet: Relay's is the only one without tools.
+    assert_eq!(install(json!({"toolInventoryMigrationVersion": 1})), 0);
+    // A disabled server without tools is left alone and does not block it.
+    assert_eq!(
+        install(json!({"toolInventoryMigrationVersion": 1, "servers": {"off": stdio(false)}})),
+        0
+    );
+    // An enabled server Aside has not listed (say, one awaiting OAuth) would be
+    // turned off if its connection failed, so Aside is not asked.
+    assert_eq!(
+        install(json!({"toolInventoryMigrationVersion": 1, "servers": {"pending": stdio(true)}})),
+        1
+    );
+    // Relay's tools are already listed.
+    assert_eq!(
+        install(json!({"toolInventoryMigrationVersion": 1, "inventories": {NAME: tools}})),
+        1
+    );
 }
