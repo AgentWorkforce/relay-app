@@ -105,7 +105,8 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sessions")
-            if AppInfo.showsPreviewTabs,
+            // Beta features `header-chat-tab` and `agents-page`: never on a stable build.
+            if BetaFeatures.enabled,
                model.page == .chat || model.page == .agents || (model.page == .sessions && model.selectedLocalSession == nil) {
                 Button { model.showChat() } label: {
                     Label("Chat", systemImage: "bubble.left.and.bubble.right")

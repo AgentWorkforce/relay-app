@@ -417,10 +417,6 @@ enum AppInfo {
         return version
     }
 
-    /// Whether the header shows the Chat and Agents tabs: beta, alpha and
-    /// development builds only, never a stable release.
-    static let showsPreviewTabs = PreviewTabs.shown(version: version)
-
     /// Marketing version from the bundle, e.g. "1.2.0".
     static var version: String {
         let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -434,4 +430,10 @@ enum AppInfo {
         guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
     }
+}
+
+extension BetaFeatures {
+    /// Whether this build shows beta features, from its bundle version
+    /// (`AppInfo.version`). Read in views only.
+    static var enabled: Bool { isBeta(version: AppInfo.version) }
 }

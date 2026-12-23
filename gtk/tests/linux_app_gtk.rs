@@ -61,6 +61,8 @@ mod skip_panel;
 mod take_over;
 #[path = "linux_app_gtk/tools.rs"]
 mod tools;
+#[path = "linux_app_gtk/beta_features.rs"]
+mod beta_features;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
 
@@ -6656,6 +6658,7 @@ fn main() -> ExitCode {
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
+        .chain(beta_features::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))

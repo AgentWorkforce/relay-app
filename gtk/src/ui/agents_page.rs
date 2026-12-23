@@ -121,15 +121,16 @@ impl App {
     }
 
     /// Shows the Agents tab outside Settings, selected on its page, where
-    /// the sessions' grouping control has nothing to group. Stable builds
-    /// never show the tab: the page is in preview.
+    /// the sessions' grouping control has nothing to group. A stable build
+    /// never shows the tab: the page is a beta feature (`agents-page`).
     pub(super) fn show_agents_tab(&self, shell: &Shell, outside_settings: bool) {
         let agents = self.page() == Page::Agents;
         shell
             .header_grouping
             .set_visible(outside_settings && !agents);
-        let preview = crate::models::preview_tabs_shown(agent_relay_node::VERSION);
-        shell.agents_tab.set_visible(outside_settings && preview);
+        shell
+            .agents_tab
+            .set_visible(outside_settings && crate::beta_features::enabled());
         widgets::toggle_class(&shell.agents_tab, "selected", agents);
     }
 
