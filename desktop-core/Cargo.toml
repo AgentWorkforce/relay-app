@@ -100,6 +100,12 @@ service-callers-dev-attest = []
 # (sdk_owners_wait_for_native_input_while_peers_keep_the_inbox,
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
+# 9375598 (#2539) looks again for up to 3 seconds before refusing an
+# Antigravity caller several chats could have started (macOS and Linux),
+# compares recorded start times to 0.1 seconds on macOS (Linux keeps 2), and
+# accepts a send token only from the process that sent the request. It is
+# on top of 9f55aef (#2537: a session can lease short-lived provider
+# credentials from the workspace's broker, held in the core's memory only).
 # 9f4ea00 (#2535) identifies the Windows Antigravity chat that started a
 # trusted PowerShell command while other chats remain open; f5ba2d6 stops a
 # background command from blocking another chat. 540954b (#2418) sends the
@@ -107,7 +113,7 @@ service-callers-dev-attest = []
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9f4ea0036197b8d35086a3ba72106ba937c7b1d1", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9375598936fab1a02f66a87b320c8cadd59bd596", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

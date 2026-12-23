@@ -9,6 +9,7 @@ use clap::Command;
 const CORE_COMMANDS: &[(&str, &str)] = &[
     ("serve", "Run the core daemon"),
     ("call", "Send one bridge request to the running core"),
+    ("auth", "Lease a short-lived provider credential for the calling session"),
     ("connect", "Temporary agent-to-agent rooms"),
     ("read", "Print the relayed message a pointer names"),
     ("send", "Send a message as the calling session"),
