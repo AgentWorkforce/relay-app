@@ -270,6 +270,30 @@ async fn cursor_chats_are_named_as_cursor_only_while_their_calls_are_attested() 
     assert_eq!(kind(&f), Some(expected));
     Ok(())
 }
+/// Copilot's `ask_user` reaches the core's own hook route: an owner-inbox
+/// call is denied with the core's reason instead of opening the dialog, an
+/// ordinary question with nowhere to go is left to Copilot, and a caller
+/// that fails the native proof is refused, which the hook prints as `{}`.
+#[tokio::test]
+async fn ask_user_is_answered_by_the_cores_question_route() -> anyhow::Result<()> {
+    let f = registered_copilot().await?;
+    let uid = agent_relay_node::relay::peer::current_uid();
+    let owner = hook_request("ask_user", json!({"question":
+        "ask_owner_question {\"question\":\"Ship it?\",\"severity\":\"soon\",\"idempotency_key\":\"ship-1\"}"}))?;
+    let answer = f.outbound.handle(IN_REGISTERED, uid, &owner).await.unwrap();
+    assert_eq!(answer, json!({"permissionDecision":"deny",
+        "permissionDecisionReason":"Set severity to blocking, urgent or normal."}));
+    for (pid, uid) in [(9999, uid), (IN_UNREGISTERED, uid), (IN_REGISTERED, uid + 1)] {
+        assert_eq!(f.outbound.handle(pid, uid, &owner).await.unwrap_err().status, 403);
+    }
+    // Off the relay, so the core has no agent to ask as.
+    f.core.store.update(|store| {
+        store.registrations.retain(|r| r.target.kind != SessionKind::Copilot);
+    })?;
+    let ordinary = hook_request("ask_user", json!({"question":"Ship it?","choices":["Yes","No"]}))?;
+    assert_eq!(f.outbound.handle(IN_REGISTERED, uid, &ordinary).await.unwrap(), json!({}));
+    Ok(())
+}
 pub(crate) fn hook_request(tool: &str, args: Value) -> anyhow::Result<Request> {
     Ok(Request {
         method: "POST".into(),
