@@ -185,6 +185,7 @@ schemes:
             - OwnerApprovalUITests
             - AgentSessionLogUITests
             - SessionLogScrollUITests
+            - MessageDeliveryUITests
     profile:
       config: Staging Release
     analyze:
