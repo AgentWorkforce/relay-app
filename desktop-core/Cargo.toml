@@ -100,9 +100,10 @@ service-callers-dev-attest = []
 # (sdk_owners_wait_for_native_input_while_peers_keep_the_inbox,
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
-# 9375598 (#2539) tells apart Antigravity chats that start a command moments
-# apart on macOS and Linux, looking again for up to 3 seconds before refusing,
-# and accepts a send token only from the process that sent the request. It is
+# 9375598 (#2539) looks again for up to 3 seconds before refusing an
+# Antigravity caller several chats could have started (macOS and Linux),
+# compares recorded start times to 0.1 seconds on macOS (Linux keeps 2), and
+# accepts a send token only from the process that sent the request. It is
 # on top of 9f55aef (#2537: a session can lease short-lived provider
 # credentials from the workspace's broker, held in the core's memory only).
 # 9f4ea00 (#2535) identifies the Windows Antigravity chat that started a
