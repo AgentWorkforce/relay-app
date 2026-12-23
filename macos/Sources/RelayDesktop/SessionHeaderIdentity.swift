@@ -23,7 +23,7 @@ struct SessionHeaderIdentity: View {
                     .foregroundStyle(presence == .online ? CloudTheme.success : CloudTheme.secondary)
                     .zoomPadding(.horizontal, 7).zoomPadding(.vertical, 1)
                     .background((presence == .online ? CloudTheme.success : CloudTheme.secondary).opacity(0.14), in: Capsule())
-                    .help(presence.detail)
+                    .help(relay.asideClosedNote(session) ?? presence.detail)
             }
         }
     }

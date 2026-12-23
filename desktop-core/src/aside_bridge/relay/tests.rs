@@ -125,6 +125,7 @@ fn a_refusal_tells_the_chat_what_to_do() {
             "aside_session_not_verified",
             "this chat's own current Aside session ID",
         ),
+        (403, "aside_not_supported", "Why. Do not try again"),
         (429, "rate_limited", "Wait a minute"),
         (
             403,

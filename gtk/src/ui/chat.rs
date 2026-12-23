@@ -434,8 +434,16 @@ impl App {
             .send
             .set_sensitive(agent.can_send() && !page.sending.get());
         if !page.sending.get() && page.thread.status().is_none() {
-            page.composer.note.set_text(&agent.composer_note());
+            page.composer.note.set_text(&self.chat_note(&agent));
         }
+    }
+
+    /// The note under the composer: for an Aside chat whose Aside is closed,
+    /// what a message does.
+    fn chat_note(&self, agent: &ChatAgent) -> String {
+        let session = agent.local().map(|(_, session)| session);
+        self.with_state(|state| state.aside_closed_note(session))
+            .map_or_else(|| agent.composer_note(), str::to_string)
     }
 
     /// Shows the agent with `key`: its conversation is read from the start.
@@ -449,7 +457,7 @@ impl App {
             page.composer.input.set_text("");
             page.thread.set_status(None);
             if let Some(agent) = self.chat_agent(key) {
-                page.composer.note.set_text(&agent.composer_note());
+                page.composer.note.set_text(&self.chat_note(&agent));
             }
             self.load_chat_thread(key);
             // Opening a conversation you can see reads it, here and on your

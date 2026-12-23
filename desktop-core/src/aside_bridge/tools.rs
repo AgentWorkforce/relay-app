@@ -39,8 +39,7 @@ const fn optional(name: &'static str, description: &'static str) -> Field {
 }
 
 /// Named as Agent Relay's hosted tools are: the lines the core puts on a
-/// delivered message tell every session to answer with those names, and the
-/// entry in Aside has the hosted server's name too.
+/// delivered message tell every session to answer with those names.
 const TOOLS: &[Tool] = &[
     Tool {
         name: "send_relay_message",

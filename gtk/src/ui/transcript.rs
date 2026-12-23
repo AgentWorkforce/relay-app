@@ -452,7 +452,8 @@ impl App {
             });
             page.naming
                 .set_visible(on && agent.is_some_and(|agent| !agent.name.is_empty()));
-            render_identity(page, &row, presence, shown_name.as_deref());
+            let detail = state.aside_closed_note(row.relay.as_ref());
+            render_identity(page, &row, presence, shown_name.as_deref(), detail);
             *page.selected.borrow_mut() = Some(row);
             page.drawing.set(false);
         });

@@ -57,7 +57,7 @@ impl SessionActivityIndex {
             return "Archived";
         }
         match session.relay.as_ref() {
-            Some(local) if local.running != Some(false) => {
+            Some(local) if !super::session_ended(local) => {
                 let idle = local.registration.as_ref().is_some_and(|registration| {
                     self.idle_names.contains(registration.name.as_str())
                 });

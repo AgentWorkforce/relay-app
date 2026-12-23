@@ -23,6 +23,8 @@ struct SessionRowState: Equatable {
     /// Why an off switch cannot turn on while the session is not seen
     /// running; the switch stays pressable to say so.
     let notRunningReason: String?
+    /// What a message does for an Aside chat while Aside is closed.
+    let asideClosedNote: String?
     let title: String
 
     var host: String? { relaySession?.host ?? upload?.host }
@@ -50,7 +52,7 @@ struct SessionRowIndex {
     func activityStatus(for row: LocalSessionRow) -> String {
         let session = relaySession(for: row)
         if lookup.archivedUploadKeys.contains(row.id) || session.map({ lookup.archivedTargets.contains($0.target) }) == true { return "Archived" }
-        guard let session, session.running != false else { return "Finished" }
+        guard let session, !session.hasEnded else { return "Finished" }
         if let name = session.registration?.name, lookup.idleNames.contains(name) { return "Idle" }
         return session.isActive(nowMs: lookup.nowMs) ? "Active" : "Idle"
     }
@@ -70,6 +72,7 @@ struct SessionRowIndex {
             presence: presence,
             canToggleRelay: session.map { !hidden && relay.canToggle($0, presence: presence) } ?? false,
             notRunningReason: session.flatMap { hidden ? nil : relay.notRunningReason($0, presence: presence) },
+            asideClosedNote: relay.asideClosedNote(session),
             title: relay.displayedTitle(for: row.withLatestSources(upload: upload, relay: session)))
     }
 }

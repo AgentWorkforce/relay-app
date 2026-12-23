@@ -16,7 +16,7 @@ public enum ChatActivity: Int, CaseIterable, Comparable {
     }
 
     public init(session: LocalSession?, work: WorkState?, lastActivity: Int64?, now: Int64) {
-        guard let session, session.running != false else { self = .ended; return }
+        guard let session, !session.hasEnded else { self = .ended; return }
         guard session.live else { self = .offline; return }
         switch work {
         case .working, .waiting: self = .working

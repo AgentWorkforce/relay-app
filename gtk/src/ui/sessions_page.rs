@@ -352,6 +352,8 @@ pub(in crate::ui) struct DrawnRow {
     can_relay: bool,
     /// Why an off switch can't turn on: the session is not seen running.
     not_running: Option<&'static str>,
+    /// The Messages switch's tooltip.
+    help: &'static str,
     hidden: bool,
     requesting: bool,
     stopping: bool,
@@ -663,7 +665,10 @@ impl App {
                         .is_some_and(|s| state.can_toggle(s, state.presence_of(s)));
                     (presence, error, can, state.relay_not_running(session.relay.as_ref()))
                 });
+                let hidden = hidden_sessions.contains(&key);
+                let local = session.relay.as_ref();
                 DrawnRow {
+                    help: self.with_state(|state| state.message_help(local, hidden)),
                     unread: self.chat_unread(&crate::models::chat_row_names(session)),
                     activity: activity.activity(session),
                     state: session
@@ -672,9 +677,9 @@ impl App {
                         .map(|s| SessionUploadState::of(s, status.as_ref())),
                     presence,
                     relay_error,
-                    can_relay: can_relay && !hidden_sessions.contains(&key),
-                    not_running: not_running.filter(|_| !hidden_sessions.contains(&key)),
-                    hidden: hidden_sessions.contains(&key),
+                    can_relay: can_relay && !hidden,
+                    not_running: not_running.filter(|_| !hidden),
+                    hidden,
                     requesting: requesting.contains(&key),
                     stopping: stopping.contains(&key),
                     read_only,
@@ -1072,13 +1077,7 @@ impl App {
             &relay,
             &format!("Receive messages: {title}, {}", presence.message_status()),
         );
-        let help = super::state::view::message_switch_help(
-            drawn.can_relay,
-            drawn.not_running,
-            presence,
-            session.relay.as_ref(),
-        );
-        relay.set_tooltip_text(Some(help));
+        relay.set_tooltip_text(Some(drawn.help));
         let relay_holder = gtk::CenterBox::new();
         relay_holder.add_css_class("session-message-column");
         relay_holder.set_center_widget(Some(&relay));

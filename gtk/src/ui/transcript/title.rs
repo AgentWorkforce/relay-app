@@ -42,6 +42,7 @@ pub(super) fn render_identity(
     row: &LocalSessionRow,
     presence: Option<Presence>,
     shown_name: Option<&str>,
+    detail: Option<&str>,
 ) {
     page.subtitle.set_text(&session_header_identity(
         &source_name(row.source()),
@@ -56,6 +57,6 @@ pub(super) fn render_identity(
     if let Some(presence) = presence.filter(|_| badge.is_some()) {
         page.presence_badge.add_css_class(presence.message_class());
         page.presence_badge
-            .set_tooltip_text(Some(presence.detail()));
+            .set_tooltip_text(Some(detail.unwrap_or(presence.detail())));
     }
 }

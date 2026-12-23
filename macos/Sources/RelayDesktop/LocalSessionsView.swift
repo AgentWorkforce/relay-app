@@ -575,7 +575,7 @@ struct LocalSessionTableRow: View, Equatable {
         if let session = state.relaySession {
             MessageAvailabilityButton(title: row.title, presence: state.presence,
                 enabled: state.canToggleRelay || state.notRunningReason != nil,
-                help: state.canToggleRelay ? state.presence.messageHelp : state.notRunningReason ?? (session.live
+                help: state.canToggleRelay ? state.asideClosedNote ?? state.presence.messageHelp : state.notRunningReason ?? (session.live
                     ? "Connect a workspace to receive messages."
                     : "Start this session to receive messages."), action: actions.toggleRelay)
         } else {

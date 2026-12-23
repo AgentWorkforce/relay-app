@@ -11,8 +11,8 @@ Agents on this machine come two ways:
   addressable by name on Relaycast, without launching them through a spawner
   or a PTY wrapper.
 
-Chats in the Aside browser are injectable agents too, on macOS: see
-[aside.md](aside.md).
+Chats in the Aside browser are injectable agents too, on macOS and
+Windows: see [aside.md](aside.md).
 
 ## What the user does
 

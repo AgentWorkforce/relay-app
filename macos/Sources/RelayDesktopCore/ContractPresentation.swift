@@ -205,6 +205,12 @@ extension LocalSession {
     /// registered session whose window has closed is not running, and is
     /// hidden like any ended session.
     public var needsOpenCodeRestart: Bool { !live && running != false && target.kind == .opencodeOpen }
+
+    /// An Aside chat on the relay that is not in a running Aside. The core
+    /// reports it as not running, but it has not ended: a message waits for
+    /// it, or opens Aside.
+    public var isClosedAsideChat: Bool { !live && target.kind == .aside && registration != nil }
+    public var hasEnded: Bool { running == false && !isClosedAsideChat }
 }
 
 extension Target {

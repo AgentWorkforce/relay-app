@@ -23,6 +23,21 @@ struct AutoConnectSettings: View {
                     } }
                 )
             )
+            // An older core reports no such setting and cannot open Aside.
+            if let opensAside = model.settings?.asideOpenToDeliver {
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: AsideChatCopy.openTitle,
+                    detail: AsideChatCopy.openDetail,
+                    systemImage: "macwindow.badge.plus",
+                    notice: model.settingErrors["aside_open_to_deliver"],
+                    isPending: model.isSettingPending("aside_open_to_deliver"),
+                    isOn: Binding(
+                        get: { opensAside },
+                        set: { enabled in Task { await model.setSetting(SettingsChange(asideOpenToDeliver: enabled)) } }
+                    )
+                )
+            }
         }
     }
 

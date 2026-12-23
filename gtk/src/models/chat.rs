@@ -277,7 +277,7 @@ pub fn chat_activity(
     last_activity_ms: Option<i64>,
     now_ms: i64,
 ) -> ChatActivity {
-    if session.running == Some(false) {
+    if super::session_ended(session) {
         return ChatActivity::Ended;
     }
     if !session.live {

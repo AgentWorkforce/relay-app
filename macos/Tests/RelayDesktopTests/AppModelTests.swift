@@ -5250,6 +5250,73 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual((core.lastParams("agents.register")?["target"] as? [String: Any])?["id"] as? String, sessions[1].target.id)
     }
 
+    func testOpeningAsideIsHiddenOnAnOlderCoreAndSetsOnlyItsOwnKey() async throws {
+        var heights: [CGFloat] = []
+        for stored in [nil, false, true] as [Bool?] {
+            let values: (Bool?) -> [String: Any] = { opens in
+                var values: [String: Any] = ["allow_self_registration": true, "auto_activate": false]
+                values["aside_open_to_deliver"] = opens
+                return values
+            }
+            core.on("settings.get") { _ in values(stored) }
+            core.on("settings.set") { params in values((params as? [String: Any])?["aside_open_to_deliver"] as? Bool) }
+            let model = model()
+            await model.bootstrapIfNeeded()
+            defer { model.shutdown() }
+            let loaded = await eventually { model.settings != nil }
+            XCTAssertTrue(loaded)
+            XCTAssertEqual(model.settings?.asideOpenToDeliver, stored)
+            let host = NSHostingView(rootView: AutoConnectSettings().environment(model).frame(width: 600))
+            heights.append(host.fittingSize.height)
+            guard let stored else { continue }
+            let error = await model.setSetting(SettingsChange(asideOpenToDeliver: !stored))
+            XCTAssertNil(error)
+            XCTAssertEqual(core.lastParams("settings.set") as? [String: Bool], ["aside_open_to_deliver": !stored])
+            XCTAssertEqual(model.settings?.asideOpenToDeliver, !stored)
+        }
+        XCTAssertGreaterThan(heights[1], heights[0] + 40, "An older core shows no row")
+        XCTAssertEqual(heights[1], heights[2])
+    }
+
+    func testAFailedAsideOpeningChangeShowsTheErrorAndTheConfirmedValue() async throws {
+        core.on("settings.get") { _ in ["allow_self_registration": true, "auto_activate": false, "aside_open_to_deliver": false] }
+        core.on("settings.set") { _ in throw FakeCore.Failure(kind: "refused", message: "Could not save.") }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let loaded = await eventually { model.settings != nil }
+        XCTAssertTrue(loaded)
+        _ = await model.setSetting(SettingsChange(asideOpenToDeliver: true))
+        XCTAssertNotNil(model.settingErrors["aside_open_to_deliver"])
+        XCTAssertEqual(model.settings?.asideOpenToDeliver, false)
+    }
+
+    func testAClosedAsideChatIsOfflineNotEndedAndCanStillBeMessaged() async throws {
+        core.on("sessions.list") { _ in
+            ["sessions": [["target": ["kind": "aside", "id": "chat-1"], "title": "Aside chat",
+                           "live": false, "running": false, "suggested_name": "aside-chat",
+                           "registration": ["name": "aside-chat", "address": "aside-chat@mac", "added_by_session": false]] as [String: Any]]]
+        }
+        for (opens, note) in [(false, AsideChatCopy.closedWaits), (true, AsideChatCopy.closedOpens)] {
+            core.on("settings.get") { _ in ["allow_self_registration": true, "auto_activate": false, "aside_open_to_deliver": opens] }
+            let model = model()
+            await model.bootstrapIfNeeded()
+            defer { model.shutdown() }
+            let listed = await eventually { model.relay.sessions.count == 1 && model.settings != nil }
+            XCTAssertTrue(listed)
+            let session = model.relay.sessions[0]
+            XCTAssertEqual(model.relay.presence(of: session), .offline)
+            XCTAssertEqual(ChatActivity(session: session, work: nil, lastActivity: nil, now: 0), .offline)
+            let state = SessionRowIndex(model: model, relay: model.relay).state(for: LocalSessionRow(upload: nil, relay: session))
+            XCTAssertEqual(state.activityStatus, "Idle")
+            XCTAssertEqual(state.asideClosedNote, note)
+            let sent = await model.relay.sendChatMessage(toLocalSession: session.id, text: "hi", account: model.relay.sendAccountToken) { _ in }
+            XCTAssertNotEqual(sent, .notSubmitted("This session can’t receive messages."))
+        }
+        let codex = Fixture.localSession(target: Target(id: "a", kind: .codex), title: "Codex", live: false, running: false)
+        XCTAssertTrue(codex.hasEnded)
+    }
+
     func testReceiveMessagesKeepsAcknowledgedRegistrationWhenRefreshFails() async {
         let model = model()
         await model.bootstrapIfNeeded()

@@ -274,6 +274,13 @@ final class RelayModel {
             : "Agent Relay can't see this session running. Open it and try again."
     }
 
+    /// What a message does for an Aside chat on the relay while Aside is
+    /// closed; nil for any other session.
+    func asideClosedNote(_ session: LocalSession?) -> String? {
+        guard session?.isClosedAsideChat == true else { return nil }
+        return model?.settings?.asideOpenToDeliver == true ? AsideChatCopy.closedOpens : AsideChatCopy.closedWaits
+    }
+
     /// A press on a session's Messages switch: flips it, or, when the session
     /// is not seen running, says so on its row and looks for it again.
     func pressRelay(for session: LocalSession) {
@@ -1054,7 +1061,7 @@ final class RelayModel {
                                  failure: "Account changed before sending")
             return .accountChanged
         }
-        guard let session = sessions.first(where: { $0.id == id }), session.running != false,
+        guard let session = sessions.first(where: { $0.id == id }), !session.hasEnded,
               model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true else {
             return .notSubmitted("This session can’t receive messages.")
         }
@@ -1074,7 +1081,7 @@ final class RelayModel {
                                  failure: "Account changed before sending")
             return .accountChanged
         }
-        guard let session = sessions.first(where: { $0.id == id }), session.running != false,
+        guard let session = sessions.first(where: { $0.id == id }), !session.hasEnded,
               model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true,
               let address = session.registration?.address, !address.isEmpty else {
             return .notSubmitted(errors[id] ?? "This session is no longer on the relay.")

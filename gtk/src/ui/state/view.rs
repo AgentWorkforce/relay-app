@@ -100,6 +100,30 @@ impl State {
         session.and_then(|session| self.not_running_reason(session, self.presence_of(session)))
     }
 
+    /// What a message does for `session` while its Aside is closed.
+    pub fn aside_closed_note(&self, session: Option<&LocalSession>) -> Option<&'static str> {
+        crate::models::aside_closed_note(session, self.settings.as_ref())
+    }
+
+    /// A session row's Messages switch tooltip: what it does, or why it
+    /// can't.
+    pub fn message_help(&self, session: Option<&LocalSession>, hidden: bool) -> &'static str {
+        let Some(local) = session else {
+            return "Start this session in a supported harness to receive messages.";
+        };
+        let presence = self.presence_of(local);
+        if !hidden && self.can_toggle(local, presence) {
+            return self
+                .aside_closed_note(session)
+                .unwrap_or_else(|| presence.message_help());
+        }
+        match self.not_running_reason(local, presence) {
+            Some(reason) if !hidden => reason,
+            _ if local.live => "Connect a workspace to receive messages.",
+            _ => "Start this session to receive messages.",
+        }
+    }
+
     /// What a session's switch does, or why it can't.
     pub fn switch_help(&self, session: &LocalSession, presence: Presence) -> &'static str {
         if SpawnHandover::can_end(Some(session)) {
@@ -245,25 +269,5 @@ pub fn not_running_message(kind: agent_relay_node::relay::store::SessionKind) ->
             "Agent Relay can't see this Codex chat running. Open it in Codex and try again."
         }
         _ => "Agent Relay can't see this session running. Open it and try again.",
-    }
-}
-
-/// A session row's Messages switch tooltip: what it does, or why it can't.
-pub fn message_switch_help(
-    can_relay: bool,
-    not_running: Option<&'static str>,
-    presence: Presence,
-    session: Option<&LocalSession>,
-) -> &'static str {
-    if can_relay {
-        return presence.message_help();
-    }
-    if let Some(reason) = not_running {
-        return reason;
-    }
-    match session {
-        Some(local) if local.live => "Connect a workspace to receive messages.",
-        Some(_) => "Start this session to receive messages.",
-        None => "Start this session in a supported harness to receive messages.",
     }
 }

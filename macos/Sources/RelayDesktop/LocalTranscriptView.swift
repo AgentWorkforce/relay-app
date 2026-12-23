@@ -231,6 +231,7 @@ struct LocalTranscriptView: View {
 
     private func chatNote(_ session: LocalSession) -> String {
         if let wait = session.deliveryWait, !wait.isEmpty { return wait }
+        if let note = relay.asideClosedNote(session) { return note }
         if !session.live { return "This session can’t take a message right now. What you send waits until it can." }
         if session.registration == nil {
             return "Sending turns on Receive messages for this session, so it joins the relay under its suggested name."

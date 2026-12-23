@@ -2,7 +2,9 @@
 use super::app::App;
 use super::settings_organization::organization_toggle_row;
 use super::settings_page::SettingRow;
-use super::widgets::settings_section;
+use super::widgets::{settings_divider, settings_section};
+use crate::models::{aside_open_row, ASIDE_OPEN_TITLE};
+use agent_relay_node::relay::aside::Platform;
 use agent_relay_node::relay::contract::agents::SettingsChange;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -50,6 +52,43 @@ impl App {
                 }
             },
         ));
+        self.append_aside_open_row(&group);
         column.append(&section);
+    }
+
+    /// Whether a waiting message may open Aside on this computer. On Linux,
+    /// where Aside has no browser, the row says so.
+    fn append_aside_open_row(&self, group: &gtk::Box) {
+        let unsupported = Platform::HERE.unsupported();
+        let (row, pending) = self.with_state(|state| {
+            (
+                aside_open_row(state.settings.as_ref(), unsupported),
+                state.setting_pending("aside_open_to_deliver"),
+            )
+        });
+        let Some(row) = row else {
+            return;
+        };
+        let weak = self.downgrade();
+        settings_divider(group, 62);
+        group.append(&organization_toggle_row(
+            ASIDE_OPEN_TITLE,
+            row.detail,
+            "window-new-symbolic",
+            row.on,
+            pending,
+            (None, row.unavailable),
+            move |enabled| {
+                if let Some(app) = weak.upgrade() {
+                    app.set_setting(
+                        SettingsChange {
+                            aside_open_to_deliver: Some(enabled),
+                            ..Default::default()
+                        },
+                        SettingRow::Pane,
+                    );
+                }
+            },
+        ));
     }
 }

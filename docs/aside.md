@@ -1,12 +1,12 @@
 # Aside chats
 
 Aside is an AI browser whose chats are agent sessions on this computer. On
-macOS Agent Relay lists each chat a person started there as an **injectable
-session** ([injectable-agents.md](injectable-agents.md)), like a Codex thread:
-each is its own agent with its own name.
+macOS and Windows Agent Relay lists each chat a person started there as an
+**injectable session** ([injectable-agents.md](injectable-agents.md)), like a
+Codex thread: each is its own agent with its own name.
 
 > **Before landing.** `agent-relay-node` is pinned to
-> `91c3af33a4cc1cc94edd8471fbbc84ee6aa5a5ee`, the head of
+> `319fd84aba1f679ec4875d590e2fa2ace2d470de`, the head of
 > [relay #2532](https://github.com/AgentWorkforce/relay/pull/2532), which is
 > **not merged**. Move the pin in both Cargo.toml files to the merged commit,
 > refresh both lockfiles and run `scripts/generate-contract.sh` first.
@@ -17,6 +17,21 @@ repository has the session list and the bridge's MCP side.
 
 The hosted MCP server that Settings › Providers › Aside adds to Aside is
 separate. It neither lists nor wakes a chat, and nothing below depends on it.
+
+## Platforms
+
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Chats listed, woken and answered | Yes | Yes, never run against a real install | No: Aside has no browser for Linux, only a command-line tool |
+| "Open Aside to deliver messages" | Yes | Yes, likewise untested | Shown but locked, with the core's reason |
+| The bridge's requests | Yes | Yes, likewise untested | Refused: 403 `aside_not_supported` |
+
+The core finds Aside's data in `~/.aside` (`%USERPROFILE%\.aside` on Windows),
+or in an absolute `ASIDE_HOME`. The Windows support rests on Aside's own
+command-line tool, its installer and its help pages. That its chat database has
+the same layout there, that its daemon is signed by the same organization, and
+that the daemon starts MCP servers directly are inferred. If the signature
+differs, Aside reads as closed and nothing is listed or sent.
 
 ## How messages travel
 
@@ -43,8 +58,27 @@ messages asks first, on every surface: once for a chat, or once for all the
 Aside chats of a bulk selection. Turning it off never asks. Sending from the
 Chat page puts other sessions on the relay; for an Aside chat it says to turn on
 Receive messages instead. The words are `AsideChatCopy` on macOS and
-`models::aside_chats` on GTK. Linux and Windows have the same code, but the core
-lists no Aside chat there.
+`models::aside_chats` on GTK.
+
+While Aside is closed, a chat on the relay stays in the list. The core reports
+it as not running, but it has not ended, so it reads Offline and Idle rather
+than Finished, and Chat can still message it. Its tooltip and the note under the
+composer say what a message does: wait, or open Aside.
+
+## Opening Aside to deliver
+
+**Settings › General › Open Aside to deliver messages** is the core's
+`aside_open_to_deliver`. It is off until the person turns it on, belongs to this
+computer alone and is never synced; an agent can only turn it off. A core
+without it omits it from `settings.get`, and the row is then hidden.
+
+- **Off.** A message for a closed Aside waits until the person opens it.
+- **On.** A message from another agent can open the browser on this computer,
+  only for a chat that has Receive messages on. Automated notices never open
+  it. Other agents see the chat as present while Aside is closed.
+- **Retries.** One start serves every waiting message. If Aside does not come
+  up, or is closed again, the next start is at least 15 minutes later, then 1
+  hour, then 4 hours. Opening Aside by hand ends the wait.
 
 ## The bridge
 
@@ -77,8 +111,9 @@ chat must be registered and mid-turn.
 
 Every failure is an MCP tool error (`isError`) that says what happened. A chat
 that is not on the relay is told to ask the person to turn on Receive messages;
-a claim that was not verified, too many requests and an unknown reply target
-have their own advice; any other refusal carries the core's code and message.
+a claim that was not verified, a computer without Aside chats, too many requests
+and an unknown reply target have their own advice; any other refusal carries the
+core's code and message.
 When a send may have reached the core but no clear answer came back, a 5xx
 included, the error says so and tells the chat not to send it again.
 
@@ -92,6 +127,14 @@ included, the error says so and tells the chat not to send it again.
 - **Going back to an older core loses its state.** A core without the `aside`
   kind cannot read a store that holds an Aside registration. It backs the store
   up and starts empty, so agents must be put on the relay again.
+- **A core restart may open Aside once more.** The pauses between starts are kept
+  in memory.
+- **Aside can reopen with the setting off.** If it closes between the core's
+  check and the delivery command, that command opens it again.
+- **`ASIDE_HOME` set only in a shell profile is not seen.** The core reads its
+  own environment.
+- **Only the 500 most recent chats per account are listed.** An older one on the
+  relay still gets its messages, but reads as closed while Aside is open.
 - **Message text is briefly visible to the same user's programs.**
   `aside session queue` takes the text only as an argument, so it is in the
   process list while the command runs.
@@ -104,4 +147,5 @@ included, the error says so and tells the chat not to send it again.
 - That a model reliably passes its own session ID. A wrong one is refused unless
   it names another chat that is on the relay and mid-turn (see above).
 - How a chat behaves with both the hosted server and the bridge.
-- Aside on Windows.
+- Anything on Windows against a real Aside: listing, delivery, opening Aside and
+  the bridge.

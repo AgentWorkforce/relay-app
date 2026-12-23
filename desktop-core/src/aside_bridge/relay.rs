@@ -62,6 +62,7 @@ impl std::fmt::Display for CallError {
         let advice = match code {
             "not_a_relay_session" => "This chat has not been added to Agent Relay, so it has no name there and nothing was sent. Ask the person to turn on Receive messages for this chat in Agent Relay. You cannot add it yourself.",
             "aside_session_not_verified" => "Agent Relay could not verify that this call comes from the chat in session_id, so nothing was sent. Check that session_id is this chat's own current Aside session ID. If it is, tell the person; do not try another ID.",
+            "aside_not_supported" => return write!(f, "Agent Relay cannot send for an Aside chat on this computer, so nothing was sent: {message} Do not try again; tell the person. ({code})"),
             "rate_limited" => "Too many requests, so nothing was sent. Wait a minute, then try once more.",
             "reply_target_not_allowed" => "No message with that ID was delivered to this chat, so nothing was sent. Copy the ID from a message Agent Relay delivered here, or send without reply_to or thread_id.",
             _ => return write!(f, "Agent Relay refused this and sent nothing ({code}): {message}"),
