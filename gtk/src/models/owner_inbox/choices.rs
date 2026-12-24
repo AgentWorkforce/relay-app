@@ -183,10 +183,16 @@ impl OwnerInboxData {
         if self.open == open {
             return;
         }
+        // Only boxes on screen need drawing again. Behind a search the ticks
+        // are another question's, and a redraw would take the scroll position
+        // and the focus from the question shown.
+        let on_screen = self.open.is_some() && self.selected() == self.open;
         self.open = open;
         if !self.picked.is_empty() {
             self.picked.clear();
-            self.ticks_cleared += 1;
+            if on_screen {
+                self.ticks_cleared += 1;
+            }
         }
     }
 

@@ -597,6 +597,27 @@ fn opening_another_question_or_none_clears_the_ticks_for_good() {
 }
 
 #[test]
+fn a_tick_behind_a_search_clears_the_hidden_ticks_without_a_redraw() {
+    let first = asking(&[("a", "A"), ("b", "B")], true);
+    let mut second = first.clone();
+    second.request_id = "huq_second0001".into();
+    second.requester_name = Some("second-asker".into());
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![first.clone(), second.clone()], 1));
+    data.toggle_choice(&first.request_id, "a");
+    data.search = "second-asker".into();
+    assert_eq!(data.selected().as_deref(), Some(second.request_id.as_str()));
+    let drawn = format!("{:?}", data.drawn_from());
+    data.toggle_choice(&second.request_id, "b");
+    assert_eq!(data.picked_on(&second.request_id), ["b".to_string()]);
+    assert_eq!(format!("{:?}", data.drawn_from()), drawn);
+    // The hidden question's tick is gone all the same.
+    data.search.clear();
+    data.set_open(Some(first.request_id.clone()));
+    assert!(data.picked_on(&first.request_id).is_empty());
+}
+
+#[test]
 fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
     let question = asking(&[("a", "A"), ("b", "B")], true);
     let mut data = OwnerInboxData::default();

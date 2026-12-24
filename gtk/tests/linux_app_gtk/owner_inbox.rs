@@ -780,7 +780,13 @@ fn ticks_left_behind_are_cleared_and_never_sent(runtime: &tokio::runtime::Runtim
     tick(&case, "A");
     case.app.set_owner_inbox_search("second-asker");
     untouched(&case);
+    // Its first tick keeps the page's own widgets the next time the page is
+    // drawn (here by a click on its row), so no scroll or focus is lost.
+    let shown = tick_box(&case, "B");
     tick(&case, "B");
+    case.app.select_owner_inbox_item(Q_NORMAL);
+    case.settle();
+    assert!(shown.is_active() && shown.root().is_some(), "The tick redrew the question");
     case.app.set_owner_inbox_search("");
     case.settle();
 

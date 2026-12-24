@@ -281,7 +281,7 @@ pub struct OwnerInboxData {
     pub notice: Option<String>,
     /// The choices ticked on the open multi-select question, by id.
     picked: Vec<String>,
-    /// Goes up when ticks are cleared, so the page draws its boxes again.
+    /// Goes up when ticks on screen are cleared, so the page draws its boxes again.
     ticks_cleared: u64,
 }
 
