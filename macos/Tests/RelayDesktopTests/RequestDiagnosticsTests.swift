@@ -80,7 +80,8 @@ final class RequestDiagnosticsTests: XCTestCase {
         func render(_ name: String) throws -> [VNRecognizedTextObservation] {
             host.layoutSubtreeIfNeeded()
             // Keep OCR input resolution independent of the runner's display backing scale.
-            let scale = 2.0
+            // At 2x, Vision on the macOS 15 guest merges the GET URL with the timestamp below it.
+            let scale = 3.0
             let bitmap = try XCTUnwrap(NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale),
                 pixelsHigh: Int(host.bounds.height * scale), bitsPerSample: 8,
