@@ -224,6 +224,9 @@ final class OwnerApprovalUITests: XCTestCase {
         attach(app, "merge-sent")
         XCTAssertTrue(element(app, "Owner request apq_fixtureapproval").waitForNonExistence(timeout: 10),
                       "A sent card leaves the list: " + app.debugDescription)
+        // Done shows its own short row, not the card that just left with its buttons.
+        XCTAssertTrue(element(app, "Owner done apq_fixtureapproval").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Queue approval"].exists, "The only approvable card was sent")
     }
     func testPeekShowsBothSidesWithoutDeciding() throws {
         // The peek is over before the app is idle, so photograph it from another thread.

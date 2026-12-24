@@ -52,7 +52,9 @@ struct OwnerApprovalInboxView: View {
                 if inbox.done.isEmpty {
                     Text("Confirmed decisions from this visit appear here.").font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(inbox.done) { item in
+                // Its own IDs: one lazy stack holds both lists, so a done row keyed by the
+                // request ID was drawn with the card that had just left the list, buttons and all.
+                ForEach(inbox.done, id: \.doneRowID) { item in
                     HStack(spacing: 12) {
                         OwnerApprovalAgentIcon(artwork: agentArtwork(item.requester.agent_id), size: 40)
                         VStack(alignment: .leading, spacing: 4) {
@@ -64,6 +66,7 @@ struct OwnerApprovalInboxView: View {
                             }.font(.caption)
                         }
                     }.padding(.vertical, 6).accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("Owner done " + item.id)
                 }
                 if let updated = inbox.updatedAt {
                     Text("Updated \(clockTime(updated))")
@@ -134,6 +137,10 @@ struct OwnerApprovalInboxView: View {
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
     }
+}
+
+private extension OwnerApprovalRequest {
+    var doneRowID: String { "done " + id }
 }
 
 private struct OwnerApprovalAgentIcon: View {
