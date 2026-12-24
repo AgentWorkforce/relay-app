@@ -1,5 +1,5 @@
 name: Desktop CI
-run-name: Vika x64 Swift and visibility timing
+run-name: Guest image OCR verification
 on: workflow_dispatch
 permissions:
   contents: read
@@ -11,7 +11,7 @@ jobs:
       matrix:
         include:
           - arch: x64
-            swift_runner: vika-mini-relay
+            swift_runner: sf-mini-relay
             allow_rosetta: true
             swift_arch: x86_64
             rust_target: x86_64-apple-darwin
@@ -38,71 +38,16 @@ jobs:
 
       # RelayDesktopTests depends on the executable target, so this also
       # compiles the app entrypoint when unsigned packaging is not selected.
-      - name: Test the Swift package
+      - name: Verify exact request and title OCR on Intel XCTest
         env:
           REQUEST_RENDER_DIR: ${{ runner.temp }}/desktop-ui-fixtures
-          SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
-          mkdir -p "$SESSION_COLUMNS_PREVIEW"
-          bash scripts/test-macos-swift.sh macos '${{ matrix.swift_arch }}'
-
-      - name: Test the shared session overview package
-        run: bash scripts/test-macos-swift.sh shared/RelaySessionOverview '${{ matrix.swift_arch }}'
-
-      - name: Check the tested architecture
-        run: |
-          set -euo pipefail
-          for package in macos shared/RelaySessionOverview; do
-            bin="$(swift build --package-path "$package" --arch '${{ matrix.swift_arch }}' --show-bin-path | tail -n 1)"
-            bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$bin"/*.xctest
-          done
-
-      - name: Upload Swift rendering fixtures
+          bash scripts/test-macos-swift.sh macos x86_64 RequestDiagnosticsTests
+          bash scripts/test-macos-swift.sh macos x86_64 SessionTitleHeaderTests
+      - name: Upload rendering
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Swift-rendering-${{ matrix.arch }}-${{ github.run_attempt }}
+          name: Request-fixtures
           path: ${{ runner.temp }}/desktop-ui-fixtures
-          if-no-files-found: ignore
-          retention-days: 1
-
-      - name: Install the Rust toolchain for native visibility
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          targets: ${{ matrix.rust_target }}
-
-      # On the disposable minis restoring the combined debug and release
-      # cache took over nine minutes, longer than rebuilding both profiles.
-      - name: Cache native visibility builds
-        if: matrix.swift_runner != vars.CI_MACOS_CHECKS_HEAVY_RUNNER && matrix.swift_runner != vars.CI_MACOS_CHECKS_ARM64_RUNNER
-        uses: ./.github/actions/rust-lane-cache
-        with:
-          legacy-key: probe-${{ matrix.arch }}-macos
-          workspace: desktop-core
-          lane: native-visibility
-          # The immutable collector uses release; the isolated Core host uses debug.
-          discard-profile: none
-
-      - name: Build the collector for native visibility
-        run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
-
-      - name: Test newly started threads in the native app
-        timeout-minutes: ${{ matrix.allow_rosetta && 25 || 60 }}
-        env:
-          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
-          RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
-          RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
-        run: |
-          cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
-          bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
-          cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
-          bash scripts/test-macos-swift.sh macos '${{ matrix.swift_arch }}' NativeVisibilityTests
-
-      - name: Upload native visibility evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Native-visibility-macOS-${{ matrix.arch }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-visibility
-          if-no-files-found: ignore
           retention-days: 1

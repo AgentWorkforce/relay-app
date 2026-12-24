@@ -77,7 +77,10 @@ final class RequestDiagnosticsTests: XCTestCase {
         window.orderFront(nil)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
-        func render(_ name: String) throws -> [VNRecognizedTextObservation] {
+        func isRequestHeader(_ observation: VNRecognizedTextObservation) -> Bool {
+            observation.topCandidates(1).first?.string.contains("GET https://cast.agentrelay.com") == true
+        }
+        func render(_ name: String, locateHeader: Bool = false) throws -> [VNRecognizedTextObservation] {
             host.layoutSubtreeIfNeeded()
             // Keep OCR input resolution independent of the runner's display backing scale.
             let scale = 2.0
@@ -95,10 +98,21 @@ final class RequestDiagnosticsTests: XCTestCase {
             }
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
-            try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
-            return request.results ?? []
+            let image = try XCTUnwrap(bitmap.cgImage)
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            let observations = request.results ?? []
+            guard locateHeader, !observations.contains(where: isRequestHeader) else { return observations }
+
+            // Vision can autocorrect a URL. Read the same pixels literally
+            // and keep the original observations for the negative assertions.
+            let literal = VNRecognizeTextRequest()
+            literal.recognitionLevel = .accurate
+            literal.recognitionLanguages = ["en-US"]
+            literal.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([literal])
+            return observations + (literal.results ?? [])
         }
-        let initial = try render("request-failure-link")
+        let initial = try render("request-failure-link", locateHeader: true)
         let recognized = initial.map {
             "\($0.topCandidates(1).first?.string ?? "") at \($0.boundingBox)"
         }.joined(separator: " | ")
@@ -107,7 +121,7 @@ final class RequestDiagnosticsTests: XCTestCase {
                 observation.topCandidates(1).first?.string.contains("Agent Relay request failed") == true
         }, "Request failures must stay out of the footer: \(recognized)")
         XCTAssertFalse(initial.contains { $0.topCandidates(1).first?.string.contains("Recent Agent Relay") == true })
-        let header = try XCTUnwrap(initial.first { $0.topCandidates(1).first?.string.contains("GET https://cast.agentrelay.com") == true })
+        let header = try XCTUnwrap(initial.first(where: isRequestHeader), "Request header OCR: \(recognized)")
         func clickHeader() {
             // Stay inside the row when macOS reserves width for its scroll bar.
             let point = NSPoint(x: host.bounds.width - 65, y: header.boundingBox.midY * host.bounds.height)
