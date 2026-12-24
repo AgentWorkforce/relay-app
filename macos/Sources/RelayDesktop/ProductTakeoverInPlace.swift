@@ -4,13 +4,16 @@ import Foundation
 /// product's app (Finder's Replace, `ditto`) leaves no bundle of that product
 /// to find, but launchd keeps its core's registration and restarts it from
 /// the same path, now this build. Such a core is recognised by where it
-/// runs from, not by a marker: a job under another product's core label
-/// whose program is inside this app's own bundle. Stopping it only stops this
-/// build's own code under the wrong label. After a product is replaced, its
-/// relay-socket pointer and core socket, and the Claude Code and Codex hooks
-/// that call its helper, are retired: clients and hooks would otherwise keep
-/// reaching a core that is gone, or this build under the other product's
-/// paths.
+/// runs from and by who signed that place: a job under the core label of
+/// another Agent Relay product (`isAgentRelayProduct`) whose program is
+/// inside this app's own bundle, and only while that bundle is signed as
+/// this product (`System.verifyProduct`). Stopping it only stops this
+/// build's own code under the wrong label; this build's own core is never
+/// stopped, and its data is never moved aside (`carryData`). After a product
+/// is replaced, its relay-socket pointer and core socket, and the Claude
+/// Code and Codex hooks that call its helper, are retired: clients and hooks
+/// would otherwise keep reaching a core that is gone, or this build under
+/// the other product's paths.
 extension ProductTakeover {
     // MARK: Detection
 
@@ -20,11 +23,21 @@ extension ProductTakeover {
         let list = system.launchctl(["list"])
         guard list.success else { return [:] }
         var found: [String: [String]] = [:]
+        var ownBundleSigned: Bool?
         for line in list.output.split(separator: "\n") {
             guard let label = line.split(separator: "\t").last.map({ $0.trimmingCharacters(in: .whitespaces) }),
-                  let id = Self.product(ofCoreLabel: label), isOther(id) else { continue }
+                  let id = Self.product(ofCoreLabel: label), isOther(id), Self.isAgentRelayProduct(id) else { continue }
             let job = system.launchctl(["print", "gui/\(getuid())/\(label)"])
             guard job.success, let program = Self.jobProgram(job.output), isInsideOwnBundle(program) else { continue }
+            // Only this product's own signed code counts as running in that
+            // product's place; an unsigned or re-signed copy proves nothing.
+            if ownBundleSigned == nil {
+                ownBundleSigned = system.verifyProduct(bundleURL, bundleIdentifier)
+                if ownBundleSigned == false {
+                    Self.logger.notice("not taking over in place: this app is not signed as \(bundleIdentifier, privacy: .public)")
+                }
+            }
+            guard ownBundleSigned == true else { return [:] }
             Self.logger.notice("found the core of \(id, privacy: .public) running this app's bundle (\(label, privacy: .public), \(program, privacy: .public)): it was replaced in place")
             found[id, default: []].append(label)
         }
@@ -38,6 +51,16 @@ extension ProductTakeover {
             return isProductID(id) ? id : nil
         }
         return nil
+    }
+
+    /// Whether an id is one of Agent Relay's own products: Agent Relay, or
+    /// a variant under its bundle id (`com.agentrelay.desktop.<name>`), never
+    /// a development build. Only such a product is taken over in place.
+    static func isAgentRelayProduct(_ id: String) -> Bool {
+        let production = AppInfo.productionBundleIdentifier
+        if id == production { return true }
+        guard id.hasPrefix(production + "."), isProductID(id) else { return false }
+        return id != production + ".dev" && !id.hasSuffix(".dev")
     }
 
     /// The program a `launchctl print` job runs, or its property list when
@@ -60,52 +83,6 @@ extension ProductTakeover {
     }
 
     // MARK: Data replaced in place
-
-    /// Before an in-place replace was taken over, this build ran in the
-    /// replaced product's place and made a data directory of its own, which
-    /// would keep the person's real data from being carried over (`kept`).
-    /// That directory was never the person's choice: it is moved aside,
-    /// next to it as `<id>.before-takeover-<time>`, and the replaced
-    /// product's data is carried over as usual. This build's own core, if a
-    /// fallback of it is loaded on that directory, is stopped first; the app
-    /// registers it again once the takeover is done. Nil, and nothing
-    /// moved, when that core does not stop: a later launch finishes it, as
-    /// the replace is remembered first (`inPlacePendingKey`).
-    func setAsideInPlaceData(_ directory: URL, for id: String) -> URL? {
-        setPendingInPlace([id])
-        for label in Self.labels(of: bundleIdentifier) where isLoaded(label) {
-            let result = system.launchctl(["bootout", "gui/\(getuid())/\(label)"])
-            Self.logger.notice("stopping this build's own core \(label, privacy: .public) before moving the data it made in place: \(result.success ? "stopped" : result.output, privacy: .public)")
-        }
-        guard waitForCore(bundleIdentifier) else { return nil }
-        let stamp = Int(launchedAt.timeIntervalSince1970)
-        let aside = supportDirectory.appendingPathComponent("\(bundleIdentifier).before-takeover-\(stamp)", isDirectory: true)
-        do {
-            try system.moveItem(directory, aside)
-            Self.logger.notice("moved the data this build made in place aside to \(aside.lastPathComponent, privacy: .public)")
-            return aside
-        } catch {
-            Self.logger.error("could not move the data this build made in place aside: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
-    }
-
-    /// A carry that failed after this build's data was set aside puts that
-    /// data back, unless something was written in its place meanwhile; then
-    /// it stays aside, untouched. The replace stays pending either way.
-    func restoreSetAside(_ aside: URL?, to directory: URL) {
-        guard let aside else { return }
-        guard !FileManager.default.fileExists(atPath: directory.path) else {
-            Self.logger.error("the data this build made in place stays aside at \(aside.lastPathComponent, privacy: .public): its directory was recreated")
-            return
-        }
-        do {
-            try system.moveItem(aside, directory)
-            Self.logger.notice("put the data this build made in place back; the replaced product's is carried over at a later launch")
-        } catch {
-            Self.logger.error("the data this build made in place stays aside at \(aside.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
-    }
 
     /// Products replaced in place whose carry is still to finish.
     func pendingInPlace() -> Set<String> {
