@@ -27,6 +27,11 @@ def fixture():
     raw = dict.fromkeys(reuse.JOBS, "true")
     for key in reuse.MATRICES:
         raw[key] = json.dumps([{"arch": arch, "runner": f"{key}-{arch}"} for arch in ("arm64", "x64")])
+    raw["linux-checks-runner"] = "linux-checks"
+    macos = json.loads(raw["macos-matrix"])
+    for row in macos:
+        row["core_runner"] = "secondary" if row["arch"] == "arm64" else row["runner"]
+    raw["macos-matrix"] = json.dumps(macos)
     run = {
         "id": 42, "run_attempt": 2, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
         "head_sha": SHA, "head_branch": f"ci/{SHA[:12]}", "path": ".github/workflows/desktop-ci.yml",
@@ -123,6 +128,21 @@ class ReuseTests(unittest.TestCase):
         self.raw["windows-matrix"] = json.dumps([{"arch": "x64", "runner": "windows"}])
         with self.assertRaises(ValueError):
             self.find()
+
+    def test_changed_or_missing_check_runner_never_reuses(self):
+        for field in ("runner", "core_runner", "linux-checks-runner"):
+            for replacement in ("new-label", None):
+                with self.subTest(field=field, replacement=replacement):
+                    proof = copy.deepcopy(self.proof)
+                    labels = proof["matrices"]
+                    if field != "linux-checks-runner":
+                        labels = labels["macos-matrix"][0]  # arm64
+                    if replacement is None:
+                        del labels[field]
+                    else:
+                        labels[field] = replacement
+                    self.archive = zipped(proof)
+                    self.assertIsNone(self.find())
 
     def test_missing_expired_duplicate_or_stale_attempt_artifacts_rerun(self):
         valid = copy.deepcopy(self.artifacts)
@@ -232,9 +252,12 @@ class CliTests(unittest.TestCase):
             outputs, summary = root / "outputs", root / "summary"
             env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", GITHUB_EVENT_NAME="push",
                        GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(outputs),
-                       GITHUB_STEP_SUMMARY=str(summary), SELECTION_JSON=json.dumps(raw),
-                       MATRICES_JSON=json.dumps({name: raw[key] for key, name in
-                                                 zip(reuse.MATRICES, ("macos", "linux", "linux_probe", "windows"))}))
+                       GITHUB_STEP_SUMMARY=str(summary), SELECTION_JSON=json.dumps({key: raw[key] for key in reuse.JOBS}),
+                       MATRICES_JSON=json.dumps({
+                           "linux_checks": raw["linux-checks-runner"],
+                           "macos": raw["macos-matrix"], "linux": raw["linux-matrix"],
+                           "linux_probe": raw["linux-probe-matrix"], "windows": raw["windows-matrix"],
+                       }))
             def execute():
                 return subprocess.run([sys.executable, str(SCRIPT), "find"], cwd=root, env=env, capture_output=True)
             result = execute()
