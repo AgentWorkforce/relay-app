@@ -39,7 +39,9 @@ unicode-normalization = "0.1"
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
 # main d4936b3: #2540 (words an owner types beside ticked choices reach the
 # session), #2522 (model and reasoning effort for every natively spawned
-# harness), #2525 (Relay Connect rooms made through MCP are followed), #2527
+# harness), #2525 (a hook to follow Relay Connect rooms a chat joins through
+# MCP; Desktop does not install a `ConnectSeats` yet, so messages in those
+# rooms are not delivered into the chat), #2527
 # (Codex guardian review threads are recognized), #2528 (relay init --tools
 # leaves Devin's config alone unless Devin is selected), #2537 (`relay auth
 # lease` lends short-lived provider credentials) and #2524, #2530, #2534,
