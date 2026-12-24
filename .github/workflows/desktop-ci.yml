@@ -211,9 +211,9 @@ jobs:
           matrices = {
               "macos": [
                   {"runner": os.environ["MACOS_HEAVY_RUNNER"], "core_runner": os.environ["MACOS_SECONDARY_RUNNER"],
-                   "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
+                   "swift_arch": "arm64", "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
                   {"runner": os.environ["MACOS_X64_RUNNER"], "core_runner": os.environ["MACOS_X64_RUNNER"],
-                   "arch": "x64", "rust_target": "x86_64-apple-darwin"},
+                   "swift_arch": "x86_64", "arch": "x64", "rust_target": "x86_64-apple-darwin"},
               ],
               "linux": [
                   {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
@@ -590,6 +590,11 @@ jobs:
           lane: package
           discard-profile: debug
 
+      # The x64 lanes may run on Apple silicon: they cross-compile for x64
+      # and run its binaries under Rosetta 2, preinstalled in the guest.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
       - name: Build the probe
         run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
 
@@ -687,6 +692,9 @@ jobs:
             --app 'dist/Agent Relay.app' \
             --out 'dist/AgentRelay-CI-${{ matrix.arch }}.dmg'
 
+      - name: Check the app bundle's architecture
+        run: bash scripts/check-macos-arch.sh '${{ matrix.arch }}' 'dist/Agent Relay.app'
+
       - name: Zip the app bundle
         run: ditto -c -k --keepParent 'dist/Agent Relay.app' "AgentRelay-macOS-${{ matrix.arch }}.zip"
 
@@ -721,6 +729,11 @@ jobs:
           arch: ${{ matrix.arch }}
           lane: tests
 
+      # The x64 lanes may run on Apple silicon: every build below names its
+      # architecture, and x64 tests run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
       # RelayDesktopTests depends on the executable target, so this also
       # compiles the app entrypoint when unsigned packaging is not selected.
       - name: Test the Swift package
@@ -729,10 +742,18 @@ jobs:
           SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
           mkdir -p "$SESSION_COLUMNS_PREVIEW"
-          swift test --package-path macos
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}'
 
       - name: Test the shared session overview package
-        run: swift test --package-path shared/RelaySessionOverview
+        run: swift test --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
+
+      - name: Check the tested architecture
+        run: |
+          set -euo pipefail
+          for package in macos shared/RelaySessionOverview; do
+            bin="$(swift build --package-path "$package" --arch '${{ matrix.swift_arch }}' --show-bin-path | tail -n 1)"
+            bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$bin"/*.xctest
+          done
 
       - name: Upload Swift rendering fixtures
         if: always()
@@ -762,13 +783,14 @@ jobs:
 
       - name: Test newly started threads in the native app
         env:
-          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/debug/examples/native_visibility_host
+          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
           RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
           RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
         run: |
-          cargo build --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
-          cargo test --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
-          swift test --package-path macos --filter NativeVisibilityTests
+          cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
+          cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
 
       - name: Upload native visibility evidence
         if: always()
@@ -808,15 +830,26 @@ jobs:
           lane: tests
           discard-profile: release
 
+      # The x64 lanes may run on Apple silicon: the tests below build for
+      # the lane's target and x64 test binaries run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
       # The public core's macOS tests run in relay's Probe CI.
       - name: Test the desktop core
-        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --lib
 
       - name: Test offline storage producer fences and cancellation (Unix)
-        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target ''${{ matrix.rust_target }}'' -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
 
       - name: Test the public offline storage CLI (Unix)
-        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli -- --test-threads=1
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' -j 1 --test storage_cli -- --test-threads=1
+
+      - name: Check the tested architecture
+        run: |
+          find 'target/${{ matrix.rust_target }}/debug/deps' -maxdepth 1 -type f -perm -u+x -print0 |
+            xargs -0 bash scripts/check-macos-arch.sh '${{ matrix.arch }}'
+
 
   windows-package:
     needs: changes
