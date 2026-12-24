@@ -53,12 +53,11 @@ def matrices(raw):
     for rows in result.values():
         if not isinstance(rows, list) or {row["arch"] for row in rows} != {"arm64", "x64"} or len(rows) != 2:
             raise ValueError("evidence needs both architectures on every platform")
-    # Shell and Probe share one label. macOS packaging and Swift use
-    # runner, while core tests use core_runner on each architecture.
+    # Bind every possible macOS placement, including overflow jobs.
     result["linux-checks-runner"] = raw["linux-checks-runner"]
     labels = [result["linux-checks-runner"]]
     for row in result["macos-matrix"]:
-        labels.extend((row["runner"], row["core_runner"]))
+        labels.extend((row["runner"], row["swift_runner"], row["core_runner"]))
     if not all(isinstance(label, str) and label.strip() for label in labels):
         raise ValueError("missing effective check runner")
     return result

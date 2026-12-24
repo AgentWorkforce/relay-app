@@ -1,11 +1,14 @@
 """Exercise the actual Desktop CI matrix, compatibility selection and runtime guard."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 import textwrap
 import unittest
+
+from ci_macos_capacity import route
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +17,8 @@ RELEASE = (ROOT / ".github/workflows/desktop-release.yml").read_text()
 
 
 def run_step(step, **env):
-    body = CI.split(f"        id: {step}\n", 1)[1].split("        run: |\n", 1)[1].split("\n      #", 1)[0]
+    body = CI.split(f"        id: {step}\n", 1)[1].split("        run: |\n", 1)[1]
+    body = re.split(r"\n {0,8}\S", body, maxsplit=1)[0]
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "output"
         subprocess.run(["bash", "-eo", "pipefail", "-c", textwrap.dedent(body)], check=True,
@@ -62,6 +66,41 @@ class MacChecks(unittest.TestCase):
         self.assertIn("intel-only: ${{ needs.ci-status.outputs.tested == 'true' }}", RELEASE)
         self.assertNotIn("CI_MACOS_CHECKS_X64_RUNNER", RELEASE)
         self.assertEqual(CI.count("ALLOW_ROSETTA: ${{ matrix.allow_rosetta || false }}"), 3)
+
+    def test_cargo_runner_checks_the_launched_test_and_preserves_args(self):
+        for triple, arch in (("X86_64", "x64"), ("AARCH64", "arm64")):
+            self.assertIn(f"CARGO_TARGET_{triple}_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh {arch}", CI)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "cargo output"
+            for path, command in [(binary, 'echo "executed $1 and $2"; exit 17'),
+                                  (root / "file", "echo Mach-O"), (root / "lipo", "echo x86_64")]:
+                path.write_text("#!/bin/sh\n" + command + "\n")
+                path.chmod(0o755)
+            for target, code in [("arm64", 1), ("x64", 17)]:
+                result = subprocess.run(["./scripts/run-macos-test.sh", target, str(binary), "a b", "c"],
+                                        cwd=ROOT, env=dict(os.environ, PATH=tmp + ":" + os.environ["PATH"]),
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, code, result)
+                self.assertEqual("executed a b and c" in result.stdout, target == "x64")
+
+    def test_overflow_respects_signal_and_selected_lanes(self):
+        overflow = "blacksmith-6vcpu-macos-15"
+        env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", MACOS_OVERFLOW=overflow,
+                   GITHUB_RUN_ATTEMPT="1", MINI_IDLE_AT="1800000000", WANT_SWIFT="true",
+                   WANT_PACKAGE="true", WANT_CORE="true")
+        def placed(**overrides):
+            rows = matrix("pool")
+            route(rows, dict(env, **overrides), lambda: 1800000010)
+            return [[row[key] for key in ("runner", "swift_runner", "core_runner")] for row in rows]
+        self.assertEqual(placed(), [[overflow] * 3, ["pool", overflow, overflow]])
+        self.assertEqual(placed(WANT_PACKAGE="false")[1], [overflow, "pool", overflow])
+        self.assertEqual(placed(WANT_PACKAGE="false", WANT_SWIFT="false")[1], [overflow, overflow, "pool"])
+        for stamp in ("", "bad", "1800000011", "1799999890"):
+            self.assertEqual(placed(MINI_IDLE_AT=stamp), [[overflow] * 3] * 2)
+        self.assertEqual(placed(GITHUB_RUN_ATTEMPT="2"), [[overflow] * 3] * 2)
+        for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW="")):
+            self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
 
     def test_native_required_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:

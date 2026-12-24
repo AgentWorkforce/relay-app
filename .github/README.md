@@ -47,6 +47,18 @@ Adding Swift Testing requires an Intel Swift Testing host for those lanes.
 To revert, unset only `CI_MACOS_CHECKS_X64_RUNNER` and start a new run.
 The general x64 runner must be native Intel.
 
+For automatic overflow, set both `CI_MACOS_CHECKS_ARM64_RUNNER` and
+`CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. After a
+successful provider trial, set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
+`blacksmith-6vcpu-macos-15`. The controller reports idle capacity through
+`CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old places
+one selected package or test job on that pool, preferring x64 packaging.
+Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
+or on a rerun, all selected macOS checks use overflow. No running job moves.
+Unset the overflow variable to resume static routing. This only applies to
+direct Desktop CI runs on main pushes or manually dispatched trusted refs.
+The separate fast-path review gate, nightly checks and signing are unchanged.
+
 The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
