@@ -4,6 +4,7 @@
 use super::routes::{holding, HOOK_PID};
 use super::*;
 use crate::attestation_route::tests::{fixture_with, registration, CAST};
+use agent_relay_node::relay::cloud_session::AgentOwner;
 use agent_relay_node::relay::sessions::{CallerMiss, DiscoveredSession, SessionDirectory};
 use agent_relay_node::relay::store::Registration;
 use agent_relay_node::relay::workspace::Secret;
@@ -139,6 +140,10 @@ pub(super) async fn fresh(listed: bool) -> (Fixture, Relaycast) {
 
 async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
     let f = fixture_with(|_| Arc::new(Discovery(listed)));
+    *f.cloud.owner_override.lock().unwrap() = Some(AgentOwner {
+        user_id: "user-1".into(),
+        workspace_id: Some(crate::attestation_route::tests::WORKSPACE.into()),
+    });
     let url = relaycast.url.clone();
     f.core
         .store
