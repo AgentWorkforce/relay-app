@@ -345,19 +345,18 @@ esac
                 context = {f'needs.{job}.result': result for job, result in results.items()}
                 context['needs.ci-status.outputs.tested'] = tested
                 expected = (not cancelled and all(results[job] == 'success' for job in required)
-                            and (results['pre-release'] == 'success'
-                                 or (tested == 'true' and results['pre-release'] == 'skipped')))
+                            and results['pre-release'] == 'success')
                 actual = self.publish_gate(context, cancelled)
                 if actual != expected:
                     self.fail(f'Publication gate mismatch: {results}, tested={tested}, cancelled={cancelled}')
 
-    def test_fallback_checks_run_only_with_ready_core_and_no_main_evidence(self):
+    def test_native_checks_run_even_with_main_evidence(self):
         gate = Gate(condition(block(self.workflow, 'pre-release:', 2), 4))
         for version, ci, core, tested, cancelled in itertools.product(
                 STATES, STATES, STATES, ('true', 'false'), (True, False)):
             context = {'needs.version.result': version, 'needs.ci-status.result': ci,
                        'needs.release-core.result': core, 'needs.ci-status.outputs.tested': tested}
-            expected = (not cancelled and version == ci == core == 'success' and tested != 'true')
+            expected = (not cancelled and version == ci == core == 'success')
             self.assertEqual(gate(context, cancelled), expected, context)
 
     def test_prepare_only_cannot_publish_or_promote_changelog(self):
