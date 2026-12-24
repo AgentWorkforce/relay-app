@@ -172,9 +172,9 @@ impl OwnerInboxHeld {
 }
 
 impl OwnerInboxData {
-    /// The choices ticked on the open question; none once another opens.
-    pub fn picked(&self) -> &[String] {
-        if self.picked_for.is_some() && self.picked_for == self.open {
+    /// The choices ticked on `request_id`; none unless it is the one open.
+    pub fn picked_on(&self, request_id: &str) -> &[String] {
+        if self.open() == Some(request_id) {
             &self.picked
         } else {
             &[]
@@ -184,21 +184,20 @@ impl OwnerInboxData {
     /// Whether Submit can send `request_id`'s ticks, with `typed` in its
     /// field: something is ticked, and the words can be sent or there are none.
     pub fn can_submit(&self, request_id: &str, typed: &str) -> bool {
-        self.open.as_deref() == Some(request_id)
-            && !self.picked().is_empty()
+        !self.picked_on(request_id).is_empty()
             && self
                 .item(request_id)
                 .is_some_and(|item| owner_inbox_words_beside(item, typed).is_ok())
     }
 
-    /// What the page is drawn from. Ticks are left out, and the request
+    /// What the page is drawn from. Ticks are left out (`ticks_cleared` still
+    /// draws the boxes again when they are cleared), and the request
     /// shown stands for the one opened: ticking updates its own controls, and
     /// a redraw would lose the scroll position and the focus.
     pub fn drawn_from(&self) -> OwnerInboxData {
         OwnerInboxData {
             open: self.selected(),
             picked: Vec::new(),
-            picked_for: None,
             ..self.clone()
         }
     }
@@ -239,13 +238,7 @@ impl OwnerInboxData {
     /// show the first row before any row is opened: a tick opens it, so the
     /// ticks and Submit belong to the question they were made on.
     pub fn toggle_choice(&mut self, request_id: &str, choice_id: &str) {
-        if self.open.as_deref() != Some(request_id) {
-            self.open = Some(request_id.to_string());
-        }
-        if self.picked_for != self.open {
-            self.picked.clear();
-            self.picked_for = self.open.clone();
-        }
+        self.set_open(Some(request_id.to_string()));
         if let Some(at) = self.picked.iter().position(|id| id == choice_id) {
             self.picked.remove(at);
         } else {

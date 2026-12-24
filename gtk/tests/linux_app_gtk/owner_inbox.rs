@@ -8,6 +8,7 @@
 
 use super::*;
 use agent_relay_app::models::{
+    OwnerInboxTab,
     OWNER_INBOX_APPROVE, OWNER_INBOX_CHANGED, OWNER_INBOX_DENY, OWNER_INBOX_EXPIRED,
     OWNER_INBOX_LINK, OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT,
     SESSION_REQUEST_ANSWER_IN_INBOX, SESSION_REQUEST_BACK, SESSION_REQUEST_DETAILS,
@@ -396,7 +397,7 @@ fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::R
     assert_eq!(case.app.page(), Page::OwnerInbox);
     assert_eq!(
         case.app
-            .with_state(|state| state.owner_inbox.open.clone())
+            .with_state(|state| state.owner_inbox.open().map(str::to_string))
             .as_deref(),
         Some(P_URGENT)
     );
@@ -412,7 +413,7 @@ fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::R
     assert_eq!(case.app.page(), Page::OwnerInbox);
     assert_eq!(
         case.app
-            .with_state(|state| state.owner_inbox.open.clone())
+            .with_state(|state| state.owner_inbox.open().map(str::to_string))
             .as_deref(),
         Some(Q_NORMAL)
     );
@@ -733,7 +734,70 @@ fn the_question_shown_first_takes_ticks_without_being_selected(runtime: &tokio::
     assert_eq!(sent["answer"], json!("only after QA"));
 }
 
+/// Ticks do not come back unseen: leaving the question, by a tab, by the tab
+/// already shown or by a search that hides it, clears them on screen and in
+/// what Submit sends.
+fn ticks_left_behind_are_cleared_and_never_sent(runtime: &tokio::runtime::Runtime) {
+    let ask = |id: &str, created: &str, name: &str| {
+        let mut asked = item(id, "normal", created, name);
+        asked["choices"] = json!([{ "id": "a", "label": "A" }, { "id": "b", "label": "B" }]);
+        asked["multi_select"] = json!(true);
+        asked
+    };
+    let (case, _) = signed_in_with(
+        runtime,
+        vec![
+            ask(Q_BLOCKING, "2026-12-01T00:00:00Z", "first-asker"),
+            ask(Q_NORMAL, "2026-12-01T00:00:05Z", "second-asker"),
+        ],
+    );
+    case.pump(|case| count(case) == 2);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+    let submit_on = |case: &Case| page_button(case, OWNER_INBOX_SUBMIT).is_sensitive();
+    let tick = |case: &Case, label: &str| {
+        tick_box(case, label).set_active(true);
+        case.settle();
+        assert!(tick_box(case, label).is_active() && submit_on(case));
+    };
+    let untouched = |case: &Case| {
+        case.settle();
+        assert!(!tick_box(case, "A").is_active() && !tick_box(case, "B").is_active());
+        assert!(!submit_on(case));
+    };
+
+    // Done and back.
+    tick(&case, "A");
+    case.app.set_owner_inbox_tab(OwnerInboxTab::Done);
+    case.app.set_owner_inbox_tab(OwnerInboxTab::Waiting);
+    untouched(&case);
+    // The tab already shown.
+    tick(&case, "A");
+    case.app.set_owner_inbox_tab(OwnerInboxTab::Waiting);
+    untouched(&case);
+    // A search shows the other question, with the same choice ids.
+    tick(&case, "A");
+    case.app.set_owner_inbox_search("second-asker");
+    untouched(&case);
+    tick(&case, "B");
+    case.app.set_owner_inbox_search("");
+    case.settle();
+
+    // What is on screen is what goes out.
+    assert!(!tick_box(&case, "A").is_active() && tick_box(&case, "B").is_active());
+    page_button(&case, OWNER_INBOX_SUBMIT).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["request_id"], json!(Q_NORMAL));
+    assert_eq!(sent["choice_ids"], json!(["b"]));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "ticks_left_behind_are_cleared_and_never_sent",
+        ticks_left_behind_are_cleared_and_never_sent,
+    ),
     (
         "the_question_shown_first_takes_ticks_without_being_selected",
         the_question_shown_first_takes_ticks_without_being_selected,

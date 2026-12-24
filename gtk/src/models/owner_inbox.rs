@@ -270,18 +270,19 @@ pub struct OwnerInboxData {
     /// What this window decided, newest first.
     done: Vec<OwnerInboxDone>,
     holds: u64,
-    /// The item opened in place.
-    pub open: Option<String>,
+    /// The item opened in place. Read it with `open()`; only `set_open`
+    /// changes it, so ticks never outlive the question they were made on.
+    open: Option<String>,
     /// An item to open with the next listing (a notification's).
     pub wanted: Option<String>,
     /// The item an answer or decision is being sent for.
     pub sending: Option<String>,
     /// "Request expired", or why the last action failed.
     pub notice: Option<String>,
-    /// The choices ticked on the open multi-select question, by id. Read
-    /// them with `picked()`: they belong to the request they were ticked on.
-    pub picked: Vec<String>,
-    picked_for: Option<String>,
+    /// The choices ticked on the open multi-select question, by id.
+    picked: Vec<String>,
+    /// Goes up when ticks are cleared, so the page draws its boxes again.
+    ticks_cleared: u64,
 }
 
 impl OwnerInboxData {
@@ -319,8 +320,7 @@ impl OwnerInboxData {
             .as_ref()
             .is_some_and(|open| self.item(open).is_none())
         {
-            self.open = None;
-            self.picked.clear();
+            self.set_open(None);
         }
         changed
     }
@@ -459,6 +459,24 @@ impl OwnerInboxData {
         })
     }
 
+    /// The item opened in place; the detail shows `selected()`.
+    pub fn open(&self) -> Option<&str> {
+        self.open.as_deref()
+    }
+
+    /// Opens a request, or none. Opening another clears the ticks, as the
+    /// Mac's `OwnerInboxList.open` does.
+    pub fn set_open(&mut self, open: Option<String>) {
+        if self.open == open {
+            return;
+        }
+        self.open = open;
+        if !self.picked.is_empty() {
+            self.picked.clear();
+            self.ticks_cleared += 1;
+        }
+    }
+
     /// The request the detail shows: the one opened, or the first listed.
     pub fn selected(&self) -> Option<String> {
         let ids = self.ids();
@@ -490,7 +508,7 @@ impl OwnerInboxData {
             .and_then(|id| ids.iter().position(|other| *other == id))
             .unwrap_or(0) as isize;
         let next = (index + offset).clamp(0, ids.len() as isize - 1) as usize;
-        self.open = Some(ids[next].clone());
+        self.set_open(Some(ids[next].clone()));
     }
 
     /// Holds a decision for the Undo window and selects the next request,
@@ -522,7 +540,7 @@ impl OwnerInboxData {
         self.notice = None;
         if let Some(index) = index {
             let rest: Vec<&String> = ids.iter().filter(|id| *id != request_id).collect();
-            self.open = (!rest.is_empty()).then(|| rest[index.min(rest.len() - 1)].clone());
+            self.set_open((!rest.is_empty()).then(|| rest[index.min(rest.len() - 1)].clone()));
         }
         Some(held)
     }
@@ -532,7 +550,7 @@ impl OwnerInboxData {
     pub fn undo(&mut self) -> Option<OwnerInboxHeld> {
         let held = self.held.take()?;
         self.tab = OwnerInboxTab::Waiting;
-        self.open = Some(held.item.request_id.clone());
+        self.set_open(Some(held.item.request_id.clone()));
         Some(held)
     }
 
@@ -577,11 +595,8 @@ impl OwnerInboxData {
         if !self.filter.shows(kind) {
             self.filter = OwnerInboxFilter::All;
         }
-        if self.open.as_deref() != Some(request_id) {
-            self.picked.clear();
-        }
         self.tab = OwnerInboxTab::Waiting;
-        self.open = Some(request_id.to_string());
+        self.set_open(Some(request_id.to_string()));
         self.notice = None;
         true
     }
@@ -595,8 +610,7 @@ impl OwnerInboxData {
             self.count = self.count.saturating_sub(1);
         }
         if self.open.as_deref() == Some(request_id) {
-            self.open = None;
-            self.picked.clear();
+            self.set_open(None);
         }
         if self.sending.as_deref() == Some(request_id) {
             self.sending = None;

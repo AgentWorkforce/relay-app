@@ -17,12 +17,7 @@ impl App {
         let (picked, words) = self.with_state(|state| {
             let data = &state.owner_inbox;
             let words = data.item(id).map(|item| owner_inbox_words_beside(item, &typed));
-            let picked = if data.open.as_deref() == Some(id) {
-                data.picked().to_vec()
-            } else {
-                Vec::new()
-            };
-            (picked, words)
+            (data.picked_on(id).to_vec(), words)
         });
         let Some(Ok(other)) = words else {
             return;

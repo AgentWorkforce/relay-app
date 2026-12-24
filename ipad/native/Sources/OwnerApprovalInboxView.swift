@@ -701,8 +701,11 @@ private struct OwnerHeldToast: View {
     let ready: Bool
     let undo: () -> Void
     let review: () -> Void
+    /// The typed words lead here: long labels must not push a condition out of the toast.
     private var answer: String? {
-        OwnerApprovalText.answerLabel(held.answer, choiceIDs: held.choiceIDs, of: held.item)
+        let labels = OwnerApprovalText.answerLabel(nil, choiceIDs: held.choiceIDs, of: held.item)
+        let parts = [held.answer, labels].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
     /// Yes or No, only when that is what was picked: the person's own words are neither.
     private var side: OwnerSwipe.Side? {
@@ -723,7 +726,7 @@ private struct OwnerHeldToast: View {
                 .accessibilityHidden(true)
             Text(outcome).font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
             Text(verbatim: held.decision == .answer && side == nil ? OwnerApprovalText.visible(answer ?? held.item.title) : held.item.title)
-                .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+                .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: undo) { Text("Undo").frame(minHeight: 52).contentShape(Rectangle()) }
             if held.needsConfirmation {

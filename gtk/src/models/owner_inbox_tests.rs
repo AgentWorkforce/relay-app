@@ -576,6 +576,27 @@ fn words_that_cannot_be_sent_hold_the_ticks_back() {
 }
 
 #[test]
+fn opening_another_question_or_none_clears_the_ticks_for_good() {
+    let first = asking(&[("a", "A"), ("b", "B")], true);
+    let mut second = first.clone();
+    second.request_id = "huq_second0001".into();
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![first.clone(), second.clone()], 1));
+    data.toggle_choice(&first.request_id, "a");
+    let drawn = format!("{:?}", data.drawn_from());
+    data.set_open(None);
+    // The same question shows, and its boxes are drawn again, unticked.
+    assert_eq!(data.selected().as_deref(), Some(first.request_id.as_str()));
+    assert_ne!(format!("{:?}", data.drawn_from()), drawn);
+    data.toggle_choice(&first.request_id, "b");
+    assert_eq!(data.picked_on(&first.request_id), ["b".to_string()]);
+    assert!(data.picked_on(&second.request_id).is_empty());
+    data.set_open(Some(second.request_id.clone()));
+    data.set_open(Some(first.request_id.clone()));
+    assert!(data.picked_on(&first.request_id).is_empty());
+}
+
+#[test]
 fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
     let question = asking(&[("a", "A"), ("b", "B")], true);
     let mut data = OwnerInboxData::default();
@@ -586,7 +607,7 @@ fn a_tick_on_the_first_row_shown_opens_it_and_keeps_the_tick() {
     let drawn = format!("{:?}", data.drawn_from());
     data.toggle_choice(&question.request_id, "b");
     assert_eq!(data.open.as_deref(), Some(question.request_id.as_str()));
-    assert_eq!(data.picked(), ["b".to_string()]);
+    assert_eq!(data.picked_on(&question.request_id), ["b".to_string()]);
     // A tick alone does not redraw the page.
     assert_eq!(format!("{:?}", data.drawn_from()), drawn);
 }

@@ -162,7 +162,7 @@ impl App {
 
     /// Selects a listed request in the detail.
     pub fn select_owner_inbox_item(&self, id: &str) {
-        self.update_state(|state| state.owner_inbox.open = Some(id.to_string()));
+        self.update_state(|state| state.owner_inbox.set_open(Some(id.to_string())));
         self.render_owner_inbox();
     }
 
@@ -177,15 +177,15 @@ impl App {
         self.render_owner_inbox();
     }
 
-    pub(super) fn set_owner_inbox_tab(&self, tab: OwnerInboxTab) {
+    pub fn set_owner_inbox_tab(&self, tab: OwnerInboxTab) {
         self.update_state(|state| {
             state.owner_inbox.tab = tab;
-            state.owner_inbox.open = None;
+            state.owner_inbox.set_open(None);
         });
         self.render_owner_inbox();
     }
 
-    pub(super) fn set_owner_inbox_search(&self, search: &str) {
+    pub fn set_owner_inbox_search(&self, search: &str) {
         let changed = self.update_state(|state| {
             let data = &mut state.owner_inbox;
             let changed = data.search != search;
@@ -243,10 +243,9 @@ impl App {
         // Words sent beside ticked choices go with them, as Submit sends them.
         let picked = self.with_state(|state| {
             let data = &state.owner_inbox;
-            let ticks = data.open.as_deref() == Some(id)
-                && data.item(id).is_some_and(|item| item.multi_select && item.allow_other);
+            let ticks = data.item(id).is_some_and(|item| item.multi_select && item.allow_other);
             if ticks {
-                data.picked().to_vec()
+                data.picked_on(id).to_vec()
             } else {
                 Vec::new()
             }
@@ -352,7 +351,7 @@ impl App {
                 return true;
             }
             if data.item(&id).is_some() {
-                data.open = Some(id);
+                data.set_open(Some(id));
                 data.notice = Some(
                     if owner_inbox_expired(&held.item, now) {
                         OWNER_INBOX_EXPIRED
@@ -433,7 +432,7 @@ impl App {
             let data = &mut state.owner_inbox;
             let kept = data.item(id).is_some();
             if kept {
-                data.open = Some(id.to_string());
+                data.set_open(Some(id.to_string()));
             }
             kept
         });

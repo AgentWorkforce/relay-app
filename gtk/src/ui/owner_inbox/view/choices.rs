@@ -59,7 +59,7 @@ impl App {
 
     /// A tick box per choice, with its description under it, and Submit.
     fn owner_inbox_ticks(&self, page: &OwnerInboxPage, id: &str, item: &OwnerInboxItem, busy: bool) -> gtk::Box {
-        let picked = self.with_state(|state| state.owner_inbox.picked().to_vec());
+        let picked = self.with_state(|state| state.owner_inbox.picked_on(id).to_vec());
         let column = vbox(6, &[]);
         for choice in &item.choices {
             let tick = gtk::CheckButton::with_label(&choice.label);

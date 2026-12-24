@@ -106,8 +106,8 @@ pub(super) fn build(app: &App) -> OwnerInboxPage {
         if buffer.char_count() > 0 {
             app.update_state(|state| {
                 let data = &mut state.owner_inbox;
-                if data.open.is_none() {
-                    data.open = data.selected();
+                if data.open().is_none() {
+                    data.set_open(data.selected());
                 }
             });
         }
