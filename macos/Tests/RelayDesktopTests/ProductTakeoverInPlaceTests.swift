@@ -40,9 +40,42 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         fixture.os.programs["com.example.relay.core.local"] = "/Applications/Example.app/\(helper)"
         fixture.os.loaded.insert("\(Self.site).core.session")
         fixture.os.programs["\(Self.site).core.session"] = fixture.ownBundle.appendingPathComponent(helper).path
+        // Core-shaped labels that are not Agent Relay products, running
+        // this bundle all the same.
+        for label in ["com.example.worker.core", "com.agentrelay.desktop.dev.core", "com.agentrelay.desktop.app.dev.core.local"] {
+            fixture.os.loaded.insert(label)
+            fixture.os.programs[label] = fixture.ownBundle.appendingPathComponent(helper).path
+        }
 
         XCTAssertEqual(siteTakeover(fixture).inPlaceProducts(), [Self.hosted: ["\(Self.hosted).core"]],
-                       "another product's core elsewhere, and this build's own core, are not in place")
+                       "another product's core elsewhere, this build's own core, a label outside Agent Relay's products and a development build's are not in place")
+        XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.site)"], "this app's own signature is checked once")
+    }
+
+    func testNothingIsInPlaceWhenThisAppIsNotSignedAsItself() throws {
+        let fixture = try ProductTakeoverTests.Fixture()
+        defer { fixture.remove() }
+        runInPlace(fixture)
+        try fixture.data(for: Self.hosted)
+        fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent)
+
+        XCTAssertEqual(siteTakeover(fixture).inPlaceProducts(), [:])
+        XCTAssertEqual(siteTakeover(fixture).run(), [])
+        XCTAssertEqual(fixture.os.events, [], "nothing is stopped, moved or retired")
+        XCTAssertTrue(fixture.os.loaded.contains("\(Self.hosted).core"))
+        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
+                       Self.hosted)
+    }
+
+    func testOnlyAgentRelaysOwnProductsCanBeReplacedInPlace() {
+        XCTAssertTrue(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop"))
+        XCTAssertTrue(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop.alpha"))
+        XCTAssertTrue(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop.app"))
+        XCTAssertFalse(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop.dev"))
+        XCTAssertFalse(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop.app.dev"))
+        XCTAssertFalse(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktopx"))
+        XCTAssertFalse(ProductTakeover.isAgentRelayProduct("com.example.worker"))
+        XCTAssertFalse(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop..x"))
     }
 
     func testAnInPlaceCoreIsStoppedItsDataCarriedAndItsSocketsAndHooksRetired() throws {
@@ -94,56 +127,45 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         XCTAssertNil(try json(codex)["hooks"], "a file left with none of its hooks has none")
     }
 
-    func testDataTheSiteBuildMadeInPlaceIsMovedAsideForThePersonsData() throws {
+    func testThisBuildsOwnDataAndCoreAreNeverDisplacedByAnInPlaceReplace() throws {
         let fixture = try ProductTakeoverTests.Fixture()
         defer { fixture.remove() }
         runInPlace(fixture)
         fixture.os.loaded.insert("\(Self.site).core.session")
         try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
-        let launched = Date(timeIntervalSince1970: 1_800_000_000)
+        let own = try fixture.data(for: Self.site)
 
-        XCTAssertEqual(siteTakeover(fixture, launchedAt: launched).run(), [Self.hosted])
+        XCTAssertEqual(siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_000)).run(), [Self.hosted])
 
-        XCTAssertEqual(fixture.os.events, [
-            "bootout \(Self.hosted).core",
-            "bootout \(Self.site).core.session",
-            "move \(Self.site) \(Self.site).before-takeover-1800000000",
-            "move \(Self.hosted) \(Self.site)"
-        ])
-        XCTAssertFalse(fixture.os.loaded.contains("\(Self.site).core.session"),
-                       "this build's own core is stopped before its data moves; the app registers it again")
-        let carried = try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site)/store.json"), encoding: .utf8)
-        XCTAssertEqual(carried, Self.hosted)
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000000/store.json").path))
+        XCTAssertEqual(fixture.os.events, ["bootout \(Self.hosted).core"],
+                       "only the replaced product's label is stopped; nothing moves")
+        XCTAssertTrue(fixture.os.loaded.contains("\(Self.site).core.session"), "this build's own core keeps running")
+        XCTAssertEqual(try String(contentsOf: own.appendingPathComponent("store.json"), encoding: .utf8), Self.site)
+        XCTAssertEqual(ProductTakeover.readMarker(at: own.appendingPathComponent(ProductTakeover.dataMarkerName))?.origin, "kept")
+        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
+                       Self.hosted, "the replaced product's data stays whole where it is")
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: fixture.support.path).contains { $0.contains("before-takeover") })
+        XCTAssertNil(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey])
     }
 
-    func testAKeptDecisionMadeWhileRunningInPlaceIsMadeAgain() throws {
+    func testAKeptDecisionStandsEvenWithAnInPlaceCore() throws {
         let fixture = try ProductTakeoverTests.Fixture()
         defer { fixture.remove() }
         runInPlace(fixture)
         try fixture.data(for: Self.hosted)
         let own = try fixture.data(for: Self.site)
-        // What a site build before this fix wrote while it ran in Agent
-        // Relay's place (seen on ar-lap).
         try Data("kept\n".utf8).write(to: own.appendingPathComponent(ProductTakeover.dataMarkerName))
-        let launched = Date(timeIntervalSince1970: 1_800_000_000)
+        // Left by a build that still moved data aside.
+        fixture.os.domains[Self.site] = [ProductTakeover.inPlacePendingKey: [Self.hosted]]
 
-        siteTakeover(fixture, launchedAt: launched).run()
-
-        let marker = fixture.support.appendingPathComponent("\(Self.site)/\(ProductTakeover.dataMarkerName)")
-        XCTAssertEqual(ProductTakeover.readMarker(at: marker)?.origin, Self.hosted)
-        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site)/store.json"), encoding: .utf8),
-                       Self.hosted)
-        let aside = fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000000")
-        XCTAssertEqual(ProductTakeover.readMarker(at: aside.appendingPathComponent(ProductTakeover.dataMarkerName))?.origin,
-                       "kept", "the displaced data is kept whole, never deleted")
-
-        fixture.os.events = []
-        runInPlace(fixture)
         siteTakeover(fixture).run()
-        XCTAssertEqual(fixture.os.events, ["bootout \(Self.hosted).core"], "carried once")
+
+        XCTAssertEqual(fixture.os.events, ["bootout \(Self.hosted).core"])
+        XCTAssertEqual(ProductTakeover.readMarker(at: own.appendingPathComponent(ProductTakeover.dataMarkerName))?.origin, "kept")
+        XCTAssertEqual(try String(contentsOf: own.appendingPathComponent("store.json"), encoding: .utf8), Self.site)
+        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
+                       Self.hosted)
+        XCTAssertNil(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey], "a decided carry is pending no longer")
     }
 
     func testAKeptDecisionStandsWithoutAnInPlaceCore() throws {
@@ -227,65 +249,31 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         XCTAssertEqual(fixture.os.events, ["bootout \(Self.hosted).core"])
     }
 
-    func testACarryThatFailsAfterTheSetAsidePutsTheDataBackAndALaterLaunchFinishesIt() throws {
+    func testAFailedInPlaceCarryLeavesBothAloneAndALaterLaunchFinishesIt() throws {
         let fixture = try ProductTakeoverTests.Fixture()
         defer { fixture.remove() }
         runInPlace(fixture)
         try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         fixture.os.moveFailures = [Self.hosted]
-        let own = fixture.support.appendingPathComponent("\(Self.site)/store.json")
 
-        siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_000)).run()
+        siteTakeover(fixture).run()
 
-        XCTAssertEqual(try String(contentsOf: own, encoding: .utf8), Self.site, "this build's data is put back")
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000000").path))
         XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
                        Self.hosted, "the replaced product's data is untouched")
-        XCTAssertEqual(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey] as? [String], [Self.hosted])
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: fixture.support.appendingPathComponent("\(Self.hosted)/\(ProductTakeover.dataMarkerName)").path),
                        "the replaced product's directory is left as it was")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.support.appendingPathComponent(Self.site).path))
 
-        // Its core is gone now, so launchd no longer shows the replace.
+        // Its core is gone now, so launchd no longer shows the replace; the
+        // product is remembered as replaced, so its data still follows.
         XCTAssertFalse(fixture.os.loaded.contains("\(Self.hosted).core"))
         fixture.os.moveFailures = []
         fixture.os.events = []
-        siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_100)).run()
+        siteTakeover(fixture).run()
 
-        XCTAssertEqual(try String(contentsOf: own, encoding: .utf8), Self.hosted, "the remembered replace is finished")
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000100/store.json").path))
-        XCTAssertNil(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey])
-    }
-
-    func testDataWrittenInPlaceOfTheSetAsideIsNeverRemoved() throws {
-        let fixture = try ProductTakeoverTests.Fixture()
-        defer { fixture.remove() }
-        runInPlace(fixture)
-        try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
-        let own = fixture.support.appendingPathComponent(Self.site, isDirectory: true)
-        // Something writes this build's directory again as soon as it has
-        // been moved aside.
-        fixture.os.afterMove = { from, _ in
-            guard from.lastPathComponent == Self.site else { return }
-            try? FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-            try? Data("fresh".utf8).write(to: own.appendingPathComponent("fresh.json"))
-        }
-
-        siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_000)).run()
-
-        XCTAssertFalse(fixture.os.events.contains("remove \(Self.site)"))
-        XCTAssertTrue(fixture.os.events.contains("remove-empty \(Self.site)"))
-        XCTAssertEqual(try String(contentsOf: own.appendingPathComponent("fresh.json"), encoding: .utf8), "fresh",
-                       "what was written meanwhile is kept")
-        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000000/store.json"),
-                                  encoding: .utf8), Self.site, "the set-aside data stays aside, untouched")
-        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
-                       Self.hosted)
-        XCTAssertEqual(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey] as? [String], [Self.hosted])
+        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site)/store.json"), encoding: .utf8),
+                       Self.hosted, "the replace is finished")
     }
 
     func testAnUnreadableOrRefilledDirectoryIsNeverRemoved() throws {
@@ -294,14 +282,9 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
             defer { fixture.remove() }
             runInPlace(fixture)
             try fixture.data(for: Self.hosted)
-            try fixture.data(for: Self.site)
+            // An empty directory of this build's, which the carry replaces.
             let own = fixture.support.appendingPathComponent(Self.site, isDirectory: true)
-            // The directory comes back empty right after the set-aside, so
-            // the carry tries to remove it.
-            fixture.os.afterMove = { from, _ in
-                guard from.lastPathComponent == Self.site else { return }
-                try? FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-            }
+            try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
             if refilled {
                 // Written between the listing and the removal.
                 fixture.os.afterListing = { directory in
@@ -311,18 +294,15 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
                 fixture.os.listingFails = true
             }
 
-            siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_000)).run()
+            siteTakeover(fixture).run()
 
             XCTAssertTrue(fixture.os.events.contains("remove-empty \(Self.site)"))
             XCTAssertTrue(FileManager.default.fileExists(atPath: own.path), "the directory is not removed")
             if refilled {
                 XCTAssertEqual(try String(contentsOf: own.appendingPathComponent("fresh.json"), encoding: .utf8), "fresh")
             }
-            XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site).before-takeover-1800000000/store.json"),
-                                      encoding: .utf8), Self.site, "the set-aside data stays aside, untouched")
             XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
                            Self.hosted, "the replaced product's data stays where it is")
-            XCTAssertEqual(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey] as? [String], [Self.hosted])
         }
     }
 
@@ -349,7 +329,6 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         defer { fixture.remove() }
         runInPlace(fixture)
         try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         let marker = fixture.support.appendingPathComponent("\(Self.site)/\(ProductTakeover.dataMarkerName)")
         var markedOnArrival: Bool?
         // What an interruption right after the move would leave behind.
@@ -413,7 +392,6 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         defer { fixture.remove() }
         runInPlace(fixture)
         let theirs = try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         // The replaced product's directory takes no new file.
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: theirs.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: theirs.path) }
@@ -421,11 +399,9 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         siteTakeover(fixture, launchedAt: Date(timeIntervalSince1970: 1_800_000_000)).run()
 
         XCTAssertFalse(fixture.os.events.contains("move \(Self.hosted) \(Self.site)"), "nothing moves without its marker")
-        XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.site)/store.json"), encoding: .utf8),
-                       Self.site, "this build's data is put back")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.support.appendingPathComponent(Self.site).path))
         XCTAssertEqual(try String(contentsOf: theirs.appendingPathComponent("store.json"), encoding: .utf8), Self.hosted)
         XCTAssertFalse(FileManager.default.fileExists(atPath: theirs.appendingPathComponent(ProductTakeover.dataMarkerName).path))
-        XCTAssertEqual(fixture.os.domains[Self.site]?[ProductTakeover.inPlacePendingKey] as? [String], [Self.hosted])
     }
 
     func testAFailureBeforeTheMarkerIsWrittenLeavesTheirMarkerAlone() throws {
@@ -433,21 +409,20 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         defer { fixture.remove() }
         runInPlace(fixture)
         let theirs = try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         let marker = theirs.appendingPathComponent(ProductTakeover.dataMarkerName)
         try Data("theirs\n".utf8).write(to: marker)
+        // This build's empty directory is written to between its listing
+        // and its removal, so the carry stops before it writes any marker.
         let own = fixture.support.appendingPathComponent(Self.site, isDirectory: true)
-        // This build's directory is written again right after the set-aside,
-        // so the carry stops before it writes any marker.
-        fixture.os.afterMove = { from, _ in
-            guard from.lastPathComponent == Self.site else { return }
-            try? FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-            try? Data("fresh".utf8).write(to: own.appendingPathComponent("fresh.json"))
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        fixture.os.afterListing = { directory in
+            try? Data("fresh".utf8).write(to: directory.appendingPathComponent("fresh.json"))
         }
 
         siteTakeover(fixture).run()
 
         XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "theirs\n")
+        XCTAssertEqual(try String(contentsOf: own.appendingPathComponent("fresh.json"), encoding: .utf8), "fresh")
     }
 
     func testAMarkerSomeoneElseWroteIsNotRolledBack() throws {
@@ -455,7 +430,6 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         defer { fixture.remove() }
         runInPlace(fixture)
         let theirs = try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         let marker = theirs.appendingPathComponent(ProductTakeover.dataMarkerName)
         try Data("theirs\n".utf8).write(to: marker)
         fixture.os.moveFailures = [Self.hosted]
@@ -475,7 +449,6 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         defer { fixture.remove() }
         runInPlace(fixture)
         let theirs = try fixture.data(for: Self.hosted)
-        try fixture.data(for: Self.site)
         let marker = theirs.appendingPathComponent(ProductTakeover.dataMarkerName)
         try Data("theirs\n".utf8).write(to: marker)
         fixture.os.moveFailures = [Self.hosted]
@@ -483,6 +456,7 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         siteTakeover(fixture).run()
 
         XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "theirs\n", "their marker is put back as it was")
+        XCTAssertTrue(fixture.os.events.contains("move \(Self.hosted) \(Self.site)"), "the move was tried")
     }
 
     func testRetiringAgentRelaysHooksLeavesAnotherVariantsAlone() throws {
