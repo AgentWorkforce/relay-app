@@ -2015,6 +2015,31 @@ mod tests {
         assert_eq!(value["upgrade_required"], false);
     }
 
+    /// The Desktop owner comes from this listing after a core restart. Both
+    /// config formats that can be listed must carry its account and workspace.
+    #[test]
+    fn listed_installs_keep_the_owner_fields_across_a_newer_config() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        let path = dir.path().join("config.json");
+        let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for version in [super::super::CONFIG_VERSION, super::super::CONFIG_VERSION + 1] {
+            let mut config = original.clone();
+            config["version"] = json!(version);
+            save_json(&path, &config).unwrap();
+            let listed = listed_install(dir.path()).expect("valid install is listed");
+            let install = crate::history::uploader::Install::from_json(&listed).unwrap();
+            assert_eq!(install.target.account_id.as_deref(), Some("account"));
+            assert_eq!(install.target.workspace_id.as_deref(), Some("workspace"));
+
+            for missing in ["account_id", "workspace_id"] {
+                let mut incomplete = config.clone();
+                incomplete.as_object_mut().unwrap().remove(missing);
+                save_json(&path, &incomplete).unwrap();
+                assert!(listed_install(dir.path()).is_none(), "{missing} is required");
+            }
+        }
+    }
+
     /// A store another build wrote, which this build cannot read, still lists
     /// the install: it is connected, whether or not its state can be read.
     #[test]
