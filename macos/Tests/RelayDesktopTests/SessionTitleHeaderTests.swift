@@ -28,13 +28,9 @@ import Vision
         // in its own crop so changing those controls cannot move its OCR box.
         let image = try XCTUnwrap(bitmap.cgImage)
         let scale = CGFloat(image.width) / host.bounds.width
-        // Leave less room on the right so Vision does not read the
-        // adjoining edit icon as an extra letter on the title.
-        let leading: CGFloat = 12
-        let trailing: CGFloat = 3
-        let crop = CGRect(x: (title.minX - leading) * scale,
+        let crop = CGRect(x: (title.minX - 12) * scale,
             y: (host.bounds.height - title.maxY - 4) * scale,
-            width: (title.width + leading + trailing) * scale, height: (title.height + 8) * scale)
+            width: (title.width + 24) * scale, height: (title.height + 8) * scale)
             .integral.intersection(CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
         let cropped = try XCTUnwrap(image.cropping(to: crop))
         let isolated = VNRecognizeTextRequest()

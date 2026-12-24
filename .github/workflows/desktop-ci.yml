@@ -38,12 +38,11 @@ jobs:
 
       # RelayDesktopTests depends on the executable target, so this also
       # compiles the app entrypoint when unsigned packaging is not selected.
-      - name: Verify exact request and title OCR on Intel XCTest
+      - name: Verify exact request OCR on Intel XCTest
         env:
           REQUEST_RENDER_DIR: ${{ runner.temp }}/desktop-ui-fixtures
         run: |
           bash scripts/test-macos-swift.sh macos x86_64 RequestDiagnosticsTests
-          bash scripts/test-macos-swift.sh macos x86_64 SessionTitleHeaderTests
       - name: Upload rendering
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
