@@ -57,8 +57,8 @@ struct ProductTakeover {
     /// build that replaced Agent Relay ran its core for the session only.
     static let opensAtLoginKey = "AgentRelayProduct.opensAtLogin"
     /// Products replaced in place whose data has not been carried over yet
-    /// (`setAsideInPlaceData`): once their core is booted out, launchd no
-    /// longer shows the replace, so this keeps a later launch finishing it.
+    /// (`carryData`): once their core is booted out, launchd no longer shows
+    /// the replace, so this keeps a later launch finishing it.
     static let inPlacePendingKey = "AgentRelayProduct.inPlacePending"
     /// Defaults a replaced product kept that describe that build, not the
     /// person: its registered core, its update cache from its own releases.
@@ -793,21 +793,14 @@ struct ProductTakeover {
         let fileManager = FileManager.default
         let destination = supportDirectory.appendingPathComponent(bundleIdentifier, isDirectory: true)
         let marker = dataMarkerURL
-        // A `kept` decision made while a product replaced in place still ran
-        // its core from this bundle was made by this build in that product's
-        // place, before it could take over: it is made again now
-        // (`setAsideInPlaceData`). Any other decision stands.
+        // A decision once made stands, `kept` included, even when a product
+        // was replaced in place: where a core runs from is no proof that this
+        // product's data is not the person's. A carry interrupted after its
+        // move is finished from the marker that moved with the data
+        // (`finishCarryingSettings`).
         if fileManager.fileExists(atPath: marker.path) {
-            let decided = Self.readMarker(at: marker)
-            guard decided?.origin == "kept",
-                  ids.contains(where: { inPlace.contains($0) && hasDataDirectory($0) }) else {
-                // A carry interrupted after its move: the marker that moved
-                // with the data proves it arrived, and its settings follow
-                // from that marker (`finishCarryingSettings`).
-                if let origin = decided?.origin, pendingInPlace().contains(origin) { setPendingInPlace([]) }
-                return
-            }
-            Self.logger.notice("this build kept its own data while it ran in place of another product; deciding again")
+            setPendingInPlace([])
+            return
         }
         let candidates = ids.filter { Self.isProductID($0) && isOther($0) }
         let sources = candidates.compactMap { id -> (id: String, url: URL, modified: Date)? in
@@ -844,23 +837,17 @@ struct ProductTakeover {
         }
         let existing = (try? fileManager.contentsOfDirectory(atPath: destination.path))?
             .filter { $0 != ".DS_Store" } ?? []
-        var setAside: URL?
         if !existing.isEmpty {
-            // Data this build made while it ran in the replaced product's
-            // place is not the person's: theirs is carried over instead
-            // (`setAsideInPlaceData`). Any other data of this product's is
-            // kept.
+            // This product's own data is never moved aside, not even for a
+            // product replaced in place: theirs stays where it is, whole.
             if inPlace.contains(source.id) {
-                guard let aside = setAsideInPlaceData(destination, for: source.id) else {
-                    Self.logger.notice("the data of \(source.id, privacy: .public), replaced in place, is carried over at a later launch")
-                    return
-                }
-                setAside = aside
+                Self.logger.notice("keeping this product's data; \(source.id, privacy: .public), replaced in place, keeps its own at \(source.url.lastPathComponent, privacy: .public)")
             } else {
                 Self.logger.notice("keeping this product's data; \(source.id, privacy: .public)'s stays where it is")
-                try? Data("kept\n".utf8).write(to: marker)
-                return
             }
+            try? Data("kept\n".utf8).write(to: marker)
+            setPendingInPlace([])
+            return
         }
         // The directory may bring the marker of the source's own carry-over,
         // naming products whose settings it had not merged yet. They stay
@@ -900,7 +887,6 @@ struct ProductTakeover {
             if markedSource, (try? Data(contentsOf: sourceMarker)) == ourMarker {
                 if let theirMarker { try? theirMarker.write(to: sourceMarker, options: .atomic) } else { try? fileManager.removeItem(at: sourceMarker) }
             }
-            restoreSetAside(setAside, to: destination)
             return
         }
         setPendingInPlace([])
