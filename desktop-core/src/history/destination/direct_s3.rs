@@ -40,6 +40,7 @@
 mod admission;
 mod ask;
 mod credentials;
+mod direct_only;
 mod private_storage;
 mod sigv4;
 mod storage;
@@ -55,12 +56,14 @@ use super::{
     tls::verdict,
     validate_request, wire_body, wire_request, CallBudget, ContentEncoding, DeliveryAcknowledgment,
     DeliveryFailure, HistoryExportBatch, PreparedPayload, ReceiverContext, ReceiverFailure,
-    Request, Result, Stage, MAPPING_VERSION, MAX_PUBLISHED_BATCH_RECORDS,
+    ReceiverRejection, Request, Result, Stage, MAPPING_VERSION, MAX_PUBLISHED_BATCH_RECORDS,
 };
 use admission::decide;
 use base64::Engine;
 use chrono::Utc;
 use credentials::Grant;
+pub(super) use direct_only::posted;
+use direct_only::{decided, merged, no_batch_route};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -395,30 +398,6 @@ fn coded(body: &[u8]) -> Option<Vec<u8>> {
 /// What a direct send ends in; the failure is boxed, as it is large.
 pub(super) type Sent<T> = std::result::Result<T, Box<ReceiverFailure>>;
 
-/// Whether the receiver has shown it has no batch route (see [`Memory`]).
-fn no_batch_route(stage: &Stage<'_>) -> bool {
-    stage
-        .published
-        .0
-        .direct
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .no_batch_route
-}
-
-/// The revisions an earlier attempt already decided: accepted, suppressed,
-/// rejected, none of them sent again. Revisions on the isolation frontier
-/// are still undecided.
-fn decided<'a>(context: &ReceiverContext<'a>) -> HashSet<&'a str> {
-    context
-        .accepted_revision_ids
-        .iter()
-        .chain(context.suppressed_revision_ids)
-        .chain(context.rejected_revision_ids)
-        .map(String::as_str)
-        .collect()
-}
-
 /// The direct route for a send, or `None` to post the batch. A batch whose
 /// object an earlier pass stored waits on admission only: it is never put
 /// or posted again. Otherwise a first send goes direct, and a retry, which
@@ -466,35 +445,6 @@ pub(super) fn route(
         // asks again.
         Ok(None) if direct_only => Some(Err(DeliveryFailure::Transient.into())),
         Ok(None) => None,
-    }
-}
-
-/// A queued acknowledgment for the remainder of a batch, merged with what
-/// earlier attempts decided, as the batch route merges a retry's receipt:
-/// the earlier accepted revisions stay accepted, and once any revision is
-/// accepted, the earlier provisional rejections are suppressed.
-fn merged(
-    remainder: DeliveryAcknowledgment,
-    batch: &HistoryExportBatch,
-    context: &ReceiverContext<'_>,
-) -> DeliveryAcknowledgment {
-    let mut accepted = context.accepted_revision_ids.to_vec();
-    accepted.extend(remainder.accepted_revision_ids);
-    let mut suppressed = context.suppressed_revision_ids.to_vec();
-    let rejected = if accepted.is_empty() {
-        context.rejected_revision_ids.to_vec()
-    } else {
-        suppressed.extend_from_slice(context.rejected_revision_ids);
-        vec![]
-    };
-    DeliveryAcknowledgment {
-        batch_id: batch.batch_id.clone(),
-        accepted_revision_ids: accepted,
-        unsupported_revision_ids: vec![],
-        suppressed_revision_ids: suppressed,
-        rejected_revision_ids: rejected,
-        isolation_frontier: vec![],
-        acceptance_level: remainder.acceptance_level,
     }
 }
 

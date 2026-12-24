@@ -773,13 +773,6 @@ fn wire_request(body: String) -> Result<(String, Request)> {
 
 const MAX_ISOLATION_REQUESTS: usize = 32;
 
-/// The receiver answered the batch route 404: it has no such route.
-fn batch_route_absent(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<ReceiverRejection>()
-        .is_some_and(|rejection| rejection.status == 404)
-}
-
 fn isolatable(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<ReceiverRejection>()
@@ -1316,22 +1309,7 @@ impl Receiver for RelayHistoryReceiver {
             context.rejected_revision_ids,
             context.isolation_frontier,
         )
-        .map_err(|error| {
-            // A site that hands out upload credentials but answers the batch
-            // route 404 takes objects only. Remember it, and leave the batch
-            // for a pass that sends it (or what is left of it) as an object,
-            // instead of failing it as evidence the receiver never takes.
-            if source.is_some() && batch_route_absent(&error) {
-                self.state
-                    .0
-                    .direct
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .note_no_batch_route();
-                return DeliveryFailure::Transient.into();
-            }
-            verdict(&error)
-        })
+        .map_err(|error| direct_s3::posted(&self.state.0.direct, source.is_some(), &error))
     }
 }
 
