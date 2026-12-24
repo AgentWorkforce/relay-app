@@ -33,6 +33,13 @@ def matrix(pool="", full="true", intel="false"):
 
 
 class MacChecks(unittest.TestCase):
+    def test_dispatch_does_not_queue_behind_builds(self):
+        changes = CI.split("  changes:\n", 1)[1].split("    permissions:", 1)[0]
+        self.assertIn("runs-on: &coordination ubuntu-latest", changes)
+        for job in ("macos", "linux", "windows", "linux-probe-glibc", "snapshot-evidence"):
+            body = CI.split(f"\n  {job}:\n", 1)[1].split("    steps:", 1)[0]
+            self.assertIn("runs-on: *coordination", body)
+
     def test_full_and_representative(self):
         arm, x64 = matrix("pool")
         self.assertEqual(matrix("pool", full="false"), [arm])

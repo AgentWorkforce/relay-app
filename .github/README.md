@@ -24,7 +24,8 @@ repository variable.
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
 Direct Desktop CI runs can override these defaults for trusted checks.
-Changes, Shell scripts, Probe, compatibility gates and snapshot evidence use
+Change detection, compatibility gates and snapshot evidence run on GitHub-hosted
+Ubuntu so they can start while build workers are busy. Shell scripts and Probe use
 `CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
 `CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
 matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
