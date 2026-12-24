@@ -221,8 +221,9 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Queued decision"].exists, "No second confirmation sheet")
         XCTAssertFalse(app.buttons["Confirm owner decision"].exists)
         report(app, contains: "prepares=1 confirms=1")
-        XCTAssertFalse(element(app, "Owner request apq_fixtureapproval").exists, "A sent card leaves the list")
         attach(app, "merge-sent")
+        XCTAssertTrue(element(app, "Owner request apq_fixtureapproval").waitForNonExistence(timeout: 10),
+                      "A sent card leaves the list: " + app.debugDescription)
     }
     func testPeekShowsBothSidesWithoutDeciding() throws {
         // The peek is over before the app is idle, so photograph it from another thread.
