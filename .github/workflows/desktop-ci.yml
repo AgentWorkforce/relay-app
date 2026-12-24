@@ -272,6 +272,7 @@ jobs:
         run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
 
       - name: Test newly started threads in the native app
+        timeout-minutes: 25
         env:
           RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
           RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe

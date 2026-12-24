@@ -219,6 +219,11 @@ with GTK checks in the same native test job. Ordinary production builds,
 real-core integration and release packaging retain default features.
 `scripts/test_cargo_target_selection.py` guards that target selection.
 
+For Swift tests on the configured heavy runner and shared mini pool,
+rebuild the collector and test host locally. Restoring their combined
+debug and release cache took longer than compiling them on a fresh guest.
+The Swift build cache stays enabled.
+
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
 duplicate GTK builds when both are selected. Parallel package/test jobs save

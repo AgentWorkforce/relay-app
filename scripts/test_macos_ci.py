@@ -84,6 +84,16 @@ class MacChecks(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result)
                 self.assertEqual("executed a b and c" in result.stdout, target == "x64")
 
+    def test_overflow_requires_trusted_direct_runs(self):
+        gate = CI.split("MACOS_OVERFLOW: >-", 1)[1].split("MACOS_POOL:", 1)[0]
+        for guard in ("github.workflow_ref == format(", "github.workflow == 'Desktop CI'",
+                      "github.repository == 'AgentWorkforce/relay-app'", "!inputs.release-analytics",
+                      "!inputs.intel-only", "!inputs.request-id", "github.event_name == 'push'",
+                      "github.event_name == 'workflow_dispatch'", "vars.CI_MACOS_CHECKS_OVERFLOW_RUNNER"):
+            self.assertIn(guard, gate)
+        self.assertNotIn("pull_request", gate)
+        self.assertNotIn("CI_MACOS_CHECKS_OVERFLOW_RUNNER", RELEASE)
+
     def test_overflow_respects_signal_and_selected_lanes(self):
         overflow = "blacksmith-6vcpu-macos-15"
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", MACOS_OVERFLOW=overflow,
