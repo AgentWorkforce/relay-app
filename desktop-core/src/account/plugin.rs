@@ -242,6 +242,9 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = contractor_answer {
                 return Some(answer);
             }
+            if let Some(answer) = crate::claude_chat_delivery::call(core, context, method, raw.clone()).await {
+                return Some(answer);
+            }
             if let Some(answer) = claude_sign_in_call(core, context, method, raw.clone()).await {
                 return Some(answer);
             }

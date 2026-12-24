@@ -15,6 +15,7 @@ struct ClaudeFoldersSection: View {
     @Environment(AppModel.self) private var model
     @State private var error: String?
     @State private var accountNote: String?
+    @State private var showsInboxDelivery = false
 
     /// How many watched folders are shared, in a few words.
     static func summary(_ folders: [ClaudeConfigDir]) -> String {
@@ -147,6 +148,9 @@ struct ClaudeFoldersSection: View {
                             .zoomPadding(.top, 4)
                         }
                     }
+                    Button("Claude Chat inboxes…") { showsInboxDelivery = true }
+                        .zoomPadding(.top, 4)
+                        .sheet(isPresented: $showsInboxDelivery) { ClaudeInboxSheet() }
                 }
                 Spacer(minLength: 12)
                 Toggle(ClaudeFolders.cloudTitle, isOn: Binding(

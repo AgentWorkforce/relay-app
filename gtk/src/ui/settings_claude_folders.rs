@@ -292,6 +292,9 @@ impl App {
                 extra.push(sign_in.upcast());
             }
         }
+        let inboxes = button("Claude Chat inboxes…", &[], self.on(|app| app.open_claude_inboxes()));
+        inboxes.set_halign(gtk::Align::Start);
+        extra.push(inboxes.upcast());
         settings_row(
             CLAUDE_CLOUD_SESSIONS_TITLE,
             CLAUDE_CLOUD_SESSIONS_DETAIL,
