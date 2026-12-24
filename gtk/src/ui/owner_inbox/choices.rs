@@ -3,34 +3,57 @@
 //! `answerChoice`, `submitChoices` and `toggleChoice` in `OwnerInboxModel`.
 
 use super::super::app::App;
-use crate::models::{owner_inbox_answer_ok, owner_inbox_expired};
+use crate::models::{owner_inbox_answer_ok, owner_inbox_expired, owner_inbox_words_beside};
 use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxKind;
+use gtk::prelude::*;
+use gtk4 as gtk;
 
 impl App {
-    /// Sends the choices ticked on the open multi-select question, after
+    /// Sends the choices ticked on the multi-select question shown, after
     /// the Undo window, with the words typed beside them when it allows
-    /// another answer.
+    /// another answer. Words that cannot be sent hold everything back.
     pub fn submit_owner_inbox_choices(&self, id: &str) {
-        let (picked, other_ok) = self.with_state(|state| {
+        let typed = self.owner_inbox_typed(id);
+        let (picked, words) = self.with_state(|state| {
             let data = &state.owner_inbox;
-            let picked = if data.open.as_deref() == Some(id) {
-                data.picked().to_vec()
-            } else {
-                Vec::new()
-            };
-            (picked, data.item(id).is_some_and(|item| item.allow_other))
+            let words = data.item(id).map(|item| owner_inbox_words_beside(item, &typed));
+            (data.picked_on(id).to_vec(), words)
         });
-        let shell = self.shell();
-        let other = shell
-            .as_ref()
-            .filter(|shell| other_ok && shell.owner_inbox.answer_for.borrow().as_deref() == Some(id))
-            .map(|shell| shell.owner_inbox.answer_text())
-            .filter(|text| owner_inbox_answer_ok(text))
-            .map(|text| text.trim().to_string());
+        let Some(Ok(other)) = words else {
+            return;
+        };
         if self.hold_owner_inbox_choices(id, picked, other.clone()) && other.is_some() {
-            if let Some(shell) = shell {
+            if let Some(shell) = self.shell() {
                 shell.owner_inbox.set_answer_text("");
             }
+        }
+    }
+
+    /// What is typed for `id`; empty while the field is another request's.
+    fn owner_inbox_typed(&self, id: &str) -> String {
+        self.shell()
+            .filter(|shell| shell.owner_inbox.answer_for.borrow().as_deref() == Some(id))
+            .map(|shell| shell.owner_inbox.answer_text())
+            .unwrap_or_default()
+    }
+
+    /// Send and Submit follow what is typed and ticked, without a redraw.
+    pub(super) fn update_owner_inbox_controls(&self) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let controls = shell.owner_inbox.controls.borrow().clone();
+        let id = controls.request_id.as_str();
+        let typed = self.owner_inbox_typed(id);
+        let (busy, submit) = self.with_state(|state| {
+            let data = &state.owner_inbox;
+            (data.sending.as_deref() == Some(id), data.can_submit(id, &typed))
+        });
+        if let Some(button) = &controls.send {
+            button.set_sensitive(!busy && owner_inbox_answer_ok(&typed));
+        }
+        if let Some(button) = &controls.submit {
+            button.set_sensitive(!busy && submit);
         }
     }
 
@@ -62,9 +85,9 @@ impl App {
         true
     }
 
-    /// Ticks or unticks a choice of the open multi-select question.
+    /// Ticks or unticks a choice of the multi-select question shown.
     pub(super) fn toggle_owner_inbox_choice(&self, id: &str, choice_id: &str) {
         self.update_state(|state| state.owner_inbox.toggle_choice(id, choice_id));
-        self.render_owner_inbox();
+        self.update_owner_inbox_controls();
     }
 }

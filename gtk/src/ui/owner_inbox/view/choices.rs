@@ -6,7 +6,8 @@
 use super::super::OwnerInboxPage;
 use crate::models::{
     owner_inbox_answer_style, owner_inbox_choice_note, OwnerInboxAnswerStyle, OWNER_INBOX_NO,
-    OWNER_INBOX_OTHER_PLACEHOLDER, OWNER_INBOX_SUBMIT, OWNER_INBOX_TYPE_ANSWER, OWNER_INBOX_YES,
+    OWNER_INBOX_OTHER_PLACEHOLDER, OWNER_INBOX_SUBMIT, OWNER_INBOX_TICK_OTHER_PLACEHOLDER,
+    OWNER_INBOX_TYPE_ANSWER, OWNER_INBOX_YES,
 };
 use crate::ui::app::App;
 use crate::ui::widgets::{self, hbox, text, vbox, LabelStyle};
@@ -18,6 +19,7 @@ impl App {
     /// A question's answer controls, appended to the decision bar.
     pub(super) fn owner_inbox_answer(&self, bar: &gtk::Box, page: &OwnerInboxPage, item: &OwnerInboxItem, busy: bool) {
         let id = item.request_id.as_str();
+        let mut other = OWNER_INBOX_OTHER_PLACEHOLDER;
         match owner_inbox_answer_style(item) {
             OwnerInboxAnswerStyle::Text => {
                 bar.append(&self.owner_inbox_answer_row(page, item, busy, OWNER_INBOX_TYPE_ANSWER));
@@ -43,16 +45,21 @@ impl App {
                 }
                 bar.append(&column);
             }
-            OwnerInboxAnswerStyle::Tick => bar.append(&self.owner_inbox_ticks(id, item, busy)),
+            OwnerInboxAnswerStyle::Tick => {
+                bar.append(&self.owner_inbox_ticks(page, id, item, busy));
+                other = OWNER_INBOX_TICK_OTHER_PLACEHOLDER;
+            }
         }
         if item.allow_other {
-            bar.append(&self.owner_inbox_answer_row(page, item, busy, OWNER_INBOX_OTHER_PLACEHOLDER));
+            // A text view has no placeholder, so the hint shows above it.
+            bar.append(&text(other, &["caption", "secondary"]).wrapped());
+            bar.append(&self.owner_inbox_answer_row(page, item, busy, other));
         }
     }
 
     /// A tick box per choice, with its description under it, and Submit.
-    fn owner_inbox_ticks(&self, id: &str, item: &OwnerInboxItem, busy: bool) -> gtk::Box {
-        let picked = self.with_state(|state| state.owner_inbox.picked().to_vec());
+    fn owner_inbox_ticks(&self, page: &OwnerInboxPage, id: &str, item: &OwnerInboxItem, busy: bool) -> gtk::Box {
+        let picked = self.with_state(|state| state.owner_inbox.picked_on(id).to_vec());
         let column = vbox(6, &[]);
         for choice in &item.choices {
             let tick = gtk::CheckButton::with_label(&choice.label);
@@ -74,7 +81,12 @@ impl App {
         submit.add_css_class("primary");
         submit.add_css_class("owner-inbox-decide");
         widgets::action_cursor(&submit);
-        submit.set_sensitive(!busy && !picked.is_empty());
+        {
+            // `update_owner_inbox_controls` turns it on once a tick can go.
+            let mut controls = page.controls.borrow_mut();
+            controls.request_id = id.to_string();
+            controls.submit = Some(submit.clone());
+        }
         let ticked = id.to_string();
         let send = self.on(move |app| app.submit_owner_inbox_choices(&ticked));
         submit.connect_clicked(move |_| send());

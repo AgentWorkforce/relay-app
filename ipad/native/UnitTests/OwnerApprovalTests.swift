@@ -479,7 +479,7 @@ import Combine
         XCTAssertTrue(item.allow_other)
         XCTAssertEqual(item.structuredChoices?.first?.description, "Run the linters")
         XCTAssertEqual(item.answeredChoiceIDs, ["lint"])
-        XCTAssertEqual(OwnerApprovalText.sourceLine(item.source), "Codex · session 019b2f4e… · relay app")
+        XCTAssertEqual(OwnerApprovalText.sourceLine(item.source), "Agent reports: Codex · session 019b2f4e… · relay app")
         // Wrong types never hide the card: they read as absent.
         let odd = try Self.item(question: true, overrides: [
             "multi_select": "yes", "allow_other": 1, "source": "codex", "choice_ids": "lint", "severity": "catastrophic"])
@@ -592,6 +592,16 @@ import Combine
         XCTAssertTrue(card.validates(for: item, decision: .answer, answer: "and the changelog", choiceIDs: ["docs", "lint"], now: .now))
         let single = try Self.item(question: true, overrides: ["choices": Self.several, "allow_other": true])
         XCTAssertFalse(single.permits(.answer, answer: "and the changelog", choiceIDs: ["docs"], now: .now))
+    }
+    func testTheReviewShowsTheTypedWordsBesideTheTickedLabels() throws {
+        let item = try Self.item(question: true, overrides: [
+            "choices": [["id": "deploy", "label": "Deploy", "description": "To staging"], ["id": "docs", "label": "Docs"]],
+            "multi_select": true, "allow_other": true])
+        XCTAssertEqual(OwnerApprovalText.answerLabel("only after QA", choiceIDs: ["docs", "deploy"], of: item), "Deploy, Docs, only after QA")
+        XCTAssertEqual(OwnerApprovalText.answerLines("only after QA", choiceIDs: ["docs", "deploy"], of: item),
+                       ["Deploy — To staging", "Docs", "only after QA"])
+        XCTAssertEqual(OwnerApprovalText.answerLabel("only words", choiceIDs: nil, of: item), "only words")
+        XCTAssertNil(OwnerApprovalText.answerLabel(nil, choiceIDs: nil, of: item))
     }
     func testMalformedOrDuplicateChoiceIDsStayReadOnly() throws {
         for choices in [

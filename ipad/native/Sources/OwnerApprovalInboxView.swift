@@ -178,6 +178,8 @@ struct OwnerSwipe {
         let title: String
         let decision: OwnerApprovalDecision
         var answer: OwnerQuestionStyle.Answer?
+        /// The option this side sends, when the agent gave one.
+        var choice: OwnerApprovalRequest.Choice?
         func permitted(_ item: OwnerApprovalRequest, now: Date) -> Bool {
             item.permits(decision, answer: answer?.text, choiceIDs: answer?.choiceIDs, now: now)
         }
@@ -190,16 +192,24 @@ struct OwnerSwipe {
             left = Side(title: "Deny", decision: .deny)
             right = Side(title: "Approve", decision: .approve)
         } else if case .yesNo(let yes, let no) = item.questionStyle {
-            left = Side(title: "No", decision: .answer, answer: no)
-            right = Side(title: "Yes", decision: .answer, answer: yes)
+            func choice(_ answer: OwnerQuestionStyle.Answer) -> OwnerApprovalRequest.Choice? {
+                item.structuredChoices?.first { [$0.id] == answer.choiceIDs }
+            }
+            left = Side(title: "No", decision: .answer, answer: no, choice: choice(no))
+            right = Side(title: "Yes", decision: .answer, answer: yes, choice: choice(yes))
         } else { return nil }
     }
-    /// The options' own words, when they say more than Yes and No.
+    /// The options' own words and descriptions, when they say more than Yes and No.
     var meaning: [String] {
         [right, left].compactMap { side in
-            guard let label = side.answer?.label, label.lowercased() != side.title.lowercased() else { return nil }
-            return OwnerApprovalText.visible(label)
+            guard let choice = side.choice,
+                  choice.description != nil || choice.label.lowercased() != side.title.lowercased() else { return nil }
+            return OwnerApprovalText.prose(OwnerApprovalText.choiceLine(choice))
         }
+    }
+    /// The side a sent answer took; nil for any other answer, such as the person's own words.
+    func side(answer: String?, choiceIDs: [String]?) -> Side? {
+        [right, left].first { $0.decision == .answer && $0.answer?.text == answer && $0.answer?.choiceIDs == choiceIDs }
     }
 }
 
@@ -533,7 +543,8 @@ private struct OwnerApprovalRow: View {
                 .frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
         }
         .disabled(!enabled).opacity(enabled ? 1 : 0.4)
-        .accessibilityLabel(side.answer.map { OwnerApprovalText.visible($0.label) } ?? side.title)
+        .accessibilityLabel(side.choice.map { OwnerApprovalText.prose(OwnerApprovalText.choiceLine($0)) }
+                            ?? side.answer.map { OwnerApprovalText.visible($0.label) } ?? side.title)
         .accessibilityIdentifier(name)
     }
     /// How long is left to decide or, without a deadline, how long it has waited.
@@ -616,7 +627,7 @@ private struct OwnerAnswerControls: View {
                     .buttonStyle(.borderedProminent).disabled(picked.isEmpty || !permitted(answer))
                     .accessibilityIdentifier("Submit choices")
                 // Words sent beside ticks go with them, as Submit sends them.
-                if item.allow_other { field("Or type another answer", ticked: picked.isEmpty ? nil : answer) }
+                if item.allow_other { field("Add your own words", ticked: picked.isEmpty ? nil : answer) }
             case .open:
                 field("Type your answer")
             case .unavailable:
@@ -690,20 +701,23 @@ private struct OwnerHeldToast: View {
     let ready: Bool
     let undo: () -> Void
     let review: () -> Void
+    /// The typed words lead here: long labels must not push a condition out of the toast.
     private var answer: String? {
-        OwnerApprovalText.choiceLabels(held.choiceIDs, of: held.item) ?? held.answer
+        let labels = OwnerApprovalText.answerLabel(nil, choiceIDs: held.choiceIDs, of: held.item)
+        let parts = [held.answer, labels].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
-    private var negative: Bool {
-        if held.decision == .deny { return true }
-        guard held.decision == .answer, let side = OwnerSwipe(held.item)?.left.answer else { return false }
-        return side.choiceIDs == held.choiceIDs && side.text == held.answer
+    /// Yes or No, only when that is what was picked: the person's own words are neither.
+    private var side: OwnerSwipe.Side? {
+        held.decision == .answer ? OwnerSwipe(held.item)?.side(answer: held.answer, choiceIDs: held.choiceIDs) : nil
     }
+    private var negative: Bool { held.decision == .deny || side?.title == "No" }
     private var outcome: String {
         if held.needsConfirmation {
             return held.decision == .answer ? "Answer queued" : negative ? "Denial queued" : "Approval queued"
         }
         guard held.decision == .answer else { return negative ? "Denied" : "Approved" }
-        return OwnerSwipe(held.item) == nil ? "Answered" : negative ? "Answered No" : "Answered Yes"
+        return side.map { "Answered " + $0.title } ?? "Answered"
     }
     var body: some View {
         let color = negative ? AlphaTheme.red : AlphaTheme.green
@@ -711,8 +725,8 @@ private struct OwnerHeldToast: View {
             Image(systemName: negative ? "xmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(color)
                 .accessibilityHidden(true)
             Text(outcome).font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
-            Text(verbatim: OwnerSwipe(held.item) == nil ? OwnerApprovalText.visible(answer ?? held.item.title) : held.item.title)
-                .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+            Text(verbatim: held.decision == .answer && side == nil ? OwnerApprovalText.visible(answer ?? held.item.title) : held.item.title)
+                .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: undo) { Text("Undo").frame(minHeight: 52).contentShape(Rectangle()) }
             if held.needsConfirmation {
@@ -890,9 +904,12 @@ private struct OwnerApprovalReviewView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Nothing is decided until you confirm.").font(.subheadline).foregroundStyle(.secondary)
                         OwnerApprovalCardContent(item: review.card.request)
-                        if let answer = review.answerLabel {
+                        if !review.answerLines.isEmpty {
                             Text("Your answer").font(.headline)
-                            Text(verbatim: OwnerApprovalText.visible(answer)).textSelection(.enabled)
+                            ForEach(Array(review.answerLines.enumerated()), id: \.offset) { _, line in
+                                Text(verbatim: OwnerApprovalText.visible(line)).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Text("Confirmation expires \(review.card.expires_at.formatted(date: .omitted, time: .standard)).")
                             .font(.caption).foregroundStyle(.secondary)

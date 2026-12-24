@@ -71,7 +71,7 @@ private struct OwnerInboxCard: View {
                     Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
                         .foregroundStyle(CloudTheme.foreground)
                 }
-                // Where it was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+                // Where it was asked: "Agent reports: Codex · session 019b2f4e… · Bash · relay-app".
                 if let source = OwnerInbox.sourceLine(item) {
                     Text(source).zoomFont(size: 12).foregroundStyle(CloudTheme.placeholder)
                         .fixedSize(horizontal: false, vertical: true)
@@ -318,10 +318,10 @@ private struct OwnerInboxDecisionBar: View {
                 }
                 Button(OwnerInboxCopy.submit) { inbox.submitChoices(id) }
                     .buttonStyle(AgentRelayPrimaryButtonStyle(height: 36, fontSize: 13, expands: true))
-                    .disabled(inbox.list.open != id || inbox.list.picked.isEmpty)
+                    .disabled(!inbox.canSubmitChoices(item))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder) }
+            if item.allowOther { answer(sending: sending, placeholder: OwnerInboxCopy.tickOtherPlaceholder) }
         }
     }
 

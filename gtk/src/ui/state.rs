@@ -984,7 +984,7 @@ mod tests {
         state.forget_account_view();
         assert_eq!(state.owner_inbox.count(), 0);
         assert!(state.owner_inbox.shown().is_empty());
-        assert!(state.owner_inbox.open.is_none());
+        assert!(state.owner_inbox.open().is_none());
         assert!(state.work_groups.topics.is_none());
         assert!(state.work_groups.identity.is_empty());
         assert!(state.work_groups.open.is_empty());

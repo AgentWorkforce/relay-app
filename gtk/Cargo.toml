@@ -37,7 +37,30 @@ gtk = ["dep:gtk4", "dep:ksni"]
 [dependencies]
 unicode-normalization = "0.1"
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
+# main d4936b3: #2540 (words an owner types beside ticked choices reach the
+# session), #2522 (model and reasoning effort for every natively spawned
+# harness), #2525 (a hook to follow Relay Connect rooms a chat joins through
+# MCP; Desktop does not install a `ConnectSeats` yet, so messages in those
+# rooms are not delivered into the chat), #2527
+# (Codex guardian review threads are recognized), #2528 (relay init --tools
+# leaves Devin's config alone unless Devin is selected), #2537 (`relay auth
+# lease` lends short-lived provider credentials) and #2524, #2530, #2534,
+# #2535 and #2539 (Antigravity chats are told apart), over
+# e7e3348: #2523 (a question's inbox items stay with the account they were
+# filed under, and a restart cancels the ones nobody can answer any more) and
+# #2518 (a spawn can name its model and reasoning effort), over
+# 29501fc: #2521 (owner-inbox follow-ups: lost filings are found and
+# cancelled, long option lists stay readable), #2520 (OpenCode, Pi and Oh My
+# Pi questions reach the owner's inbox), #2444 (sessions raise blockers there
+# with severity and structured options) and #2517 (Copilot form, Antigravity
+# and Devin questions are taken over), over
+# cc9c460: #2516 (questions a session asks its person are filed in the
+# owner's inbox, with severity and Yes/No choices, instead of a direct
+# message), #2515 (Grok 1.0.116 question escalation proven) and #2451 (a
+# /claude/question call with missing fields no longer panics), over
+# bb978bc6: #2510 (spawned agents report their orchestrator and task) and
+# #2507 (spawns pick the account with the most usage left), over
+# 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
 # renamed chats link with their original registered address), over
 # e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
 # main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
@@ -95,7 +118,7 @@ unicode-normalization = "0.1"
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "bb978bc6a63d164a86300b628e765b99edc33e71", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "d4936b3195c9666d6e659cdbe2bf0dd70b0d5a5b", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
