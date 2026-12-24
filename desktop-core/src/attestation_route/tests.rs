@@ -29,6 +29,7 @@ pub(crate) struct FakeCloud {
     calls: Mutex<Vec<(String, String, Option<Value>)>>,
     capabilities: Mutex<Value>,
     account_override: Mutex<Option<CloudAccount>>,
+    pub(crate) owner_override: Mutex<Option<AgentOwner>>,
     pub(crate) generation: std::sync::atomic::AtomicU64,
     /// Every request fails while set.
     offline: std::sync::atomic::AtomicBool,
@@ -51,7 +52,7 @@ impl CloudAccess for FakeCloud {
         })
     }
     fn agent_owner(&self) -> Option<AgentOwner> {
-        None
+        self.owner_override.lock().unwrap().clone()
     }
     fn identity_sync_generation(&self) -> u64 {
         self.generation.load(std::sync::atomic::Ordering::SeqCst)
