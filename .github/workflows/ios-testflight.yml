@@ -127,6 +127,12 @@ jobs:
         run: |
           set -euo pipefail
           plist="$RUNNER_TEMP/AgentRelayMobile.xcarchive/Products/Applications/AgentRelayiPad.app/Info.plist"
+          version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")"
+          build="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$plist")"
+          echo "Archived version: $version ($build)"
+          case "$build" in
+            ''|*[!0-9]*) echo "::error::The archived app has a non-numeric CFBundleVersion: $build"; exit 1 ;;
+          esac
           enabled="$(/usr/libexec/PlistBuddy -c "Print :RelayVoiceCallEnabled" "$plist")"
           echo "RelayVoiceCallEnabled: $enabled"
           if [ "$enabled" != "YES" ]; then

@@ -165,6 +165,23 @@ jobs:
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO
 
+      # App Store Connect needs a new CFBundleVersion for every upload; the
+      # built app must carry the project's build number, not a stale literal.
+      - name: Check the built app's version matches the project
+        run: |
+          set -euo pipefail
+          settings="$(xcodebuild -showBuildSettings -project ipad/native/AgentRelayiPad.xcodeproj -target AgentRelayiPad 2>/dev/null)"
+          want_version="$(printf '%s\n' "$settings" | awk -F' = ' '/^ *MARKETING_VERSION = /{print $2; exit}')"
+          want_build="$(printf '%s\n' "$settings" | awk -F' = ' '/^ *CURRENT_PROJECT_VERSION = /{print $2; exit}')"
+          plist="$(find "$RUNNER_TEMP/DerivedData/Build/Products" -path '*iphonesimulator/AgentRelayiPad.app/Info.plist' | head -n 1)"
+          got_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          got_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          echo "project $want_version ($want_build), built app $got_version ($got_build)"
+          if [ -z "$want_build" ] || [ "$got_version" != "$want_version" ] || [ "$got_build" != "$want_build" ]; then
+            echo "::error::The built app is $got_version ($got_build) but project.yml sets MARKETING_VERSION=$want_version CURRENT_PROJECT_VERSION=$want_build"
+            exit 1
+          fi
+
       - name: Run unit tests
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
