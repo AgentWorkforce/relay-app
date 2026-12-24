@@ -97,6 +97,12 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
+# 8574d2f (#2559) verifies the Antigravity app once per caller lookup on
+# macOS instead of about ten times. It is on top of eb3b287 (#2555), which
+# keeps looking for up to 12 seconds, not 3; #2542 (Windows picks a Codex
+# chat's reply command without a process scan), stricter open-file scans on
+# Unix, and #2540 (words typed beside an owner question's ticked choices
+# reach the session).
 # 9375598 (#2539) looks again for up to 3 seconds before refusing an
 # Antigravity caller several chats could have started (macOS and Linux),
 # compares recorded start times to 0.1 seconds on macOS (Linux keeps 2), and
@@ -110,7 +116,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9375598936fab1a02f66a87b320c8cadd59bd596", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "8574d2fa7be98db7b4c6e3825ae2982397743503", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
