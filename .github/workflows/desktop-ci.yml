@@ -58,6 +58,10 @@ on:
         required: false
         default: ''
         type: string
+      uncached-linux-core:
+        description: Rebuild both Linux cores without restoring the build cache
+        type: boolean
+        default: false
       full-matrix:
         description: Validate both supported architectures on every platform
         type: boolean
@@ -100,7 +104,7 @@ env:
   # below the ephemeral range, so no other connection takes it first.
   E2E_SITE_URL: http://127.0.0.1:29147
   # Main tests every architecture so Desktop Release can rely on its result.
-  CI_FULL_MATRIX: ${{ inputs.full-matrix || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  CI_FULL_MATRIX: ${{ inputs.full-matrix || inputs.uncached-linux-core || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   # Runs for every pull request, including forks: GitHub-hosted, read-only
@@ -271,13 +275,12 @@ jobs:
           BASE_SHA: ${{ steps.last-green.outputs.base || github.event.pull_request.base.sha || inputs.base-sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           FORCE_ALL: ${{ inputs.force-all }}
-          CORE_ONLY: ${{ inputs.core-only }}
+          CORE_ONLY: ${{ inputs.core-only || inputs.uncached-linux-core }}
         run: |
           # Compare the event base with the tested commit (the merge commit on
           # PRs). Missing or unavailable history conservatively runs all jobs.
           if [ "$CORE_ONLY" = true ]; then
-            # Desktop Release found a passing Desktop CI run for this commit on
-            # main: build only the versioned Linux cores its packages ship.
+            # Build only the Linux cores for Release or a manual cache-free check.
             python3 scripts/ci-changes.py --all \
               | sed -e 's/=true$/=false/' -e 's/^linux_core=false$/linux_core=true/' >> "$GITHUB_OUTPUT"
           elif [ "$FORCE_ALL" = true ]; then
@@ -492,10 +495,12 @@ jobs:
         if: ${{ !inputs.reuse-linux-core }}
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          # Rust 1.101 passes -mfix-cortex-a53-843419, which Zig 0.13 rejects.
+          toolchain: '1.100.1'
           targets: ${{ matrix.rust_target }}
 
       - name: Cache the Zig-built probe
-        if: ${{ !inputs.reuse-linux-core }}
+        if: ${{ !inputs.reuse-linux-core && !inputs.uncached-linux-core }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Retain the old key+job namespace after renaming the producer.
@@ -1536,7 +1541,7 @@ jobs:
     if: >-
       always() && !failure() && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.full-matrix &&
-      !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&
+      !inputs.skip-packages && !inputs.core-only && !inputs.uncached-linux-core && !inputs.reuse-linux-core &&
       !inputs.release-analytics && (inputs.probe-version == '' || inputs.probe-version == '0.0.0') &&
       startsWith(github.ref, 'refs/heads/ci/')
     runs-on: *linux_checks
