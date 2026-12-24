@@ -414,3 +414,25 @@ async fn unsafe_or_oversized_messages_never_enter_the_claim_path() {
         assert_eq!(cloud.calls.lock().unwrap().len(), 2);
     }
 }
+
+#[tokio::test]
+async fn only_a_known_undispatched_claim_can_schedule_a_retry() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let at = agent_relay_node::relay::cloud_session::iso(now + 30_000);
+    for state in ["claimed", "uncertain", "delivered", "refused"] {
+        let cloud = Cloud::new(vec![
+            json!({"routes":[route()]}),
+            json!({"route":route(),"deliveries":[message()]}),
+            json!({"claim":null,"existing_state":state,"retry_at":at}),
+        ]);
+        let destination = FakeDestination::delivered();
+        let report = poll_once(cloud.as_ref(), &destination, "desktop")
+            .await
+            .unwrap();
+        assert_eq!(report.retry_at_ms.is_some(), state == "claimed");
+        assert_eq!(destination.calls.load(Ordering::SeqCst), 0);
+    }
+}

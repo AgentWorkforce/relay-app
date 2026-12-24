@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 mod native;
 mod person;
+mod push;
 pub(crate) use native::watch;
 pub(crate) use person::call;
 
@@ -74,6 +75,8 @@ pub struct PollReport {
     pub delivered: usize,
     pub uncertain: usize,
     pub refused: usize,
+    /// Retry only a known, still-undispatched claim when its server lease ends.
+    pub retry_at_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -138,6 +141,16 @@ pub(crate) async fn poll_with_cursors(
     source_id: &str,
     cursors: &mut Cursors,
 ) -> Result<PollReport, CloudError> {
+    drain_with_cursors(cloud, destination, source_id, cursors, None).await
+}
+
+pub(crate) async fn drain_with_cursors(
+    cloud: &dyn CloudAccess,
+    destination: &dyn Destination,
+    source_id: &str,
+    cursors: &mut Cursors,
+    route_id: Option<&str>,
+) -> Result<PollReport, CloudError> {
     let mut report = PollReport::default();
     if source_id.is_empty() || source_id.len() > 200 || !cloud.may_sync_identities() {
         return Ok(report);
@@ -173,6 +186,9 @@ pub(crate) async fn poll_with_cursors(
         .routes
         .retain(|id, _| routes.iter().any(|route| &route.id == id));
     for route in routes {
+        if route_id.is_some_and(|id| id != route.id) {
+            continue;
+        }
         if !route.belongs_to(&account) || !still_bound() || !destination.ready(&route).await {
             continue;
         }
@@ -220,6 +236,22 @@ pub(crate) async fn poll_with_cursors(
             )
             .await?;
             let Some(claim) = raw.get("claim").filter(|claim| claim.is_object()) else {
+                if raw.get("existing_state").and_then(Value::as_str) == Some("claimed") {
+                    if let Some(at) = raw
+                        .get("retry_at")
+                        .and_then(Value::as_str)
+                        .and_then(agent_relay_node::parse_iso_ms)
+                    {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as i64;
+                        if at <= now + 60_000 {
+                            report.retry_at_ms =
+                                Some(report.retry_at_ms.map_or(at, |old| old.min(at)));
+                        }
+                    }
+                }
                 continue;
             };
             let Some(attempt_id) = claim

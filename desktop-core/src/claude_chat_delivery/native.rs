@@ -202,6 +202,8 @@ impl Destination for NativeDestination {
 }
 
 pub(crate) async fn watch(core: Arc<Core>) {
+    use agent_relay_node::relay::protocol::Topic;
+    use tokio::time::Instant;
     let source = core
         .store
         .read(|store| store.desktop_sync_source_id.clone());
@@ -209,42 +211,186 @@ pub(crate) async fn watch(core: Arc<Core>) {
         return;
     };
     let mut shutdown = core.shutdown_requested();
+    let mut local = core.hub().subscribe();
+    let (send, mut pushed) = tokio::sync::mpsc::channel(64);
+    let mut streams = std::collections::HashMap::<String, super::push::Connection>::new();
     let mut cursors = Cursors::default();
+    let mut binding = None;
+    let mut retry = None::<Instant>;
+    let mut claim_retries = std::collections::HashMap::<String, Instant>::new();
+    let mut reconcile = true;
     loop {
         if *shutdown.borrow() {
             return;
         }
-        // Do not read hosted inboxes or provider credentials while local Claude
-        // sharing/direct delivery is off. Check again inside every dispatch.
-        let checking = core.clone();
-        let available = tokio::task::spawn_blocking(move || runtime(&checking).is_some())
-            .await
-            .unwrap_or(false);
-        let account = core.plugins.cloud.account();
-        let delay = if let Some(account) = account.filter(|_| available) {
-            let destination = NativeDestination(
-                core.clone(),
-                account,
-                core.plugins.cloud.identity_sync_generation(),
-            );
-            match poll_with_cursors(
-                core.plugins.cloud.as_ref(),
-                &destination,
-                &source,
-                &mut cursors,
-            )
-            .await
-            {
-                Ok(_) => Duration::from_secs(5),
-                Err(CloudError::Status { status: 404, .. }) => Duration::from_secs(15 * 60),
-                Err(_) => Duration::from_secs(60),
+        if reconcile {
+            reconcile = false;
+            let account = core.plugins.cloud.account();
+            let generation = core.plugins.cloud.identity_sync_generation();
+            let current = account.clone().map(|account| (account, generation));
+            if current != binding {
+                streams.clear();
+                claim_retries.clear();
+                cursors = Cursors::default();
+                binding = current;
             }
-        } else {
-            Duration::from_secs(15)
-        };
-        tokio::select! {
-            _ = tokio::time::sleep(delay) => {},
+            let checking = core.clone();
+            let available = tokio::task::spawn_blocking(move || runtime(&checking).is_some())
+                .await
+                .unwrap_or(false);
+            if let Some(account) = account.filter(|_| available) {
+                let base = format!(
+                    "/workspaces/{}/messaging/claude-chat-routes",
+                    segment(&account.workspace_id)
+                );
+                match core.plugins.cloud.request("GET", base, None).await {
+                    Ok(raw) => {
+                        let routes = serde_json::from_value::<Vec<Route>>(
+                            raw.get("routes").cloned().unwrap_or(Value::Null),
+                        );
+                        if let Ok(routes) = routes {
+                            if routes.len() > 1_000 {
+                                continue;
+                            }
+                            streams.retain(|id, _| routes.iter().any(|route| &route.id == id));
+                            for route in routes {
+                                if streams.contains_key(&route.id)
+                                    || !route.belongs_to(&account)
+                                    || !ready(&core, &account, generation, &route).await
+                                {
+                                    continue;
+                                }
+                                match super::push::connect(
+                                    core.plugins.cloud.clone(),
+                                    account.clone(),
+                                    generation,
+                                    route.clone(),
+                                    send.clone(),
+                                )
+                                .await
+                                {
+                                    Ok(connection) => {
+                                        streams.insert(route.id, connection);
+                                    }
+                                    Err(_) => {
+                                        retry = Some(Instant::now() + Duration::from_secs(60));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        retry = Some(Instant::now() + Duration::from_secs(60));
+                    }
+                }
+            } else {
+                streams.clear();
+            }
+        }
+        let retry_at = retry.unwrap_or_else(|| Instant::now() + Duration::from_secs(24 * 60 * 60));
+        let claim_due = claim_retries.values().copied().min();
+        let claim_at = claim_due.unwrap_or(retry_at);
+        let event = tokio::select! {
             _ = shutdown.changed() => return,
+            _ = tokio::time::sleep_until(retry_at), if retry.is_some() => { retry = None; reconcile = true; None },
+            _ = tokio::time::sleep_until(claim_at), if claim_due.is_some() => {
+                let id = claim_retries.iter().min_by_key(|(_,at)| **at).map(|(id,_)| id.clone()).unwrap();
+                claim_retries.remove(&id);
+                // This is a retry of a known undispatched receipt at its lease
+                // deadline, never a timer that discovers new inbox messages.
+                Some(super::push::Event::Changed(id, core.plugins.cloud.identity_sync_generation()))
+            },
+            event = local.recv() => {
+                match event {
+                    Ok(event) if event.topic == Topic::Shutdown => return,
+                    Ok(event) => {
+                        let current = core.plugins.cloud.account().map(|account| (account, core.plugins.cloud.identity_sync_generation()));
+                        let settings = event.topic == Topic::Invalidated && event.data.get("what").and_then(Value::as_str) == Some("settings");
+                        let sessions = event.topic == Topic::Invalidated && event.data.get("what").and_then(Value::as_str) == Some("sessions");
+                        if current != binding || settings || (sessions && streams.is_empty()) {
+                            if settings { streams.clear(); claim_retries.clear(); }
+                            reconcile = true;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => { streams.clear(); reconcile = true; },
+                    Err(_) => return,
+                }
+                None
+            },
+            event = pushed.recv() => event,
+        };
+        let Some(event) = event else {
+            continue;
+        };
+        let catch_up = matches!(&event, super::push::Event::Ready(..));
+        match event {
+            super::push::Event::Ready(id, generation)
+            | super::push::Event::Changed(id, generation) => {
+                if !streams.contains_key(&id)
+                    || generation != core.plugins.cloud.identity_sync_generation()
+                {
+                    continue;
+                }
+                let Some(account) = core.plugins.cloud.account() else {
+                    continue;
+                };
+                let destination = NativeDestination(core.clone(), account, generation);
+                if catch_up {
+                    cursors.routes.insert(id.clone(), 0);
+                }
+                claim_retries.remove(&id);
+                // A finite catch-up after ready or a push; no idle inbox reads.
+                for _ in 0..1_000 {
+                    let report = match drain_with_cursors(
+                        core.plugins.cloud.as_ref(),
+                        &destination,
+                        &source,
+                        &mut cursors,
+                        Some(&id),
+                    )
+                    .await
+                    {
+                        Ok(report) => report,
+                        Err(_) => {
+                            streams.remove(&id);
+                            retry = Some(Instant::now() + Duration::from_secs(60));
+                            break;
+                        }
+                    };
+                    if let Some(at) = report.retry_at_ms {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as i64;
+                        let due = Instant::now()
+                            + Duration::from_millis((at - now).clamp(0, 60_000) as u64 + 100);
+                        claim_retries
+                            .entry(id.clone())
+                            .and_modify(|old| *old = (*old).min(due))
+                            .or_insert(due);
+                    }
+                    if cursors.routes.get(&id).copied().unwrap_or(0) == 0 {
+                        break;
+                    }
+                }
+            }
+            super::push::Event::Closed(id, generation, status) => {
+                if generation != core.plugins.cloud.identity_sync_generation() {
+                    continue;
+                }
+                if let Some(connection) = streams.remove(&id) {
+                    if status == Some(401) {
+                        let _ = core
+                            .plugins
+                            .cloud
+                            .credential(Some(connection.bearer.clone()))
+                            .await;
+                    }
+                }
+                claim_retries.remove(&id);
+                // This retries a failed transport; it does not read an idle mailbox.
+                retry = Some(Instant::now() + Duration::from_secs(60));
+            }
         }
     }
 }

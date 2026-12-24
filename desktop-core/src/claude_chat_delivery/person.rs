@@ -226,11 +226,13 @@ pub(crate) async fn call(
             if !native::ready(core, &account, generation, &route).await { return Err(refused(UNAVAILABLE)); }
             request(core, &account, generation, "PUT", base(&account), json!({ "identity_id": params.identity_id,
                 "native_session_id": params.session_id, "native_organization_id": org, "confirmed": true })).await?;
+            core.hub().invalidated(agent_relay_node::relay::state::Listing::Settings);
             Ok(Done {})
         }).await,
         _ => answer::<method::ClaudeInboxUnlink, _>(raw, |params| async move {
             if !is_uuid(&params.binding_id) { return Err(refused("Choose an existing inbox link.")); }
             request(core, &account, generation, "DELETE", format!("{}/{}", base(&account), segment(&params.binding_id)), Value::Null).await?;
+            core.hub().invalidated(agent_relay_node::relay::state::Listing::Settings);
             Ok(Done {})
         }).await,
     })
