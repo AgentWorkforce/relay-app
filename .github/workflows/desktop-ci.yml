@@ -186,68 +186,6 @@ jobs:
           # Fetch authenticated history during checkout, before credentials are removed.
           fetch-depth: 0
 
-      - name: Select target architectures
-        id: matrices
-        env:
-          INTEL_ONLY: ${{ inputs.intel-only }}
-          FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
-          LINUX_CHECKS_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-          LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
-          LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
-          LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
-          # Repository variables pick each runner, so moving a lane to another
-          # provider is a settings change; each falls back to a GitHub-hosted
-          # runner when its variable is unset.
-          MACOS_HEAVY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_HEAVY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
-          MACOS_SECONDARY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_SECONDARY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
-          # Direct trusted checks may use a pool of Rosetta-capable guests.
-          # Reusable calls, native compatibility checks and release builds cannot.
-          MACOS_X64_CHECKS: ${{ github.repository == 'AgentWorkforce/relay-app' && github.workflow == 'Desktop CI' && !inputs.release-analytics && !inputs.intel-only && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_MACOS_CHECKS_X64_RUNNER || '' }}
-          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
-          # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
-          # Release's own Windows jobs, which build and sign the installers
-          # and keep CI_WINDOWS_RUNNER.
-          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_CHECKS_RUNNER || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
-          WINDOWS_ARM64_RUNNER: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
-        run: |
-          python3 - <<'PY_MATRIX'
-          import json
-          import os
-
-          full = os.environ["FULL_MATRIX"] == "true"
-          intel_only = os.environ["INTEL_ONLY"] == "true"
-          x64_checks = "" if intel_only else os.environ["MACOS_X64_CHECKS"]
-          x64_runner = x64_checks or os.environ["MACOS_X64_RUNNER"]
-          matrices = {
-              "macos": [
-                  {"runner": os.environ["MACOS_HEAVY_RUNNER"], "core_runner": os.environ["MACOS_SECONDARY_RUNNER"],
-                   "swift_arch": "arm64", "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
-                  {"runner": x64_runner, "core_runner": x64_runner, "allow_rosetta": bool(x64_checks),
-                   "swift_arch": "x86_64", "arch": "x64", "rust_target": "x86_64-apple-darwin"},
-              ],
-              "linux": [
-                  {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
-                  {"runner": os.environ["LINUX_2204_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu"},
-              ],
-              "linux_probe": [
-                  {"runner": os.environ["LINUX_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu", "zig_host": "x86_64-linux", "zig_sha256": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"},
-                  {"runner": os.environ["LINUX_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu", "zig_host": "aarch64-linux", "zig_sha256": "041ac42323837eb5624068acd8b00cd5777dac4cf91179e8dad7a7e90dd0c556"},
-              ],
-              "windows": [
-                  {"runner": os.environ["WINDOWS_RUNNER"], "arch": "x64", "msystem": "CLANG64"},
-                  {"runner": os.environ["WINDOWS_ARM64_RUNNER"], "arch": "arm64", "msystem": "CLANGARM64"},
-              ],
-          }
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print("linux_checks=" + os.environ["LINUX_CHECKS_RUNNER"], file=output)
-              for name, rows in matrices.items():
-                  selected = rows if full else rows[:1]
-                  if name == "macos" and intel_only:
-                      selected = [row for row in rows if row["arch"] == "x64"]
-                  print(f"{name}={json.dumps(selected, separators=(',', ':'))}", file=output)
-          PY_MATRIX
-
       # Desktop Release trusts a passing main run for its commit, so a push
       # to main compares against the last commit main passed, not the previous
       # push: a component whose push run failed is tested again until green.
@@ -306,6 +244,86 @@ jobs:
             python3 scripts/ci-changes.py --base unavailable --head unavailable >> "$GITHUB_OUTPUT"
           fi
 
+
+      - name: Select target architectures
+        id: matrices
+        env:
+          MACOS_OVERFLOW: >-
+            ${{ github.repository == 'AgentWorkforce/relay-app' && github.workflow == 'Desktop CI' &&
+                github.workflow_ref == format('{0}/.github/workflows/desktop-ci.yml@{1}', github.repository, github.ref) &&
+                !inputs.release-analytics && !inputs.intel-only && !inputs.request-id &&
+                ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+                 (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' ||
+                  startsWith(github.ref, 'refs/heads/ci/') || startsWith(github.ref, 'refs/heads/review/')))) &&
+                vars.CI_MACOS_CHECKS_OVERFLOW_RUNNER || '' }}
+          MACOS_POOL: ${{ vars.CI_MACOS_CHECKS_ARM64_RUNNER }}
+          MINI_IDLE_AT: ${{ vars.CI_MINI_IDLE_AT }}
+          WANT_PACKAGE: ${{ steps.changes.outputs.macos_package == 'true' && !inputs.skip-packages }}
+          WANT_SWIFT: ${{ steps.changes.outputs.macos }}
+          WANT_CORE: ${{ steps.changes.outputs.macos_core }}
+          INTEL_ONLY: ${{ inputs.intel-only }}
+          FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
+          LINUX_CHECKS_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+          LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
+          LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
+          # Repository variables pick each runner, so moving a lane to another
+          # provider is a settings change; each falls back to a GitHub-hosted
+          # runner when its variable is unset.
+          MACOS_HEAVY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_HEAVY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          MACOS_SECONDARY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_SECONDARY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          # Direct trusted checks may use a pool of Rosetta-capable guests.
+          # Reusable calls, native compatibility checks and release builds cannot.
+          MACOS_X64_CHECKS: ${{ github.repository == 'AgentWorkforce/relay-app' && github.workflow == 'Desktop CI' && !inputs.release-analytics && !inputs.intel-only && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_MACOS_CHECKS_X64_RUNNER || '' }}
+          MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
+          # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
+          # Release's own Windows jobs, which build and sign the installers
+          # and keep CI_WINDOWS_RUNNER.
+          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_CHECKS_RUNNER || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+          WINDOWS_ARM64_RUNNER: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
+        run: |
+          python3 - <<'PY_MATRIX'
+          import json
+          import os
+          import sys
+          sys.path.insert(0, "scripts")
+          from ci_macos_capacity import route
+
+          full = os.environ["FULL_MATRIX"] == "true"
+          intel_only = os.environ["INTEL_ONLY"] == "true"
+          x64_checks = "" if intel_only else os.environ["MACOS_X64_CHECKS"]
+          x64_runner = x64_checks or os.environ["MACOS_X64_RUNNER"]
+          matrices = {
+              "macos": [
+                  {"runner": os.environ["MACOS_HEAVY_RUNNER"], "core_runner": os.environ["MACOS_SECONDARY_RUNNER"],
+                   "swift_arch": "arm64", "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
+                  {"runner": x64_runner, "core_runner": x64_runner, "allow_rosetta": bool(x64_checks),
+                   "swift_arch": "x86_64", "arch": "x64", "rust_target": "x86_64-apple-darwin"},
+              ],
+              "linux": [
+                  {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
+                  {"runner": os.environ["LINUX_2204_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu"},
+              ],
+              "linux_probe": [
+                  {"runner": os.environ["LINUX_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu", "zig_host": "x86_64-linux", "zig_sha256": "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea"},
+                  {"runner": os.environ["LINUX_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-unknown-linux-gnu", "zig_host": "aarch64-linux", "zig_sha256": "041ac42323837eb5624068acd8b00cd5777dac4cf91179e8dad7a7e90dd0c556"},
+              ],
+              "windows": [
+                  {"runner": os.environ["WINDOWS_RUNNER"], "arch": "x64", "msystem": "CLANG64"},
+                  {"runner": os.environ["WINDOWS_ARM64_RUNNER"], "arch": "arm64", "msystem": "CLANGARM64"},
+              ],
+          }
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("linux_checks=" + os.environ["LINUX_CHECKS_RUNNER"], file=output)
+              for name, rows in matrices.items():
+                  selected = rows if full else rows[:1]
+                  if name == "macos" and intel_only:
+                      selected = [row for row in rows if row["arch"] == "x64"]
+                  if name == "macos":
+                      route(selected)
+                  print(f"{name}={json.dumps(selected, separators=(',', ':'))}", file=output)
+          PY_MATRIX
 
       # A squash changes the commit SHA, but not its source tree. Reuse only
       # a completed snapshot gate proving all lanes main currently needs.
@@ -732,7 +750,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     name: macOS Swift tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.swift_runner }}
     permissions:
       contents: read
     strategy:
@@ -794,7 +812,10 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      # On the disposable minis restoring the combined debug and release
+      # cache took over nine minutes, longer than rebuilding both profiles.
       - name: Cache native visibility builds
+        if: matrix.swift_runner != vars.CI_MACOS_CHECKS_HEAVY_RUNNER && matrix.swift_runner != vars.CI_MACOS_CHECKS_ARM64_RUNNER
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: probe-${{ matrix.arch }}-macos
@@ -807,6 +828,7 @@ jobs:
         run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
 
       - name: Test newly started threads in the native app
+        timeout-minutes: ${{ matrix.allow_rosetta && 25 || 60 }}
         env:
           RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
           RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
@@ -831,6 +853,9 @@ jobs:
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
     runs-on: ${{ matrix.core_runner }}
+    env:
+      CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh x64
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh arm64
     permissions:
       contents: read
     strategy:
@@ -872,12 +897,6 @@ jobs:
 
       - name: Test the public offline storage CLI (Unix)
         run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' -j 1 --test storage_cli -- --test-threads=1
-
-      - name: Check the tested architecture
-        run: |
-          find 'target/${{ matrix.rust_target }}/debug/deps' -maxdepth 1 -type f -perm -u+x -print0 |
-            xargs -0 bash scripts/check-macos-arch.sh '${{ matrix.arch }}'
-
 
   windows-package:
     needs: changes
