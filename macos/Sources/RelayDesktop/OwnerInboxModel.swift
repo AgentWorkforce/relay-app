@@ -202,7 +202,16 @@ final class OwnerInboxModel {
 
     /// Answers a question with one of its choices, in one tap, after the
     /// Undo window like a typed answer.
-    func answerChoice(_ id: String, _ choiceId: String) { holdChoices(id, [choiceId]) }
+    func answerChoice(_ id: String, _ choiceId: String) {
+        guard let item = list.item(id), !hasChoiceDraft(item) else { return }
+        holdChoices(id, [choiceId])
+    }
+
+    /// A one-tap choice would replace this question's typed answer.
+    func hasChoiceDraft(_ item: OwnerInboxItem) -> Bool {
+        item.allowOther && !item.multiSelect && !item.choices.isEmpty && answerFor == item.requestId
+            && !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     /// Whether Submit can send this question's ticks: something is ticked,
     /// and any words typed beside them can be sent.

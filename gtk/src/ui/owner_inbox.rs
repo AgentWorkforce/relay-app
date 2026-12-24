@@ -34,12 +34,14 @@ use std::cell::{Cell, RefCell};
 mod choices;
 mod view;
 
-/// The selected question's Send and Submit, as last drawn.
+/// The selected question's answer controls, as last drawn.
 #[derive(Clone, Default)]
 struct OwnerInboxControls {
     request_id: String,
     send: Option<gtk::Button>,
     submit: Option<gtk::Button>,
+    choices: Vec<gtk::Button>,
+    choice_draft_hint: Option<gtk::Label>,
 }
 
 /// The page's widgets. The search field and the columns are built once, so

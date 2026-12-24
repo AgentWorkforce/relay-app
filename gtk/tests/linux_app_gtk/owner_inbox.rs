@@ -694,6 +694,38 @@ fn yes_no_keeps_labels_and_other_sends_words_alone(runtime: &tokio::runtime::Run
     assert_eq!(sent["choice_ids"], json!([]));
 }
 
+/// A one-tap choice stays unavailable until the typed answer is cleared.
+fn one_tap_choice_keeps_the_typed_answer_until_cleared(runtime: &tokio::runtime::Runtime) {
+    let mut asked = item(Q_NORMAL, "normal", "2026-12-01T00:00:00Z", "pick-asker");
+    asked["choices"] = json!([{ "id": "lint", "label": "Lint" }, { "id": "docs", "label": "Docs" }]);
+    asked["allow_other"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![asked]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+
+    let shell = case.app.shell().unwrap();
+    let lint = page_button(&case, "Lint");
+    let docs = page_button(&case, "Docs");
+    assert!(lint.is_sensitive() && docs.is_sensitive());
+    shell.owner_inbox.set_answer_text("After QA");
+    assert!(!lint.is_sensitive() && !docs.is_sensitive());
+    assert!(page_button(&case, OWNER_INBOX_SEND_SHORT).is_sensitive());
+    case.app.answer_owner_inbox_choice(Q_NORMAL, "lint");
+    assert!(case.called("owner_inbox.answer").is_empty());
+    assert_eq!(askers(&case), ["pick-asker"]);
+    assert_eq!(shell.owner_inbox.answer_text(), "After QA");
+
+    shell.owner_inbox.set_answer_text("");
+    assert!(lint.is_sensitive() && docs.is_sensitive());
+    lint.emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["choice_ids"], json!(["lint"]));
+    assert!(sent["answer"].is_null());
+}
+
 /// The question shown first takes ticks before anyone selects its row, and
 /// a tick keeps the page's own widgets. Words too long to send hold Submit
 /// and Send back.
@@ -814,6 +846,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "yes_no_keeps_labels_and_other_sends_words_alone",
         yes_no_keeps_labels_and_other_sends_words_alone,
+    ),
+    (
+        "one_tap_choice_keeps_the_typed_answer_until_cleared",
+        one_tap_choice_keeps_the_typed_answer_until_cleared,
     ),
     (
         "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",

@@ -279,7 +279,20 @@ impl App {
         typed.add_controller(keys);
         row.append(&typed);
         row.append(&send);
-        row
+        if !item.allow_other || item.multi_select || item.choices.is_empty() {
+            return row;
+        }
+        let hint = text(
+            "Send your typed answer, or clear it to select a choice.",
+            &["caption", "secondary"],
+        )
+        .wrapped();
+        hint.set_visible(false);
+        page.controls.borrow_mut().choice_draft_hint = Some(hint.clone());
+        let column = vbox(4, &[]);
+        column.append(&row);
+        column.append(&hint);
+        column
     }
 }
 

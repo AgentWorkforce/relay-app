@@ -104,6 +104,11 @@ impl App {
         let name = if title == choice.label { title.to_string() } else { format!("{title}, {}", choice.label) };
         widgets::name(&button, &name);
         button.set_widget_name(title);
+        if let Some(shell) = self.shell() {
+            let mut controls = shell.owner_inbox.controls.borrow_mut();
+            controls.request_id = id.to_string();
+            controls.choices.push(button.clone());
+        }
         let id = id.to_string();
         let choice_id = choice.id.clone();
         let answer = self.on(move |app| app.answer_owner_inbox_choice(&id, &choice_id));

@@ -812,4 +812,27 @@ extension OwnerInboxTests {
         XCTAssertTrue(inbox.list.picked.isEmpty)
     }
 
+    func testOneTapChoiceKeepsTheTypedAnswerUntilCleared() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let item = Self.asking([("yes", "Yes"), ("no", "No")], other: true)
+        let id = item.requestId
+        core.on("owner_inbox.status") { _ in Self.listing([item], 1) }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .seconds(30)
+        await inbox.refresh()
+
+        inbox.answer = "After QA"
+        XCTAssertTrue(inbox.hasChoiceDraft(item))
+        inbox.answerChoice(id, "yes")
+        XCTAssertNil(inbox.list.held)
+        XCTAssertEqual(inbox.answer, "After QA")
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 0)
+
+        inbox.answer = ""
+        XCTAssertFalse(inbox.hasChoiceDraft(item))
+        inbox.answerChoice(id, "yes")
+        XCTAssertEqual(inbox.list.held?.choiceIds, ["yes"])
+    }
+
 }

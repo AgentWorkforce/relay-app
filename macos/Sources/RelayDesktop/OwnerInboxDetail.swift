@@ -257,6 +257,12 @@ private struct OwnerInboxDecisionBar: View {
                 approval
             } else {
                 answerControls(sending: sending)
+                if inbox.hasChoiceDraft(item) {
+                    Text("Send your typed answer, or clear it to select a choice.")
+                        .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .disabled(sending)
@@ -333,6 +339,7 @@ private struct OwnerInboxDecisionBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityLabel(title == choice.label ? title : "\(title), \(choice.label)")
+        .disabled(inbox.hasChoiceDraft(item))
     }
 
     /// A choice's title, with the agent's label (when the title is Yes or
@@ -378,17 +385,19 @@ private struct OwnerInboxChoiceStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
     private struct Styled: View {
         let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
         @State private var hovering = false
         var body: some View {
             configuration.label
                 .foregroundStyle(CloudTheme.foreground)
                 .zoomPadding(.vertical, 8).zoomPadding(.horizontal, 12)
                 .zoomFrame(minHeight: 36)
-                .background(hovering || configuration.isPressed ? CloudTheme.hover : CloudTheme.card,
+                .background(isEnabled && (hovering || configuration.isPressed) ? CloudTheme.hover : CloudTheme.card,
                             in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(CloudTheme.hairline))
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
+                .opacity(isEnabled ? 1 : 0.35)
         }
     }
 }

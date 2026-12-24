@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: Inbox choices pause while you type an answer.** On questions that accept one choice or your own words, send your typed answer or clear the field to pick a choice.
+
 - **macOS, Linux and Windows: questions your agents ask go to Needs your input.** While **Send agents' questions to you** is on in Settings, a question an agent's session asks now goes there by default, marked blocking, with its Yes/No or other choices, instead of as a direct message, and your answer is passed back to the session. If the inbox does not take the question, Agent Relay tries to send it as a direct message. If you set an agent to receive questions, they still go to that agent as direct messages.
 
 - **More kinds of agents send their questions to you.** Questions from OpenCode, Pi and Oh My Pi sessions now go the same way: on macOS and Linux for sessions in a terminal, and on Windows too for OpenCode sessions Agent Relay runs. Antigravity CLI questions while its Agent Relay hooks are on, and Devin questions in sessions Agent Relay starts, can go that way too; these are not yet proven in live sessions. Settings lists which sessions this reaches.
