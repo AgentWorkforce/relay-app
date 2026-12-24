@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 impl Account {
     pub(super) fn spawn_watchers(&self, core: Arc<Core>) {
+        tokio::spawn(crate::claude_chat_delivery::watch(core.clone()));
         tokio::spawn(crate::history::relay_uploads::watch(
             core.clone(),
             self.uploader.clone(),
