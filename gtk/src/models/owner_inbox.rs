@@ -459,24 +459,6 @@ impl OwnerInboxData {
         })
     }
 
-    /// The item opened in place; the detail shows `selected()`.
-    pub fn open(&self) -> Option<&str> {
-        self.open.as_deref()
-    }
-
-    /// Opens a request, or none. Opening another clears the ticks, as the
-    /// Mac's `OwnerInboxList.open` does.
-    pub fn set_open(&mut self, open: Option<String>) {
-        if self.open == open {
-            return;
-        }
-        self.open = open;
-        if !self.picked.is_empty() {
-            self.picked.clear();
-            self.ticks_cleared += 1;
-        }
-    }
-
     /// The request the detail shows: the one opened, or the first listed.
     pub fn selected(&self) -> Option<String> {
         let ids = self.ids();
