@@ -417,7 +417,7 @@ pub(crate) mod tests {
             serde_json::to_vec(&json!({"connectors": [{
                 "connector": "claude-web",
                 "state": "unavailable",
-                "reason": "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow",
+                "reason": "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow",
                 "at_ms": 1_800_000_060_000_i64,
                 "last_success_ms": 1_800_000_000_000_i64
             }]}))
@@ -460,7 +460,7 @@ pub(crate) mod tests {
             serde_json::to_vec(&json!({"connectors": [{
                 "connector": "claude-web",
                 "state": "unavailable",
-                "reason": "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow",
+                "reason": "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow",
                 "at_ms": 1_800_000_060_000_i64,
                 "last_success_ms": 1_800_000_000_000_i64
             }]}))
@@ -534,7 +534,7 @@ pub(crate) mod tests {
         // A Keychain refusal during a download is blocked, with its code.
         failed(
             directory.path(),
-            "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow",
+            "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow",
             1_800_000_150_000_i64,
         );
         let health = status(directory.path(), false).unwrap()["claude_cloud"].clone();

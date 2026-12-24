@@ -22,7 +22,7 @@ final class AccountUsageCopyTests: XCTestCase {
         let signedOut = AccountUsage(path: "/p", provider: "codex", state: .signedOut)
         XCTAssertEqual(AccountUsageCopy.line(signedOut, nowMs: now), "Not signed in")
         XCTAssertEqual(AccountUsageCopy.line(AccountUsage(path: "/p", provider: "claude", state: .needsKeychainAccess), nowMs: now),
-                       "Turn on Claude Code cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain")
+                       "Turn on Claude cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain")
         XCTAssertEqual(AccountUsageCopy.line(AccountUsage(path: "/p", provider: "codex", state: .unavailable), nowMs: now), "Usage could not be read")
         XCTAssertEqual(AccountUsageCopy.windowName("90_minutes"), "90-minute")
         XCTAssertEqual(AccountUsageCopy.window(AccountUsageWindow(resetsAtMs: now + 12 * 60_000, usedPercent: 5, window: "limit"), nowMs: now),

@@ -34,7 +34,7 @@ final class ClaudeFoldersTests: XCTestCase {
             atMs: 1_800_000_060_000,
             keychainErrorCode: -25337,
             lastSuccessMs: 1_800_000_000_000,
-            reason: "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow",
+            reason: "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow",
             state: .blocked
         )
         XCTAssertEqual(ClaudeCloudHealthCopy.label(health), "Blocked")
@@ -77,9 +77,9 @@ final class ClaudeFoldersTests: XCTestCase {
         XCTAssertEqual(ClaudeFolders.title, "Claude Code folders")
         XCTAssertEqual(ClaudeFolders.detail,
                        "Agent Relay finds Claude Code sessions and uploads their transcripts from each shared folder. A folder a running session uses through CLAUDE_CONFIG_DIR is added when it is seen. Turn a folder off to keep its sessions off the relay and out of uploads.")
-        XCTAssertEqual(ClaudeFolders.cloudTitle, "Claude Code cloud sessions")
+        XCTAssertEqual(ClaudeFolders.cloudTitle, "Claude cloud sessions")
         XCTAssertTrue(ClaudeFolders.cloudDetail.hasPrefix(
-            "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared. "))
+            "Also upload your Claude cloud sessions using the Claude Code sign-in in ~/.claude while that folder is shared. On macOS and Windows, this includes chats opened in Claude Desktop. "))
         XCTAssertEqual(ClaudeFolders.originLabel("sibling"), "Another Claude login")
         XCTAssertEqual(ClaudeFolders.originLabel("environment"), "Set by AGENT_RELAY_CLAUDE_CONFIG_DIRS")
     }

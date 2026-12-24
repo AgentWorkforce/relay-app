@@ -242,7 +242,7 @@ pub enum AccountUsageState {
     /// No login in that folder, or it expired.
     SignedOut,
     /// macOS: the login is in the Keychain, which Agent Relay reads only
-    /// while Claude Code cloud sessions are on and access was granted.
+    /// while Claude cloud sessions are on and access was granted.
     NeedsKeychainAccess,
     /// The provider did not answer, or answered with nothing readable.
     Unavailable,

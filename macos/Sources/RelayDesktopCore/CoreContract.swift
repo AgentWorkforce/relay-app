@@ -533,7 +533,7 @@ public enum AccountUsageState: String, Codable, CaseIterable, Hashable, Sendable
     /// No login in that folder, or it expired.
     case signedOut = "signed_out"
     /// macOS: the login is in the Keychain, which Agent Relay reads only
-    /// while Claude Code cloud sessions are on and access was granted.
+    /// while Claude cloud sessions are on and access was granted.
     case needsKeychainAccess = "needs_keychain_access"
     /// The provider did not answer, or answered with nothing readable.
     case unavailable

@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=9f4ea0036197b8d35086a3ba72106ba937c7b1d1#9f4ea0036197b8d35086a3ba72106ba937c7b1d1"
+source = "git+https://github.com/AgentWorkforce/relay?rev=90fef79dfce487b0303152861d574d6a45c4a0f5#90fef79dfce487b0303152861d574d6a45c4a0f5"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -155,7 +155,7 @@ dependencies = [
 [[package]]
 name = "ai-hist"
 version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f#f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f"
 dependencies = [
  "anyhow",
  "chrono",
@@ -539,6 +539,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc32c"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb"
+dependencies = [
+ "rustc_version",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -643,7 +652,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -749,7 +758,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1103,7 +1112,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1297,15 +1306,19 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 [[package]]
 name = "history-provider-sources"
 version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f#f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f"
 dependencies = [
  "ai-hist",
  "anyhow",
  "chrono",
+ "crc32c",
+ "leveldb-core",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "snap",
+ "thiserror 2.0.21",
  "ureq",
 ]
 
@@ -1431,7 +1444,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -1578,6 +1591,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "integer-encoding"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14c00403deb17c3221a1fe4fb571b9ed0370b3dcd116553c77fa294a3d918699"
+
+[[package]]
 name = "ioctl-rs"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1685,6 +1704,17 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "leveldb-core"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "206036deaee1924bca348eb843ee0dc001f9190d34846ee9c6216033be655611"
+dependencies = [
+ "crc32c",
+ "integer-encoding",
+ "snap",
+]
 
 [[package]]
 name = "libc"
@@ -2278,7 +2308,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2605,7 +2635,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2985,6 +3015,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+
+[[package]]
 name = "socket2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3151,7 +3187,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3734,7 +3770,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

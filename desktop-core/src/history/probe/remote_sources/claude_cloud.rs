@@ -19,7 +19,7 @@
 //! A capture pass reads the Keychain quietly: it never raises macOS's
 //! "allow access" prompt, and without the person's Always Allow it has no
 //! login ([`KEYCHAIN_DENIED`]). The prompt comes only from a person's own
-//! action: turning Claude Code cloud sessions on in Settings, or opening a
+//! action: turning Claude cloud sessions on in Settings, or opening a
 //! cloud session ([`Ask::Person`]), which waits for their answer.
 //!
 //! The Keychain is never read on the capture thread: a busy `securityd`
@@ -65,14 +65,16 @@ pub const NOT_SIGNED_IN: &str =
 /// The desktop app's sign-in is never read and is not one Agent Relay may
 /// use ([`claude_desktop`](crate::claude_desktop)), so this says plainly
 /// that it is not enough and how to give Claude Code its own.
-pub const DESKTOP_APP_NOT_ENOUGH: &str = "Claude Code is not signed in. Signing in to Claude's desktop app alone is not enough: Claude Code cloud sessions need Claude Code's own sign-in. Run claude auth login in Terminal once (install Claude Code first if there is no claude command) to resume cloud sessions";
-pub const FOLDER_NOT_SHARED: &str = "Claude Code cloud sessions are on, but ~/.claude is not shared. Share that folder in Settings to resume them";
-pub const KEYCHAIN_DENIED: &str = "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow";
+pub const DESKTOP_APP_NOT_ENOUGH: &str = "Claude Code is not signed in. Signing in to Claude's desktop app alone is not enough: Claude cloud sessions need Claude Code's own sign-in. Use Sign in to Claude Code to resume cloud sessions, or run claude auth login in a terminal";
+/// The pre-Chat wording, retained so a stored diagnostic still offers sign-in.
+pub const OLD_DESKTOP_APP_NOT_ENOUGH: &str = "Claude Code is not signed in. Signing in to Claude's desktop app alone is not enough: Claude Code cloud sessions need Claude Code's own sign-in. Run claude auth login in Terminal once (install Claude Code first if there is no claude command) to resume cloud sessions";
+pub const FOLDER_NOT_SHARED: &str = "Claude cloud sessions are on, but ~/.claude is not shared. Share that folder in Settings to resume them";
+pub const KEYCHAIN_DENIED: &str = "Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow";
 /// A read refused with OSStatus -25293 (`errSecAuthFailed`) that the
 /// `security` tool fallback could not recover either: Claude Code rewrote
 /// its item when it refreshed its login, and the rewrite dropped Agent
 /// Relay from the item's partition list.
-pub const KEYCHAIN_REFRESHED: &str = "Claude Code refreshed its sign-in and macOS withdrew Agent Relay's access to it (Keychain error -25293). Turn Claude Code cloud sessions off and on again in Settings to grant it again, then choose Always Allow";
+pub const KEYCHAIN_REFRESHED: &str = "Claude Code refreshed its sign-in and macOS withdrew Agent Relay's access to it (Keychain error -25293). Turn Claude cloud sessions off and on again in Settings to grant it again, then choose Always Allow";
 /// A read refused with OSStatus -25293 while the login keychain is locked:
 /// the `security` tool fallback is not tried, since it would ask for the
 /// keychain password.
@@ -91,9 +93,9 @@ fn keychain_failure(error: claude_keychain::ReadError) -> String {
         Some(claude_keychain::PARTITION_DENIED) if error.locked => KEYCHAIN_LOCKED.to_string(),
         Some(claude_keychain::PARTITION_DENIED) => KEYCHAIN_REFRESHED.to_string(),
         Some(code) => format!(
-            "Agent Relay could not read Claude Code's credential (Keychain error {code}). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow"
+            "Agent Relay could not read Claude Code's credential (Keychain error {code}). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow"
         ),
-        None => "Agent Relay could not read Claude Code's credential from the Keychain. Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow".to_string(),
+        None => "Agent Relay could not read Claude Code's credential from the Keychain. Turn Claude cloud sessions off and on again in Settings, then choose Always Allow".to_string(),
     }
 }
 
