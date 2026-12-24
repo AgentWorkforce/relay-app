@@ -154,7 +154,8 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Changed components
-    runs-on: &linux_checks ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    # Dispatch and summaries must not wait behind GTK or Rust builds.
+    runs-on: &coordination ubuntu-latest
     permissions:
       contents: read
       # Reads earlier Desktop CI runs to find the last commit main passed.
@@ -190,7 +191,7 @@ jobs:
         env:
           INTEL_ONLY: ${{ inputs.intel-only }}
           FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
-          LINUX_CHECKS_RUNNER: *linux_checks
+          LINUX_CHECKS_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
           LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
@@ -1406,7 +1407,7 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: [changes, macos-package, macos-swift-tests, macos-core-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: *linux_checks
+    runs-on: *coordination
     strategy:
       fail-fast: false
       matrix:
@@ -1459,7 +1460,7 @@ jobs:
     name: Windows ${{ matrix.arch }}
     needs: [changes, windows-package, windows-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: *linux_checks
+    runs-on: *coordination
     strategy:
       fail-fast: false
       matrix:
@@ -1504,7 +1505,7 @@ jobs:
     name: Linux ${{ matrix.arch }}
     needs: [changes, linux-core, linux-package, linux-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: *linux_checks
+    runs-on: *coordination
     strategy:
       fail-fast: false
       matrix:
@@ -1560,7 +1561,7 @@ jobs:
     name: Linux probe glibc 2.34 (${{ matrix.arch }})
     needs: [changes, linux-core]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: *linux_checks
+    runs-on: *coordination
     strategy:
       fail-fast: false
       matrix:
@@ -1599,7 +1600,7 @@ jobs:
       !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&
       !inputs.release-analytics && (inputs.probe-version == '' || inputs.probe-version == '0.0.0') &&
       startsWith(github.ref, 'refs/heads/ci/')
-    runs-on: *linux_checks
+    runs-on: *coordination
     timeout-minutes: 5
     permissions:
       contents: read
