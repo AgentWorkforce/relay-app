@@ -22,10 +22,10 @@ flags=(--package-path "$package" --arch "$target")
 swift build "${flags[@]}" --build-tests
 bin="$(swift build "${flags[@]}" --show-bin-path | tail -n 1)"
 bundles=("$bin"/*.xctest)
-[ "${#bundles[@]}" -eq 1 ] && [ -d "${bundles[0]}" ] || {
+if [ "${#bundles[@]}" -ne 1 ] || [ ! -d "${bundles[0]}" ]; then
   echo "::error::Expected one XCTest bundle in $bin" >&2
   exit 1
-}
+fi
 bash scripts/check-macos-arch.sh x64 "${bundles[0]}"
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
