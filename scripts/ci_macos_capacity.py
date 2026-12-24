@@ -3,11 +3,50 @@
 The fleet publishes an idle timestamp, not a count or a reservation. Stale
 or missing capacity sends trusted jobs to the configured overflow provider.
 """
+import json
 import os
+import subprocess
 import time
 
 
-def route(rows, env=os.environ, clock=time.time):
+def actions(path):
+    result = subprocess.check_output(
+        ["gh", "api", "repos/AgentWorkforce/relay-app/actions/" + path],
+        timeout=3, stderr=subprocess.DEVNULL)
+    return json.loads(result)
+
+
+def available(run_id, pool, read):
+    """Bound the lookup and prefer overflow if the queue view is incomplete."""
+    try:
+        active = set()
+        # A queued workflow can already have running jobs.
+        for status in ("queued", "in_progress"):
+            runs = read(f"workflows/desktop-ci.yml/runs?status={status}&per_page=5")
+            if runs["total_count"] != len(runs["workflow_runs"]):
+                return False
+            active.update(int(run["id"]) for run in runs["workflow_runs"])
+        current = int(run_id)
+        if current not in active or len(active) > 5:
+            return False
+        for other in sorted(active - {current}):
+            result = read(f"runs/{other}/jobs?per_page=100")
+            jobs = result["jobs"]
+            if result["total_count"] != len(jobs):
+                return False
+            if any(job["status"] != "completed" and pool in job["labels"] for job in jobs):
+                return False
+            # Give earlier runs first choice while their matrix is being built.
+            if other < current and not any(
+                    job["name"] == "Changed components" and job["status"] == "completed"
+                    for job in jobs):
+                return False
+        return True
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        return False
+
+
+def route(rows, env=os.environ, clock=time.time, read=actions):
     for row in rows:
         row["swift_runner"] = row["runner"]
 
@@ -23,6 +62,9 @@ def route(rows, env=os.environ, clock=time.time):
     lanes = [("runner", env.get("WANT_PACKAGE") == "true"),
              ("swift_runner", env.get("WANT_SWIFT") == "true"),
              ("core_runner", env.get("WANT_CORE") == "true")]
+    if idle and any(selected for _, selected in lanes):
+        idle = (available(env.get("GITHUB_RUN_ID"), pool, read)
+                and 0 <= clock() - int(stamp) < 120)
     # Prefer x64 packaging on a ready guest. Leave the other jobs parallel.
     for key, selected in lanes:
         for row in reversed(rows):
