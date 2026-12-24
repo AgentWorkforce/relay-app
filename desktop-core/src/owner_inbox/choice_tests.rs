@@ -136,6 +136,25 @@ fn bidi_controls_are_written_out_in_choices_and_the_source() {
 }
 
 #[test]
+fn bidi_controls_are_written_out_in_the_question_and_the_note() {
+    let item = one(question(json!({ "question": "Keep \u{202E}eteled\nor \u{2066}not\u{2069}?" })));
+    // Its lines stay lines.
+    assert_eq!(
+        item.question.as_deref(),
+        Some("Keep \\u{202E}eteled\nor \\u{2066}not\\u{2069}?")
+    );
+    let item = one(json!({
+        "kind": "approval",
+        "request_id": P,
+        "status": "pending",
+        "actions": [{ "class": "deploy", "target": "prod" }],
+        "note": "Safe \u{202E}ton\u{200F}",
+        "created_at": "2026-12-21T10:00:00Z",
+    }));
+    assert_eq!(item.note.as_deref(), Some("Safe \\u{202E}ton\\u{200F}"));
+}
+
+#[test]
 fn source_parts_are_optional_and_one_line() {
     let item = one(question(json!({
         "source": { "harness": "codex", "session_id": "019b-abc", "tool": null, "cwd_label": "relay\napp", "extra": 1 },
