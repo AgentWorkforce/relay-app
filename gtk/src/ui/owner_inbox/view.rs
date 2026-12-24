@@ -367,7 +367,7 @@ impl App {
         let content = vbox(8, &[]);
         widgets::pad(&content, 10, Some(20), None);
         let head = hbox(6, &[]);
-        let who = text(owner_inbox_requester(item), &["caption", "secondary"]).ellipsized();
+        let who = text(&owner_inbox_requester(item), &["caption", "secondary"]).ellipsized();
         who.set_hexpand(true);
         head.append(&who);
         head.append(&when);

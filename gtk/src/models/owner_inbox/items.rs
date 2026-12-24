@@ -3,6 +3,7 @@
 
 use super::{OWNER_INBOX_LINK, OWNER_INBOX_MAX_ANSWER, OWNER_INBOX_UNKNOWN_AGENT};
 use super::owner_inbox_expired;
+use agent_relay_desktop_core::owner_inbox::client::visible;
 use agent_relay_desktop_core::contract::owner_inbox::{OwnerInboxItem, OwnerInboxSeverity};
 use chrono::{DateTime, Utc};
 
@@ -16,8 +17,18 @@ pub struct OwnerInboxAction {
 
 impl OwnerInboxAction {
     /// `{class, target, conditions?}` from Agent Relay; anything else keeps
-    /// the words it carries, and as a last resort its JSON.
+    /// the words it carries, and as a last resort its JSON. Bidi controls
+    /// are written out, so what is approved reads as it is.
     pub fn new(action: &serde_json::Value) -> OwnerInboxAction {
+        let sent = OwnerInboxAction::as_sent(action);
+        OwnerInboxAction {
+            verb: visible(&sent.verb),
+            target: visible(&sent.target),
+            note: sent.note.as_deref().map(visible),
+        }
+    }
+
+    fn as_sent(action: &serde_json::Value) -> OwnerInboxAction {
         let Some(fields) = action.as_object() else {
             return OwnerInboxAction {
                 verb: String::new(),
@@ -136,9 +147,10 @@ pub fn owner_inbox_urgent(item: &OwnerInboxItem) -> bool {
     )
 }
 
-/// The request as the core sent it, for Raw request.
+/// The request as the core sent it, for Raw request, with bidi controls
+/// written out.
 pub fn owner_inbox_raw(item: &OwnerInboxItem) -> String {
-    serde_json::to_string_pretty(item).unwrap_or_default()
+    visible(&serde_json::to_string_pretty(item).unwrap_or_default())
 }
 
 /// Whether a held decision may still be sent: the request is still listed,
@@ -177,11 +189,10 @@ pub fn owner_inbox_action_text(action: &serde_json::Value) -> String {
     }
 }
 
-/// Who asked.
-pub fn owner_inbox_requester(item: &OwnerInboxItem) -> &str {
-    item.requester_name
-        .as_deref()
-        .unwrap_or(OWNER_INBOX_UNKNOWN_AGENT)
+/// Who asked, as shown: bidi controls are written out. Matching a session
+/// uses `requester_name` itself.
+pub fn owner_inbox_requester(item: &OwnerInboxItem) -> String {
+    visible(item.requester_name.as_deref().unwrap_or(OWNER_INBOX_UNKNOWN_AGENT))
 }
 
 /// Whether an answer can be sent: 1 to 4000 characters, not only spaces.

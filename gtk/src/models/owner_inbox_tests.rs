@@ -332,6 +332,32 @@ fn the_card_reads_agent_relay_actions_and_falls_back_to_their_words() {
 }
 
 #[test]
+fn bidi_controls_are_written_out_in_an_approval_and_the_request_stays_as_sent() {
+    use serde_json::json;
+    let mut approval = item(P_URGENT, OwnerInboxKind::Approval, OwnerInboxSeverity::Normal, "2026-12-01T00:00:00Z");
+    approval.requester_name = Some("build\u{202E}er".into());
+    let action = json!({
+        "class": "de\u{200F}ploy",
+        "target": "web:\u{202E}gnigats",
+        "conditions": {"he\u{2066}ad": "abc\u{2069}"},
+    });
+    approval.actions = vec![action.clone(), json!("make \u{061C}test")];
+    let shown = owner_inbox_actions(&approval);
+    assert_eq!(shown[0].verb, "De\\u{200F}ploy");
+    assert_eq!(shown[0].target, "web:\\u{202E}gnigats");
+    assert_eq!(shown[0].note.as_deref(), Some("he\\u{2066}ad: abc\\u{2069}"));
+    assert_eq!(shown[1].target, "make \\u{061C}test");
+    assert_eq!(owner_inbox_title(&approval), "De\\u{200F}ploy web:\\u{202E}gnigats");
+    assert_eq!(owner_inbox_requester(&approval), "build\\u{202E}er");
+    let raw = owner_inbox_raw(&approval);
+    assert!(raw.contains("web:\\u{202E}gnigats") && !raw.contains('\u{202E}'), "{raw}");
+    // What was sent is kept, to match its session and to see a change.
+    assert_eq!(approval.actions[0], action);
+    // Right-to-left text itself stays as it is.
+    assert_eq!(OwnerInboxAction::new(&json!("العربية")).target, "العربية");
+}
+
+#[test]
 fn holding_selects_the_next_and_undo_brings_it_back() {
     let mut data = OwnerInboxData::default();
     data.apply(state(mixed(), 1));

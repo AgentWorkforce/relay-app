@@ -89,6 +89,28 @@ final class OwnerInboxTests: XCTestCase {
         XCTAssertEqual(OwnerInboxCardCopy.noMatches("deploy"), "No matches for \u{201C}deploy\u{201D}")
     }
 
+    func testBidiControlsAreWrittenOutInAnApprovalAndTheRequestStaysAsSent() {
+        let action: JSONValue = .object(["class": .string("de\u{200F}ploy"), "target": .string("web:\u{202E}gnigats"),
+                                         "conditions": .object(["he\u{2066}ad": .string("abc\u{2069}")])])
+        let approval = OwnerInboxItem(actions: [action, .string("make \u{061C}test")], alerted: false,
+                                      createdAt: "2026-12-01T00:00:00Z", kind: .approval, requestId: Self.pUrgent,
+                                      requesterName: "build\u{202E}er", severity: .normal)
+        let shown = OwnerInbox.cardActions(approval)
+        XCTAssertEqual(shown[0].verb, #"De\u{200F}ploy"#)
+        XCTAssertEqual(shown[0].target, #"web:\u{202E}gnigats"#)
+        XCTAssertEqual(shown[0].note, #"he\u{2066}ad: abc\u{2069}"#)
+        XCTAssertEqual(shown[1].target, #"make \u{061C}test"#)
+        XCTAssertEqual(OwnerInbox.title(approval), #"De\u{200F}ploy web:\u{202E}gnigats"#)
+        XCTAssertEqual(OwnerInbox.requester(approval), #"build\u{202E}er"#)
+        let raw = OwnerInbox.raw(approval)
+        XCTAssertTrue(raw.contains(#"web:\u{202E}gnigats"#), raw)
+        XCTAssertFalse(raw.unicodeScalars.contains("\u{202E}"))
+        // What was sent is kept, to match its session and to see a change.
+        XCTAssertEqual(approval.actions[0], action)
+        // Right-to-left text itself stays as it is.
+        XCTAssertEqual(OwnerInboxAction(.string("العربية")).target, "العربية")
+    }
+
     func testHoldingSelectsTheNextAndUndoBringsItBack() {
         var list = OwnerInboxList()
         list.apply(Self.state(Self.mixed(), 1))

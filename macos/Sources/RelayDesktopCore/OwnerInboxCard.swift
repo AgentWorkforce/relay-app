@@ -49,11 +49,12 @@ public struct OwnerInboxAction: Equatable, Sendable {
     public let note: String?
 
     /// `{class, target, conditions?}` from Agent Relay; anything else keeps
-    /// the words it carries, and as a last resort its JSON.
+    /// the words it carries, and as a last resort its JSON. Bidi controls
+    /// are written out, so what is approved reads as it is.
     public init(_ action: JSONValue) {
         guard case .object(let fields) = action else {
             verb = ""
-            target = OwnerInbox.actionText(action)
+            target = OwnerInbox.visible(OwnerInbox.actionText(action))
             note = nil
             return
         }
@@ -62,13 +63,13 @@ public struct OwnerInboxAction: Equatable, Sendable {
             return nil
         }
         let kind = text("class") ?? text("kind")
-        verb = kind.map(Self.verb) ?? ""
-        target = text("target") ?? text("command") ?? OwnerInbox.actionText(action)
+        verb = OwnerInbox.visible(kind.map(Self.verb) ?? "")
+        target = OwnerInbox.visible(text("target") ?? text("command") ?? OwnerInbox.actionText(action))
         if case .object(let conditions)? = fields["conditions"], !conditions.isEmpty {
-            note = conditions.keys.sorted().map { key in
+            note = OwnerInbox.visible(conditions.keys.sorted().map { key in
                 if case .string(let value)? = conditions[key] { return "\(key): \(value)" }
                 return key
-            }.joined(separator: ", ")
+            }.joined(separator: ", "))
         } else {
             note = nil
         }
@@ -182,11 +183,12 @@ extension OwnerInbox {
         return formatter.string(from: date)
     }
 
-    /// The request as the core sent it, for Raw request.
+    /// The request as the core sent it, for Raw request, with bidi controls
+    /// written out.
     public static func raw(_ item: OwnerInboxItem) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(item)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return (try? encoder.encode(item)).map { visible(String(decoding: $0, as: UTF8.self)) } ?? ""
     }
 
     /// Whether a held decision may still be sent: the request is still

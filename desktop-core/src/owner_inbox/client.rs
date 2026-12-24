@@ -212,7 +212,7 @@ fn text(value: &Value) -> Option<String> {
 /// `text` with its bidi format controls written out (`\u{202E}`), so they
 /// cannot reorder what a person reads before answering. The iOS app's
 /// `OwnerApprovalText.visible` matches.
-pub(super) fn visible(text: &str) -> String {
+pub fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')

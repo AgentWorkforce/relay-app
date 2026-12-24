@@ -138,9 +138,25 @@ public enum OwnerInbox {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Who asked.
+    /// Who asked, as shown: bidi controls are written out. Matching a
+    /// session uses `requesterName` itself.
     public static func requester(_ item: OwnerInboxItem) -> String {
-        item.requesterName ?? OwnerInboxCopy.unknownAgent
+        visible(item.requesterName ?? OwnerInboxCopy.unknownAgent)
+    }
+
+    /// `text` with its bidi format controls written out (`\u{202E}`), so
+    /// they cannot reorder what a person reads before deciding.
+    /// desktop-core's `owner_inbox::client::visible` matches.
+    public static func visible(_ text: String) -> String {
+        var shown = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                shown.append(contentsOf: String(format: "\\u{%04X}", scalar.value).unicodeScalars)
+            default: shown.append(scalar)
+            }
+        }
+        return String(shown)
     }
 
     /// Whether an answer can be sent: 1 to 4000 characters, not only spaces.

@@ -83,9 +83,9 @@ impl App {
         let head = vbox(2, &[]);
         if let Some(session) = session {
             head.append(&text(&session, &["owner-inbox-who"]).ellipsized());
-            head.append(&text(owner_inbox_requester(item), &["caption", "secondary"]).ellipsized());
+            head.append(&text(&owner_inbox_requester(item), &["caption", "secondary"]).ellipsized());
         } else {
-            head.append(&text(owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized());
+            head.append(&text(&owner_inbox_requester(item), &["owner-inbox-who"]).ellipsized());
         }
         // Where it was asked: "Agent reports: Codex · session 019b2f4e… · Bash · relay-app".
         if let Some(source) = owner_inbox_source_line(item) {
