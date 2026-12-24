@@ -100,6 +100,12 @@ service-callers-dev-attest = []
 # (sdk_owners_wait_for_native_input_while_peers_keep_the_inbox,
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
+# 8574d2f (#2559) verifies the Antigravity app once per caller lookup on
+# macOS instead of about ten times. It is on top of eb3b287 (#2555), which
+# keeps looking for up to 12 seconds, not 3; #2542 (Windows picks a Codex
+# chat's reply command without a process scan), stricter open-file scans on
+# Unix, and #2540 (words typed beside an owner question's ticked choices
+# reach the session).
 # 9375598 (#2539) looks again for up to 3 seconds before refusing an
 # Antigravity caller several chats could have started (macOS and Linux),
 # compares recorded start times to 0.1 seconds on macOS (Linux keeps 2), and
@@ -113,7 +119,7 @@ service-callers-dev-attest = []
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9375598936fab1a02f66a87b320c8cadd59bd596", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "8574d2fa7be98db7b4c6e3825ae2982397743503", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
