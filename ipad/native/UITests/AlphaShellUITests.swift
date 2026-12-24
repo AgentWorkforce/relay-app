@@ -175,7 +175,7 @@ final class AlphaShellUITests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Delete account"].exists)
-        XCTAssertTrue(app.staticTexts["1.1 (81)"].isHittable)
+        XCTAssertTrue(app.staticTexts["1.1 (82)"].isHittable)
         XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
         attach(app, name: "Settings About and account actions")
         app.buttons["Log out"].tap()
