@@ -4085,6 +4085,49 @@ fn claude_code_sign_in_redraws_when_only_its_offer_changes(runtime: &tokio::runt
     assert_eq!(health().as_deref(), Some(line.as_str()));
 }
 
+fn claude_inbox_pairing_requires_both_choices_and_can_unlink_while_unavailable(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, |core| tools::answers(core, true));
+    let identity = "11111111-1111-4111-8111-111111111111";
+    let binding = "22222222-2222-4222-8222-222222222222";
+    let session = "cse_01ChosenClaudeChat";
+    let options = json!({"available":true,"targets":[{"identity_id":identity,"agent_name":"chosen-inbox"}],
+        "sessions":[{"session_id":session,"title":"Chosen Claude chat"}],"bindings":[]});
+    case.answer("claude_inbox.options", options.clone());
+    case.answer("claude_inbox.bind", json!({}));
+    case.answer("claude_inbox.unlink", json!({}));
+    case.sign_in();
+    tools::open_claude(&case);
+    let open = || buttons(&case.app.shell().unwrap().settings.column, "Claude Chat inboxes…");
+    case.pump(|_| !open().is_empty());
+    open()[0].emit_clicked();
+    let dialog = || gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Dialog>().ok())
+        .find(|w| w.is_visible() && w.title().as_deref() == Some("Claude Chat inboxes"));
+    case.pump(|_| dialog().is_some_and(|d| !buttons(&d, "Link inbox to chat").is_empty()));
+    let chosen = dialog().unwrap();
+    buttons(&chosen, "Link inbox to chat")[0].emit_clicked();
+    case.settle();
+    assert!(case.called("claude_inbox.bind").is_empty(), "opening or incomplete choices must not link anything");
+    let mut choices = Vec::new();
+    walk(chosen.upcast_ref(), &mut |widget| { if let Ok(choice) = widget.clone().downcast::<gtk::DropDown>() { choices.push(choice); } });
+    assert_eq!(choices.len(), 2);
+    choices[0].set_selected(1);
+    choices[1].set_selected(1);
+    case.answer("claude_inbox.options", json!({"available":false,"message":"Sharing is off","targets":[],"sessions":[],
+        "bindings":[{"id":binding,"identity_id":identity,"session_id":session,"agent_name":"chosen-inbox"}]}));
+    buttons(&chosen, "Link inbox to chat")[0].emit_clicked();
+    case.pump(|case| !case.called("claude_inbox.bind").is_empty());
+    assert_eq!(case.called("claude_inbox.bind"), vec![json!({"identity_id":identity,"session_id":session,"confirmed":true})]);
+    case.pump(|_| dialog().is_some_and(|d| !buttons(&d, "Unlink").is_empty()));
+    let unavailable = dialog().unwrap();
+    assert!(buttons(&unavailable, "Link inbox to chat").is_empty());
+    case.answer("claude_inbox.options", json!({"available":false,"message":"Sharing is off","targets":[],"sessions":[],"bindings":[]}));
+    buttons(&unavailable, "Unlink")[0].emit_clicked();
+    case.pump(|case| !case.called("claude_inbox.unlink").is_empty());
+    assert_eq!(case.called("claude_inbox.unlink"), vec![json!({"binding_id":binding})]);
+    case.pump(|_| dialog().is_some_and(|d| buttons(&d, "Unlink").is_empty()));
+    dialog().unwrap().response(gtk::ResponseType::Close);
+}
+
 fn spawned_agents_have_an_optional_cap(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     let mut spawning = settings();
@@ -4688,8 +4731,8 @@ fn relay_settings_deliver_directly(runtime: &tokio::runtime::Runtime) {
         "Seen on a running session",
         "/opt/claude",
         "Added here",
-        "Claude Code cloud sessions",
-        "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared.",
+        "Claude cloud sessions",
+        "Also upload your Claude cloud sessions using the Claude Code sign-in in ~/.claude while that folder is shared. On macOS and Windows, this includes chats opened in Claude Desktop.",
     ] {
         assert!(shown.contains(&title.to_string()), "{title} in {shown:?}");
     }
@@ -6466,6 +6509,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "claude_code_sign_in_redraws_when_only_its_offer_changes",
         claude_code_sign_in_redraws_when_only_its_offer_changes,
+    ),
+    (
+        "claude_inbox_pairing_requires_both_choices_and_can_unlink_while_unavailable",
+        claude_inbox_pairing_requires_both_choices_and_can_unlink_while_unavailable,
     ),
     (
         "spawned_agents_have_an_optional_cap",

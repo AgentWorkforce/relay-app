@@ -598,6 +598,18 @@ receiving session to continue within the harness's permissions. A peer message
 does not grant new approval or authorize permission/configuration changes. This wording
 is shared by hidden Codex messages and terminal `read` on all platforms;
 Claude's native peer-message restrictions remain in force.
+The **Claude Chat inboxes…** control under *Claude Code → Sharing* lets the
+person link one owned hosted Claude inbox to one shared, live cloud chat on
+this computer. Ask Claude to *Go on Agent Relay*, then choose its inbox name
+and the destination chat. The current signed-in Claude organization is checked
+before linking and again before delivery. The control is person-only, and an
+organization-wide incoming-message hold makes this route unavailable. Sharing
+and direct-delivery opt-ins remain required; unlink stays available when they
+are off. A site without the private routing API reports the feature unavailable.
+The association grants delivery only, preserving native sender and approval
+authority. Durable server receipts fence competing Desktops and uncertain
+sends across restarts and unlink/relink.
+
 Claude cloud sessions on claude.ai are listed and uploaded the same way
 (and, when active in the last seven days, listed as `claude-cloud` agents
 hosted by `claude-web`, delivered with `claude --print --cloud` and answering

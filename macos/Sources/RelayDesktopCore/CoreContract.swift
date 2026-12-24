@@ -85,6 +85,9 @@ public enum CoreMethod {
     public static let uploaderRetry = "uploader.retry"
     public static let uploaderCompact = "uploader.compact"
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
+    public static let claudeInboxOptions = "claude_inbox.options"
+    public static let claudeInboxBind = "claude_inbox.bind"
+    public static let claudeInboxUnlink = "claude_inbox.unlink"
     public static let claudeAccountAdd = "claude_account.add"
     public static let codexAccountAdd = "codex_account.add"
     public static let providerAccountAdd = "provider_account.add"
@@ -2725,6 +2728,193 @@ public struct ClaudeHeldParams: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.id, forKey: .id)
+    }
+}
+
+public struct ClaudeInboxBindParams: Codable, Equatable, Hashable, Sendable {
+    public let confirmed: Bool
+    public let identityId: String
+    public let sessionId: String
+
+    public init(confirmed: Bool, identityId: String, sessionId: String) {
+        self.confirmed = confirmed
+        self.identityId = identityId
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case confirmed
+        case identityId = "identity_id"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.confirmed = try c.decode(Bool.self, forKey: .confirmed)
+        self.identityId = try c.decode(String.self, forKey: .identityId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.confirmed, forKey: .confirmed)
+        try c.encode(self.identityId, forKey: .identityId)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+public struct ClaudeInboxBinding: Codable, Equatable, Hashable, Sendable {
+    public let agentName: String
+    public let id: String
+    public let identityId: String
+    public let sessionId: String
+
+    public init(agentName: String, id: String, identityId: String, sessionId: String) {
+        self.agentName = agentName
+        self.id = id
+        self.identityId = identityId
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentName = "agent_name"
+        case id
+        case identityId = "identity_id"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.agentName = try c.decode(String.self, forKey: .agentName)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.identityId = try c.decode(String.self, forKey: .identityId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.agentName, forKey: .agentName)
+        try c.encode(self.id, forKey: .id)
+        try c.encode(self.identityId, forKey: .identityId)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+public struct ClaudeInboxOptions: Codable, Equatable, Hashable, Sendable {
+    public let available: Bool
+    public let bindings: [ClaudeInboxBinding]
+    public let message: String?
+    public let sessions: [ClaudeInboxSession]
+    public let targets: [ClaudeInboxTarget]
+
+    public init(available: Bool, bindings: [ClaudeInboxBinding], message: String? = nil, sessions: [ClaudeInboxSession], targets: [ClaudeInboxTarget]) {
+        self.available = available
+        self.bindings = bindings
+        self.message = message
+        self.sessions = sessions
+        self.targets = targets
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case bindings
+        case message
+        case sessions
+        case targets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = try c.decode(Bool.self, forKey: .available)
+        self.bindings = try c.decode([ClaudeInboxBinding].self, forKey: .bindings)
+        self.message = try c.decodeIfPresent(String.self, forKey: .message)
+        self.sessions = try c.decode([ClaudeInboxSession].self, forKey: .sessions)
+        self.targets = try c.decode([ClaudeInboxTarget].self, forKey: .targets)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.available, forKey: .available)
+        try c.encode(self.bindings, forKey: .bindings)
+        try c.encode(self.message, forKey: .message)
+        try c.encode(self.sessions, forKey: .sessions)
+        try c.encode(self.targets, forKey: .targets)
+    }
+}
+
+public struct ClaudeInboxSession: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+    public let title: String
+
+    public init(sessionId: String, title: String) {
+        self.sessionId = sessionId
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.title = try c.decode(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.title, forKey: .title)
+    }
+}
+
+public struct ClaudeInboxTarget: Codable, Equatable, Hashable, Sendable {
+    public let agentName: String
+    public let identityId: String
+
+    public init(agentName: String, identityId: String) {
+        self.agentName = agentName
+        self.identityId = identityId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentName = "agent_name"
+        case identityId = "identity_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.agentName = try c.decode(String.self, forKey: .agentName)
+        self.identityId = try c.decode(String.self, forKey: .identityId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.agentName, forKey: .agentName)
+        try c.encode(self.identityId, forKey: .identityId)
+    }
+}
+
+public struct ClaudeInboxUnlinkParams: Codable, Equatable, Hashable, Sendable {
+    public let bindingId: String
+
+    public init(bindingId: String) {
+        self.bindingId = bindingId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.bindingId = try c.decode(String.self, forKey: .bindingId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.bindingId, forKey: .bindingId)
     }
 }
 
@@ -15238,6 +15428,24 @@ extension CoreClient {
     @discardableResult
     public func claudeCloudSignIn() async throws -> Done {
         try await call(CoreMethod.claudeCloudSignIn, NoParams())
+    }
+
+    /// `claude_inbox.options`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeInboxOptions() async throws -> ClaudeInboxOptions {
+        try await call(CoreMethod.claudeInboxOptions, NoParams())
+    }
+
+    /// `claude_inbox.bind`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeInboxBind(_ params: ClaudeInboxBindParams) async throws -> Done {
+        try await call(CoreMethod.claudeInboxBind, params)
+    }
+
+    /// `claude_inbox.unlink`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeInboxUnlink(_ params: ClaudeInboxUnlinkParams) async throws -> Done {
+        try await call(CoreMethod.claudeInboxUnlink, params)
     }
 
     /// `claude_account.add`; only a core built with an account answers it.

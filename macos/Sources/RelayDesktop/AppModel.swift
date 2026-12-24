@@ -3000,6 +3000,25 @@ final class AppModel {
         }
     }
 
+    func claudeInboxOptions() async -> Result<ClaudeInboxOptions, AccountRefusal> {
+        do { return .success(try await client.claudeInboxOptions()) }
+        catch { return .failure(AccountRefusal(message: error.localizedDescription)) }
+    }
+
+    func linkClaudeInbox(identity: String, session: String) async -> String? {
+        do {
+            _ = try await client.claudeInboxBind(ClaudeInboxBindParams(confirmed: true, identityId: identity, sessionId: session))
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func unlinkClaudeInbox(_ binding: String) async -> String? {
+        do {
+            _ = try await client.claudeInboxUnlink(ClaudeInboxUnlinkParams(bindingId: binding))
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     /// Adds another Claude account (`claude_account.add`): the folder it
     /// signs in to, or the core's refusal as it worded it.
     func addClaudeAccount() async -> Result<String, AccountRefusal> {
