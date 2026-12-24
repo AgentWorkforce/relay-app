@@ -1,25 +1,303 @@
 name: Desktop CI
-run-name: Disposable macOS guest preflight
-on: workflow_dispatch
-permissions: {}
+run-name: x64 comparison on ${{ inputs.runner }}
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [sf-mini-relay, macos-15-intel]
+        required: true
+permissions:
+  contents: read
 jobs:
-  runtime:
+  macos-package:
+    name: macOS package (${{ matrix.arch }})
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        label: [vika-mini-relay, sf-mini-relay]
-    runs-on: ${{ matrix.label }}
-    timeout-minutes: 5
+        include: [{arch: x64, rust_target: x86_64-apple-darwin, swift_arch: x86_64}]
     steps:
-      - name: Verify guest runtime
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache the Swift release build
+        uses: ./.github/actions/swift-cache
+        with:
+          arch: ${{ matrix.arch }}
+          lane: package
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache the probe build
+        uses: ./.github/actions/rust-lane-cache
+        with:
+          legacy-key: probe-${{ matrix.arch }}-macos
+          workspace: desktop-core
+          lane: package
+          discard-profile: debug
+
+      # The x64 lanes may run on Apple silicon: they cross-compile for x64
+      # and run its binaries under Rosetta 2, preinstalled in the guest.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
+      - name: Build the probe
+        run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
+
+      # No signing secrets in CI: build-app.sh ad-hoc signs and says so.
+      - name: Assemble the app bundle
         run: |
-          uname -m
-          sw_vers
-          sysctl -n hw.memsize hw.ncpu
-          xcodebuild -version
-          rustup target list --installed || true
-          arch -x86_64 /usr/bin/uname -m
-          printf 'print("guest x64 Swift works")\n' > "$RUNNER_TEMP/mini.swift"
-          swiftc -target x86_64-apple-macosx14.0 "$RUNNER_TEMP/mini.swift" -o "$RUNNER_TEMP/mini"
-          lipo -archs "$RUNNER_TEMP/mini"
-          "$RUNNER_TEMP/mini"
+          set -euo pipefail
+          scripts/build-app.sh \
+            --arch '${{ matrix.arch }}' \
+            --version 0.0.0 \
+            --probe probe-build \
+            --out dist
+
+      # The Agent Relay family marker (ProductTakeover.swift): a release build
+      # carries its bundle id under AgentRelayProduct in its Info.plist and its
+      # core's LaunchAgent; the development build and a --coexist build (a site
+      # profile's DESKTOP_COEXIST) carry it in neither, so they never replace
+      # or are replaced by another build. The dev build needs a probe built for
+      # its site and link scheme; the --coexist build is the default site's
+      # under its own bundle id, which would carry the marker without the flag.
+      - name: Check the Agent Relay product marker
+        run: |
+          set -euo pipefail
+          app='dist/Agent Relay.app'
+          bundle_id="$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")"
+          for plist in "$app/Contents/Info.plist" "$app/Contents/Library/LaunchAgents/$bundle_id.core.plist"; do
+            marker="$(plutil -extract AgentRelayProduct raw "$plist" 2>/dev/null || true)"
+            if [ "$marker" != "$bundle_id" ]; then
+              echo "::error::$plist carries AgentRelayProduct '$marker', expected '$bundle_id'"
+              exit 1
+            fi
+          done
+          scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build-dev \
+            --site-url http://localhost:3100 --url-scheme agentrelay-dev
+          scripts/build-app.sh \
+            --arch '${{ matrix.arch }}' \
+            --version 0.0.0 \
+            --probe probe-build-dev \
+            --out dist-dev \
+            --dev-site-url http://localhost:3100
+          dev='dist-dev/Agent Relay Dev.app'
+          for plist in "$dev/Contents/Info.plist" "$dev/Contents/Library/LaunchAgents/com.agentrelay.desktop.dev.core.plist"; do
+            if [ ! -f "$plist" ]; then
+              echo "::error::the development build has no $plist"
+              exit 1
+            fi
+            if plutil -extract AgentRelayProduct raw "$plist" >/dev/null 2>&1; then
+              echo "::error::the development build's $plist carries AgentRelayProduct"
+              exit 1
+            fi
+          done
+          rm -rf dist-dev probe-build-dev
+          refused="$(scripts/build-app.sh --arch '${{ matrix.arch }}' --version 0.0.0 --probe probe-build \
+              --out dist-coexist --coexist 2>&1 || true)"
+          if ! grep -qF -- '--coexist needs its own --bundle-id' <<<"$refused"; then
+            echo "::error::build-app.sh --coexist did not refuse the production bundle id"
+            exit 1
+          fi
+          scripts/build-app.sh \
+            --arch '${{ matrix.arch }}' \
+            --version 0.0.0 \
+            --probe probe-build \
+            --out dist-coexist \
+            --product-name 'Agent Relay Coexist' \
+            --bundle-id com.agentrelay.desktop.coexist \
+            --coexist
+          coexist='dist-coexist/Agent Relay Coexist.app'
+          for plist in "$coexist/Contents/Info.plist" "$coexist/Contents/Library/LaunchAgents/com.agentrelay.desktop.coexist.core.plist"; do
+            if [ ! -f "$plist" ]; then
+              echo "::error::the --coexist build has no $plist"
+              exit 1
+            fi
+            if plutil -extract AgentRelayProduct raw "$plist" >/dev/null 2>&1; then
+              echo "::error::the --coexist build's $plist carries AgentRelayProduct"
+              exit 1
+            fi
+          done
+          rm -rf dist-coexist
+
+      - name: Set up Python for disk image tooling
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install disk image tooling
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg-tools"
+          "$RUNNER_TEMP/dmg-tools/bin/python" -m pip install -r scripts/dmg-requirements.txt
+          echo "$RUNNER_TEMP/dmg-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Package a disk image (smoke test)
+        run: |
+          set -euo pipefail
+          scripts/package-dmg.sh \
+            --app 'dist/Agent Relay.app' \
+            --out 'dist/AgentRelay-CI-${{ matrix.arch }}.dmg'
+
+      - name: Check the app bundle's architecture
+        run: bash scripts/check-macos-arch.sh '${{ matrix.arch }}' 'dist/Agent Relay.app'
+
+      - name: Zip the app bundle
+        run: ditto -c -k --keepParent 'dist/Agent Relay.app' "AgentRelay-macOS-${{ matrix.arch }}.zip"
+
+      - name: Upload the app bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AgentRelay-macOS-${{ matrix.arch }}
+          path: AgentRelay-macOS-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-swift-tests:
+    name: macOS Swift tests (${{ matrix.arch }})
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{arch: x64, rust_target: x86_64-apple-darwin, swift_arch: x86_64}]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache the Swift test build
+        uses: ./.github/actions/swift-cache
+        with:
+          arch: ${{ matrix.arch }}
+          lane: tests
+
+      # The x64 lanes may run on Apple silicon: every build below names its
+      # architecture, and x64 tests run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
+      # RelayDesktopTests depends on the executable target, so this also
+      # compiles the app entrypoint when unsigned packaging is not selected.
+      - name: Test the Swift package
+        env:
+          REQUEST_RENDER_DIR: ${{ runner.temp }}/desktop-ui-fixtures
+          SESSION_COLUMNS_PREVIEW: ${{ runner.temp }}/desktop-ui-fixtures
+        run: |
+          mkdir -p "$SESSION_COLUMNS_PREVIEW"
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}'
+
+      - name: Test the shared session overview package
+        run: swift test --package-path shared/RelaySessionOverview --arch '${{ matrix.swift_arch }}'
+
+      - name: Check the tested architecture
+        run: |
+          set -euo pipefail
+          for package in macos shared/RelaySessionOverview; do
+            bin="$(swift build --package-path "$package" --arch '${{ matrix.swift_arch }}' --show-bin-path | tail -n 1)"
+            bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$bin"/*.xctest
+          done
+
+      - name: Upload Swift rendering fixtures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Swift-rendering-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-ui-fixtures
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Install the Rust toolchain for native visibility
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache native visibility builds
+        uses: ./.github/actions/rust-lane-cache
+        with:
+          legacy-key: probe-${{ matrix.arch }}-macos
+          workspace: desktop-core
+          lane: native-visibility
+          # The immutable collector uses release; the isolated Core host uses debug.
+          discard-profile: none
+
+      - name: Build the collector for native visibility
+        run: scripts/build-probe.sh --target '${{ matrix.rust_target }}' --version 0.0.0 --out probe-build
+
+      - name: Test newly started threads in the native app
+        env:
+          RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/${{ matrix.rust_target }}/debug/examples/native_visibility_host
+          RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
+          RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
+        run: |
+          cargo build --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          bash scripts/check-macos-arch.sh '${{ matrix.arch }}' "$RELAY_NATIVE_VISIBILITY_HOST" "$RELAY_NATIVE_VISIBILITY_PROBE"
+          cargo test --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --example native_visibility_host
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}' --filter NativeVisibilityTests
+
+      - name: Upload native visibility evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Native-visibility-macOS-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-visibility
+          if-no-files-found: ignore
+          retention-days: 1
+
+  macos-core-tests:
+    name: macOS core tests (${{ matrix.arch }})
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{arch: x64, rust_target: x86_64-apple-darwin, swift_arch: x86_64}]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache the probe build
+        uses: ./.github/actions/rust-lane-cache
+        with:
+          legacy-key: probe-${{ matrix.arch }}-macos
+          lane: tests
+          discard-profile: release
+
+      # The x64 lanes may run on Apple silicon: the tests below build for
+      # the lane's target and x64 test binaries run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
+      # The public core's macOS tests run in relay's Probe CI.
+      - name: Test the desktop core
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' --lib
+
+      - name: Test offline storage producer fences and cancellation (Unix)
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target ''${{ matrix.rust_target }}'' -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+
+      - name: Test the public offline storage CLI (Unix)
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --target '${{ matrix.rust_target }}' -j 1 --test storage_cli -- --test-threads=1
+
+      - name: Check the tested architecture
+        run: |
+          find 'target/${{ matrix.rust_target }}/debug/deps' -maxdepth 1 -type f -perm -u+x -print0 |
+            xargs -0 bash scripts/check-macos-arch.sh '${{ matrix.arch }}'
+
+
