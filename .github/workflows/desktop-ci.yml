@@ -1,5 +1,5 @@
 name: Desktop CI
-run-name: Trusted disposable Apple silicon provider trial
+run-name: Trusted ARM64 overflow verification
 on: workflow_dispatch
 permissions:
   contents: read
@@ -26,8 +26,8 @@ jobs:
           import json, os, sys
           sys.path.insert(0, "scripts")
           from ci_macos_capacity import route
-          rows = [{"runner":"pool","core_runner":"pool","allow_rosetta":True,
-                   "swift_arch":"x86_64","arch":"x64","rust_target":"x86_64-apple-darwin"}]
+          rows = [{"runner":"pool","core_runner":"pool","allow_rosetta":False,
+                   "swift_arch":"arm64","arch":"arm64","rust_target":"aarch64-apple-darwin"}]
           route(rows)
           assert all(rows[0][key] == "blacksmith-6vcpu-macos-15" for key in ("runner","core_runner","swift_runner"))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
