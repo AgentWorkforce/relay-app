@@ -523,7 +523,7 @@ impl AccountPlugin for Plugin {
             .is_some_and(|installer| installer.cursor_calls_attested())
     }
 
-    /// Turning Claude Code cloud sessions on here, beside the text that
+    /// Turning Claude cloud sessions on here, beside the text that
     /// explains macOS's prompt, is the one moment the app asks for Keychain
     /// access. Choosing `auto_activate` ends an upgrade's Auto-connect that
     /// follows Upload policy (`history::auto_connect`).

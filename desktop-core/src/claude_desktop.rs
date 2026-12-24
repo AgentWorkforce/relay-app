@@ -2,14 +2,10 @@
 //! Claude Code login can say that signing in to the desktop app alone is
 //! not enough for cloud sessions.
 //!
-//! The desktop app's sign-in is never read. Nothing here opens the app's
-//! `config.json`, token cache, cookies or Keychain items, or anything else
-//! in its data folder that holds its sign-in: only whether the app itself
-//! is installed, by the existence of its bundle (macOS) or install folder
-//! (Windows). Claude Code's own sign-in (`claude auth login`, with the
-//! Claude Code the desktop app includes or one installed separately) is
-//! what cloud sessions use; whether the desktop app is signed in does not
-//! change what the person has to do.
+//! The desktop app's sign-in is never read. Installation checks inspect only
+//! app folders; sign-in uses Claude Code's own supported command. Explicitly
+//! shared conversation caches are passed to relayhistory separately for Chat
+//! history. Cookies and the desktop app's login files are never opened here.
 use std::path::{Path, PathBuf};
 
 /// The desktop app's data folder on macOS for the person whose home is
@@ -98,5 +94,56 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(install_locations(home.path()).is_empty());
         assert!(!installed(home.path()));
+    }
+}
+
+/// Conversation-content caches shared through the Claude cloud-session opt-in.
+/// These roots are separate from Claude Code's credential home: Keychain-backed
+/// connectors use a private temporary home that has no Desktop app cache.
+/// No cookies, app login or browser storage other than the conversation cache
+/// are opened by the provider source.
+pub fn conversation_cache_dirs(home: &Path) -> Vec<PathBuf> {
+    conversation_cache_dirs_with(home, &|key| {
+        (!cfg!(test)).then(|| std::env::var(key).ok()).flatten()
+    })
+}
+fn conversation_cache_dirs_with(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = env;
+        vec![app_dir(home)]
+    }
+    #[cfg(windows)]
+    {
+        let base = |key: &str, fallback: &str| {
+            env(key)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(fallback))
+        };
+        let mut roots = vec![base("APPDATA", "AppData/Roaming").join("Claude")];
+        if let Ok(entries) =
+            std::fs::read_dir(base("LOCALAPPDATA", "AppData/Local").join("Claude-Data"))
+        {
+            roots.extend(
+                entries
+                    .flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("claude_"))
+                    .filter_map(|e| {
+                        e.file_type()
+                            .ok()
+                            .filter(|t| t.is_dir() && !t.is_symlink())
+                            .map(|_| e.path())
+                    }),
+            );
+        }
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (home, env);
+        Vec::new()
     }
 }

@@ -9,7 +9,7 @@ public enum AccountUsageCopy {
     public static let refreshLabel = "Refresh"
     public static let reading = "Reading usage…"
     public static let signedOut = "Not signed in"
-    public static let needsKeychainAccess = "Turn on Claude Code cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain"
+    public static let needsKeychainAccess = "Turn on Claude cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain"
     public static let unavailable = "Usage could not be read"
 
     /// The accounts of `provider` (`claude`, `codex`), in the core's order.

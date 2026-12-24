@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Desktop chats can share history and receive Relay messages.** Turn on **Claude cloud sessions** and open a chat in Claude Desktop. Agent Relay checks its cloud session, syncs the full cached visible conversation and later native events, and can put recent reachable chats on Relay. The Claude Code sign-in must belong to the same organization; missing or partial cached history is reported. Linux continues to support Claude Code cloud sessions.
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.
