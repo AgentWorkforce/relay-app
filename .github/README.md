@@ -30,9 +30,21 @@ Changes, Shell scripts, Probe, compatibility gates and snapshot evidence use
 matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
 `CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
 `CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
-and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests. Unset overrides
+and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests.
+`CI_MACOS_CHECKS_X64_RUNNER` selects a pool for all three x64 jobs on
+direct pushes to main and trusted manual runs. Use a shared label so the
+next available disposable guest can take the job. A busy runner is still
+registered, and a label with no online guests will queue. Unset overrides
 fall back to the table above. Fork checks and public source checks stay
-GitHub-hosted. Desktop Release ignores these four overrides.
+GitHub-hosted. Desktop Release ignores these check overrides.
+
+For translated x64 checks, provision Rosetta in each disposable Apple
+silicon guest before adding it to the pool. CI compiles for x86_64, runs
+the Intel XCTest executable explicitly, and verifies the test binaries
+and unsigned app with `lipo`. The two Swift packages currently use XCTest.
+Adding Swift Testing requires an Intel Swift Testing host for those lanes.
+To revert, unset only `CI_MACOS_CHECKS_X64_RUNNER` and start a new run.
+The general x64 runner must be native Intel.
 
 The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
@@ -124,18 +136,15 @@ lightweight compatibility status jobs run. CI uses [job conditions](https://docs
 to skip build/test jobs rather than the entire workflow, while retaining the
 compatibility runners so expanded required-check names still report.
 
-Release first looks for a passing Desktop CI push run of its exact commit on
-`main` (waiting for one still in progress). With one, it skips the test matrix,
-which `main` already ran on both architectures, builds only the versioned
-Linux cores its packages need, and starts the macOS and Windows builds at
-once. Without one (a tag on a commit `main` never passed, or a failed run), or
-when dispatched with `full-checks`, it runs reusable CI tests for every
-platform and both arm64 and x64 before release packaging begins, regardless of
-changed-path selection, as before. Either way the release's own build jobs then
-package both architectures, and duplicate unsigned CI packages are omitted.
-There is no nightly workflow. The tradeoff is deliberate: macOS x64, Linux
-arm64 and Windows arm64 regressions can pass pull request checks and are caught
-on `main` or by the release's full matrix. The existing completion gate names remain usable by
+Release can reuse positive Desktop CI evidence for the matching source.
+It still runs the macOS Swift and core suites on native Intel hardware.
+Without reusable evidence, or with `full-checks`, it runs the full test
+matrix including native Intel. Packaging overlaps verification. Publication
+requires a successful verification job in either case.
+
+Native Intel compatibility also runs nightly at 02:23 UTC and can be
+dispatched separately. It runs both macOS test suites and the unsigned
+package on Intel. It has no publishing permissions. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
 ordinary source edits may likewise be caught during release packaging. Every

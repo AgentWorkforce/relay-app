@@ -32,6 +32,8 @@ if [ "$1" = "$hardware" ]; then
 fi
 [ "$1" = x64 ] || die "an Intel Mac cannot run arm64 binaries"
 
+[ "${ALLOW_ROSETTA:-false}" = true ] || die "native Intel hardware required for this lane"
+
 rosetta() { arch -x86_64 /usr/bin/true >/dev/null 2>&1; }
 
 if rosetta; then

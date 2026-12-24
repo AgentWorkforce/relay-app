@@ -539,12 +539,11 @@ jobs:
           echo "Desktop CI already passed this commit on main: $tested" >> "$GITHUB_STEP_SUMMARY"
 
   pre-release:
-    name: Full architecture checks
+    name: Native compatibility checks
     needs: [version, ci-status, release-core]
     if: >-
       always() && !cancelled() && needs.version.outputs.skip != 'true' && needs.version.result == 'success' &&
-      needs.ci-status.result == 'success' && needs.release-core.result == 'success' &&
-      needs.ci-status.outputs.tested != 'true'
+      needs.ci-status.result == 'success' && needs.release-core.result == 'success'
     uses: ./.github/workflows/desktop-ci.yml
     permissions:
       contents: read
@@ -552,6 +551,9 @@ jobs:
     secrets:
       POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
     with:
+      # Reused evidence can include translated x64 tests. Always exercise
+      # the release source on Intel hardware before publication.
+      intel-only: ${{ needs.ci-status.outputs.tested == 'true' }}
       full-matrix: true
       force-all: true
       skip-packages: true
@@ -1760,15 +1762,13 @@ jobs:
       - build
       - build-linux
       - build-windows
-    # Verification and packaging overlap. A skipped fallback matrix is safe
-    # only when this exact commit passed Desktop CI on main.
+    # Verification and packaging overlap. Native Intel tests must pass.
     if: >-
       always() && !cancelled() && needs.version.outputs.skip != 'true' &&
       needs.version.result == 'success' && needs.ci-status.result == 'success' &&
       needs.release-core.result == 'success' && needs.build.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build-windows.result == 'success' &&
-      (needs.pre-release.result == 'success' ||
-        (needs.ci-status.outputs.tested == 'true' && needs.pre-release.result == 'skipped'))
+      needs.pre-release.result == 'success'
     runs-on: ${{ vars.DEPLOY_LINUX_RUNNER || 'ubuntu-latest' }}
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     permissions:
