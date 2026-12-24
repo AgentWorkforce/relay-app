@@ -77,7 +77,7 @@ pub mod client;
 pub mod journal;
 mod methods;
 
-pub use actions::EXPIRED;
+pub use actions::{CHOICES_UNREADABLE, EXPIRED};
 pub use alerts::{link, Delivery, Local, NotRequested, BODY, LINK, TITLE};
 pub(crate) use client::InboxAccess;
 pub(crate) use methods::call;

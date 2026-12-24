@@ -16,7 +16,7 @@ use super::state::Page;
 use crate::bridge::CoreError;
 use crate::models::{
     owner_inbox_answer_ok, owner_inbox_expired, owner_inbox_link_item,
-    owner_inbox_still_as_shown, OwnerInboxHeld, OwnerInboxOutcome,
+    owner_inbox_still_as_shown, owner_inbox_takes_words, OwnerInboxHeld, OwnerInboxOutcome,
     OwnerInboxOutcomeWord, OwnerInboxTab, OWNER_INBOX_CHANGED, OWNER_INBOX_EXPIRED,
     OWNER_INBOX_UNDO_WINDOW,
 };
@@ -235,7 +235,7 @@ impl App {
             state
                 .owner_inbox
                 .item(id)
-                .is_some_and(|item| item.kind == OwnerInboxKind::Question)
+                .is_some_and(owner_inbox_takes_words)
         });
         if !owner_inbox_answer_ok(&answer) || !question {
             return;

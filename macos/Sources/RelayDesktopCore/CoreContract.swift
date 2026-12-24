@@ -7126,6 +7126,9 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
     /// A question's ready answers, in order; empty for a question answered
     /// in words only (and for every approval request).
     public let choices: [OwnerInboxChoice]
+    /// The question offers choices this core could not read, so `choices` is
+    /// empty and it cannot be answered from this app.
+    public let choicesUnreadable: Bool
     /// RFC 3339, as the site sent it.
     public let createdAt: String
     /// When an approval request expires (RFC 3339).
@@ -7148,11 +7151,12 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
     /// Where the question was asked.
     public let source: OwnerInboxSource?
 
-    public init(actions: [JSONValue] = [], alerted: Bool, allowOther: Bool = false, choices: [OwnerInboxChoice] = [], createdAt: String, expiresAt: String? = nil, kind: OwnerInboxKind, multiSelect: Bool = false, note: String? = nil, question: String? = nil, requestId: String, requesterAgentId: String? = nil, requesterName: String? = nil, severity: OwnerInboxSeverity, singleUse: Bool? = nil, source: OwnerInboxSource? = nil) {
+    public init(actions: [JSONValue] = [], alerted: Bool, allowOther: Bool = false, choices: [OwnerInboxChoice] = [], choicesUnreadable: Bool = false, createdAt: String, expiresAt: String? = nil, kind: OwnerInboxKind, multiSelect: Bool = false, note: String? = nil, question: String? = nil, requestId: String, requesterAgentId: String? = nil, requesterName: String? = nil, severity: OwnerInboxSeverity, singleUse: Bool? = nil, source: OwnerInboxSource? = nil) {
         self.actions = actions
         self.alerted = alerted
         self.allowOther = allowOther
         self.choices = choices
+        self.choicesUnreadable = choicesUnreadable
         self.createdAt = createdAt
         self.expiresAt = expiresAt
         self.kind = kind
@@ -7172,6 +7176,7 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         case alerted
         case allowOther = "allow_other"
         case choices
+        case choicesUnreadable = "choices_unreadable"
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case kind
@@ -7192,6 +7197,7 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         self.alerted = try c.decode(Bool.self, forKey: .alerted)
         self.allowOther = try c.decodeIfPresent(Bool.self, forKey: .allowOther) ?? false
         self.choices = try c.decodeIfPresent([OwnerInboxChoice].self, forKey: .choices) ?? []
+        self.choicesUnreadable = try c.decodeIfPresent(Bool.self, forKey: .choicesUnreadable) ?? false
         self.createdAt = try c.decode(String.self, forKey: .createdAt)
         self.expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
         self.kind = try c.decode(OwnerInboxKind.self, forKey: .kind)
@@ -7212,6 +7218,7 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.alerted, forKey: .alerted)
         try c.encode(self.allowOther, forKey: .allowOther)
         try c.encode(self.choices, forKey: .choices)
+        try c.encode(self.choicesUnreadable, forKey: .choicesUnreadable)
         try c.encode(self.createdAt, forKey: .createdAt)
         try c.encode(self.expiresAt, forKey: .expiresAt)
         try c.encode(self.kind, forKey: .kind)

@@ -11,6 +11,7 @@ fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) 
         requester_agent_id: None,
         question: (kind == OwnerInboxKind::Question).then(|| "Synthetic question?".into()),
         choices: Vec::new(),
+        choices_unreadable: false,
         multi_select: false,
         allow_other: false,
         source: None,
@@ -689,4 +690,8 @@ fn return_starts_an_answer_only_where_there_is_a_field() {
     let mut other = asking(&[("yes", "Yes"), ("no", "No")], false);
     other.allow_other = true;
     assert!(owner_inbox_takes_words(&other));
+    let mut unreadable = asking(&[], false);
+    unreadable.choices_unreadable = true;
+    assert_eq!(owner_inbox_answer_style(&unreadable), OwnerInboxAnswerStyle::Unreadable);
+    assert!(!owner_inbox_takes_words(&unreadable));
 }

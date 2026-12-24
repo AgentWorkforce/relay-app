@@ -71,7 +71,7 @@ fn choices_keep_their_order_labels_and_descriptions() {
 }
 
 #[test]
-fn malformed_choices_keep_the_card_answerable_in_words() {
+fn malformed_choices_keep_the_card_but_take_no_answer() {
     let many: Vec<Value> = (0..=MAX_CHOICES)
         .map(|n| json!({ "id": format!("c{n}"), "label": format!("C{n}") }))
         .collect();
@@ -87,14 +87,28 @@ fn malformed_choices_keep_the_card_answerable_in_words() {
         json!([{ "id": "yes", "label": "Yes" }, { "id": 2, "label": "No" }]),
         json!([{ "id": "yes", "label": "Yes" }, "no"]),
         json!([{ "id": "x".repeat(65), "label": "Long" }, { "id": "no", "label": "No" }]),
-        Value::Null,
     ] {
         let item = one(question(
-            json!({ "choices": choices, "multi_select": true }),
+            json!({ "choices": choices, "multi_select": true, "allow_other": true }),
         ));
-        assert!(item.choices.is_empty(), "{choices}");
-        // Multi-select means nothing without choices.
+        assert!(item.choices.is_empty() && item.choices_unreadable, "{choices}");
+        // Neither means anything without choices to read.
+        assert!(!item.multi_select && !item.allow_other);
+        refused(answer_body(&item, Some("yes"), &[]));
+        refused(answer_body(&item, None, &ids(&["yes"])));
+    }
+}
+
+#[test]
+fn a_question_that_offers_no_choices_is_answered_in_words() {
+    for choices in [Value::Null, json!([])] {
+        let item = one(question(json!({ "choices": choices, "multi_select": true })));
+        assert!(item.choices.is_empty() && !item.choices_unreadable);
         assert!(!item.multi_select);
+        assert_eq!(
+            answer_body(&item, Some("later"), &[]).unwrap(),
+            json!({ "answer": "later" })
+        );
     }
 }
 

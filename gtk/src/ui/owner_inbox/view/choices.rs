@@ -5,7 +5,8 @@
 
 use super::super::OwnerInboxPage;
 use crate::models::{
-    owner_inbox_answer_style, owner_inbox_choice_note, OwnerInboxAnswerStyle, OWNER_INBOX_NO,
+    owner_inbox_answer_style, owner_inbox_choice_note, OwnerInboxAnswerStyle,
+    OWNER_INBOX_CHOICES_UNREADABLE, OWNER_INBOX_NO,
     OWNER_INBOX_OTHER_PLACEHOLDER, OWNER_INBOX_SUBMIT, OWNER_INBOX_TICK_OTHER_PLACEHOLDER,
     OWNER_INBOX_TYPE_ANSWER, OWNER_INBOX_YES,
 };
@@ -23,6 +24,10 @@ impl App {
         match owner_inbox_answer_style(item) {
             OwnerInboxAnswerStyle::Text => {
                 bar.append(&self.owner_inbox_answer_row(page, item, busy, OWNER_INBOX_TYPE_ANSWER));
+                return;
+            }
+            OwnerInboxAnswerStyle::Unreadable => {
+                bar.append(&text(OWNER_INBOX_CHOICES_UNREADABLE, &["secondary"]).wrapped());
                 return;
             }
             OwnerInboxAnswerStyle::YesNo { yes, no } => {

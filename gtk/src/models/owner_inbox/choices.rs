@@ -15,6 +15,8 @@ use agent_relay_desktop_core::contract::owner_inbox::{
 pub enum OwnerInboxAnswerStyle<'a> {
     /// In words only, as before choices.
     Text,
+    /// Not from this app: its choices could not be read. The card says so.
+    Unreadable,
     /// An exact yes/no pair: big Yes and No buttons.
     YesNo {
         yes: &'a OwnerInboxChoice,
@@ -26,6 +28,11 @@ pub enum OwnerInboxAnswerStyle<'a> {
     Tick,
 }
 
+/// Stands in for the answer controls when the choices could not be read;
+/// desktop-core refuses an answer with the same words.
+pub const OWNER_INBOX_CHOICES_UNREADABLE: &str =
+    agent_relay_desktop_core::owner_inbox::CHOICES_UNREADABLE;
+
 /// The choice-id pairs that read as yes and no. Only ids decide: a label
 /// is the agent's free text.
 const YES_NO_IDS: [(&str, &str); 3] = [("yes", "no"), ("approve", "deny"), ("allow", "deny")];
@@ -34,6 +41,9 @@ const YES_NO_IDS: [(&str, &str); 3] = [("yes", "no"), ("approve", "deny"), ("all
 /// any is answered in words. `allow_other` adds the text field to any of
 /// them. The Mac's `OwnerInbox.answerStyle` matches.
 pub fn owner_inbox_answer_style(item: &OwnerInboxItem) -> OwnerInboxAnswerStyle<'_> {
+    if item.kind == OwnerInboxKind::Question && item.choices_unreadable {
+        return OwnerInboxAnswerStyle::Unreadable;
+    }
     if item.kind != OwnerInboxKind::Question || item.choices.is_empty() {
         return OwnerInboxAnswerStyle::Text;
     }

@@ -69,6 +69,10 @@ pub struct OwnerInboxItem {
     /// in words only (and for every approval request).
     #[serde(default)]
     pub choices: Vec<OwnerInboxChoice>,
+    /// The question offers choices this core could not read, so `choices` is
+    /// empty and it cannot be answered from this app.
+    #[serde(default)]
+    pub choices_unreadable: bool,
     /// More than one of `choices` may be picked.
     #[serde(default)]
     pub multi_select: bool,

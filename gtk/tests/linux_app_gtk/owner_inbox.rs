@@ -9,7 +9,7 @@
 use super::*;
 use agent_relay_app::models::{
     OwnerInboxTab,
-    OWNER_INBOX_APPROVE, OWNER_INBOX_CHANGED, OWNER_INBOX_DENY, OWNER_INBOX_EXPIRED,
+    OWNER_INBOX_APPROVE, OWNER_INBOX_CHANGED, OWNER_INBOX_CHOICES_UNREADABLE, OWNER_INBOX_DENY, OWNER_INBOX_EXPIRED,
     OWNER_INBOX_LINK, OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT,
     SESSION_REQUEST_ANSWER_IN_INBOX, SESSION_REQUEST_BACK, SESSION_REQUEST_DETAILS,
     SESSION_REQUEST_WAITING_ANSWER, SESSION_REQUEST_WAITING_APPROVAL,
@@ -799,7 +799,29 @@ fn ticks_left_behind_are_cleared_and_never_sent(runtime: &tokio::runtime::Runtim
     assert_eq!(sent["choice_ids"], json!(["b"]));
 }
 
+/// A question whose choices the core could not read says so and takes no
+/// words, which the site would refuse.
+fn unreadable_choices_say_so_and_take_no_words(runtime: &tokio::runtime::Runtime) {
+    let mut asked = item(Q_NORMAL, "normal", "2026-12-01T00:00:00Z", "odd-asker");
+    asked["choices_unreadable"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![asked]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+    let shell = case.app.shell().unwrap();
+    assert!(page_labels(&case).contains(&OWNER_INBOX_CHOICES_UNREADABLE.to_string()));
+    assert!(buttons(&shell.owner_inbox.root, OWNER_INBOX_SEND_SHORT).is_empty());
+    shell.owner_inbox.set_answer_text("yes");
+    case.app.hold_owner_inbox_answer(Q_NORMAL);
+    assert_eq!(askers(&case), ["odd-asker"], "Nothing is held to be sent");
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "unreadable_choices_say_so_and_take_no_words",
+        unreadable_choices_say_so_and_take_no_words,
+    ),
     (
         "ticks_left_behind_are_cleared_and_never_sent",
         ticks_left_behind_are_cleared_and_never_sent,

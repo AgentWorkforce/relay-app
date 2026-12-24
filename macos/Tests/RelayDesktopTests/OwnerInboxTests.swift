@@ -704,6 +704,25 @@ extension OwnerInboxTests {
         XCTAssertFalse(OwnerInbox.takesWords(Self.asking([("a", "A"), ("b", "B")], multi: true)))
     }
 
+    func testAQuestionWithUnreadableChoicesTakesNoAnswer() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        var row = try XCTUnwrap((Self.listing([Self.asking([])], 1)["items"] as? [[String: Any]])?.first)
+        row["choices_unreadable"] = true
+        var listing = Self.listing([Self.asking([])], 1)
+        listing["items"] = [row]
+        core.on("owner_inbox.status") { [listing] _ in listing }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await inbox.refresh()
+        let item = try XCTUnwrap(inbox.list.items.first)
+        XCTAssertEqual(OwnerInbox.answerStyle(item), .unreadable)
+        XCTAssertFalse(OwnerInbox.takesWords(item))
+        inbox.select(item.requestId)
+        inbox.answer = "yes"
+        inbox.holdAnswer(item.requestId)
+        XCTAssertNil(inbox.list.held, "The site would refuse the words")
+    }
+
     func testTicksOnTheFirstRowGoWithWordsSentFromTheField() async throws {
         let core = FakeCore()
         defer { core.stop() }

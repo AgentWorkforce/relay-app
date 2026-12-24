@@ -114,11 +114,13 @@ fn item(row: &Value) -> Option<OwnerInboxItem> {
         return None;
     }
     let question = kind == OwnerInboxKind::Question;
-    let choices = if question {
+    let offered = if question {
         choices(&row["choices"])
     } else {
-        Vec::new()
+        Some(Vec::new())
     };
+    let choices_unreadable = offered.is_none();
+    let choices = offered.unwrap_or_default();
     Some(OwnerInboxItem {
         kind,
         request_id: request_id.to_string(),
@@ -127,8 +129,9 @@ fn item(row: &Value) -> Option<OwnerInboxItem> {
         requester_agent_id: text(&row["requester"]["agent_id"]),
         question: question.then(|| text(&row["question"])).flatten().map(|text| visible(&text)),
         multi_select: !choices.is_empty() && row["multi_select"].as_bool() == Some(true),
-        allow_other: question && row["allow_other"].as_bool() == Some(true),
+        allow_other: question && !choices_unreadable && row["allow_other"].as_bool() == Some(true),
         choices,
+        choices_unreadable,
         source: question.then(|| source(&row["source"])).flatten(),
         actions: row["actions"].as_array().cloned().unwrap_or_default(),
         note: text(&row["note"]).map(|text| visible(&text)),
@@ -148,28 +151,29 @@ pub fn valid_choice_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// A question's choices, in order. Read defensively: anything but a list of
-/// two to [`MAX_CHOICES`] well-formed choices with distinct ids is no
-/// choices at all, so the question is answered in words as before and never
-/// with a guess at what the agent offered.
-fn choices(value: &Value) -> Vec<OwnerInboxChoice> {
-    let Some(rows) = value.as_array() else {
-        return Vec::new();
-    };
+/// A question's choices, in order; empty when it offers none. Read
+/// defensively: anything but a list of two to [`MAX_CHOICES`] well-formed
+/// choices with distinct ids is `None`, never a guess at what the agent
+/// offered. The site refuses words for such a question, so the apps say it
+/// cannot be answered here. The iOS app's `structuredChoices` matches.
+fn choices(value: &Value) -> Option<Vec<OwnerInboxChoice>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    let rows = value.as_array()?;
+    if rows.is_empty() {
+        return Some(Vec::new());
+    }
     if !(2..=MAX_CHOICES).contains(&rows.len()) {
-        return Vec::new();
+        return None;
     }
     let mut seen = HashSet::new();
     let mut choices = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some(id) = row["id"].as_str().filter(|id| valid_choice_id(id)) else {
-            return Vec::new();
-        };
-        let Some(label) = text(&row["label"]) else {
-            return Vec::new();
-        };
+        let id = row["id"].as_str().filter(|id| valid_choice_id(id))?;
+        let label = text(&row["label"])?;
         if !seen.insert(id) {
-            return Vec::new();
+            return None;
         }
         choices.push(OwnerInboxChoice {
             id: id.to_string(),
@@ -178,7 +182,7 @@ fn choices(value: &Value) -> Vec<OwnerInboxChoice> {
                 .map(|text| visible(&bounded(&text, MAX_DESCRIPTION))),
         });
     }
-    choices
+    Some(choices)
 }
 
 /// Where a question was asked; `None` when nothing usable was sent.

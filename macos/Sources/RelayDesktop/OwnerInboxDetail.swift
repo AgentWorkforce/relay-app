@@ -293,6 +293,10 @@ private struct OwnerInboxDecisionBar: View {
         switch OwnerInbox.answerStyle(item) {
         case .text:
             answer(sending: sending)
+        case .unreadable:
+            Text(OwnerInboxCopy.choicesUnreadable).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .yesNo(let yes, let no):
             HStack(alignment: .top, spacing: 8) {
                 choiceButton(id, no, title: OwnerInboxCopy.no).buttonStyle(OwnerInboxChoiceStyle())

@@ -40,6 +40,9 @@ public enum OwnerInboxCopy {
     /// ticks with the words.
     public static let tickOtherPlaceholder = "Add your own words. Any ticks are sent with them."
     public static let session = "session"
+    /// Stands in for the answer controls when the choices could not be read;
+    /// the core refuses an answer with the same words.
+    public static let choicesUnreadable = "This version of Agent Relay can't read this question's choices. Update Agent Relay, or answer in the agent's session."
     /// Leads the source line: the agent says it, the site does not check it.
     public static let reported = "Agent reports:"
 }
@@ -49,6 +52,8 @@ public enum OwnerInboxCopy {
 public enum OwnerInboxAnswerStyle: Equatable, Sendable {
     /// In words only, as before choices.
     case text
+    /// Not from this app: its choices could not be read. The card says so.
+    case unreadable
     /// An exact yes/no pair: big Yes and No buttons.
     case yesNo(yes: OwnerInboxChoice, no: OwnerInboxChoice)
     /// One button per choice, in order; a tap answers.
@@ -155,6 +160,7 @@ public enum OwnerInbox {
     /// How `item` is answered: its choices decide, and a question without
     /// any is answered in words. `allowOther` adds the text field to any.
     public static func answerStyle(_ item: OwnerInboxItem) -> OwnerInboxAnswerStyle {
+        if item.kind == .question, item.choicesUnreadable { return .unreadable }
         guard item.kind == .question, !item.choices.isEmpty else { return .text }
         if item.multiSelect { return .tick }
         if item.choices.count == 2 {

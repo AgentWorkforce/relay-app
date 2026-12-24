@@ -106,7 +106,7 @@ final class OwnerInboxModel {
     /// Sends the typed answer after the Undo window.
     func holdAnswer(_ id: String) {
         let text = answer
-        guard OwnerInbox.answerOK(text), let item = list.item(id), item.kind == .question else { return }
+        guard OwnerInbox.answerOK(text), let item = list.item(id), OwnerInbox.takesWords(item) else { return }
         // Words sent beside ticked choices go with them, as Submit sends them.
         if item.multiSelect, item.allowOther, list.open == id, !list.picked.isEmpty {
             let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)

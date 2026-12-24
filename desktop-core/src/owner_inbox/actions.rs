@@ -157,12 +157,16 @@ impl Inbox {
 /// unless it is multi-select), in the agent's order; `{"answer"}` alone
 /// when it allows another answer; or both only for a multi-select question
 /// that allows another answer, as the site's `resolveSelection` takes them.
-/// Never an id the agent did not offer.
+/// Never an id the agent did not offer, and nothing at all when the choices
+/// it did offer could not be read.
 pub(crate) fn answer_body(
     item: &OwnerInboxItem,
     answer: Option<&str>,
     choice_ids: &[String],
 ) -> Result<Value, RpcError> {
+    if item.choices_unreadable {
+        return Err(invalid(CHOICES_UNREADABLE));
+    }
     if item.choices.is_empty() {
         if !choice_ids.is_empty() {
             return Err(invalid("This question has no choices; answer it in words."));
@@ -206,6 +210,10 @@ pub(crate) fn answer_body(
         None => json!({ "choice_ids": picked }),
     })
 }
+
+/// Why a question whose choices could not be read is not answered; the apps
+/// show the same words in place of its answer controls.
+pub const CHOICES_UNREADABLE: &str = "This version of Agent Relay can't read this question's choices. Update Agent Relay, or answer in the agent's session.";
 
 /// The message of the conflict an expired item gets (the site's 409 code
 /// `expired`), which the apps show as it is and answer by listing again.
