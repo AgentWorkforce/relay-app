@@ -7,10 +7,10 @@ public enum ClaudeFolders {
     public static let title = "Claude Code folders"
     public static let detail = "Agent Relay finds Claude Code sessions and uploads their transcripts from each shared folder. A folder a running session uses through CLAUDE_CONFIG_DIR is added when it is seen. Turn a folder off to keep its sessions off the relay and out of uploads."
     /// The opt-in for claude.ai cloud sessions (`claude_cloud_sessions`).
-    public static let cloudTitle = "Claude Code cloud sessions"
+    public static let cloudTitle = "Claude cloud sessions"
     /// The Linux app's line stops after the first sentence: Claude Code
     /// keeps its login in a file there, with no Keychain to ask.
-    public static let cloudDetail = "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared. When you turn this on, macOS asks whether Agent Relay may use Claude Code's sign-in from your Keychain: choose Always Allow so uploads continue in the background."
+    public static let cloudDetail = "Also upload your Claude cloud sessions using the Claude Code sign-in in ~/.claude while that folder is shared. On macOS and Windows, this includes chats opened in Claude Desktop. When you turn this on, macOS asks whether Agent Relay may use Claude Code's sign-in from your Keychain: choose Always Allow so uploads continue in the background."
     public static let addLabel = "Add Folder…"
     public static let addHelp = "Watch another Claude Code config folder, such as one you set as CLAUDE_CONFIG_DIR"
     /// Another Claude account (`claude_account.add`): a new `.claude-<n>`

@@ -112,7 +112,7 @@ pub const ACCOUNT_USAGE_DETAIL: &str =
 pub const ACCOUNT_USAGE_REFRESH: &str = "Refresh";
 pub const ACCOUNT_USAGE_READING: &str = "Reading usage…";
 pub const ACCOUNT_USAGE_SIGNED_OUT: &str = "Not signed in";
-pub const ACCOUNT_USAGE_NEEDS_KEYCHAIN_ACCESS: &str = "Turn on Claude Code cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain";
+pub const ACCOUNT_USAGE_NEEDS_KEYCHAIN_ACCESS: &str = "Turn on Claude cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain";
 pub const ACCOUNT_USAGE_UNAVAILABLE: &str = "Usage could not be read";
 
 /// One account's line: its plan and each window, or why there is none.

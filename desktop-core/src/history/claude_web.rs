@@ -1,7 +1,7 @@
 //! Claude Code on the web (claude.ai/code) sessions, as the history catalogs
 //! list them. The probe's `claude-web` connector lists every claude.ai/code
 //! session into each install's history catalog as a remote row, once the
-//! person turns Claude Code cloud sessions on; those rows are this listing,
+//! person turns Claude cloud sessions on; those rows are this listing,
 //! which the core merges into its Claude sessions
 //! (`agent_relay_node::relay::claude_web`).
 
@@ -26,11 +26,22 @@ pub const RECENT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// whatever `CLAUDE_CONFIG_DIR` says. A row is `live` while the `claude`
 /// command line that sends into it is installed. A session several
 /// installs know is listed once.
-pub fn discover(config: &ClaudeConfig, probe_root: &Path) -> Vec<DiscoveredSession> {
+pub fn discover(
+    config: &ClaudeConfig,
+    probe_root: &Path,
+    fallback: Option<(&Path, &BTreeMap<String, String>)>,
+) -> Vec<DiscoveredSession> {
     if !agent_relay_node::relay::claude_dirs::cloud_sessions_shared_here() {
         return Vec::new();
     }
-    discover_at(probe_root, config.executable.is_some(), now_ms())
+    discover_at(
+        probe_root,
+        config.executable.is_some()
+            || fallback.is_some_and(|(home, env)| {
+                crate::claude_sign_in::locate(home, &|key| env.get(key).cloned()).is_some()
+            }),
+        now_ms(),
+    )
 }
 
 /// [`discover`] past its opt-in, at `now_ms`.

@@ -29,7 +29,7 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
-# 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
+# 90fef79 adds source-backed cloud admission and delivery over 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
 # 40c8438: #2528 (CLI-managed Devin question hook), f5ba2d6: #2534
 # (background Antigravity commands), and 9a19778: #2527 (Codex Guardian
 # review threads), over relay main 74aec4b: #2386 (fresh Codex chats use
@@ -113,12 +113,12 @@ service-callers-dev-attest = []
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9375598936fab1a02f66a87b320c8cadd59bd596", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "90fef79dfce487b0303152861d574d6a45c4a0f5", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
-ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
+ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f", features = ["opencode-backup", "git-hooks", "fs-events"] }
 # Remote source connectors for session history (`devin-cloud`, `cursor-cloud`).
-history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b" }
+history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "f3e36d57f32fa5b7c3a9a1cf0b310dd9a2a3e19f" }
 # The watcher ai-hist's own watch is built on, for selected mode's catalog
 # (src/probe/inventory.rs), which ai-hist's sync-driven watch cannot serve.
 notify = "8"

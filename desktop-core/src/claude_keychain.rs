@@ -2,7 +2,7 @@
 //! password, service `Claude Code-credentials`, account the login user name.
 //! Claude Code created the item, so macOS asks the person before another app
 //! reads it. That prompt belongs to a moment the person chose: turning
-//! Claude Code cloud sessions on, or opening one. Every other read is quiet:
+//! Claude cloud sessions on, or opening one. Every other read is quiet:
 //! it fails at once instead of asking. Background capture never raises
 //! Keychain UI.
 //!
@@ -64,7 +64,7 @@
 //! showed for it; and a secret read that times out (the shape a dialog
 //! takes, since a permitted read answers in milliseconds) latches the
 //! fallback off for the rest of the process. The latch clears when the
-//! person turns Claude Code cloud sessions on ([`ask_access`]), so even if
+//! person turns Claude cloud sessions on ([`ask_access`]), so even if
 //! the precheck were wrong, a dialog could appear at most once per such
 //! episode, and it closes when the tool is killed. A secret read that fails
 //! fast does not latch. The tool's output is never logged. Product code
