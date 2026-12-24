@@ -770,6 +770,54 @@ extension OwnerInboxTests {
         XCTAssertEqual(sent["answer"] as? String, "and the changelog")
     }
 
+    /// Undo and a refusal both bring the question back with the words typed
+    /// and nothing ticked, on screen and in what Submit sends.
+    func testUndoAndARefusalBringBackTheWordsAndNoTicks() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let several = Self.asking([("lint", "Lint"), ("docs", "Docs")], multi: true, other: true, id: "huq_several0003")
+        let id = several.requestId
+        core.on("owner_inbox.status") { _ in Self.listing([several], 1) }
+        core.on("owner_inbox.answer") { _ in
+            throw FakeCore.Failure(kind: "cloud_refused", message: "The workspace refused this answer.")
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(150)
+        await inbox.refresh()
+        func backUnticked(_ after: String) {
+            XCTAssertEqual(inbox.list.selected, id, after)
+            XCTAssertEqual(inbox.answer, "only after QA", after)
+            XCTAssertEqual(inbox.list.picked, [], after)
+            XCTAssertFalse(inbox.canSubmitChoices(several), after)
+        }
+
+        inbox.toggleChoice(id, "lint")
+        inbox.answer = "only after QA"
+        inbox.submitChoices(id)
+        XCTAssertEqual(inbox.answer, "")
+        inbox.undo()
+        backUnticked("Undo")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 0, "Undo sends nothing")
+
+        inbox.toggleChoice(id, "docs")
+        inbox.submitChoices(id)
+        let refused = await eventually { inbox.list.notice == "The workspace refused this answer." && inbox.answer != "" }
+        XCTAssertTrue(refused)
+        var sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["docs"], "The tick taken back is not sent")
+        XCTAssertEqual(sent["answer"] as? String, "only after QA")
+        backUnticked("Refusal")
+
+        inbox.toggleChoice(id, "lint")
+        inbox.submitChoices(id)
+        let again = await eventually { core.callCount("owner_inbox.answer") == 2 }
+        XCTAssertTrue(again)
+        sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["lint"])
+        XCTAssertEqual(sent["answer"] as? String, "only after QA")
+    }
+
     func testChoicesAreSentAsIdsThroughTheCore() async throws {
         let core = FakeCore()
         defer { core.stop() }

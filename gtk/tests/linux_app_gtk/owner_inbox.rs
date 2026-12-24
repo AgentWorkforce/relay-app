@@ -817,7 +817,68 @@ fn unreadable_choices_say_so_and_take_no_words(runtime: &tokio::runtime::Runtime
     assert_eq!(askers(&case), ["odd-asker"], "Nothing is held to be sent");
 }
 
+/// Undo and a refusal both bring the question back with the words typed and
+/// its boxes unticked, on screen and in what Submit sends.
+fn undo_and_a_refusal_bring_back_the_words_and_no_ticks(runtime: &tokio::runtime::Runtime) {
+    let mut several = item(Q_BLOCKING, "normal", "2026-12-01T00:00:05Z", "pick-asker");
+    several["choices"] = json!([{ "id": "lint", "label": "Lint" }, { "id": "docs", "label": "Docs" }]);
+    several["multi_select"] = json!(true);
+    several["allow_other"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![several]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let page = &shell.owner_inbox;
+    page.undo_window.set(std::time::Duration::from_millis(300));
+    let submit = |case: &Case, label: &str| {
+        tick_box(case, label).set_active(true);
+        case.settle();
+        page_button(case, OWNER_INBOX_SUBMIT).emit_clicked();
+        assert_eq!(case.app.shell().unwrap().owner_inbox.answer_text(), "");
+    };
+    let back_unticked = |case: &Case| {
+        assert_eq!(askers(case), ["pick-asker"]);
+        assert_eq!(case.app.shell().unwrap().owner_inbox.answer_text(), "only after QA");
+        assert!(!tick_box(case, "Lint").is_active() && !tick_box(case, "Docs").is_active());
+        assert!(!page_button(case, OWNER_INBOX_SUBMIT).is_sensitive(), "Nothing is ticked");
+        assert!(page_button(case, OWNER_INBOX_SEND_SHORT).is_sensitive());
+    };
+
+    page.set_answer_text("only after QA");
+    submit(&case, "Lint");
+    page_button(&case, OWNER_INBOX_UNDO).emit_clicked();
+    case.settle();
+    back_unticked(&case);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    case.settle();
+    assert!(case.called("owner_inbox.answer").is_empty(), "Undo sends nothing");
+
+    quick(&case);
+    case.answer(
+        "owner_inbox.answer",
+        fail(ErrorKind::CloudRefused, "The workspace refused this answer."),
+    );
+    submit(&case, "Docs");
+    case.pump(|case| page_labels(case).contains(&"The workspace refused this answer.".to_string()));
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["choice_ids"], json!(["docs"]), "The tick taken back is not sent");
+    assert_eq!(sent["answer"], json!("only after QA"));
+    back_unticked(&case);
+
+    // Sent again, it is what is on screen now.
+    submit(&case, "Lint");
+    case.pump(|case| case.called("owner_inbox.answer").len() == 2);
+    let sent = &case.called("owner_inbox.answer")[1];
+    assert_eq!(sent["choice_ids"], json!(["lint"]));
+    assert_eq!(sent["answer"], json!("only after QA"));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "undo_and_a_refusal_bring_back_the_words_and_no_ticks",
+        undo_and_a_refusal_bring_back_the_words_and_no_ticks,
+    ),
     (
         "unreadable_choices_say_so_and_take_no_words",
         unreadable_choices_say_so_and_take_no_words,
