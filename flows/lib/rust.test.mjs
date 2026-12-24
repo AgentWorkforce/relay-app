@@ -25,7 +25,11 @@ for (const [os, linux] of [["linux", true], ["macos", false]]) {
 }
 
 test(`${VOUCHING_JOB.linux} runs on Linux and ${VOUCHING_JOB.macos} on macOS`, () => {
-  assert.match(workflow.jobs[VOUCHING_JOB.linux]["runs-on"], /ubuntu|LINUX/);
+  const { changes } = workflow.jobs;
+  assert.equal(workflow.jobs[VOUCHING_JOB.linux]["runs-on"], "${{ needs.changes.outputs.linux-checks-runner }}");
+  assert.equal(changes.outputs["linux-checks-runner"], "${{ steps.matrices.outputs.linux_checks }}");
+  const matrices = changes.steps.find((step) => step.id === "matrices");
+  assert.match(matrices.env.LINUX_CHECKS_RUNNER, /ubuntu|LINUX/);
   const matrix = JSON.stringify(workflow.jobs[VOUCHING_JOB.macos].strategy?.matrix ?? {});
   assert.match(matrix, /macos/i);
 });
