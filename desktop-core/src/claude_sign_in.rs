@@ -1,5 +1,5 @@
 //! Starting Claude Code's own sign-in (`claude auth login`) for the person,
-//! from Settings, when Claude Code cloud sessions are waiting for it.
+//! from Settings, when Claude cloud sessions are waiting for it.
 //!
 //! The command is Claude Code's, run where the person can see and answer
 //! it, and nothing here reads, copies or logs what it stores. Which
@@ -11,7 +11,9 @@
 //!    (`~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app`):
 //!    the newest one the app marked verified, owned by this user and
 //!    writable by no one else, and only when its code signature is
-//!    Anthropic's (`com.anthropic.claude-code`, team `Q6L2SF6YDW`).
+//!    Anthropic's (`com.anthropic.claude-code`, team `Q6L2SF6YDW`);
+//!    on Windows, the verified `claude-code` payload under Claude Desktop's
+//!    app data, with a valid Authenticode signature from `Anthropic, PBC`.
 //!
 //! On macOS it runs in Terminal through a `.command` file opened with
 //! `open`, which raises no Automation (AppleScript) prompt. When Claude
@@ -25,6 +27,9 @@
 //! [`claude_keychain::ask_access`]: crate::claude_keychain::ask_access
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, test))]
+mod windows;
+
 /// The designated requirement the desktop app's copy must satisfy.
 pub const ANTHROPIC_REQUIREMENT: &str = "anchor apple generic and identifier \"com.anthropic.claude-code\" and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"";
 
@@ -34,7 +39,10 @@ pub const ANTHROPIC_REQUIREMENT: &str = "anchor apple generic and identifier \"c
 pub const NOT_FOUND: &str = "Agent Relay could not find Claude Code on this computer. Install Claude Code, then run claude auth login in Terminal";
 #[cfg(not(target_os = "macos"))]
 pub const NOT_FOUND: &str = "Agent Relay could not find Claude Code on this computer. Install Claude Code, then run claude auth login in a terminal";
+#[cfg(target_os = "macos")]
 pub const NOT_VERIFIED: &str = "The Claude Code that Claude's desktop app includes could not be verified as Anthropic's, so Agent Relay did not run it. Install Claude Code, then run claude auth login in Terminal";
+#[cfg(not(target_os = "macos"))]
+pub const NOT_VERIFIED: &str = "The Claude Code that Claude's desktop app includes could not be verified as Anthropic's, so Agent Relay did not run it. Install Claude Code, then run claude auth login in a terminal";
 pub const UNAVAILABLE: &str = "Starting Claude Code's sign-in from Agent Relay is not available on Linux. Run claude auth login in a terminal";
 #[cfg(target_os = "macos")]
 pub const NOT_STARTED: &str =
@@ -55,7 +63,8 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub enum Origin {
     /// One the person installed.
     Installed,
-    /// The copy in Claude's desktop app; `bundle` is its `claude.app`.
+    /// The copy in Claude's desktop app; `bundle` is its macOS `claude.app`
+    /// or its Windows executable, whose publisher is checked before use.
     DesktopApp { bundle: PathBuf },
 }
 
@@ -91,6 +100,16 @@ fn locate_with(
             cfg!(target_os = "macos")
                 .then(|| desktop_app_copy(&crate::claude_desktop::app_dir(home)))
                 .flatten()
+        })
+        .or_else(|| {
+            #[cfg(windows)]
+            {
+                windows::desktop_app_copy(home, env)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
         })
 }
 
@@ -247,7 +266,12 @@ pub fn signed_by_anthropic(bundle: &Path) -> bool {
         .is_ok()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn signed_by_anthropic(executable: &Path) -> bool {
+    windows::signed_by_anthropic(executable)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn signed_by_anthropic(_bundle: &Path) -> bool {
     false
 }
@@ -266,7 +290,7 @@ pub(crate) fn shell_quote(text: &str) -> String {
 pub fn script(executable: &Path, done: &Path) -> String {
     format!(
         "#!/bin/sh\n\
-         # Opened by Agent Relay: Claude Code's own sign-in, for Claude Code cloud sessions.\n\
+         # Opened by Agent Relay: Claude Code's own sign-in, for Claude cloud sessions.\n\
          rm -f \"$0\"\n\
          unset CLAUDE_CONFIG_DIR\n\
          clear\n\
