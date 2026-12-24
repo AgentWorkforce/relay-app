@@ -36,7 +36,12 @@ public enum OwnerInboxCopy {
     public static let no = "No"
     public static let submit = "Submit"
     public static let otherPlaceholder = "Or type another answer"
+    /// The field beside tick boxes, where Send and Submit both send the
+    /// ticks with the words.
+    public static let tickOtherPlaceholder = "Add your own words. Any ticks are sent with them."
     public static let session = "session"
+    /// Leads the source line: the agent says it, the site does not check it.
+    public static let reported = "Agent reports:"
 }
 
 /// How a question is answered in the window. `gtk/src/models/owner_inbox.rs`'s
@@ -169,6 +174,14 @@ public enum OwnerInbox {
         item.kind == .question && (answerStyle(item) == .text || item.allowOther)
     }
 
+    /// Whether what is typed can go beside `item`'s ticks: it takes no
+    /// words, nothing is typed, or the words are an answer the core takes.
+    /// Otherwise Submit waits, so words are never left out unsaid.
+    public static func wordsBesideOK(_ item: OwnerInboxItem, _ typed: String) -> Bool {
+        let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !(item.multiSelect && item.allowOther) || words.isEmpty || answerOK(words)
+    }
+
     /// What shows under a choice titled `title`: the agent's own label
     /// when the title is Yes or No and says otherwise, then its
     /// description. nil when there is neither.
@@ -182,8 +195,8 @@ public enum OwnerInbox {
         return parts.isEmpty ? nil : parts.joined(separator: " — ")
     }
 
-    /// Where the question was asked: "Codex · session 019b2f4e… · Bash ·
-    /// relay-app". nil when the site said nothing.
+    /// Where the agent says the question was asked: "Agent reports: Codex ·
+    /// session 019b2f4e… · Bash · relay-app". nil when the site said nothing.
     public static func sourceLine(_ item: OwnerInboxItem) -> String? {
         guard let source = item.source else { return nil }
         var parts: [String] = []
@@ -193,7 +206,7 @@ public enum OwnerInbox {
         }
         if let tool = source.tool { parts.append(tool) }
         if let cwd = source.cwdLabel { parts.append(cwd) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : "\(OwnerInboxCopy.reported) " + parts.joined(separator: " · ")
     }
 
     /// A harness as people name it; one this build does not know, as sent.
