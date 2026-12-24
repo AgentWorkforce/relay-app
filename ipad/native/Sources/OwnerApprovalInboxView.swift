@@ -7,7 +7,6 @@ struct OwnerApprovalInboxView: View {
     /// Set by the first decision. Until then the first swipeable card shows how.
     @AppStorage("relay.ownerInboxHintDismissed") private var swiped = false
     @StateObject private var inbox: OwnerApprovalInbox
-    @State private var reviewing = false
     @State private var why: OwnerApprovalRequest?
     /// Opened once the sheet is gone; leaving the page under it would strand the sheet.
     @State private var opening: RelayAgent?
@@ -94,45 +93,24 @@ struct OwnerApprovalInboxView: View {
         .overlay(alignment: .bottom) {
             ZStack {
                 if let held = inbox.held {
-                    OwnerHeldToast(held: held, ready: inbox.review != nil, undo: { inbox.undo() }, review: { reviewing = true })
+                    OwnerHeldToast(held: held, undo: { inbox.undo() })
                         .id(held.id).transition(.opacity)
                 }
             }.animation(.easeInOut(duration: 0.16), value: inbox.held?.id)
         }
         .refreshable { await inbox.load() }
         .task { await inbox.load() }
-        .sheet(isPresented: $reviewing, onDismiss: {
-            if inbox.held?.needsConfirmation == true { inbox.undo() }
-            openPending()
-        }) {
-            if let review = inbox.review {
-                OwnerApprovalReviewView(review: review, inbox: inbox, routes: routes) { opening = $0; reviewing = false }
-            }
-        }
         .sheet(item: $why, onDismiss: openPending) { item in
             OwnerWhyView(item: item, routes: routes) { opening = $0; why = nil }
-        }
-        .onChange(of: inbox.review?.id) { _, id in if id == nil { reviewing = false } }
-        // A swiped gated card goes straight to its Review, so it is confirmed or comes back
-        // visibly instead of waiting unsent in the toast.
-        .task(id: inbox.awaitingReview?.id) {
-            guard inbox.awaitingReview != nil else { return }
-            // Let a details or answer sheet that just closed finish leaving first.
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, inbox.awaitingReview != nil else { return }
-            reviewing = true
         }
         .onChange(of: scenePhase) { _, phase in
             // A passing alert leaves a typed reply alone; leaving the app closes it.
             if phase == .background { why = nil }
-            if phase != .active { reviewing = false; inbox.reset() }
+            if phase != .active { inbox.reset() }
             else { Task { await inbox.load() } }
         }
         // Finding Undo takes longer by ear than by eye.
         .onChange(of: voiceOver, initial: true) { _, on in inbox.undoWindow = Self.undoWindow(voiceOver: on) }
-        // A held decision still goes out after its window, as the toast said. One that
-        // needs confirming can't be confirmed from another page, so it is dropped.
-        .onDisappear { reviewing = false; if inbox.held?.needsConfirmation == true { inbox.undo() } }
     }
     private func openPending() {
         guard let agent = opening else { return }
@@ -695,12 +673,10 @@ private struct OwnerChoiceLabel: View {
     }
 }
 
-/// The last decision, still unsent: a few seconds to take it back. A gated one opens its Review on its own.
+/// The last decision, still unsent: a few seconds to take it back, then it is sent.
 private struct OwnerHeldToast: View {
     let held: OwnerApprovalInbox.Held
-    let ready: Bool
     let undo: () -> Void
-    let review: () -> Void
     /// The typed words lead here: long labels must not push a condition out of the toast.
     private var answer: String? {
         let labels = OwnerApprovalText.answerLabel(nil, choiceIDs: held.choiceIDs, of: held.item)
@@ -713,9 +689,6 @@ private struct OwnerHeldToast: View {
     }
     private var negative: Bool { held.decision == .deny || side?.title == "No" }
     private var outcome: String {
-        if held.needsConfirmation {
-            return held.decision == .answer ? "Answer queued" : negative ? "Denial queued" : "Approval queued"
-        }
         guard held.decision == .answer else { return negative ? "Denied" : "Approved" }
         return side.map { "Answered " + $0.title } ?? "Answered"
     }
@@ -729,10 +702,6 @@ private struct OwnerHeldToast: View {
                 .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: undo) { Text("Undo").frame(minHeight: 52).contentShape(Rectangle()) }
-            if held.needsConfirmation {
-                Button(action: review) { Text("Review").frame(minHeight: 52).contentShape(Rectangle()) }
-                    .disabled(!ready).opacity(ready ? 1 : 0.4)
-            }
         }
         .buttonStyle(.plain).font(.system(size: 15, weight: .semibold))
         .padding(.horizontal, 16).frame(height: 52)
@@ -742,13 +711,13 @@ private struct OwnerHeldToast: View {
         .padding(.horizontal, 16).padding(.bottom, 8)
         .accessibilityElement(children: .contain).accessibilityIdentifier("Queued decision toast")
         .onAppear {
-            AccessibilityNotification.Announcement(outcome + (held.needsConfirmation ? ". Review to confirm, or undo." : ". Undo is available.")).post()
+            AccessibilityNotification.Announcement(outcome + ". Undo is available.").post()
         }
     }
 }
 
 /// Native counterpart of the prototype request sheet. Conditions remain fully
-/// visible, and both actions still prepare a separate human confirmation card.
+/// visible; both actions decide through the same Undo window as the card.
 private struct OwnerApprovalDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let requestID: String
@@ -776,10 +745,6 @@ private struct OwnerApprovalDetailView: View {
                                     decision("Deny", .deny, item: item, now: timeline.date)
                                     decision("Approve", .approve, item: item, now: timeline.date)
                                 }
-                            }
-                            if item.needsConfirmation {
-                                Text("Review and confirm before your decision is sent.")
-                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         } else if item.kind == "question", item.status == "pending", inbox.supportsDecisions {
                             OwnerAnswerControls(item: item, inbox: inbox) { queue(item, .answer, $0) }
@@ -882,60 +847,6 @@ private struct OwnerApprovalCardContent: View {
                 .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-private struct OwnerApprovalReviewView: View {
-    let review: OwnerApprovalInbox.Review
-    @ObservedObject var inbox: OwnerApprovalInbox
-    let routes: OwnerWhyRoutes
-    let open: (RelayAgent) -> Void
-    private var label: String {
-        switch review.card.decision {
-        case .approve: "Confirm approval"
-        case .deny: "Confirm denial"
-        case .answer: "Confirm answer"
-        }
-    }
-    var body: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text("Nothing is decided until you confirm.").font(.subheadline).foregroundStyle(.secondary)
-                        OwnerApprovalCardContent(item: review.card.request)
-                        if !review.answerLines.isEmpty {
-                            Text("Your answer").font(.headline)
-                            ForEach(Array(review.answerLines.enumerated()), id: \.offset) { _, line in
-                                Text(verbatim: OwnerApprovalText.visible(line)).textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Text("Confirmation expires \(review.card.expires_at.formatted(date: .omitted, time: .standard)).")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if review.card.expires_at <= timeline.date {
-                            Text("This confirmation expired. Cancel and queue a fresh card.")
-                        }
-                        Button(label) { Task { await inbox.confirm() } }
-                            .buttonStyle(.borderedProminent).tint(review.card.decision == .deny ? .red : .accentColor)
-                            .disabled(inbox.busy || !review.card.validates(for: review.card.request, decision: review.card.decision,
-                                                                        answer: review.answer, choiceIDs: review.choiceIDs, now: timeline.date))
-                            .accessibilityIdentifier("Confirm owner decision")
-                        Divider()
-                        OwnerWhySection(item: review.card.request, routes: routes, open: open,
-                                        warning: "Opening it takes back this queued decision.")
-                    }.padding(20)
-                }
-            }
-            .navigationTitle("Queued decision")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { inbox.discard() }.disabled(inbox.busy)
-                }
-            }
-        }
-        .interactiveDismissDisabled(inbox.busy)
     }
 }
 

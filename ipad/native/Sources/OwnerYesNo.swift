@@ -131,23 +131,4 @@ extension OwnerApprovalRequest {
         return .yesNo(yes: .init(label: pair.yes.label, text: nil, choiceIDs: [pair.yes.id]),
                       no: .init(label: pair.no.label, text: nil, choiceIDs: [pair.no.id]))
     }
-
-    /// Actions that can't be taken back ask once more after the swipe. Only the
-    /// routine classes skip that step, so a class added later is confirmed too.
-    var needsConfirmation: Bool {
-        if kind == "approval" {
-            guard let actions, !actions.isEmpty else { return true }
-            return actions.contains {
-                !["pr_ops", "external_comms", "prompt_approval"].contains($0.class) || Self.namesGatedAction($0.target)
-            }
-        }
-        // An agent may act on "yes", so the same actions named in a question or the
-        // options are confirmed as well.
-        let options = (structuredChoices ?? []).flatMap { [$0.label, $0.description ?? ""] }
-        return Self.namesGatedAction(([question ?? ""] + options).joined(separator: " "))
-    }
-    /// Letters on either side rule a word out, so "product" isn't "prod" but "prod-eu" and "rm_prod" are.
-    static func namesGatedAction(_ text: String) -> Bool {
-        matches(text.lowercased(), "(?<![a-z])(merg(e|es|ed|ing)|(re)?deploy(s|ed|ing|ment|ments)?|delet(e|es|ed|ing|ion)|destroy(s|ed|ing)?|drop(s|ped|ping)?|wipe[sd]?|purge[sd]?|force[- ]push(es|ed|ing)?|releas(e|es|ed|ing)|publish(es|ed|ing)?|rollback|roll back|secrets?|credentials?|passwords?|api keys?|tokens?|rotat(e|es|ed|ing)|iam|prod|production)(?![a-z])")
-    }
 }

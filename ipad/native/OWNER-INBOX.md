@@ -55,9 +55,8 @@ itself authority based on a client name or an Apple bundle identifier.
    (`choice_ids` and `answer`), as Control's `resolveSelection` accepts. A swipe
    or a tap prepares a card.
 4. Undo shows for five seconds (20 with VoiceOver), then the app confirms that
-   card. A gated request waits for the person to review it and tap Confirm. `POST
-   .../confirmations/{confirmation_id}` sends only `confirmation_token` and the
-   card's `action_digest`. Confirmation never refreshes credentials or retries
+   card. `POST .../confirmations/{confirmation_id}` sends only
+   `confirmation_token` and the card's `action_digest`. Confirmation never refreshes credentials or retries
    its POST. Conflicts and lost responses trigger a canonical current-state read.
 
 Structured questions contain two to ten ordered `{id, label, description?}`
@@ -92,7 +91,7 @@ carry the selected IDs.
 - Yes and No show the agent's description under the label.
 - `source` shows under the question, led by "Agent reports:" because the site does not check it, for example "Agent reports: Codex · session 019b2f4e…".
 
-## Swipes, buttons and the confirm step
+## Swipes and buttons
 
 The card follows the prototype's
 [inbox.tsx](https://github.com/AgentWorkforce/relay-mobile-prototype/blob/5513fb8a/src/app/inbox.tsx).
@@ -106,18 +105,14 @@ next decision ends the earlier one's window and sends it. Moving to another page
 does not stop a held decision. Leaving the app or renewing the sign-in does: the
 request returns with a notice that the decision was not sent.
 
-**Gated requests** stop at the prepared card, for both approve and deny. Every
-approval class is gated except `pr_ops`, `external_comms` and `prompt_approval`,
-so a new class is gated until someone decides otherwise. Those three, and
-questions, are gated too when the target, question or an option names a merge,
-deploy, delete, release, secret, IAM or production. See `needsConfirmation`.
-Once its card is prepared, a gated swipe opens its Review on its own
-(`awaitingReview`): Confirm sends it and the row is gone; Cancel, or swiping the
-sheet away, returns it to the list unsent. Left in the toast, it waited unsent
-and came back with the next swipe, so approved cards never went away (Build 80).
-A gated decision waiting for its Review does not hold the other cards back:
-deciding another card before the Review opens returns it to the list unsent,
-since nothing gated is sent without the Review, and the new decision goes ahead.
+**There is no second confirmation step.** The swipe, button tap, choice or
+Submit is the person's decision, for every request, merges, deploys and
+releases included. Control needs two calls (prepare, then confirm with the
+card's token and digest) from the owner's native client session, and the app
+makes both for that one action; the server asks for no separate human step
+between them. Until Build 81 the app sorted requests by class and keywords
+into "gated" ones and showed a "Queued decision" sheet asking to confirm again;
+that client-only gate was removed. Undo is the way to take a decision back.
 
 **Yes/no questions** are recognised in `OwnerYesNo.swift`:
 
@@ -136,14 +131,14 @@ every button on it ignores the touch that dragged it.
 ## Why
 
 Every card has a **Why?** button. Its sheet (`OwnerWhy.swift`) shows the agent's
-note, or "No reason given", and who asked. The details and Review sheets show the
+note, or "No reason given", and who asked. The details sheet shows the
 same section. Questions carry no separate reason on the server, so for them the
 question is the only explanation.
 
 - **Open session** appears when a listed agent's session ID equals the request's
   `origin_session_id`. Without that match, **Open …'s current session** appears when
   the requester's `agent_id` matches a listed agent, with a line saying why. Names
-  are never used to match. Opening it from Review takes back the queued decision.
+  are never used to match.
 - **Reply** sends that same agent a chat message, the way the session's own
   composer does. It names the request and says it is a comment, not a decision. It
   never calls prepare or confirm, and the request stays in the Inbox. Trying again
@@ -191,9 +186,9 @@ real saved-native sign-in keeps the approved workspace when `whoami` differs.
 environments and the build's real bundle identity.
 
 `OwnerApprovalTests` covers prepare/confirm, choice ID/digest verification,
-the Undo window, the confirm step, malformed choices, single use, scope changes, refresh during
+the Undo window, one-step sending for every class, malformed choices, single use, scope changes, refresh during
 preparation, expiry, Undo, conflicts, response loss and literal content.
-`OwnerYesNoTests` covers yes/no detection and which requests are gated.
+`OwnerYesNoTests` covers yes/no detection.
 `OwnerWhyTests` covers the origin fields, matching by ID and the reply text.
 `OwnerApprovalUITests` uses Debug-only synthetic cards for approval, denial,
 swipes, yes/no, free-text and structured answers, Undo, conflicts and response loss. These

@@ -408,22 +408,13 @@ extension OwnerApprovalServing {
         let decision: OwnerApprovalDecision
         let answer: String?
         let choiceIDs: [String]?
-        var needsConfirmation: Bool { item.needsConfirmation }
     }
     @Published private(set) var held: Held?
     /// Rows whose decision is held or on its way. A failed one returns to the list.
     @Published private(set) var leaving: Set<String> = []
     var waiting: [OwnerApprovalRequest] { items.filter { !leaving.contains($0.id) && $0.id != review?.card.request.id } }
-    /// The next card can always be decided. A routine decision still in its window is sent at
-    /// once; a gated one waiting for its Review goes back to the list unsent (see `decide`).
+    /// The next card can always be decided. A decision still in its window is sent at once.
     var canDecide: Bool { !needsRefresh && supportsDecisions && (review == nil || held != nil) }
-    /// The prepared card of a gated decision that only its Review can send. The Inbox opens
-    /// that Review as soon as this is set: left in the toast, the swiped card would wait
-    /// unsent and come back with the next swipe.
-    var awaitingReview: Review? {
-        guard let held, held.needsConfirmation, let review, review.card.request.id == held.item.id else { return nil }
-        return review
-    }
     var undoWindow: Duration
     private var running: Held?
     private var tail: Task<Void, Never>?
@@ -482,15 +473,13 @@ extension OwnerApprovalServing {
     }
 
     /// The one way a card decides. The row leaves at once and Undo shows; after the
-    /// window, the prepared single-use card is confirmed. Gated actions stop at the
-    /// prepared card until the person confirms it. Another decision ends the window early,
-    /// and takes the place of a gated one still waiting for its Review: that one returns to
-    /// the list unsent, since nothing gated is sent without the Review.
+    /// window, the prepared single-use card is confirmed. The tap, swipe or Submit is the
+    /// person's decision: there is no second confirmation step. Another decision ends the
+    /// window early and sends the earlier one.
     func decide(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceIDs: [String]? = nil) async {
         let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard current(generation), canDecide, items.contains(item), !leaving.contains(item.id),
               item.permits(decision, answer: answer, choiceIDs: choiceIDs, now: .now) else { return }
-        if held?.needsConfirmation == true { undo() }
         let entry = Held(item: item, decision: decision, answer: answer, choiceIDs: choiceIDs)
         let started = generation
         let deadline = ContinuousClock.now + undoWindow
@@ -521,7 +510,6 @@ extension OwnerApprovalServing {
             if notice == nil { notice = "This request changed. Review it and decide again." }
             return
         }
-        if entry.needsConfirmation { return }
         if held?.id == entry.id {
             let wait = Task { _ = try? await Task.sleep(until: deadline, clock: .continuous) }
             countdown = wait

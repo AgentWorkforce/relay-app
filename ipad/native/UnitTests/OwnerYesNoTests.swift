@@ -108,23 +108,4 @@ final class OwnerYesNoTests: XCTestCase {
     func testActionNamesAreReadable() {
         XCTAssertEqual(["merge", "pr_ops", "secret_change", ""].map(OwnerApprovalRequest.actionName), ["Merge", "PR ops", "Secret change", ""])
     }
-    func testGatedActionsNeedConfirmation() throws {
-        func approval(_ name: String, _ target: String) throws -> Bool {
-            try item(["kind": "approval", "actions": [["class": name, "target": target]]]).needsConfirmation
-        }
-        for name in ["merge", "deploy", "release", "destructive", "secret_change", "spend", "a_future_class"] {
-            XCTAssertTrue(try approval(name, "demo/repo#1"), name)
-        }
-        XCTAssertFalse(try approval("pr_ops", "demo/repo#1:rerun_ci"))
-        XCTAssertFalse(try approval("external_comms", "reply to product"))
-        XCTAssertTrue(try approval("external_comms", "cluster/prod-eu"))
-        XCTAssertTrue(try item(["kind": "approval", "actions": []]).needsConfirmation)
-        for text in ["Should I merge it?", "Delete the branch?", "Should I rotate the IAM secret?", "Push to production?", "Redeploy?"] {
-            XCTAssertTrue(try item(["question": text]).needsConfirmation, text)
-        }
-        for text in ["Should I retry?", "Is the product page ready?", "Is the emerging plan fine?"] {
-            XCTAssertFalse(try item(["question": text]).needsConfirmation, text)
-        }
-        XCTAssertTrue(try item(["question": "Next?", "choices": choices("Yes, deploy", "No")]).needsConfirmation)
-    }
 }

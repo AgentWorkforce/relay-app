@@ -209,23 +209,20 @@ final class OwnerApprovalUITests: XCTestCase {
         yes.tap()
         report(app, contains: "confirms=1")
     }
-    func testGatedSwipeStopsAtTheConfirmStep() throws {
-        let app = try open(undo: 1)
+    // Build 81: a swipe on a merge, deploy or other "gated" card opened a "Queued decision"
+    // sheet that asked to confirm again. The swipe is the decision; it goes after Undo.
+    func testMergeSwipeIsSentAfterTheUndoWindowWithoutAReview() throws {
+        let app = try open(undo: 2)
         swipe(app, approve: true)
-        XCTAssertTrue(app.staticTexts["Approval queued"].waitForExistence(timeout: 5))
-        // The swipe opens its Review on its own; nothing is sent until Confirm.
-        let button = app.buttons["Confirm owner decision"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        sleep(3)
-        report(app, contains: "prepares=1 confirms=0")
-        attach(app, "gated-confirm")
-        if !button.isHittable { app.swipeUp() }
-        button.tap()
-        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Approved"].waitForExistence(timeout: 5))
+        attach(app, "merge-undo-toast")
+        XCTAssertFalse(app.buttons["Review"].exists)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.navigationBars["Queued decision"].exists, "No second confirmation sheet")
+        XCTAssertFalse(app.buttons["Confirm owner decision"].exists)
         report(app, contains: "prepares=1 confirms=1")
-        // Build 80 left a swiped card in the toast, to come back with the next swipe.
-        XCTAssertFalse(element(app, "Owner request apq_fixtureapproval").exists, "A confirmed card leaves the list")
-        attach(app, "gated-confirmed")
+        XCTAssertFalse(element(app, "Owner request apq_fixtureapproval").exists, "A sent card leaves the list")
+        attach(app, "merge-sent")
     }
     func testPeekShowsBothSidesWithoutDeciding() throws {
         // The peek is over before the app is idle, so photograph it from another thread.
@@ -307,22 +304,15 @@ final class OwnerApprovalUITests: XCTestCase {
         app.buttons["Why open session"].tap()
         XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
     }
-    func testDetailsAndReviewShowWhy() throws {
+    func testDetailsShowWhy() throws {
         let app = try open(undo: 20)
         app.buttons["Owner request details apq_fixtureapproval"].tap()
         XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
         XCTAssertTrue(element(app, "Why reason").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Why open session"].exists)
+        attach(app, "why-in-details")
         app.buttons["Done"].tap()
-        swipe(app, approve: true)
-        XCTAssertTrue(app.buttons["Confirm owner decision"].waitForExistence(timeout: 10))
-        let session = app.buttons["Why open session"]
-        for _ in 0..<5 where !session.isHittable { app.swipeUp() }
-        attach(app, "why-in-review")
-        // Leaving a queued gated decision takes it back.
-        session.tap()
-        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Undo"].exists)
+        report(app, contains: "prepares=0 confirms=0")
     }
     func testWhySaysSoWhenTheAgentCannotBeReached() throws {
         let app = try openSwipes()
@@ -331,61 +321,59 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Why open session"].exists)
         XCTAssertFalse(element(app, "Why reply").exists)
     }
-    /// A gated decision opens its Review on its own.
-    private func confirm(_ app: XCUIApplication) {
-        let button = app.buttons["Confirm owner decision"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        if !button.isHittable { app.swipeUp() }
-        button.tap()
+    /// Every decision goes out after its Undo window: nothing asks to confirm it again.
+    private func sentWithoutReview(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Review"].exists)
+        XCTAssertFalse(app.navigationBars["Queued decision"].exists)
     }
-    func testRightSwipeOnlyQueuesThenExplicitTapApproves() throws {
-        let app = try open()
+    func testRightSwipeApprovesAfterTheUndoWindowAndUndoTakesItBack() throws {
+        let app = try open(undo: 15)
         attach(app, "pending-owner-inbox")
         swipe(app, approve: true)
-        XCTAssertTrue(app.staticTexts["Approval queued"].waitForExistence(timeout: 10))
-        let review = app.navigationBars["Queued decision"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        attach(app, "queued-approval-review")
-        // Cancel discards the queued capability, without sending a decision.
-        review.buttons["Cancel"].tap()
-        XCTAssertTrue(review.waitForNonExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Undo"].exists)
+        XCTAssertTrue(app.staticTexts["Approved"].waitForExistence(timeout: 10))
+        sentWithoutReview(app)
+        attach(app, "approval-undo-toast")
+        // Undo discards the prepared card, without sending a decision.
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForNonExistence(timeout: 10))
         report(app, contains: "confirms=0")
-        XCTAssertTrue(app.navigationBars["Inbox"].exists, "Cancel must keep the current destination while the shared Inbox updates")
+        XCTAssertTrue(app.navigationBars["Inbox"].exists, "Undo must keep the current destination while the shared Inbox updates")
         XCTAssertFalse(app.navigationBars["Request details"].exists, "A swipe must not also open the detail button beneath it")
         XCTAssertFalse(app.staticTexts["What should your agents do?"].exists)
-        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
+        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 5))
+        // One tap on its button sends it once the window closes.
         app.buttons["Queue approval"].firstMatch.tap()
-        confirm(app)
-        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        sentWithoutReview(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 30))
         report(app, contains: "confirms=1")
         attach(app, "confirmed-approval")
     }
-    func testLeftSwipeQueuesDenialUntilExplicitConfirmation() throws {
+    func testLeftSwipeDeniesAfterTheUndoWindow() throws {
         let app = try open()
         swipe(app, approve: false)
-        XCTAssertTrue(app.staticTexts["Denial queued"].waitForExistence(timeout: 10))
-        attach(app, "queued-denial-toast")
-        confirm(app)
-        XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Denied"].waitForExistence(timeout: 10))
+        sentWithoutReview(app)
+        attach(app, "denial-undo-toast")
+        XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 15))
         report(app, contains: "confirms=1")
     }
     func testConflictRefetchesPendingRequestAndNeedsNewCard() throws {
         let app = try open(["-RelayUITestOwnerApprovalConflict"])
         app.buttons["Queue approval"].firstMatch.tap()
-        confirm(app)
+        sentWithoutReview(app)
         XCTAssertTrue(app.staticTexts["This card changed or expired. Refresh and review it again."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
         report(app, contains: "confirms=1")
         app.buttons["Queue approval"].firstMatch.tap()
-        confirm(app)
+        sentWithoutReview(app)
         XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
         report(app, contains: "prepares=2 confirms=2")
     }
     func testLostCommitResponseReadsStateAndNeverReposts() throws {
         let app = try open(["-RelayUITestOwnerApprovalResponseLost"])
         app.buttons["Queue approval"].firstMatch.tap()
-        confirm(app)
+        sentWithoutReview(app)
         XCTAssertTrue(app.staticTexts["Request is now approved."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
         attach(app, "response-loss-reconciled")
@@ -420,7 +408,7 @@ final class OwnerApprovalUITests: XCTestCase {
         report(app, contains: "confirms=1")
     }
 
-    func testDetailReReadsConditionsAndQueuesApprovalForExplicitConfirmation() throws {
+    func testDetailReReadsConditionsAndApprovesAfterTheUndoWindow() throws {
         let app = try open()
         app.buttons["Owner request details apq_fixtureapproval"].tap()
         XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
@@ -430,11 +418,11 @@ final class OwnerApprovalUITests: XCTestCase {
         attach(app, "approval-detail")
         approve.tap()
         report(app, contains: "confirms=0")
-        confirm(app)
+        sentWithoutReview(app)
         XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
     }
-    func testDetailDenialStillNeedsExplicitConfirmation() throws {
+    func testDetailDenialIsSentAfterTheUndoWindow() throws {
         let app = try open()
         app.buttons["Owner request details apq_fixtureapproval"].tap()
         let deny = app.buttons["Queue detail deny"]
@@ -442,7 +430,7 @@ final class OwnerApprovalUITests: XCTestCase {
         if !deny.isHittable { app.swipeUp() }
         deny.tap()
         report(app, contains: "confirms=0")
-        confirm(app)
+        sentWithoutReview(app)
         XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 10))
     }
     func testGenericPushTapOpensCanonicalInboxWithoutDeciding() throws {

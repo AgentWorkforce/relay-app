@@ -712,19 +712,24 @@ import Combine
         XCTAssertNil(inbox.review)
         XCTAssertEqual(inbox.waiting.count, 1)
     }
-    func testGatedSwipeWaitsForAnExplicitConfirmation() async throws {
+    // Build 81: a swipe on a merge (or any other "gated" class) opened a "Queued decision"
+    // Review that asked to confirm again. The swipe is the decision: it goes after Undo.
+    func testMergeSwipeIsSentAfterTheUndoWindowWithoutAReview() async throws {
         let service = Service(item: try Self.item())
-        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        XCTAssertEqual(service.item.actions?.first?.class, "merge")
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(200))
         await inbox.load()
-        await inbox.decide(service.item, decision: .approve)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(service.confirmations, 0)
-        XCTAssertNotNil(inbox.review)
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        XCTAssertEqual(service.confirmations, 0, "Undo still has its window")
         XCTAssertNotNil(inbox.held)
-        XCTAssertTrue(inbox.canDecide, "A gated decision waiting for its Review must not lock the other cards")
-        await inbox.confirm()
-        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        await swipe.value
+        XCTAssertEqual(service.preparations, 1)
+        XCTAssertEqual(service.confirmations, 1, "Prepare and confirm run as one decision, with no second tap")
         XCTAssertNil(inbox.held)
+        XCTAssertNil(inbox.review)
+        XCTAssertEqual(inbox.done.first?.status, "approved")
         XCTAssertTrue(inbox.canDecide)
     }
     func testNextSwipeSendsTheEarlierOneWithoutWaiting() async throws {
@@ -765,45 +770,31 @@ import Combine
         XCTAssertTrue(inbox.canDecide)
         XCTAssertNil(inbox.held)
     }
-    func testGatedAnswerWaitingForReviewGivesWayToTheNextAnswer() async throws {
-        // Naming a merge makes the first answer gated: it waits for an explicit Review.
-        let gated = try Self.question("huq_gatedquestion", "Should I merge demo/repo#12?")
+    func testAnswerNamingAMergeIsSentLikeAnyOther() async throws {
+        let merge = try Self.question("huq_mergequestion", "Should I merge demo/repo#12?")
         let next = try Self.question("huq_nextquestion", "Which day?")
-        XCTAssertTrue(gated.needsConfirmation)
-        XCTAssertFalse(next.needsConfirmation)
-        let service = Service(item: gated)
+        let service = Service(item: merge)
         service.others = [next]
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
         await inbox.load()
-        await inbox.decide(gated, decision: .answer, answer: "yes")
-        XCTAssertEqual(inbox.review?.card.request.id, gated.id)
-        XCTAssertEqual(inbox.held?.item.id, gated.id)
-        XCTAssertTrue(inbox.canDecide, "The next card must stay enabled while the first waits for its Review")
-        XCTAssertTrue(next.permits(.answer, answer: "Tuesday", now: .now))
-        await inbox.decide(next, decision: .answer, answer: "Tuesday")
-        XCTAssertEqual(service.confirmed, [next.id], "The gated answer is never sent without its Review")
-        XCTAssertEqual(service.preparations, 2)
-        XCTAssertNil(inbox.held)
+        await inbox.decide(merge, decision: .answer, answer: "yes")
+        XCTAssertEqual(service.confirmed, [merge.id])
         XCTAssertNil(inbox.review)
-        XCTAssertEqual(inbox.waiting.map(\.id), [gated.id], "The unsent gated card is back in the list")
+        XCTAssertEqual(inbox.waiting.map(\.id), [next.id])
+        await inbox.decide(next, decision: .answer, answer: "Tuesday")
+        XCTAssertEqual(service.confirmed, [merge.id, next.id])
         XCTAssertTrue(inbox.canDecide)
-        // It can be decided again, and goes to its Review again.
-        await inbox.decide(gated, decision: .answer, answer: "yes")
-        XCTAssertEqual(inbox.review?.card.request.id, gated.id)
-        await inbox.confirm()
-        XCTAssertEqual(service.confirmed, [next.id, gated.id])
-        XCTAssertTrue(inbox.canDecide)
+        XCTAssertNil(inbox.held)
     }
-    func testGatedDecisionStillBeingPreparedGivesWayToTheNextOne() async throws {
-        let gated = try Self.item(overrides: ["request_id": "apq_gatedrequest"])
+    func testDecisionStillBeingPreparedIsSentBeforeTheNextOne() async throws {
+        let first = try Self.item(overrides: ["request_id": "apq_firstmerge"])
         let next = try Self.routine("apq_nextrequest")
-        XCTAssertTrue(gated.needsConfirmation)
-        let service = Service(item: gated)
+        let service = Service(item: first)
         service.others = [next]
         service.pausePrepare = true
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
         await inbox.load()
-        let one = Task { await inbox.decide(gated, decision: .approve) }
+        let one = Task { await inbox.decide(first, decision: .approve) }
         await until { service.prepareContinuation != nil }
         XCTAssertTrue(inbox.canDecide)
         service.pausePrepare = false
@@ -812,77 +803,42 @@ import Combine
         service.prepareContinuation?.resume()
         await one.value
         await two.value
-        XCTAssertEqual(service.confirmed, [next.id])
+        XCTAssertEqual(service.confirmed, [first.id, next.id])
         XCTAssertNil(inbox.review)
-        XCTAssertEqual(inbox.waiting.map(\.id), [gated.id])
+        XCTAssertTrue(inbox.waiting.isEmpty)
         XCTAssertTrue(inbox.canDecide)
     }
-    // Build 80: a swiped gated card waited unsent in the toast and came back with the next
-    // swipe, so approved cards never went away. Its Review now asks at once.
-    func testGatedSwipeAsksForItsReviewAndConfirmingClearsTheCard() async throws {
-        let gated = try Self.item(overrides: ["request_id": "apq_gatedrequest"])
-        let other = try Self.item(overrides: ["request_id": "apq_othergated"])
-        XCTAssertTrue(gated.needsConfirmation)
-        let service = Service(item: gated)
+    // Build 80/81: approving merge cards one after another must clear each of them.
+    func testSwipingMergeCardsOneAfterAnotherClearsThem() async throws {
+        let first = try Self.item(overrides: ["request_id": "apq_firstmerge"])
+        let other = try Self.item(overrides: ["request_id": "apq_othermerge"])
+        let service = Service(item: first)
         service.others = [other]
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
         await inbox.load()
-        XCTAssertNil(inbox.awaitingReview)
-        await inbox.decide(gated, decision: .approve)
-        XCTAssertEqual(inbox.awaitingReview?.card.request.id, gated.id, "The swipe must ask for its Review, not wait in the toast")
+        await inbox.decide(first, decision: .approve)
+        XCTAssertEqual(service.confirmed, [first.id])
+        XCTAssertFalse(inbox.items.contains { $0.id == first.id }, "A sent card is gone, not back in the list")
         XCTAssertEqual(inbox.waiting.map(\.id), [other.id])
-        XCTAssertEqual(service.confirmations, 0)
-        await inbox.confirm()
-        XCTAssertNil(inbox.awaitingReview)
-        XCTAssertEqual(service.confirmed, [gated.id])
-        XCTAssertFalse(inbox.items.contains { $0.id == gated.id }, "A confirmed card is gone, not back in the list")
-        XCTAssertEqual(inbox.waiting.map(\.id), [other.id])
-        XCTAssertEqual(inbox.done.map(\.id), [gated.id])
-        // The next gated card gets its own Review, and the first stays gone.
         await inbox.decide(other, decision: .deny)
-        XCTAssertEqual(inbox.awaitingReview?.card.request.id, other.id)
-        await inbox.confirm()
-        XCTAssertEqual(service.confirmed, [gated.id, other.id])
+        XCTAssertEqual(service.confirmed, [first.id, other.id])
         XCTAssertTrue(inbox.items.isEmpty)
         XCTAssertTrue(inbox.waiting.isEmpty)
-        XCTAssertEqual(Set(inbox.done.map(\.id)), [gated.id, other.id])
+        XCTAssertEqual(Set(inbox.done.map(\.id)), [first.id, other.id])
     }
-    func testRoutineSwipeNeverAsksForAReview() async throws {
-        let service = Service(item: try Self.routine())
-        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(200))
+    func testUndoOnAMergeCardReturnsItUnsent() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(150))
         await inbox.load()
         let swipe = Task { await inbox.decide(service.item, decision: .approve) }
         await until { inbox.review != nil }
-        XCTAssertNotNil(inbox.held)
-        XCTAssertNil(inbox.awaitingReview, "A routine decision is sent after its Undo window")
-        await swipe.value
-        XCTAssertEqual(service.confirmations, 1)
-        XCTAssertTrue(inbox.waiting.isEmpty)
-        XCTAssertNil(inbox.awaitingReview)
-    }
-    func testCancellingAGatedReviewReturnsTheCardUnsent() async throws {
-        let service = Service(item: try Self.item())
-        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
-        await inbox.load()
-        await inbox.decide(service.item, decision: .approve)
-        XCTAssertNotNil(inbox.awaitingReview)
-        inbox.discard()
-        XCTAssertNil(inbox.awaitingReview)
+        inbox.undo()
+        XCTAssertNil(inbox.held)
+        XCTAssertNil(inbox.review)
         XCTAssertEqual(inbox.waiting.map(\.id), [service.item.id])
-        XCTAssertEqual(service.confirmations, 0)
-    }
-    func testAGatedCardStillBeingPreparedAsksForNoReviewYet() async throws {
-        let service = Service(item: try Self.item())
-        service.pausePrepare = true
-        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
-        await inbox.load()
-        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
-        await until { service.prepareContinuation != nil }
-        XCTAssertNil(inbox.awaitingReview, "No Review before its card is prepared")
-        XCTAssertTrue(inbox.waiting.isEmpty)
-        service.prepareContinuation?.resume()
         await swipe.value
-        XCTAssertEqual(inbox.awaitingReview?.card.request.id, service.item.id)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(service.confirmations, 0)
     }
     func testYesNoSwipeSendsLiteralAnswerThroughTheSamePath() async throws {
         let service = Service(item: try Self.item(question: true, overrides: ["question": "Should I retry?"]))
