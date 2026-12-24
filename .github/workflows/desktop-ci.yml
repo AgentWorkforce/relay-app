@@ -146,10 +146,12 @@ jobs:
       - name: Test the release notes tooling
         run: python3 scripts/test_release_notes.py
 
+  # Reusable calls inherit the caller workflow name. Keep release checks on
+  # their original runners, including when a check-only override is set.
   changes:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Changed components
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: &linux_checks ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       # Reads earlier Desktop CI runs to find the last commit main passed.
@@ -161,6 +163,7 @@ jobs:
       macos: ${{ steps.reuse.outputs.macos || steps.changes.outputs.macos }}
       macos_core: ${{ steps.reuse.outputs.macos_core || steps.changes.outputs.macos_core }}
       macos_package: ${{ steps.reuse.outputs.macos_package || steps.changes.outputs.macos_package }}
+      linux-checks-runner: ${{ steps.matrices.outputs.linux_checks }}
       macos-matrix: ${{ steps.matrices.outputs.macos }}
       linux-matrix: ${{ steps.matrices.outputs.linux }}
       linux-probe-matrix: ${{ steps.matrices.outputs.linux_probe }}
@@ -183,14 +186,16 @@ jobs:
         id: matrices
         env:
           FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
+          LINUX_CHECKS_RUNNER: *linux_checks
           LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
-          LINUX_2204_RUNNER: ${{ vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
+          LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
           LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
           # Repository variables pick each runner, so moving a lane to another
           # provider is a settings change; each falls back to a GitHub-hosted
           # runner when its variable is unset.
-          MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          MACOS_HEAVY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_HEAVY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          MACOS_SECONDARY_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_MACOS_CHECKS_SECONDARY_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
           MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
           # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
           # Release's own Windows jobs, which build and sign the installers
@@ -205,8 +210,10 @@ jobs:
           full = os.environ["FULL_MATRIX"] == "true"
           matrices = {
               "macos": [
-                  {"runner": os.environ["MACOS_ARM64_RUNNER"], "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
-                  {"runner": os.environ["MACOS_X64_RUNNER"], "arch": "x64", "rust_target": "x86_64-apple-darwin"},
+                  {"runner": os.environ["MACOS_HEAVY_RUNNER"], "core_runner": os.environ["MACOS_SECONDARY_RUNNER"],
+                   "arch": "arm64", "rust_target": "aarch64-apple-darwin"},
+                  {"runner": os.environ["MACOS_X64_RUNNER"], "core_runner": os.environ["MACOS_X64_RUNNER"],
+                   "arch": "x64", "rust_target": "x86_64-apple-darwin"},
               ],
               "linux": [
                   {"runner": os.environ["LINUX_2204_RUNNER"], "arch": "x64", "rust_target": "x86_64-unknown-linux-gnu"},
@@ -222,6 +229,7 @@ jobs:
               ],
           }
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("linux_checks=" + os.environ["LINUX_CHECKS_RUNNER"], file=output)
               for name, rows in matrices.items():
                   selected = rows if full else rows[:1]
                   print(f"{name}={json.dumps(selected, separators=(',', ':'))}", file=output)
@@ -298,7 +306,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.shell == 'true'
     name: Shell scripts
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.linux-checks-runner }}
     permissions:
       contents: read
     steps:
@@ -375,7 +383,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.probe == 'true'
     name: Probe
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.linux-checks-runner }}
     permissions:
       contents: read
     steps:
@@ -775,7 +783,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.core_runner }}
     permissions:
       contents: read
     strategy:
@@ -1338,7 +1346,7 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: [changes, macos-package, macos-swift-tests, macos-core-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux_checks
     strategy:
       fail-fast: false
       matrix:
@@ -1391,7 +1399,7 @@ jobs:
     name: Windows ${{ matrix.arch }}
     needs: [changes, windows-package, windows-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux_checks
     strategy:
       fail-fast: false
       matrix:
@@ -1436,7 +1444,7 @@ jobs:
     name: Linux ${{ matrix.arch }}
     needs: [changes, linux-core, linux-package, linux-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux_checks
     strategy:
       fail-fast: false
       matrix:
@@ -1492,7 +1500,7 @@ jobs:
     name: Linux probe glibc 2.34 (${{ matrix.arch }})
     needs: [changes, linux-core]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux_checks
     strategy:
       fail-fast: false
       matrix:
@@ -1531,7 +1539,7 @@ jobs:
       !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&
       !inputs.release-analytics && (inputs.probe-version == '' || inputs.probe-version == '0.0.0') &&
       startsWith(github.ref, 'refs/heads/ci/')
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: *linux_checks
     timeout-minutes: 5
     permissions:
       contents: read
