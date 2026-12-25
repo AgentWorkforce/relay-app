@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **A sharing change Agent Relay Cloud cannot confirm can be retried less often, cancelled or paused.** On macOS, Linux and Windows, when Agent Relay Cloud cannot confirm a change to which chats upload, Agent Relay retries it less and less often, up to once an hour, instead of every minute. Capture and upload stay stopped while the change waits; the way out is the command line. `agent-relay-probe sharing cancel --account <account> --workspace <workspace>` discards the change and keeps your sharing as it was last confirmed, then starts uploads again. If the change was turning a chat off, that chat keeps uploading, and the command names it. `agent-relay-probe retry --account <account> --workspace <workspace>` replays the change at the app's next check, within about a minute. `agent-relay-probe installs` lists both IDs. You can pause uploads while the change waits. A change you make while an earlier one is waiting is refused with a message giving the earlier change's reason, instead of appearing to work and then reverting.
+
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.
