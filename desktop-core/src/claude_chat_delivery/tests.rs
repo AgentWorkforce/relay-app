@@ -318,11 +318,13 @@ async fn generation_changes_after_inbox_claim_or_begin_stop_the_old_delivery() {
 }
 
 #[tokio::test]
-async fn possibly_dispatched_outcomes_are_uncertain_and_never_retried_in_the_pass() {
+async fn unconfirmed_or_temporarily_refused_outcomes_stay_uncertain_without_consuming_the_message() {
     for outcome in [
         InjectOutcome::InDoubt("timeout".into()),
         InjectOutcome::Retry("failed".into()),
         InjectOutcome::Accepted("queued".into()),
+        InjectOutcome::Refused("consent or destination changed".into()),
+        InjectOutcome::Refused("runtime or account changed".into()),
     ] {
         let cloud = Cloud::new(responses());
         let destination = FakeDestination {
