@@ -7,7 +7,8 @@ import Foundation
 /// runs from and by who signed that place: a job under the core label of
 /// another Agent Relay product (`isAgentRelayProduct`) whose program is
 /// inside this app's own bundle, and only while that bundle is signed as
-/// this product (`System.verifyProduct`). Stopping it only stops this
+/// this product (`System.verifyProduct`), checked again right before any
+/// product is acted on (`replaceOthers`). Stopping it only stops this
 /// build's own code under the wrong label; this build's own core is never
 /// stopped, and its data is never moved aside (`carryData`). After a product
 /// is replaced, its relay-socket pointer and core socket, and the Claude
@@ -84,10 +85,13 @@ extension ProductTakeover {
 
     // MARK: Data replaced in place
 
-    /// Products replaced in place whose carry is still to finish.
+    /// Products replaced in place whose carry is still to finish: only Agent
+    /// Relay's own products, as in a fresh detection (`inPlaceProducts`),
+    /// whatever an earlier launch recorded. Like any takeover, a resumed carry
+    /// also needs this app signed as itself (`replaceOthers`).
     func pendingInPlace() -> Set<String> {
         Set(((system.readDefaults(bundleIdentifier)?[Self.inPlacePendingKey] as? [String]) ?? [])
-            .filter { Self.isProductID($0) && isOther($0) })
+            .filter { Self.isProductID($0) && isOther($0) && Self.isAgentRelayProduct($0) })
     }
 
     func setPendingInPlace(_ ids: [String]) {
