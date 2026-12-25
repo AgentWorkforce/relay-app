@@ -33,6 +33,10 @@ final class ReceiptNetwork: URLProtocol {
         /// Newest first, as Relaycast returns them.
         var history: [[String: Any]] = []
         var sendAnswer: [String: Any] = [:]
+        /// Thread pages keyed by message id, with "|after=<cursor>" for later pages.
+        var threadPages: [String: JSONObject] = [:]
+        /// The signed-in person is not a participant of these synthetic DMs.
+        var outsiderThreadIDs: Set<String> = []
         /// The deliveries answer for a request's token: status and body, or nil for offline.
         var deliveries: @Sendable (_ token: String) -> (Int, Any)? = { _ in (404, ["error": ["code": "route_not_found"]]) }
         var holdDeliveries = false
@@ -146,6 +150,20 @@ final class ReceiptNetwork: URLProtocol {
                                                       "created_at": "2026-11-01T10:05:00.000Z"]) { old, _ in old }, at: 0)
             }
             answer = ok(sent)
+        case ("receipts-relay.example", let path) where path.hasPrefix("/messages/") && path.hasSuffix("/replies"):
+            let id = String(path.dropFirst("/messages/".count).dropLast("/replies".count))
+            if state.outsiderThreadIDs.contains(id), token != Self.workspaceKey {
+                // Match Relaycast hideDmMessageFromOutsiders, including the 404.
+                answer = (404, ["error": ["code": "message_not_found", "message": "Message not found"]])
+            } else if method == "POST" {
+                answer = token == Self.workspaceKey
+                    ? (403, ["error": ["code": "agent_token_required"]])
+                    : ok(["id": "thread_reply", "thread_id": id, "text": "Reply", "agent_name": Self.me])
+            } else {
+                let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value
+                let pageKey = id + (after.map { "|after=" + $0 } ?? "")
+                answer = ok(state.threadPages[pageKey] ?? [:])
+            }
         case ("receipts-relay.example", let path) where path.hasPrefix("/messages/") && path.hasSuffix("/deliveries"):
             if state.holdDeliveries {
                 let gate = state.hold()
@@ -1449,4 +1467,86 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(readSecure("agentToken"), otherToken)
         XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
     }
+
+    // Thread reads preserve the source surface's credential at the HTTP boundary.
+    private func threadRow(_ id: String, root: String? = nil) -> JSONObject {
+        var row = message(id, from: ReceiptNetwork.peer, id: ReceiptNetwork.peerID)
+        if let root { row["thread_id"] = root }
+        return row
+    }
+
+    private var threadRequests: [ReceiptNetwork.Seen] {
+        net.seen.filter { $0.path.hasSuffix("/replies") }
+    }
+
+    func testOwnDMThreadReadUsesPersonCredential() async throws {
+        await signIn()
+        net.threadPages["own-root"] = ["parent": threadRow("own-root"),
+                                       "replies": [threadRow("own-reply", root: "own-root")]]
+        let presentation = MessageThreadPresentation(messageID: "own-root",
+            agent: RelayAgent(relay: ["name": ReceiptNetwork.peer]), canReply: true)
+        let thread = try await client.loadMessageThread(presentation.messageID, readContext: presentation.readContext)
+        XCTAssertEqual(thread.replies.map(\.id), ["own-reply"])
+        XCTAssertEqual(threadRequests, [.init(method: "GET", path: "/messages/own-root/replies", token: firstToken)])
+    }
+
+    func testSharedLogThreadKeepsWorkspaceCredentialAcrossCanonicalRootAndPagination() async throws {
+        await signIn()
+        net.outsiderThreadIDs = ["foreign-reply", "foreign-root"]
+        net.threadPages["foreign-reply"] = ["parent": threadRow("foreign-reply", root: "foreign-root"), "replies": []]
+        net.threadPages["foreign-root"] = ["parent": threadRow("foreign-root"),
+            "replies": (1...100).map { threadRow(String($0), root: "foreign-root") }]
+        net.threadPages["foreign-root|after=100"] = ["parent": threadRow("foreign-root"),
+            "replies": [threadRow("101", root: "foreign-root")]]
+        let presentation = MessageThreadPresentation(messageID: "foreign-reply",
+            agent: RelayAgent(relay: ["name": ReceiptNetwork.peer]), canReply: false, readContext: .sharedLog)
+        let thread = try await client.loadMessageThread(presentation.messageID, readContext: presentation.readContext)
+        XCTAssertFalse(presentation.canReply)
+        XCTAssertEqual(thread.parent.id, "foreign-root")
+        XCTAssertEqual(thread.replies.count, 101)
+        XCTAssertEqual(threadRequests.map(\.path), ["/messages/foreign-reply/replies", "/messages/foreign-root/replies", "/messages/foreign-root/replies"])
+        XCTAssertEqual(threadRequests.map(\.token), Array(repeating: ReceiptNetwork.workspaceKey, count: 3))
+    }
+
+    func testOutsiderThreadReadRefusesPersonCredentialWithoutWorkspaceFallbackOrCachedAccess() async throws {
+        await signIn()
+        net.outsiderThreadIDs = ["foreign-root"]
+        net.threadPages["foreign-root"] = ["parent": threadRow("foreign-root"), "replies": []]
+        _ = try await client.loadMessageThread("foreign-root", readContext: .sharedLog)
+        XCTAssertNotNil(client.messageThreads["foreign-root"])
+        do {
+            _ = try await client.loadMessageThread("foreign-root")
+            XCTFail("A cached workspace read must not authorize an outsider person read")
+        } catch let error as RelayAPIError {
+            XCTAssertEqual(error.status, 404)
+            XCTAssertEqual(error.code, "message_not_found")
+        }
+        XCTAssertEqual(threadRequests.map(\.token), [ReceiptNetwork.workspaceKey, firstToken])
+        XCTAssertTrue(threadRequests.allSatisfy { $0.method == "GET" })
+    }
+
+    func testThreadPostAfterSharedLogReadStillUsesPersonCredential() async throws {
+        await signIn()
+        net.threadPages["own-root"] = ["parent": threadRow("own-root"), "replies": []]
+        _ = try await client.loadMessageThread("own-root", readContext: .sharedLog)
+        let peer = RelayAgent(relay: ["name": ReceiptNetwork.peer])
+        let outcome = await client.send("Reply", attachments: [], to: peer, alerts: false, threadID: "own-root")
+        XCTAssertEqual(outcome, .accepted(messageID: "thread_reply"))
+        await waitUntilQuiet()
+        XCTAssertEqual(threadRequests.filter { $0.method == "POST" }.map(\.token), [firstToken])
+        XCTAssertEqual(threadRequests.first?.token, ReceiptNetwork.workspaceKey)
+        XCTAssertEqual(threadRequests.filter { $0.method == "GET" }.dropFirst().map(\.token), [firstToken])
+    }
+
+    func testOutsiderThreadPostNeverUsesWorkspaceReadCredential() async throws {
+        await signIn()
+        net.outsiderThreadIDs = ["foreign-root"]
+        net.threadPages["foreign-root"] = ["parent": threadRow("foreign-root"), "replies": []]
+        _ = try await client.loadMessageThread("foreign-root", readContext: .sharedLog)
+        let outcome = await client.send("Reply", attachments: [], to: RelayAgent(relay: ["name": ReceiptNetwork.peer]),
+                                        alerts: false, threadID: "foreign-root")
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(threadRequests.filter { $0.method == "POST" }.map(\.token), [firstToken])
+    }
+
 }

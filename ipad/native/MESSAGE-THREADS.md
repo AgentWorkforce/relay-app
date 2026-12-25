@@ -24,7 +24,13 @@ clears its cache, and changing conversation closes the sheet.
 Shared agent session logs preserve thread fields. A thread in somebody else's
 DM or in a channel is read only here; the app never sends as the inspected
 agent or infers membership from a transcript. The person's existing DM with
-the inspected agent permits replies. Inbox **Why > Reply** continues to open
+the inspected agent permits replies. Thread reads preserve the opening
+surface's authorization: regular DMs use the person's token, while shared
+agent logs use the same authorized workspace key as their history reads.
+Canonical-root resolution and every reply page keep that context; an outsider
+404 never triggers a fallback from person credentials to the workspace key.
+Thread POSTs always use the person's token, including when an own-DM thread
+was opened from a shared log. Inbox **Why > Reply** continues to open
 the requester conversation. Owner-request `origin_thread_id` identifies a
 provider session context, and is not treated as a Relay message root.
 
@@ -76,7 +82,10 @@ provider session context, and is not treated as a Relay message root.
 cover field aliases, optional metadata, root/orphan grouping, distinct counts,
 shared-session grouping, pagination and malformed/repeated pages, canonical
 roots, cache invalidation, channel/DM reply routing, text-only enforcement and
-retry matching. `MessageThreadUITests` uses offline fixtures to open/render a
+retry matching. HTTP-level cases in `OutgoingReceiptClientTests` additionally
+verify person versus workspace bearer credentials across thread pages,
+canonical roots, outsider refusals and reply POSTs, including refusal after a
+workspace read has populated the cache. `MessageThreadUITests` uses offline fixtures to open/render a
 thread, send a reply, and reconcile an incoming reply without flattening it.
 The existing outgoing-message, session-timeline and Relay-log suites provide
 regression coverage. Alpha's staging Debug and Release build number is 85;

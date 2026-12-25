@@ -1730,7 +1730,7 @@ struct RelayWorkspaceView: View {
                                                 sessionLogDelivery(message, in: agent)
                                                 threadButton(id: message.id, rootID: message.thread.rootID,
                                                              count: max(message.thread.replyCount, relayLog?.messages.values.filter { $0.thread.rootID == message.id }.count ?? 0), in: agent,
-                                                             canReply: message.counterpart == client.messagingHandle)
+                                                             canReply: message.counterpart == client.messagingHandle, readContext: .sharedLog)
                                             }
                                         }
                                     }.id(MobileChatScrollTarget.message(row.id))
@@ -1971,10 +1971,11 @@ struct RelayWorkspaceView: View {
         }.id(MobileChatScrollTarget.message(message.id))
     }
     private func threadButton(id: String, rootID: String?, count: Int, in agent: RelayAgent,
-                              canReply: Bool = true) -> some View {
+                              canReply: Bool = true, readContext: MessageThreadReadContext = .conversation) -> some View {
         Button {
             messageFocused = false
-            messageThread = MessageThreadPresentation(messageID: rootID ?? id, agent: agent, canReply: canReply)
+            messageThread = MessageThreadPresentation(messageID: rootID ?? id, agent: agent, canReply: canReply,
+                                                      readContext: readContext)
         } label: {
             Label(rootID != nil ? "View thread" : count > 0 ? "\(count) \(count == 1 ? "reply" : "replies")" : "Reply in thread",
                   systemImage: "bubble.left.and.bubble.right")

@@ -2747,14 +2747,16 @@ private enum SecureStore {
         // recheck do not.
         await refreshDelivery(for: agent, recheckingIn: startedIn)
     }
-    /// Reads the canonical root and every reply through the existing person token.
-    /// The thread endpoint also resolves a DM row whose history omitted thread_id.
-    func loadMessageThread(_ messageID: String) async throws -> RelayMessageThread {
+    /// Keeps the opening surface's credential for the canonical root and all
+    /// reply pages: own conversations use the person token; shared logs use
+    /// their authorized workspace key. A refused read never changes context.
+    func loadMessageThread(_ messageID: String,
+                           readContext: MessageThreadReadContext = .conversation) async throws -> RelayMessageThread {
         let session = sessionGeneration, workspace = cloudWorkspaceID
         let thread = try await MessageThreadReader.read(messageID: messageID) { path in
             try self.checkSession(session)
             guard workspace == self.cloudWorkspaceID else { throw CancellationError() }
-            return try await self.api(path, agent: true)
+            return try await self.api(path, agent: readContext == .conversation)
         }
         try checkSession(session)
         try Task.checkCancellation()

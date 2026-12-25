@@ -4,7 +4,17 @@ struct MessageThreadPresentation: Identifiable {
     let messageID: String
     let agent: RelayAgent
     let canReply: Bool
-    var id: String { agent.id + "|" + messageID }
+    let readContext: MessageThreadReadContext
+
+    init(messageID: String, agent: RelayAgent, canReply: Bool,
+         readContext: MessageThreadReadContext = .conversation) {
+        self.messageID = messageID
+        self.agent = agent
+        self.canReply = canReply
+        self.readContext = readContext
+    }
+
+    var id: String { agent.id + "|" + readContext.rawValue + "|" + messageID }
 }
 
 /// A focused conversation attached to one Relay message. Reads never mark
@@ -130,7 +140,8 @@ struct MessageThreadView: View {
         loading = true
         defer { loading = false }
         do {
-            let loaded = try await client.loadMessageThread(thread?.parent.id ?? presentation.messageID)
+            let loaded = try await client.loadMessageThread(thread?.parent.id ?? presentation.messageID,
+                                                            readContext: presentation.readContext)
             guard !Task.isCancelled else { return }
             thread = loaded
             notice = nil

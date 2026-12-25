@@ -27,6 +27,13 @@ struct MessageThreadMetadata: Equatable {
     }
 }
 
+/// The credential context of the authorized surface that opened the thread.
+/// A refused person read never falls back to the workspace key.
+enum MessageThreadReadContext: String {
+    case conversation
+    case sharedLog
+}
+
 struct RelayMessageThread {
     var parent: RelayMessage
     var replies: [RelayMessage]
