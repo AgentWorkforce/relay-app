@@ -55,42 +55,47 @@ final class AlphaShellUITests: XCTestCase {
         attach(app, name: "Inbox readable paragraphs")
     }
 
-    func testDrawerNavigationAndRequestDraft() throws {
+    func testOrchestratorPromptAndComposerRunWorkspaceInference() throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestNativeFullSession"]
         app.launch()
-        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 15) else {
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20) else {
             throw XCTSkip("Requires the Staging Alpha scheme")
         }
-        XCTAssertTrue(app.textFields["Ask Relay"].exists)
-        attach(app, name: "Orchestrator")
-        app.buttons["Summarize today"].tap()
-        XCTAssertTrue(app.staticTexts["Summarize today's work across my agents."].waitForExistence(timeout: 5))
-        let recipient = app.textFields["Agent name or Relay address"]
-        recipient.tap()
-        recipient.typeText("reviewer")
-        app.buttons["Open conversation"].tap()
-        let composer = app.textFields["Message composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        XCTAssertEqual(composer.value as? String, "Summarize today's work across my agents.")
-        XCTAssertTrue(app.buttons["Back to Sessions"].exists)
-        openDrawer(app)
-        app.buttons["Orchestrator"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 5))
-        openDrawer(app)
-        attach(app, name: "Navigation drawer")
-        app.buttons["Inbox"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Inbox"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Find overlaps"].tap()
+        XCTAssertTrue(app.staticTexts["Workspace inference received 1 turns with fleet context."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Find overlapping work across my agents."].exists)
+        XCTAssertTrue(app.staticTexts["Remote machine work"].exists)
+        XCTAssertFalse(app.textFields["Agent name or Relay address"].exists)
+        let composer = app.textFields["Ask Relay"]
+        composer.tap()
+        composer.typeText("Which should go first?")
+        app.buttons["Ask Relay"].tap()
+        XCTAssertTrue(app.staticTexts["Workspace inference received 3 turns with fleet context."].waitForExistence(timeout: 15))
+        attach(app, name: "Orchestrator workspace inference")
         openDrawer(app)
         app.buttons["Sessions"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Sessions"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Session filters"].waitForExistence(timeout: 5))
         openDrawer(app)
-        app.buttons["Settings"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Settings profile name"].waitForExistence(timeout: 5))
-        attach(app, name: "Settings top")
-        for _ in 0..<7 where !app.buttons["Reconnect"].isHittable { app.swipeUp() }
-        XCTAssertTrue(app.buttons["Reconnect"].isHittable)
-        attach(app, name: "Settings lower sections")
+        app.buttons["Orchestrator"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Workspace inference received 3 turns with fleet context."].waitForExistence(timeout: 5))
+    }
+
+    func testOrchestratorAuthorizationFailureStaysInConversation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestNativeFullSession",
+                               "-RelayUITestOrchestratorDenied"]
+        app.launch()
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
+        app.buttons["Summarize today"].tap()
+        XCTAssertTrue(app.staticTexts["Orchestrator error"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Orchestrator error"].label.contains("Sign in again"))
+        XCTAssertTrue(app.buttons["Try again"].exists)
+        XCTAssertFalse(app.textFields["Agent name or Relay address"].exists)
+        attach(app, name: "Orchestrator inference denied")
     }
 
     func testSessionsFiltersAndChatNavigation() throws {

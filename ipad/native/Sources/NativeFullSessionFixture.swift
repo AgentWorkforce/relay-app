@@ -15,7 +15,7 @@ enum NativeFullSessionFixture {
 
     static func reset() { credentials = [:]; steps = []; challenge = nil }
 
-    static func response(_ path: String, body: JSONObject?) throws -> JSONObject {
+    static func response(_ path: String, token: String?, method: String?, body: JSONObject?) throws -> JSONObject {
         switch path {
         case "/auth/device/start":
             guard body?["client_kind"] as? String == "ios_native",
@@ -47,6 +47,23 @@ enum NativeFullSessionFixture {
             steps.append("messaging")
             return ["identity": ["name": "ui-test-person", "token": "at_live_fixture_native78",
                                  "agentId": "a_ui-test-person", "relaycastUrl": "https://relaycast.example"]]
+        case "/workspaces/\(workspace)/session-intel/work-groups":
+            return ["contract": SessionWorkGroupsPage.version, "workspace": workspace,
+                    "snapshotId": "fixture-fleet", "asOf": "2026-12-25T20:00:00Z",
+                    "groups": [["id": "workspace-project", "summary": "Workspace fleet project", "memberCount": 1,
+                                "members": [["session": ["source": "codex", "sessionId": "remote-work-session"],
+                                             "displayName": "Remote machine work", "lifecycle": "working", "outcome": "unknown",
+                                             "humanDecision": "none", "membershipEvidence": []]], "decisions": []]]]
+        case "/workspaces/\(workspace)/skip/chat":
+            guard token == "fixture-native-access", method == "POST",
+                  let messages = body?["messages"] as? [JSONObject], messages.last?["role"] as? String == "user",
+                  let agents = body?["agents"] as? [JSONObject], !agents.isEmpty,
+                  let projects = body?["projects"] as? [JSONObject], !projects.isEmpty else { throw invalid() }
+            if ProcessInfo.processInfo.arguments.contains("-RelayUITestOrchestratorDenied") {
+                throw RelayAPIError(message: "Interactive person credential required", status: 403)
+            }
+            return ["message": "Workspace inference received \(messages.count) turns with fleet context.",
+                    "references": [["sessionId": "remote-work-session", "source": "codex", "title": "Remote machine work"]], "actions": []]
         default:
             // Unknown Cloud calls fail locally; this fixture never contacts a server.
             throw RelayAPIError(message: "Offline native fixture has no route", status: 404)

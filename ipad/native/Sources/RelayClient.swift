@@ -916,10 +916,13 @@ private enum SecureStore {
     private func cloudCall(_ path: String, token: String? = nil, method: String? = nil, body: JSONObject? = nil,
                            onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
         #if DEBUG
-        if NativeFullSessionFixture.enabled { return try NativeFullSessionFixture.response(path, body: body) }
+        if NativeFullSessionFixture.enabled { return try NativeFullSessionFixture.response(path, token: token, method: method, body: body) }
         #endif
         guard let url = URL(string: cloud + path) else { throw RelayAPIError(message: "Invalid Cloud URL") }
-        return try await call(url, token: token, method: method ?? (body == nil ? "GET" : "POST"), body: body, onHTTPStatus: onHTTPStatus)
+        // Skip can use history tools before answering (Control allows 90s).
+        let timeout: TimeInterval = path.hasSuffix("/skip/chat") ? 120 : 25
+        return try await call(RelayRequestSpec(url: url, token: token, method: method ?? (body == nil ? "GET" : "POST"),
+                                              body: body, timeout: timeout), onHTTPStatus: onHTTPStatus)
     }
     /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
     private var ownerApprovalConfirmationScope: String?
@@ -1119,6 +1122,58 @@ private enum SecureStore {
             return try SessionWorkGroupsPage.decode(JSONSerialization.data(withJSONObject: response))
         }
     }
+    /// Cloud inference uses the personal account credential, never Relaycast's
+    /// workspace key or a local provider login. Bind every read and reply to
+    /// the workspace and account that issued this question.
+    func inferOrchestrator(_ turns: [OrchestratorChat.Turn]) async throws -> (OrchestratorChat.Reply, String?) {
+        guard let workspaceID = cloudWorkspaceID, paired, hasSavedCloudCredential else {
+            throw OrchestratorChat.Failure.signIn
+        }
+        let path = try OrchestratorChat.path(workspaceID: workspaceID)
+        let generation = sessionGeneration
+        let checkScope = {
+            try Task.checkCancellation()
+            try self.checkSession(generation)
+            guard self.cloudWorkspaceID == workspaceID else { throw CancellationError() }
+        }
+        // Read fresh workspace data rather than the Sessions screen's
+        // filtered rows or refresh()'s cached roster (which can survive errors).
+        let roster = try objects(await api("/agents?status=all")).map(RelayAgent.init(relay:))
+        try checkScope()
+        var fleet: [RelayAgent] = []
+        var notices: [String] = []
+        do {
+            let nodes = try objects(await api("/nodes"))
+            fleet = OrchestratorChat.fleet(nodes: nodes, roster: roster)
+        } catch is CancellationError { throw CancellationError() }
+        catch { notices.append("Fleet presence could not be refreshed. Relay is using the workspace agent roster.") }
+        try checkScope()
+        let groups: [SessionWorkGroup]
+        do {
+            switch try await loadSessionWorkGroups() {
+            case .groups(let loaded): groups = loaded
+            case .denied: throw RelayAPIError(message: "Workspace context access denied", status: 403)
+            case .unavailable:
+                groups = []
+                notices.append("Work groups are unavailable. Historical project context may be incomplete.")
+            }
+        } catch let failure as RelayAPIError where failure.status == 401 || failure.status == 403 {
+            throw failure
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            groups = []
+            notices.append("Work groups could not be refreshed. Historical project context may be incomplete.")
+        }
+        try checkScope()
+        var context = OrchestratorChat.Context.assemble(roster: roster, fleet: fleet, groups: groups,
+                                                       source: { self.summarySource(for: $0) })
+        context.notice = notices.isEmpty ? nil : notices.joined(separator: " ")
+        let body = try OrchestratorChat.body(turns: turns, context: context)
+        let response = try await authorizedCloudCall(path, method: "POST", body: body, checkScope: checkScope)
+        try checkScope()
+        return (try OrchestratorChat.decode(response), context.notice)
+    }
+
     /// Asks the Cloud voice broker to start a GPT-Live session for a call. The
     /// broker holds the OpenAI key and the session settings; the app sends only
     /// its WebRTC offer, the agent's handle and recent call text.

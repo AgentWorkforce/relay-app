@@ -136,10 +136,18 @@ bootstrap instead of silently claiming a full session.
 The alpha opens on Orchestrator, with a shared dark palette and a left navigation
 drawer for Inbox, Sessions, Settings and recent conversations. The drawer stays
 visible on wide iPads and slides over compact layouts. Waiting cards use live
-agent status and unread state. Quick prompts and Ask Relay open a recipient
-picker with the request preserved for review in the existing conversation
-composer. They require choosing an agent; there is no automatic cross-agent
-orchestration service in this candidate. The plus button opens agent creation;
+agent status and unread state. Quick prompts and Ask Relay run Cloud Skip inference and show a multi-turn
+conversation with loading, retry and authorization errors. Requests use the
+signed-in person's refreshed Cloud bearer credential at
+`POST /workspaces/:workspace/skip/chat`; Control holds the configured provider
+API key (`SELFHOST_SKIP_CHAT_KEY`). The phone sends the workspace-wide Relaycast
+roster and fleet, plus recorded `session-intel/work-groups` sessions as project
+context when available. It never uses phone-local discovery or the Sessions
+screen's machine filter. Missing work groups are disclosed; failed workspace
+reads do not silently become an empty local briefing. References and proposed
+messages are shown without automatically dispatching agent messages. Conversation
+turns stay in memory across navigation and clear on New chat or account change.
+The explicit New message action still opens the manual recipient picker. The plus button opens agent creation;
 the microphone chooses an online agent for the existing voice-call flow.
 
 ## Alpha session summaries

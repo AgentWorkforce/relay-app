@@ -19,6 +19,7 @@ struct RelayRequestSpec {
     var method: String = "GET"
     var body: JSONObject?
     var idempotencyKey: String?
+    var timeout: TimeInterval = 25
 
     /// This request again with another credential.
     func resent(with token: String) -> RelayRequestSpec {
@@ -31,7 +32,7 @@ struct RelayRequestSpec {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 25
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }

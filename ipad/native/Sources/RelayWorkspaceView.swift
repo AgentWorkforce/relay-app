@@ -88,7 +88,7 @@ struct RelayWorkspaceView: View {
     @State private var showAccountDeletion = false
     @State private var page: WorkspacePage = .agents
     @State private var alphaPage: AlphaPage = .orchestrator
-    @State private var alphaComposeRequest: AlphaComposeRequest?
+    @StateObject private var orchestrator = OrchestratorConversation()
     @State private var alphaChatID = UUID()
     @State private var alphaVoicePicker = false
     @State private var selected: RelayAgent?
@@ -183,7 +183,6 @@ struct RelayWorkspaceView: View {
         }
         .sheet(item: $messageThread) { MessageThreadView(client: client, presentation: $0) }
         .sheet(isPresented: $showCompose) { compose() }
-        .sheet(item: $alphaComposeRequest) { request in compose(request: request.text) }
         .sheet(isPresented: $alphaVoicePicker) { alphaVoiceAgents }
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
@@ -297,6 +296,10 @@ struct RelayWorkspaceView: View {
         }
         .onChange(of: client.cloudWorkspaceID) { _, _ in loadPinnedAgents(); diagnosticAgent = nil }
         .onChange(of: client.canLoadSummaries) { _, _ in client.refreshRowSummaries() }
+        .onChange(of: client.cloudWorkspaceID) { _, _ in
+            orchestrator.reset()
+            alphaChatID = UUID()
+        }
         .onChange(of: client.sessionGeneration) { _, _ in
             // Drafts, uploads and unsent bubbles belong to the account that
             // made them; never carry them into the next one.
@@ -309,7 +312,8 @@ struct RelayWorkspaceView: View {
             selected = nil
             phonePath = []
             alphaPage = .orchestrator
-            alphaComposeRequest = nil
+            orchestrator.reset()
+            alphaChatID = UUID()
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
             RelayPushState.shared.pendingChannelName = nil
@@ -373,6 +377,10 @@ struct RelayWorkspaceView: View {
         }
         .onChange(of: client.relayAgents.filter { showAll || $0.isHuman || $0.isReachable() }) { _, agents in
             reconcileSelection(in: agents, source: .relay)
+        }
+        .onChange(of: client.cloudWorkspaceID) { _, _ in
+            orchestrator.reset()
+            alphaChatID = UUID()
         }
         .onChange(of: client.sessionGeneration) { _, _ in
             // A call can't continue under a different account or workspace. A
@@ -574,7 +582,7 @@ struct RelayWorkspaceView: View {
     @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
         switch destination {
         case .orchestrator:
-            AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
+            AlphaOrchestratorView(client: client, conversation: orchestrator, openConversation: alphaOpenConversation,
                                   ask: alphaAsk, add: openSpawn,
                                   microphone: { alphaVoicePicker = true })
                 .id(chatID)
@@ -600,7 +608,7 @@ struct RelayWorkspaceView: View {
     }
     private func alphaNewChat() {
         alphaChatID = UUID()
-        alphaComposeRequest = nil
+        orchestrator.reset()
         alphaNavigate(.orchestrator)
     }
     private func alphaNavigate(_ destination: AlphaPage) {
@@ -614,8 +622,7 @@ struct RelayWorkspaceView: View {
         phonePath = [MobileConversationRoute(agent: agent)]
     }
     private func alphaAsk(_ text: String) {
-        newRecipient = ""
-        alphaComposeRequest = AlphaComposeRequest(text: text)
+        orchestrator.send(text) { turns in try await client.inferOrchestrator(turns) }
     }
     #endif
 
@@ -2831,16 +2838,9 @@ struct RelayWorkspaceView: View {
                 .ignoresSafeArea()
         }
     }
-    private func compose(request: String = "") -> some View {
+    private func compose() -> some View {
         NavigationStack {
             Form {
-                #if RELAY_STAGING
-                if !request.isEmpty {
-                    Section("Request") { Text(request) }
-                    Text("Choose the agent to handle this request. You can review it before sending.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                #endif
                 TextField("Agent name or Relay address", text: $newRecipient)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Open conversation") {
@@ -2852,13 +2852,11 @@ struct RelayWorkspaceView: View {
                     phonePath = [MobileConversationRoute(agent: agent)]
                     #if RELAY_STAGING
                     alphaPage = .sessions
-                    messageDraft = request
-                    alphaComposeRequest = nil
                     #endif
                 }.disabled(newRecipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .navigationTitle("New message")
-            .toolbar { Button("Cancel") { showCompose = false; alphaComposeRequest = nil } }
+            .toolbar { Button("Cancel") { showCompose = false } }
             .keyboardDismissToolbar()
         }.frame(minWidth: sheetMinWidth(420), minHeight: 260)
     }
