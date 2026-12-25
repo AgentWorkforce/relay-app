@@ -1407,7 +1407,12 @@ implemented yet.
 Run `swift test --package-path macos` and
 `xvfb-run -a cargo test --manifest-path gtk/Cargo.toml --features gtk --test linux_app_gtk`,
 and on Windows the same `cargo test` in an MSYS2 CLANG64 or CLANGARM64 shell
-(see [windows/README.md](../windows/README.md)). The GTK tests need GTK 4 and a
+(see [windows/README.md](../windows/README.md)). Run the Rust suites the way CI
+does, through `scripts/test-platform-cargo.sh` (for example
+`bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --lib`):
+on Linux, Cargo's libgit2 adds `SSL_CERT_FILE` and `SSL_CERT_DIR` to its test
+processes, and the core refuses Relaycast calls while they are set, so a bare
+`cargo test` fails the tests that register a session. The GTK tests need GTK 4 and a
 display (Xvfb on Linux; Windows has its desktop session). The bridge tests use local
 Unix sockets and never require a real account. Inspect both wide and
 minimum-size native windows when modifying these regions.
