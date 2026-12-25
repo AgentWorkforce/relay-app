@@ -59,11 +59,12 @@ Desktop CI runs for queued or running pool jobs. An earlier run still
 choosing its runners, a busy pool or an incomplete queue check sends the
 jobs to overflow. The check cannot reserve a runner.
 Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
-or on a rerun, all selected macOS checks use overflow. No running job moves.
+all selected macOS checks use overflow on the first attempt.
 
-The limit is six hosted macOS jobs **per attempt**. A full run with one
-mini and five hosted jobs followed by a full rerun can use eleven hosted
-jobs. There is no combined budget across runs or attempts.
+Automatic overflow is limited to six Blacksmith macOS jobs per workflow
+run. Reruns use the configured mini pool, including retries of individual
+jobs. A new dispatch has its own limit. There is no combined budget across
+runs. No running job moves.
 
 Unset the overflow variable to resume static routing. This only applies to
 direct Desktop CI runs on main pushes or manually dispatched trusted refs.
