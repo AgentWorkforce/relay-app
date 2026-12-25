@@ -9,7 +9,8 @@ shows them; a beta build, and every local or CI build, does.
 | `agents-page` | The **Agents** tab in the window's header and the page it opens (macOS, Linux and Windows) | No tab, so the page is never opened |
 
 The key is lowercase letters, digits and hyphens, in backticks, and never
-reused.
+reused. Commits name it in their `Beta-only:` and `Beta-graduated:` trailers
+(see [the release check](#the-release-check)).
 
 ## Which builds are beta
 
@@ -67,8 +68,11 @@ hand: stable releases are built from `main`.
      covers one test (`gtk/tests/linux_app_gtk/beta_features.rs`).
    - On macOS, test models in both modes with the model's own switch, not
      with the gate.
-4. Add a row to the table above. Add an Unreleased note only if what stable
-   users see changes.
+4. Add a row to the table above with a new key. Add an Unreleased note only
+   if what stable users see changes.
+5. End the commit message with the trailer `Beta-only: <key>`, one per
+   feature. When the change is squashed onto `main`, the trailer must be in
+   the squashed message.
 
 ## Graduating a feature
 
@@ -80,3 +84,24 @@ hand: stable releases are built from `main`.
    tests and `shared/beta-features/`.
 4. Add an Unreleased note saying stable now has the feature, on each platform
    that gets it.
+5. End the commit message with the trailer `Beta-graduated: <key>`. Without
+   it, the release check refuses stable while the feature's `Beta-only:`
+   commit is still in the range it checks.
+
+## The release check
+
+`agent/release.sh` refuses a stable promote, before it publishes anything,
+when a commit carries a `Beta-only:` trailer whose key has no row in this
+file at the candidate's source commit. It names each such commit and key and
+exits 1. The Cloud release flow (`flows/lib/release-worker.mjs`) runs the
+same check when it resolves a stable publication. Beta is never checked.
+
+- The commits checked are those after the newest stable `released-vYYYY.M.N`
+  tag (no `-beta` suffix) that is an ancestor of the source, up to the
+  source. A hotfix branched from a released tag is checked from that tag.
+  With no such tag, the source's last 1000 commits are checked.
+- A commit reverted in that range (`This reverts commit <sha>`, as
+  `git revert` writes it) does not count, unless the revert is itself
+  reverted.
+- A `Beta-graduated: <key>` trailer clears the key for the `Beta-only:`
+  commits before it.
