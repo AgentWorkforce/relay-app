@@ -62,13 +62,24 @@ impl Uploader {
             {
                 return;
             }
-            let _ = self
+            // A refused start (a sharing update waiting for Agent Relay
+            // Cloud, a newer build's claim) leaves uploads stopped: keep its
+            // reason in the diagnostics log rather than drop it.
+            if let Err(error) = self
                 .runner
                 .run(
                     command::simple("start", &install.target),
                     Some(timeouts::START),
                 )
-                .await;
+                .await
+            {
+                if !error.cancelled {
+                    agent_relay_node::relay::diagnostics::write(format_args!(
+                        "relay uploader supervisor could not start the collector: {}",
+                        error.message
+                    ));
+                }
+            }
         }
     }
 }
