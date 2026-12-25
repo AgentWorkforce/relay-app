@@ -12,10 +12,12 @@ use sharing_entry::{newer_sharing_entry, sharing_entry};
 mod consent_tests;
 mod session_rows;
 mod cloud_selection_error;
-use cloud_selection_error::cloud_selection_error;
+use cloud_selection_error::{cloud_selection_error, earlier_change_error};
 mod deletion_check;
 use deletion_check::deletion_check_error;
 mod new_baseline;
+pub(super) mod pending_change;
+use pending_change::send_to_cloud;
 use super::session_metadata::SessionMetadata;
 use super::{collector, lock, read_config, save_json, user_error, Config, Target};
 use crate::history::delivery::{self, DeliveryJobConfig, SessionIdentity};
@@ -93,6 +95,12 @@ pub enum SharingCommand {
     /// configuration, never local history, so it answers while a sync runs.
     Status(SharingStatus),
     Set(SharingSet),
+    /// Discard a sharing update Agent Relay Cloud has not confirmed, keeping
+    /// what was last confirmed, then start uploads again. A chat the update
+    /// would have turned off keeps uploading; the output names it. An update
+    /// Cloud already confirmed, or one that did not need Cloud, is finished
+    /// on this computer instead.
+    Cancel(Target),
 }
 #[derive(Args)]
 pub struct SharingStatus {
@@ -372,6 +380,9 @@ pub fn start(directory: &Path, replace_same_release: bool) -> Result<()> {
 
 pub fn start_stopped(directory: &Path) -> Result<()> {
     let guard = lock(directory)?;
+    // The desktop starts a stopped install every minute; a change waiting
+    // out a Cloud failure is replayed on its backoff, not on every tick.
+    pending_change::ensure_due(directory, collector::now())?;
     recover(directory)?;
     read_config(directory)?;
     drop(guard);
@@ -612,6 +623,7 @@ pub fn sharing(command: SharingCommand) -> Result<()> {
         SharingCommand::Set(options) => {
             change(&options.target.directory()?, Some(options.mode), &[], true)
         }
+        SharingCommand::Cancel(target) => pending_change::cancel_change(&target.directory()?),
     }
 }
 
@@ -629,6 +641,18 @@ struct ChangePlan {
     delta: Option<(Vec<SessionIdentity>, bool)>,
     #[serde(default)]
     cloud_selection: Option<CloudSelection>,
+    /// Cloud confirmed `cloud_selection`; a replay finishes the local half
+    /// without asking Cloud again.
+    #[serde(default)]
+    cloud_confirmed: bool,
+    /// Failed replays in a row, and when a supervised replay may try again.
+    #[serde(default)]
+    attempts: u32,
+    #[serde(default)]
+    not_before_ms: i64,
+    /// The last failure's user-facing text.
+    #[serde(default)]
+    last_error: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct CloudSelection {
@@ -691,12 +715,15 @@ fn change_with_cloud(
             .map_err(deletion_check_error)?;
     }
     new_baseline::catalog_ahead(directory, requested);
+    // Whether this request's own plan reached disk: only then can a replay
+    // at restart complete it.
+    let mut own_plan_saved = false;
     let changed = (|| -> Result<()> {
         if was_running {
             collector::stop_for_change(directory)?;
         }
         let _guard = lock(directory)?;
-        let config = new_baseline::recovered_config(directory, requested)?;
+        let config = pending_change::recovered_config(directory, requested)?;
         let conn = db(directory)?;
         let mut plan = selection_validation::plan(
             &conn,
@@ -714,6 +741,7 @@ fn change_with_cloud(
         };
         plan.cloud_selection = cloud_selection(directory, &restored_keys, include, delete)?;
         save_json(&directory.join("sharing-change.json"), &plan)?;
+        own_plan_saved = true;
         apply_plan(directory, plan)
     })();
     // A child refuses to run while a durable change is pending. Finish its
@@ -734,8 +762,10 @@ fn change_with_cloud(
         }
         // A transient apply failure can be fully resolved by replaying the
         // durable plan before restart; report success once it is committed.
-        (Err(_), Ok(true)) => {}
-        (Err(change), Ok(false)) => return Err(change),
+        // Only this request's own plan counts: replaying an older pending
+        // plan says nothing about a request that failed before saving one.
+        (Err(_), Ok(true)) if own_plan_saved => {}
+        (Err(change), Ok(_)) => return Err(change),
         (Ok(()), Err(restart)) => return Err(restart),
         (Ok(()), Ok(_)) => {}
     }
@@ -759,28 +789,17 @@ fn prepare_restart(directory: &Path) -> Result<bool> {
 /// Caller owns collector.lock and desktop.lock. A durable plan survives every
 /// partial write; replay is idempotent, with delivery stopped until completion.
 pub fn recover(directory: &Path) -> Result<()> {
-    super::session_reset::recover(directory)?;
-    let path = directory.join("sharing-change.json");
-    if path.exists() {
-        apply_plan(directory, serde_json::from_slice(&fs::read(path)?)?)?;
+    if directory.join(pending_change::PLAN).exists() {
+        // Replay reuses the install's credential store for the Cloud step.
+        std::env::set_var("RELAYHISTORY_HOME", directory);
     }
-    Ok(())
+    pending_change::recover_with(directory, send_to_cloud)
 }
 fn apply_plan(directory: &Path, plan: ChangePlan) -> Result<()> {
-    apply_plan_with_cloud(directory, plan, |config, origin, selection| {
-        // Recovery and re-inclusion also run as standalone desktop commands.
-        // Reuse the install's credential store for every Cloud consent change.
-        std::env::set_var("RELAYHISTORY_HOME", directory);
-        crate::history::destination::set_session_uploads(
-            &config.history_url,
-            &config.delivery_account,
-            &config.account_id,
-            origin,
-            &selection.sessions,
-            selection.enabled,
-        )
-        .map_err(cloud_selection_error)
-    })
+    // Recovery and re-inclusion also run as standalone desktop commands.
+    // Reuse the install's credential store for every Cloud consent change.
+    std::env::set_var("RELAYHISTORY_HOME", directory);
+    apply_plan_with_cloud(directory, plan, send_to_cloud)
 }
 fn apply_plan_with_cloud(
     directory: &Path,
@@ -788,13 +807,10 @@ fn apply_plan_with_cloud(
     send: impl Fn(&Config, &str, &CloudSelection) -> Result<()>,
 ) -> Result<()> {
     let conn = db(directory)?;
+    if !plan.cloud_confirmed {
+        pending_change::confirm_with_cloud(directory, &conn, &mut plan, send)?;
+    }
     if let Some(selection) = &plan.cloud_selection {
-        let origin: String = conn.query_row(
-            "SELECT origin_id FROM delivery_origin WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )?;
-        send(&plan.config, &origin, selection)?;
         save_json(&directory.join("deleted-uploads.json"), &selection.deleted)?;
     }
     if let Some((identities, include)) = &plan.delta {
@@ -1017,9 +1033,11 @@ mod tests {
             .contains("refused to renew"));
     }
 
-    /// Like pause, retry waits for an interrupted sharing update to recover.
+    /// With a sharing update pending, retry brings its replay forward and
+    /// leaves the job alone; an update this build cannot read is named, with
+    /// how to discard it (customer-success #12).
     #[test]
-    fn retry_refuses_while_a_sharing_update_is_incomplete() {
+    fn retry_with_a_sharing_update_pending_replays_it_next() {
         let (dir, config) = fixture(SharingMode::All);
         let conn = db(dir.path()).unwrap();
         conn.execute(
@@ -1029,7 +1047,18 @@ mod tests {
         .unwrap();
         save_json(&dir.path().join("sharing-change.json"), &json!({})).unwrap();
         let error = retry_value(dir.path()).unwrap_err();
-        assert!(error.to_string().contains("Run start"));
+        assert!(error.to_string().contains("sharing cancel"));
+
+        let mut plan =
+            make_plan(&conn, dir.path(), config.clone(), Some(SharingMode::Selected), &[], true)
+                .unwrap();
+        plan.attempts = 3;
+        // Within the longest backoff: a wait beyond it reads as a clock fault.
+        plan.not_before_ms = collector::now() + 30 * 60_000;
+        save_json(&dir.path().join("sharing-change.json"), &plan).unwrap();
+        assert!(pending_change::ensure_due(dir.path(), collector::now()).is_err());
+        assert_eq!(retry_value(dir.path()).unwrap()["change_pending"], true);
+        pending_change::ensure_due(dir.path(), collector::now()).unwrap();
         assert_eq!(
             delivery::status(&conn, &config.job_id).unwrap().state,
             "blocked"
@@ -2383,13 +2412,15 @@ mod tests {
         let safe = error.downcast_ref::<super::super::UserError>().unwrap();
         assert!(safe.to_string().contains("Unknown session"));
         assert!(!safe.to_string().contains("private-missing"));
+        // Pause works even while a sharing update is pending, including one
+        // this build cannot read (customer-success #12).
         save_json(&dir.path().join("sharing-change.json"), &json!({})).unwrap();
-        let error = pause(dir.path(), true).unwrap_err();
-        assert!(error
-            .downcast_ref::<super::super::UserError>()
-            .unwrap()
-            .to_string()
-            .contains("Run start"));
+        assert_eq!(pause(dir.path(), true).unwrap()["paused"], true);
+        let config = read_config(dir.path()).unwrap();
+        assert_eq!(
+            delivery::status(&db(dir.path()).unwrap(), &config.job_id).unwrap().state,
+            "paused"
+        );
     }
 
     #[test]
