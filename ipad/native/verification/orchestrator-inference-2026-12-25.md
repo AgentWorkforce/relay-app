@@ -151,7 +151,18 @@ No desktop source files were changed.
 
 ## Scope
 
-No push to alpha/main, PR, build-number change, TestFlight upload, App Store
-Connect action, deployment, secret/IAM change or production change is part of
-this work. Staging remains build 85. The branch requires independent review
-before landing or distribution.
+The initial inference fix (`60be5b20bdd13f38be5db182c03aa33c6c0df55f`) retained
+staging build 85. Khaliq subsequently authorized build 86 through iosgrok.
+The follow-up changes only `CURRENT_PROJECT_VERSION` under Staging Debug and
+Staging Release to 86; production's base build number stays 76 and
+`CFBundleVersion` continues to reference `$(CURRENT_PROJECT_VERSION)`.
+
+The same Staging Debug build command above was rerun after regenerating the
+project; it **passed** (exit 0), and the built Alpha plist reports build 86.
+The result is recorded in `build-86.log`. No source changes required
+rerunning the previously passing targeted tests. The earlier test counts and
+build-85 plist observation above describe the initial inference fix.
+
+No push to alpha/main, PR, TestFlight upload, App Store Connect action,
+deployment, secret/IAM change or production change is part of this work.
+The branch requires independent review before landing or distribution.
