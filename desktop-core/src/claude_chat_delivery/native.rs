@@ -322,7 +322,6 @@ pub(crate) async fn watch(core: Arc<Core>) {
         let Some(event) = event else {
             continue;
         };
-        let catch_up = matches!(&event, super::push::Event::Ready(..));
         match event {
             super::push::Event::Ready(id, generation)
             | super::push::Event::Changed(id, generation) => {
@@ -335,9 +334,10 @@ pub(crate) async fn watch(core: Arc<Core>) {
                     continue;
                 };
                 let destination = NativeDestination(core.clone(), account, generation);
-                if catch_up {
-                    cursors.routes.insert(id.clone(), 0);
-                }
+                // A reactivated delivery can retain an older upstream sequence.
+                // Every pushed reconciliation starts at zero; durable message-ID
+                // receipts, rather than a saved sequence prefix, prevent repeats.
+                cursors.routes.insert(id.clone(), 0);
                 claim_retries.remove(&id);
                 // A finite catch-up after ready or a push; no idle inbox reads.
                 for _ in 0..1_000 {
