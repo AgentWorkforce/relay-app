@@ -138,6 +138,15 @@ pub(super) async fn fresh(listed: bool) -> (Fixture, Relaycast) {
 }
 
 async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
+    // Core refuses every Relaycast call while these are set, so registration
+    // would fail as `cursor_chat_unknown`. Cargo's libgit2 adds them to its
+    // children on Linux; scripts/test-platform-cargo.sh removes them.
+    for name in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
+        assert!(
+            std::env::var_os(name).is_none_or(|value| value.is_empty()),
+            "{name} is set: run the tests through scripts/test-platform-cargo.sh"
+        );
+    }
     let f = fixture_with(|_| Arc::new(Discovery(listed)));
     let url = relaycast.url.clone();
     f.core

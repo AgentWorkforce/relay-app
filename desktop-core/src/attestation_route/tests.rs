@@ -197,19 +197,32 @@ fn fixture() -> Fixture {
     fixture_with(|_| Arc::new(Directory))
 }
 
+/// A temporary home whose resolved path provider configuration may be
+/// written under. Provider configuration is never written through a symlink
+/// or beneath a directory others can write, so `TMPDIR` is not used on Unix:
+/// it can lead to a volume like that (on macOS a symlink to an external drive
+/// whose root is group-writable). The system's `/tmp` is root-owned.
+fn private_home() -> tempfile::TempDir {
+    #[cfg(unix)]
+    return tempfile::tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    return tempfile::tempdir().unwrap();
+}
+
 /// The fixture with the session directory `sessions` builds for its home.
 pub(crate) fn fixture_with(
     sessions: impl FnOnce(&std::path::Path) -> Arc<dyn SessionDirectory>,
 ) -> Fixture {
-    let home = tempfile::tempdir().unwrap();
-    let local = agent_relay_node::relay::local::LocalConfig::from_env(&|_| None, home.path());
-    let helper = crate::probe_copy::destination(home.path());
+    let home = private_home();
+    let root = home.path().canonicalize().unwrap();
+    let local = agent_relay_node::relay::local::LocalConfig::from_env(&|_| None, &root);
+    let helper = crate::probe_copy::destination(&root);
     std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
     std::fs::write(&helper, "synthetic helper, never executed").unwrap();
     agent_relay_node::platform::fs::set_mode(&helper, 0o700).unwrap();
     let installer = Arc::new(
         crate::mcp_settings::Installer::new(
-            home.path().into(),
+            root.clone(),
             local.codex,
             local.claude,
             local.opencode,
@@ -217,10 +230,10 @@ pub(crate) fn fixture_with(
         .with_copilot_executable(Some(helper)),
     );
     let config = Config {
-        paths: agent_relay_node::relay::paths::CorePaths::for_socket(home.path().join("core.sock"))
+        paths: agent_relay_node::relay::paths::CorePaths::for_socket(root.join("core.sock"))
             .unwrap(),
-        home: home.path().into(),
-        app_data_dir: home.path().join("app-data"),
+        home: root.clone(),
+        app_data_dir: root.join("app-data"),
         env: Default::default(),
         version: "test".into(),
         host_name: "Test Desk".into(),
@@ -231,9 +244,9 @@ pub(crate) fn fixture_with(
     let cloud = Arc::new(FakeCloud::default());
     let mut account = crate::account::Account::new(
         &Default::default(),
-        &home.path().join("app-data"),
+        &root.join("app-data"),
         Arc::new(crate::history::uploader::Uploader::new(Arc::new(
-            crate::history::uploader::ProcessRunner::new(home.path().join("no-probe")),
+            crate::history::uploader::ProcessRunner::new(root.join("no-probe")),
         ))),
     );
     account.copilot_dispatch = Arc::new(crate::copilot_dispatch::Registry::with_verifier(
@@ -255,7 +268,7 @@ pub(crate) fn fixture_with(
             account.clone(),
         ))],
         account: Some(account.clone().into_plugin()),
-        sessions: sessions(home.path()),
+        sessions: sessions(&root),
         ..Plugins::default()
     };
     let (core, _) = Core::with_plugins(config, plugins);
