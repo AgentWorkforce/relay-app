@@ -15,6 +15,8 @@ use tokio::sync::mpsc;
 pub(super) enum Event {
     Ready(String, u64),
     Changed(String, u64),
+    /// Local retry of a pending pushed catch-up, never a wire event.
+    Retry(String, u64),
     Closed(String, u64, Option<u16>),
 }
 pub(super) struct Connection {

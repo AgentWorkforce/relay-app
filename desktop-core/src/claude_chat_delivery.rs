@@ -73,8 +73,11 @@ pub trait Destination: Send + Sync {
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct PollReport {
     pub delivered: usize,
+    pub deferred: usize,
     pub uncertain: usize,
     pub refused: usize,
+    /// A selected, still-owned destination failed local readiness; no inbox read.
+    pub destination_unavailable: bool,
     /// Retry only a known, still-undispatched claim when its server lease ends.
     pub retry_at_ms: Option<i64>,
 }
@@ -189,7 +192,11 @@ pub(crate) async fn drain_with_cursors(
         if route_id.is_some_and(|id| id != route.id) {
             continue;
         }
-        if !route.belongs_to(&account) || !still_bound() || !destination.ready(&route).await {
+        if !route.belongs_to(&account) || !still_bound() {
+            continue;
+        }
+        if !destination.ready(&route).await {
+            report.destination_unavailable = true;
             continue;
         }
         let inbox = format!("{base}/{}/deliveries", segment(&route.id));
@@ -264,7 +271,26 @@ pub(crate) async fn drain_with_cursors(
             if claim.get("state").and_then(Value::as_str) != Some("claimed") {
                 return Err(malformed());
             }
-            if !still_bound() || !destination.ready(&route).await {
+            if !still_bound() {
+                continue;
+            }
+            if !destination.ready(&route).await {
+                report.destination_unavailable = true;
+                // This is already a known undispatched receipt, unlike a
+                // route that was unready before any inbox read or claim.
+                if let Some(at) = claim
+                    .get("expiresAt")
+                    .and_then(Value::as_str)
+                    .and_then(agent_relay_node::parse_iso_ms)
+                {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64;
+                    if at <= now + 60_000 {
+                        report.retry_at_ms = Some(report.retry_at_ms.map_or(at, |old| old.min(at)));
+                    }
+                }
                 continue;
             }
             let attempt = with_cursor(
@@ -291,6 +317,13 @@ pub(crate) async fn drain_with_cursors(
                     report.delivered += 1;
                     "delivered"
                 }
+                // Core promises that Retry/Waiting did not arrive and were
+                // not accepted into a provider queue. Release only that
+                // certainty, never Accepted/WaitingForTurn/InDoubt.
+                InjectOutcome::Retry(_) | InjectOutcome::Waiting(_) => {
+                    report.deferred += 1;
+                    "deferred"
+                }
                 // Refused also covers temporary consent/runtime/account changes.
                 // It is not an explicit permanent discard and must not consume
                 // the upstream message. Begin already fenced this attempt: retain
@@ -307,7 +340,7 @@ pub(crate) async fn drain_with_cursors(
             }
             let mut settle = attempt;
             settle["outcome"] = json!(state);
-            post(
+            let settled = post(
                 cloud,
                 &account,
                 generation,
@@ -315,6 +348,22 @@ pub(crate) async fn drain_with_cursors(
                 settle,
             )
             .await?;
+            if state == "deferred" && settled.get("settled").and_then(Value::as_bool) == Some(true)
+            {
+                if let Some(at) = settled
+                    .get("retry_at")
+                    .and_then(Value::as_str)
+                    .and_then(agent_relay_node::parse_iso_ms)
+                {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64;
+                    if at <= now + 60_000 {
+                        report.retry_at_ms = Some(report.retry_at_ms.map_or(at, |old| old.min(at)));
+                    }
+                }
+            }
         }
         cursors.routes.insert(route.id, next);
     }

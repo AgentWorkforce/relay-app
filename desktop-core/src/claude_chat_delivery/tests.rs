@@ -286,16 +286,106 @@ async fn competing_desktop_or_lost_begin_never_authorizes_an_injection() {
 
 #[tokio::test]
 async fn consent_loss_after_claim_never_begins_or_sends() {
-    let cloud = Cloud::new(responses());
+    let mut replies = responses();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    replies[2]["claim"]["expiresAt"] = json!(chrono::DateTime::from_timestamp_millis(now + 30_000)
+        .unwrap()
+        .to_rfc3339());
+    let cloud = Cloud::new(replies);
     let destination = FakeDestination {
         ready_checks: 1,
         ..FakeDestination::delivered()
     };
-    poll_once(cloud.as_ref(), &destination, "desktop")
+    let report = poll_once(cloud.as_ref(), &destination, "desktop")
         .await
         .unwrap();
+    assert!(report.destination_unavailable);
+    assert_eq!(report.retry_at_ms, Some(now + 30_000));
     assert_eq!(destination.calls.load(Ordering::SeqCst), 0);
     assert_eq!(cloud.calls.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_known_deferred_receipt_survives_local_unavailability_then_delivers_without_a_new_message(
+) {
+    let mut replies = responses();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    replies[4] = json!({"settled":true,"retry_at":chrono::DateTime::from_timestamp_millis(now+30_000).unwrap().to_rfc3339()});
+    let cloud = Cloud::new(replies);
+    let mut cursors = Cursors::default();
+    let waiting = FakeDestination {
+        outcome: InjectOutcome::Retry("certainly not sent".into()),
+        ..FakeDestination::delivered()
+    };
+    assert!(drain_with_cursors(
+        cloud.as_ref(),
+        &waiting,
+        "desktop",
+        &mut cursors,
+        Some(ROUTE)
+    )
+    .await
+    .unwrap()
+    .retry_at_ms
+    .is_some());
+    cloud
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(json!({"routes":[route()]})));
+    let unavailable = FakeDestination {
+        ready_checks: 0,
+        ..FakeDestination::delivered()
+    };
+    let before = cloud.calls.lock().unwrap().len();
+    let blocked = drain_with_cursors(
+        cloud.as_ref(),
+        &unavailable,
+        "desktop",
+        &mut cursors,
+        Some(ROUTE),
+    )
+    .await
+    .unwrap();
+    assert!(blocked.destination_unavailable);
+    assert_eq!(
+        cloud.calls.lock().unwrap().len(),
+        before + 1,
+        "only routing metadata, no inbox read"
+    );
+    let mut retry = responses();
+    let fresh = "00000000-0000-0000-0000-000000000006";
+    retry[2]["claim"]["attemptId"] = json!(fresh);
+    cloud
+        .replies
+        .lock()
+        .unwrap()
+        .extend(retry.into_iter().map(Ok));
+    let ready = FakeDestination::delivered();
+    let report = drain_with_cursors(cloud.as_ref(), &ready, "desktop", &mut cursors, Some(ROUTE))
+        .await
+        .unwrap();
+    assert_eq!(report.delivered, 1);
+    assert_eq!(ready.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(report.retry_at_ms, None);
+    let calls = cloud.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .rev()
+            .find(|c| c.1.ends_with("/begin"))
+            .unwrap()
+            .2
+            .as_ref()
+            .unwrap()["attempt_id"],
+        fresh
+    );
 }
 
 #[tokio::test]
@@ -318,10 +408,9 @@ async fn generation_changes_after_inbox_claim_or_begin_stop_the_old_delivery() {
 }
 
 #[tokio::test]
-async fn unconfirmed_or_temporarily_refused_outcomes_stay_uncertain_without_consuming_the_message() {
+async fn unconfirmed_or_refused_outcomes_stay_uncertain_without_consuming_the_message() {
     for outcome in [
         InjectOutcome::InDoubt("timeout".into()),
-        InjectOutcome::Retry("failed".into()),
         InjectOutcome::Accepted("queued".into()),
         InjectOutcome::Refused("consent or destination changed".into()),
         InjectOutcome::Refused("runtime or account changed".into()),
@@ -350,6 +439,45 @@ async fn unconfirmed_or_temporarily_refused_outcomes_stay_uncertain_without_cons
                 .as_ref()
                 .unwrap()["outcome"],
             "uncertain"
+        );
+    }
+}
+
+#[tokio::test]
+async fn certainly_undelivered_retry_and_waiting_outcomes_defer_without_acknowledging() {
+    for outcome in [
+        InjectOutcome::Retry("not sent".into()),
+        InjectOutcome::Waiting("not running".into()),
+    ] {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let mut replies = responses();
+        replies[4] = json!({"settled":true,"acknowledged":false,"acknowledgement":"not_attempted",
+            "retry_at":chrono::DateTime::from_timestamp_millis(now + 30_000).unwrap().to_rfc3339()});
+        let cloud = Cloud::new(replies);
+        let destination = FakeDestination {
+            outcome,
+            ..FakeDestination::delivered()
+        };
+        let report = poll_once(cloud.as_ref(), &destination, "desktop")
+            .await
+            .unwrap();
+        assert_eq!(report.deferred, 1);
+        assert_eq!(report.uncertain, 0);
+        assert_eq!(report.retry_at_ms, Some(now + 30_000));
+        assert_eq!(
+            cloud
+                .calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .2
+                .as_ref()
+                .unwrap()["outcome"],
+            "deferred"
         );
     }
 }
