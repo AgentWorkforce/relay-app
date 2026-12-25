@@ -3,7 +3,7 @@ use super::*;
 
 /// One install's sharing, from its configuration alone.
 pub(super) fn sharing_entry(directory: &Path, config: &Config) -> Value {
-    json!({
+    let mut entry = json!({
         "directory": directory,
         "site_url": config.site_url,
         "account_id": config.account_id,
@@ -12,7 +12,15 @@ pub(super) fn sharing_entry(directory: &Path, config: &Config) -> Value {
         "sharing_unchosen": config.sharing_unchosen,
         "change_pending": directory.join("sharing-change.json").exists(),
         "upgrade_required": false,
-    })
+    });
+    // How a pending change is doing: failed attempts, when it retries, the
+    // last failure's user-facing text, and whether Cloud confirmed it.
+    if let (Some(entry), Value::Object(fields)) =
+        (entry.as_object_mut(), super::pending_change::status_fields(directory))
+    {
+        entry.extend(fields);
+    }
+    entry
 }
 /// An install a newer build set up, in a configuration format this build
 /// does not read: listed by identity, its sharing unknown here.
