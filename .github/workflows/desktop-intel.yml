@@ -1,0 +1,13 @@
+name: Native Intel compatibility
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  intel:
+    uses: ./.github/workflows/desktop-ci.yml
+    with:
+      intel-only: true

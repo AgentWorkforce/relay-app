@@ -24,15 +24,40 @@ repository variable.
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
 Direct Desktop CI runs can override these defaults for trusted checks.
-Changes, Shell scripts, Probe, compatibility gates and snapshot evidence use
+Change detection, compatibility gates and snapshot evidence run on GitHub-hosted
+Ubuntu so they can start while build workers are busy. Shell scripts and Probe use
 `CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
 `CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
 matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
 `CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
 `CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
-and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests. Unset overrides
+and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests.
+`CI_MACOS_CHECKS_X64_RUNNER` selects a pool for all three x64 jobs on
+direct pushes to main and trusted manual runs. Use a shared label so the
+next available disposable guest can take the job. A busy runner is still
+registered, and a label with no online guests will queue. Unset overrides
 fall back to the table above. Fork checks and public source checks stay
-GitHub-hosted. Desktop Release ignores these four overrides.
+GitHub-hosted. Desktop Release ignores these check overrides.
+
+For translated x64 checks, provision Rosetta in each disposable Apple
+silicon guest before adding it to the pool. CI compiles for x86_64, runs
+the Intel XCTest executable explicitly, and verifies the test binaries
+and unsigned app with `lipo`. The two Swift packages currently use XCTest.
+Adding Swift Testing requires an Intel Swift Testing host for those lanes.
+To revert, unset only `CI_MACOS_CHECKS_X64_RUNNER` and start a new run.
+The general x64 runner must be native Intel.
+
+For automatic overflow, set both `CI_MACOS_CHECKS_ARM64_RUNNER` and
+`CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. After a
+successful provider trial, set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
+`blacksmith-6vcpu-macos-15`. The controller reports idle capacity through
+`CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old places
+one selected package or test job on that pool, preferring x64 packaging.
+Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
+or on a rerun, all selected macOS checks use overflow. No running job moves.
+Unset the overflow variable to resume static routing. This only applies to
+direct Desktop CI runs on main pushes or manually dispatched trusted refs.
+The separate fast-path review gate, nightly checks and signing are unchanged.
 
 The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
@@ -124,18 +149,15 @@ lightweight compatibility status jobs run. CI uses [job conditions](https://docs
 to skip build/test jobs rather than the entire workflow, while retaining the
 compatibility runners so expanded required-check names still report.
 
-Release first looks for a passing Desktop CI push run of its exact commit on
-`main` (waiting for one still in progress). With one, it skips the test matrix,
-which `main` already ran on both architectures, builds only the versioned
-Linux cores its packages need, and starts the macOS and Windows builds at
-once. Without one (a tag on a commit `main` never passed, or a failed run), or
-when dispatched with `full-checks`, it runs reusable CI tests for every
-platform and both arm64 and x64 before release packaging begins, regardless of
-changed-path selection, as before. Either way the release's own build jobs then
-package both architectures, and duplicate unsigned CI packages are omitted.
-There is no nightly workflow. The tradeoff is deliberate: macOS x64, Linux
-arm64 and Windows arm64 regressions can pass pull request checks and are caught
-on `main` or by the release's full matrix. The existing completion gate names remain usable by
+Release can reuse positive Desktop CI evidence for the matching source.
+It still runs the macOS Swift and core suites on native Intel hardware.
+Without reusable evidence, or with `full-checks`, it runs the full test
+matrix including native Intel. Packaging overlaps verification. Publication
+requires a successful verification job in either case.
+
+Native Intel compatibility also runs nightly at 02:23 UTC and can be
+dispatched separately. It runs both macOS test suites and the unsigned
+package on Intel. It has no publishing permissions. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
 ordinary source edits may likewise be caught during release packaging. Every
@@ -196,6 +218,11 @@ When Linux integration is selected, it shares one default-feature debug build
 with GTK checks in the same native test job. Ordinary production builds,
 real-core integration and release packaging retain default features.
 `scripts/test_cargo_target_selection.py` guards that target selection.
+
+For Swift tests on the configured heavy runner and shared mini pool,
+rebuild the collector and test host locally. Restoring their combined
+debug and release cache took longer than compiling them on a fresh guest.
+The Swift build cache stays enabled.
 
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding

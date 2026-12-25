@@ -30,6 +30,7 @@ def fixture():
     raw["linux-checks-runner"] = "linux-checks"
     macos = json.loads(raw["macos-matrix"])
     for row in macos:
+        row["swift_runner"] = row["runner"]
         row["core_runner"] = "secondary" if row["arch"] == "arm64" else row["runner"]
     raw["macos-matrix"] = json.dumps(macos)
     run = {
@@ -130,7 +131,7 @@ class ReuseTests(unittest.TestCase):
             self.find()
 
     def test_changed_or_missing_check_runner_never_reuses(self):
-        for field in ("runner", "core_runner", "linux-checks-runner"):
+        for field in ("runner", "swift_runner", "core_runner", "linux-checks-runner"):
             for replacement in ("new-label", None):
                 with self.subTest(field=field, replacement=replacement):
                     proof = copy.deepcopy(self.proof)
