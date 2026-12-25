@@ -17,7 +17,7 @@ pub(super) const FRESH: &str = "7e2b9c41-3d5a-4f6e-8b1c-2a9d0e4f6b13";
 
 /// Core's session discovery listing `FRESH` live, as it does once Cursor's
 /// `beforeSubmitPrompt` hook recorded the conversation, or not at all.
-struct Discovery(bool);
+pub(super) struct Discovery(pub(super) bool);
 
 impl SessionDirectory for Discovery {
     fn sessions(&self) -> Vec<DiscoveredSession> {
@@ -43,7 +43,7 @@ impl SessionDirectory for Discovery {
 /// after `delay`, and anything else is not found. Every request line is
 /// recorded.
 pub(super) struct Relaycast {
-    url: String,
+    pub(super) url: String,
     requests: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -55,7 +55,7 @@ impl Drop for Relaycast {
 }
 
 impl Relaycast {
-    async fn start() -> Relaycast {
+    pub(super) async fn start() -> Relaycast {
         Relaycast::slow(Duration::ZERO).await
     }
 
@@ -122,7 +122,7 @@ impl Relaycast {
         }
     }
 
-    fn registrations(&self) -> usize {
+    pub(super) fn registrations(&self) -> usize {
         self.requests
             .lock()
             .unwrap()
@@ -167,7 +167,7 @@ async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
     (f, relaycast)
 }
 
-fn cursor_registrations(f: &Fixture) -> Vec<Registration> {
+pub(super) fn cursor_registrations(f: &Fixture) -> Vec<Registration> {
     let target = Target::new(SessionKind::CursorCli, FRESH);
     f.core.store.read(|store| {
         store
