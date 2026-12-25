@@ -67,6 +67,53 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
                        Self.hosted)
     }
 
+    func testAResumedCarryOnlyResumesAgentRelaysOwnProducts() throws {
+        let fixture = try ProductTakeoverTests.Fixture()
+        defer { fixture.remove() }
+        XCTAssertEqual(siteTakeover(fixture).pendingInPlace(), [])
+        fixture.os.domains[Self.site, default: [:]][ProductTakeover.inPlacePendingKey] =
+            [Self.hosted, "com.example.worker", "com.agentrelay.desktop.dev"]
+        XCTAssertEqual(siteTakeover(fixture).pendingInPlace(), [Self.hosted],
+                       "a label outside Agent Relay's products and a development build's are never resumed")
+    }
+
+    func testAnUnsignedCopyResumesNothingAnEarlierLaunchLeft() throws {
+        for remembered in [false, true] {
+            let fixture = try ProductTakeoverTests.Fixture()
+            defer { fixture.remove() }
+            // An earlier, signed launch left a carry pending, or remembered
+            // the product, and its core is loaded again from this bundle.
+            runInPlace(fixture)
+            try fixture.data(for: Self.hosted)
+            fixture.os.domains[Self.site, default: [:]][remembered ? ProductTakeover.replacedKey : ProductTakeover.inPlacePendingKey] =
+                [Self.hosted]
+            fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent)
+
+            XCTAssertEqual(siteTakeover(fixture).run(), [])
+            XCTAssertEqual(fixture.os.events, [], "nothing is stopped, moved or retired")
+            XCTAssertTrue(fixture.os.loaded.contains("\(Self.hosted).core"))
+            XCTAssertEqual(try String(contentsOf: fixture.support.appendingPathComponent("\(Self.hosted)/store.json"), encoding: .utf8),
+                           Self.hosted)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.support.appendingPathComponent(Self.site).path))
+        }
+    }
+
+    func testThisAppsSignatureIsCheckedAgainRightBeforeAnythingIsReplaced() throws {
+        let fixture = try ProductTakeoverTests.Fixture()
+        defer { fixture.remove() }
+        runInPlace(fixture)
+        try fixture.data(for: Self.hosted)
+        // Signed while detection runs, not by the time it is acted on.
+        fixture.os.afterVerify = { url in
+            if url == fixture.ownBundle { fixture.os.unsigned.insert(url.lastPathComponent) }
+        }
+
+        XCTAssertEqual(siteTakeover(fixture).run(), [])
+        XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.site)", "Agent Relay.app \(Self.site)"])
+        XCTAssertEqual(fixture.os.events, [], "nothing is stopped, moved or retired")
+        XCTAssertTrue(fixture.os.loaded.contains("\(Self.hosted).core"))
+    }
+
     func testOnlyAgentRelaysOwnProductsCanBeReplacedInPlace() {
         XCTAssertTrue(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop"))
         XCTAssertTrue(ProductTakeover.isAgentRelayProduct("com.agentrelay.desktop.alpha"))
