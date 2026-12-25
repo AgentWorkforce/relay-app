@@ -173,7 +173,7 @@ impl Destination for NativeDestination {
         Box::pin(async move {
             // Consent, runtime and organization are checked after begin, too.
             if !self.ready(route).await {
-                return InjectOutcome::Refused(
+                return InjectOutcome::Retry(
                     "Claude Chat delivery consent or destination changed.".into(),
                 );
             }
@@ -187,7 +187,7 @@ impl Destination for NativeDestination {
                     || core.plugins.cloud.identity_sync_generation() != generation
                     || runtime(&core).is_none()
                 {
-                    return InjectOutcome::Refused(
+                    return InjectOutcome::Retry(
                         "Claude Chat delivery consent or account changed.".into(),
                     );
                 }
@@ -199,6 +199,21 @@ impl Destination for NativeDestination {
             })
         })
     }
+}
+
+fn claim_retry_deadline(
+    report: &PollReport,
+    now_ms: i64,
+    now: tokio::time::Instant,
+) -> Option<tokio::time::Instant> {
+    report
+        .retry_at_ms
+        .map(|at| now + Duration::from_millis((at - now_ms).clamp(0, 60_000) as u64 + 100))
+        .or_else(|| {
+            report
+                .destination_unavailable
+                .then(|| now + Duration::from_secs(30))
+        })
 }
 
 pub(crate) async fn watch(core: Arc<Core>) {
@@ -296,9 +311,10 @@ pub(crate) async fn watch(core: Arc<Core>) {
             _ = tokio::time::sleep_until(claim_at), if claim_due.is_some() => {
                 let id = claim_retries.iter().min_by_key(|(_,at)| **at).map(|(id,_)| id.clone()).unwrap();
                 claim_retries.remove(&id);
-                // This is a retry of a known undispatched receipt at its lease
-                // deadline, never a timer that discovers new inbox messages.
-                Some(super::push::Event::Changed(id, core.plugins.cloud.identity_sync_generation()))
+                // Retain a catch-up already requested by ready/inbox_changed
+                // or a known receipt deadline. While locally unready the pass
+                // reads routing metadata only, never an idle inbox.
+                Some(super::push::Event::Retry(id, core.plugins.cloud.identity_sync_generation()))
             },
             event = local.recv() => {
                 match event {
@@ -324,7 +340,8 @@ pub(crate) async fn watch(core: Arc<Core>) {
         };
         match event {
             super::push::Event::Ready(id, generation)
-            | super::push::Event::Changed(id, generation) => {
+            | super::push::Event::Changed(id, generation)
+            | super::push::Event::Retry(id, generation) => {
                 if !streams.contains_key(&id)
                     || generation != core.plugins.cloud.identity_sync_generation()
                 {
@@ -357,13 +374,11 @@ pub(crate) async fn watch(core: Arc<Core>) {
                             break;
                         }
                     };
-                    if let Some(at) = report.retry_at_ms {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as i64;
-                        let due = Instant::now()
-                            + Duration::from_millis((at - now).clamp(0, 60_000) as u64 + 100);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as i64;
+                    if let Some(due) = claim_retry_deadline(&report, now_ms, Instant::now()) {
                         claim_retries
                             .entry(id.clone())
                             .and_modify(|old| *old = (*old).min(due))
@@ -398,6 +413,31 @@ pub(crate) async fn watch(core: Arc<Core>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_push_catchup_survives_unavailability_and_ends_after_an_empty_pass() {
+        let now = tokio::time::Instant::now();
+        let blocked = PollReport {
+            destination_unavailable: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            claim_retry_deadline(&blocked, 1_000, now),
+            Some(now + Duration::from_secs(30))
+        );
+        assert!(
+            claim_retry_deadline(&PollReport::default(), 1_000, now).is_none(),
+            "a completed/empty catch-up ends retry"
+        );
+        let receipt = PollReport {
+            retry_at_ms: Some(31_000),
+            ..Default::default()
+        };
+        assert_eq!(
+            claim_retry_deadline(&receipt, 1_000, now),
+            Some(now + Duration::from_millis(30_100))
+        );
+    }
 
     #[test]
     fn official_cli_status_must_report_the_exact_signed_in_organization() {
