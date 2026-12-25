@@ -2366,7 +2366,7 @@ private enum SecureStore {
                 return try SessionSummaryState(response: await authorizedCloudCall(path))
             } catch let failure as RelayAPIError {
                 guard let state = SessionSummaryState.afterFailure(status: failure.status, code: failure.code,
-                                                                   requested: kind) else {
+                                                                   message: failure.message, requested: kind) else {
                     kind = .short
                     continue
                 }

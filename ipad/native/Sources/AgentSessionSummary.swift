@@ -41,7 +41,7 @@ enum AgentSessionSummary {
 }
 
 extension SessionOverview {
-    /// Control's short projection has no title. Its text is still a summary;
+    /// A short projection without a title still has displayable summary text;
     /// row titles can independently use the published provider title/objective.
     var hasSummary: Bool { !description.isEmpty }
 }

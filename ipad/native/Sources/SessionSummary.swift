@@ -138,10 +138,13 @@ enum SessionSummaryState: Equatable {
 
     /// What a failed request for `requested` means. Nil: ask for the short
     /// summary instead.
-    static func afterFailure(status: Int?, code: String, requested: SessionSummary.Kind) -> SessionSummaryState? {
+    static func afterFailure(status: Int?, code: String, message: String = "",
+                             requested: SessionSummary.Kind) -> SessionSummaryState? {
         if status == 501, requested == .long,
            code == "summary_kind" || code == "summary_fallback_not_configured" { return nil }
-        if status == 501 || status == 404 { return .hidden }
+        if status == 501 || AgentOverviewState.isMissingFromHistory(status: status, code: code, message: message) {
+            return .hidden
+        }
         return .unavailable
     }
 

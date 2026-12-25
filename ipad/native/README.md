@@ -147,10 +147,11 @@ the microphone chooses an online agent for the existing voice-call flow.
 Alpha 84 reads the recorded short summary with
 `GET /cloud/api/v1/workspaces/:workspace/sessions/:session/summary?source=:source&kind=short`.
 The source comes from the summary catalog or the published harness (Claude Code
-uses `claude`), never an agent name. Control returns a nested `summary` object;
-a ready summary has `status`, `kind`, `summary`, `model`, `builtAt` and `state`.
-It does not return a title, so rows keep their published title and the overview
-shows the recorded text. Empty and unsupported summaries are normal empty states.
+uses `claude`), never an agent name. Control returns `{summary, title}`;
+a ready nested summary has `status`, `kind`, `summary`, `model`, `builtAt` and
+`state`. The title is nullable. When it is absent, rows keep their published
+title and the overview shows the recorded text. Empty and unsupported summaries
+are normal empty states.
 
 Control has no generation POST. Alpha's **Refresh** action re-reads the saved
 projection; generation happens upstream. Production still uses its hosted

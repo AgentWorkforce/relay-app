@@ -78,13 +78,30 @@ final class SessionSummaryTests: XCTestCase {
         }
         XCTAssertEqual(SessionSummaryState.afterFailure(status: 501, code: "summary_unqualified", requested: .long), .hidden)
         XCTAssertEqual(SessionSummaryState.afterFailure(status: 501, code: "summary_unqualified", requested: .short), .hidden)
-        XCTAssertEqual(SessionSummaryState.afterFailure(status: 404, code: "", requested: .long), .hidden)
+        XCTAssertEqual(SessionSummaryState.afterFailure(status: 404, code: "", requested: .long), .unavailable)
         XCTAssertEqual(SessionSummaryState.afterFailure(status: 503, code: "backend_unavailable", requested: .short), .unavailable)
         XCTAssertEqual(SessionSummaryState.afterFailure(status: 500, code: "", requested: .short), .unavailable)
         XCTAssertEqual(SessionSummaryState.afterFailure(status: 400, code: "", requested: .long), .unavailable)
         XCTAssertEqual(SessionSummaryState.afterFailure(status: nil, code: "", requested: .long), .unavailable)
         XCTAssertTrue(SessionSummaryState.retriesAutomatically(status: 503))
         XCTAssertFalse(SessionSummaryState.retriesAutomatically(status: 500))
+    }
+
+    func testRouteAndGeneric404KeepSecondarySummaryRetryableWithoutFreshCache() throws {
+        let now = Date()
+        for kind in [SessionSummary.Kind.short, .long] {
+            for (code, message) in [("", ""), ("not_found", ""), ("workspace_not_found", ""),
+                                     ("", "Route not found"), ("not_found", "Route not found"),
+                                     ("session_not_found", "Route not found")] {
+                let state = try XCTUnwrap(SessionSummaryState.afterFailure(status: 404, code: code,
+                    message: message, requested: kind))
+                XCTAssertEqual(state, .unavailable, "\(kind) \(code) \(message)")
+                XCTAssertFalse(SessionSummaryCacheEntry(state: state, revision: "r1", fetchedAt: now)
+                    .isFresh(revision: "r1", now: now))
+            }
+            XCTAssertEqual(SessionSummaryState.afterFailure(status: 404, code: "session_not_found",
+                message: "Session not found", requested: kind), .hidden)
+        }
     }
 
     func testRequestPathCarriesWorkspaceSourceAndKindOnly() throws {

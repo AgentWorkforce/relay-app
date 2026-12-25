@@ -109,6 +109,45 @@ private final class SummaryContractURLProtocol: URLProtocol {
         XCTAssertEqual(SummaryContractURLProtocol.requests.count, 1)
         if let request = SummaryContractURLProtocol.requests.first { assertControlGET(request) }
     }
+    private func makeSessionSummaryClient() throws -> RelayClient {
+        let client = makeClient()
+        client.noteSummarySearchResult(try XCTUnwrap(SummarySearchResult([
+            "sessionId": agent.sessionID, "source": "claude", "summary": "Recorded summary",
+            "sessionURL": "https://agentrelay.com/sessions/summary-session",
+        ])))
+        return client
+    }
+    func testSecondaryRoute404KeepsRetryAndRefetchesWithoutWaitingForCacheExpiry() async throws {
+        guard RelaySite.current == .staging else { throw XCTSkip("Control transport applies to the Alpha scheme") }
+        for code in ["not_found", "", "session_not_found"] {
+            let client = try makeSessionSummaryClient()
+            SummaryContractURLProtocol.requests = []
+            SummaryContractURLProtocol.status = 404
+            SummaryContractURLProtocol.body = ["error": code, "message": "Route not found"]
+            await client.loadSessionSummary(for: agent)
+            XCTAssertEqual(client.sessionSummaryState(for: agent.sessionID), .unavailable, code)
+            XCTAssertEqual(SummaryContractURLProtocol.requests.count, 1)
+
+            SummaryContractURLProtocol.status = 200
+            SummaryContractURLProtocol.body = AgentSessionSummaryTests.ready
+            // A normal load must retry immediately, even without force or a new revision.
+            await client.loadSessionSummary(for: agent)
+            XCTAssertEqual(SummaryContractURLProtocol.requests.count, 2)
+            XCTAssertEqual(client.sessionSummaryState(for: agent.sessionID),
+                           .ready(text: "Fixed session summaries.", isShort: true))
+            for request in SummaryContractURLProtocol.requests { assertControlGET(request) }
+        }
+    }
+    func testSecondaryExplicitMissingSession404HidesAndCachesTheSection() async throws {
+        guard RelaySite.current == .staging else { throw XCTSkip("Control transport applies to the Alpha scheme") }
+        let client = try makeSessionSummaryClient()
+        SummaryContractURLProtocol.status = 404
+        SummaryContractURLProtocol.body = ["error": "session_not_found", "message": "Session not found"]
+        await client.loadSessionSummary(for: agent)
+        XCTAssertEqual(client.sessionSummaryState(for: agent.sessionID), .hidden)
+        await client.loadSessionSummary(for: agent)
+        XCTAssertEqual(SummaryContractURLProtocol.requests.count, 1)
+    }
     func testRoute404ClearsStaleMissingSessionStateAndKeepsRefreshAvailable() async throws {
         guard RelaySite.current == .staging else { throw XCTSkip("Control transport applies to the Alpha scheme") }
         let client = makeClient()
