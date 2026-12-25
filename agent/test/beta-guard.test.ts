@@ -18,6 +18,9 @@ assert.ok(start > 0 && guardFn.length > 100, "release.sh defines beta_guard");
 interface Worker {
   betaGuardViolations(commits: Array<{ sha: string; message: string }>, doc: string): Array<{ sha: string; subject: string; key: string }>;
   trailerValues(message: string, key: string): string[];
+  addsChangelogNote(patch: string): boolean;
+  undeclaredNoteCommits(commits: Array<{ sha: string; message: string; ruled: boolean; addsNote: boolean }>): Array<{ sha: string; subject: string }>;
+  DECLARE_SECTION: string;
 }
 const worker = await import(new URL("../../flows/lib/release-worker.mjs", import.meta.url).href) as Worker;
 
@@ -69,6 +72,16 @@ class Repo {
     const parts = log.split("\0");
     for (let i = 0; i + 1 < parts.length; i += 2) commits.push({ sha: parts[i]!.trim(), message: parts[i + 1]! });
     return worker.betaGuardViolations(commits, this.git("show", `${sha}:docs/beta-features.md`));
+  }
+  /** The Cloud copy of the declare rule, given what the API would return for the same range. */
+  cloudNotes(base: string, sha = this.git("rev-parse", "HEAD")) {
+    const commits = this.git("rev-list", "--topo-order", `${base}..${sha}`).split("\n").filter(Boolean).map((c) => ({
+      sha: c,
+      message: this.git("log", "-1", "--format=%B", c),
+      ruled: this.git("show", `${c}:docs/beta-features.md`).split("\n").includes(worker.DECLARE_SECTION),
+      addsNote: worker.addsChangelogNote(this.git("diff", "-U0", `${c}^`, c, "--", "CHANGELOG.md")),
+    }));
+    return worker.undeclaredNoteCommits(commits).map((v) => v.sha);
   }
   done() { rmSync(this.dir, { recursive: true, force: true }); }
 }
@@ -176,6 +189,59 @@ test("with no stable tag below the source, the last 1000 commits are checked", (
   const o = r.guard("stable");
   assert.equal(o.status, 1, o.out);
   assert.match(o.out, /last 1000 commits/);
+}));
+
+const ruledDoc = `${doc()}\n## Declaring every change\n\nThe rule.\n`;
+const log = (...bullets: string[]) => `# Changelog\n\n## Unreleased\n\n${bullets.map((b) => `- ${b}\n`).join("")}\n## v2026.12.1\n\n- Old note.\n`;
+
+test("a changelog note with no channel refuses stable; Stable: yes, Beta-only and a later Stable: <sha> declare it", () => withRepo((r) => {
+  r.commit("Start the rule", { "docs/beta-features.md": ruledDoc, "CHANGELOG.md": log() });
+  r.tag("released-v2026.12.1");
+  const bad = r.commit("Add a thing", { "CHANGELOG.md": log("A thing.") });
+  r.commit(trailer("Add another", "Stable: yes"), { "CHANGELOG.md": log("A thing.", "Another.") });
+  r.commit(trailer("Add beta work", "Beta-only: skip-call"), { "CHANGELOG.md": log("A thing.", "Another.", "Beta work."), "docs/beta-features.md": ruledDoc.replace("|---|---|---|\n", "|---|---|---|\n| `skip-call` | Call | Nothing |\n") });
+  r.commit("No note at all");
+  let o = r.guard("stable");
+  assert.equal(o.status, 1, o.out);
+  assert.match(o.out, /without saying which channel/);
+  assert.ok(o.out.includes(bad.slice(0, 12)) && o.out.includes("Add a thing"), o.out);
+  assert.doesNotMatch(o.out, /Add another|Add beta work|No note at all/);
+  assert.deepEqual(r.cloudNotes("released-v2026.12.1"), [bad]);
+  assert.equal(r.guard("beta").status, 0);
+  r.commit(trailer("Declare the thing", `Stable: ${bad.slice(0, 12)}`));
+  o = r.guard("stable");
+  assert.equal(o.status, 0, o.out);
+  assert.match(o.out, /no undeclared changelog note/);
+  assert.deepEqual(r.cloudNotes("released-v2026.12.1"), []);
+}));
+
+test("commits from before the rule, moved bullets and reverted commits need no declaration", () => withRepo((r) => {
+  r.commit("Before the rule", { "CHANGELOG.md": log() });
+  r.tag("released-v2026.12.1");
+  r.commit("Old undeclared note", { "CHANGELOG.md": log("Old way.") });
+  r.commit("Start the rule", { "docs/beta-features.md": ruledDoc });
+  // The promoted changelog: the released bullet moves under its version heading.
+  r.commit("Promote the changelog", { "CHANGELOG.md": "# Changelog\n\n## Unreleased\n\n## v2026.12.2\n\n- Old way.\n\n## v2026.12.1\n\n- Old note.\n" });
+  let o = r.guard("stable");
+  assert.equal(o.status, 0, o.out);
+  assert.deepEqual(r.cloudNotes("released-v2026.12.1"), []);
+  const bad = r.commit("New undeclared note", { "CHANGELOG.md": "# Changelog\n\n## Unreleased\n\n- New way.\n\n## v2026.12.2\n\n- Old way.\n\n## v2026.12.1\n\n- Old note.\n" });
+  o = r.guard("stable");
+  assert.equal(o.status, 1, o.out);
+  assert.doesNotMatch(o.out, /Old undeclared note|Promote the changelog/);
+  assert.deepEqual(r.cloudNotes("released-v2026.12.1"), [bad]);
+  r.git("revert", "--no-edit", "HEAD");
+  o = r.guard("stable");
+  assert.equal(o.status, 0, o.out);
+  assert.deepEqual(r.cloudNotes("released-v2026.12.1"), []);
+}));
+
+test("a source without the rule section is not held to it", () => withRepo((r) => {
+  r.commit("Before the rule", { "CHANGELOG.md": log() });
+  r.tag("released-v2026.12.1");
+  r.commit("Undeclared note", { "CHANGELOG.md": log("A thing.") });
+  const o = r.guard("stable");
+  assert.equal(o.status, 0, o.out);
 }));
 
 test("the Cloud copy reads trailers as git does", () => {
