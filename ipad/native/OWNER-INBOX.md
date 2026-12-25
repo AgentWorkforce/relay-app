@@ -20,7 +20,9 @@ Native Owner Inbox authority requires a redemption carrying
 `client_kind: "ios_native"` and a valid `workspace_id`. Persist that workspace with the credentials; a different
 `whoami.currentWorkspace` must not replace it. Refresh keeps the original grant
 workspace. Every successful credential rotation immediately discards prepared
-cards, including late preparation responses. Reload and prepare a fresh card.
+cards, including late preparation responses. The app reloads and, for a decision
+not confirmed yet, prepares a fresh card if the request's digest is unchanged. A
+confirmation already sent is only read back, never sent again.
 Older saved messaging sessions may reconnect, but carry no owner authority.
 During staging rollout, a newly redeemed generic device grant can also finish
 messaging sign-in. It clears all native grant markers and cannot call the owner
@@ -102,8 +104,10 @@ actions do the same. All of them, and the request sheet, call
 
 The row leaves at once. Undo discards the prepared card, so nothing is sent. The
 next decision ends the earlier one's window and sends it. Moving to another page
-does not stop a held decision. Leaving the app or renewing the sign-in does: the
-request returns with a notice that the decision was not sent.
+does not stop a held decision. Leaving the app ends Undo and sends it at once, in a
+short background task. A notification or Control Center over the app changes
+nothing. Renewing the access token keeps the decision. Switching account or
+workspace drops it, and a notice says it was not sent.
 
 **There is no second confirmation step.** The swipe, button tap, choice or
 Submit is the person's decision, for every request, merges, deploys and
@@ -159,9 +163,9 @@ bidirectional characters exposed. Questions and notes preserve paragraph breaks,
 including defensive decoding of literal `\u{000A}` / `\n` separators. Cards use
 a short headline and regular body text; canonical targets and decision fields
 retain their exact representation. Agent-provided card URLs are not opened.
-Reusable legacy approvals cannot be approved. Backgrounding, dismissal, Undo,
-account/workspace changes and credential refresh discard capabilities. Tokens
-remain in memory and never enter notifications, logs, storage or agent messages.
+Reusable legacy approvals cannot be approved. Backgrounding (once a decision on
+its way is sent), dismissal, Undo, account/workspace changes and credential refresh
+discard capabilities. Tokens remain in memory and never enter notifications, logs, storage or agent messages.
 
 ## Push
 

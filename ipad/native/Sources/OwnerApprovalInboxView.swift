@@ -101,16 +101,16 @@ struct OwnerApprovalInboxView: View {
                 }
             }.animation(.easeInOut(duration: 0.16), value: inbox.held?.id)
         }
-        .refreshable { await inbox.load() }
+        // Its own task: SwiftUI may cancel the pull's when the list it is attached to changes.
+        .refreshable { await Task { await inbox.load() }.value }
         .task { await inbox.load() }
         .sheet(item: $why, onDismiss: openPending) { item in
             OwnerWhyView(item: item, routes: routes) { opening = $0; why = nil }
         }
         .onChange(of: scenePhase) { _, phase in
             // A passing alert leaves a typed reply alone; leaving the app closes it.
+            // AlphaInboxHost sends what was decided and clears the list.
             if phase == .background { why = nil }
-            if phase != .active { inbox.reset() }
-            else { Task { await inbox.load() } }
         }
         // Finding Undo takes longer by ear than by eye.
         .onChange(of: voiceOver, initial: true) { _, on in inbox.undoWindow = Self.undoWindow(voiceOver: on) }

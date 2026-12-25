@@ -915,14 +915,18 @@ private enum SecureStore {
     /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
     private var ownerApprovalConfirmationScope: String?
     private var ownerApprovalCredentialGeneration = 0
+    private var ownerApprovalOwnerGeneration = 0
     private let ownerApprovalScopeSubject = PassthroughSubject<String, Never>()
     var approvalScope: String { "\(cloudWorkspaceID ?? "signed-out")|\(sessionGeneration)|\(ownerApprovalCredentialGeneration)" }
+    var approvalOwner: String { "\(cloudWorkspaceID ?? "signed-out")|\(sessionGeneration)|\(ownerApprovalOwnerGeneration)" }
     var approvalScopeUpdates: AnyPublisher<String, Never> {
         ownerApprovalScopeSubject.eraseToAnyPublisher()
     }
-    private func invalidateOwnerApprovalCards() {
+    /// `renewed`: the same sign-in got a new access token. Everything else may be another owner.
+    private func invalidateOwnerApprovalCards(renewed: Bool = false) {
         ownerApprovalConfirmationScope = nil
         ownerApprovalCredentialGeneration += 1
+        if !renewed { ownerApprovalOwnerGeneration += 1 }
         ownerApprovalScopeSubject.send(approvalScope)
     }
     var ownerApprovalService: any OwnerApprovalServing {
@@ -963,14 +967,19 @@ private enum SecureStore {
             catch { throw OwnerApprovalFailure.invalidResponse }
         } catch let failure as RelayAPIError {
             // Never surface server content or a capability in notices or diagnostics.
+            // Control's policy refusals are also 403s, but signing in again can't help them.
+            if failure.status == 403, ["not_enabled", "out_of_scope"].contains(failure.code) {
+                throw OwnerApprovalFailure.refusedByPolicy
+            }
             throw OwnerApprovalFailure.http(failure.status ?? 503)
         }
     }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
-        ownerApprovalConfirmationScope = nil
+        // The last answer stands until a new one arrives. Clearing it first meant a refresh
+        // SwiftUI cancelled left cards on screen whose approvals were all refused here.
         let response = try await ownerApprovalCall(OwnerApprovalEnvelope.self,
                                                    path: ownerApprovalPath() + "?inbox_version=1&limit=100")
-        if response.supportsConfirmation { ownerApprovalConfirmationScope = approvalScope }
+        ownerApprovalConfirmationScope = response.supportsConfirmation ? approvalScope : nil
         return response
     }
     func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
@@ -1041,7 +1050,7 @@ private enum SecureStore {
             guard !access.isEmpty, !nextRefresh.isEmpty else {
                 throw RelayAPIError(message: "Cloud did not renew the summary credential")
             }
-            invalidateOwnerApprovalCards()
+            invalidateOwnerApprovalCards(renewed: true)
             SecureStore.write(nextRefresh, for: "cloudRefreshToken")
             SecureStore.write(access, for: "cloudAccessToken")
             SecureStore.write(string(result["accessTokenExpiresAt"]), for: "cloudAccessExpiresAt")

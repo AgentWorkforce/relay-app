@@ -541,7 +541,9 @@ struct RelayWorkspaceView: View {
                     }
                 }
             }
-        }.id(client.approvalScope)
+        // Not `approvalScope`: that changes whenever the access token renews, and a new Inbox
+        // would forget a decision that is still on its way.
+        }.id(client.approvalOwner)
             .task {
                 #if DEBUG
                 if OwnerApprovalFixture.enabled, ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerPush"),

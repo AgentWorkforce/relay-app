@@ -39,6 +39,18 @@ import Combine
     }
     private final class Service: OwnerApprovalServing {
         var approvalScope = "owner-one|workspace-one|session-one"
+        /// Set to keep the same owner while `approvalScope` changes, as a renewed credential does.
+        var stableOwner: String?
+        var approvalOwner: String { stableOwner ?? approvalScope }
+        var loads = 0
+        var whilePreparing: () -> Void = {}
+        /// Confirm as Control does: the row leaves the list even when the answer never arrives.
+        var settled: Set<String> = []
+        var cardLifetime: TimeInterval = 299
+        func renewCredential() {
+            approvalScope += "|renewed"
+            scopeUpdates.send(approvalScope)
+        }
         let scopeUpdates = PassthroughSubject<String, Never>()
         var approvalScopeUpdates: AnyPublisher<String, Never> { scopeUpdates.eraseToAnyPublisher() }
         var item: OwnerApprovalRequest
@@ -61,8 +73,9 @@ import Combine
         var lastChoiceIDs: [String]?
         init(item: OwnerApprovalRequest) { self.item = item }
         func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
+            loads += 1
             let first = OwnerApprovalTests.envelope(item, capable: capable)
-            return .init(items: first.items + others, truncated: first.truncated, capabilities: first.capabilities)
+            return .init(items: (first.items + others).filter { !settled.contains($0.id) }, truncated: first.truncated, capabilities: first.capabilities)
         }
         func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
             reads += 1
@@ -76,13 +89,16 @@ import Combine
             lastChoiceIDs = choiceIDs
             let ordered = OwnerApprovalWire.ordered(choiceIDs, in: item)
             if pausePrepare { await withCheckedContinuation { prepareContinuation = $0 } }
+            let scope = approvalScope
+            whilePreparing()
+            guard scope == approvalScope else { throw CancellationError() }
             if let prepareFailure { throw prepareFailure }
             // As Control's prepare answers a structured answer: choice_ids (none for words
             // alone), choice_id as the first of them, and the words as `other`.
             let structured = decision == .answer && item.structuredChoices != nil
             let other = structured ? answer : nil
             return .init(confirmation_id: "icf_" + String(repeating: "d", count: 32),
-                         confirmation_token: String(repeating: "e", count: 64), expires_at: .now.addingTimeInterval(299),
+                         confirmation_token: String(repeating: "e", count: 64), expires_at: .now.addingTimeInterval(cardLifetime),
                          decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceIDs: ordered,
                                                                                                  other: other, structured: structured),
                          request: item, choice_id: ordered?.first, choice_ids: structured ? ordered ?? [] : ordered, other: other)
@@ -90,6 +106,7 @@ import Combine
         func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
             confirmations += 1
             confirmed.append(card.request.id)
+            let scope = approvalScope
             whileConfirming()
             let status = card.decision == .approve ? "approved" : card.decision == .deny ? "denied" : "answered"
             if terminalOnFailure || confirmFailure == nil {
@@ -104,6 +121,8 @@ import Combine
                 item = try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: payload)
             }
             if let confirmFailure { throw confirmFailure }
+            settled.insert(card.request.id)
+            guard scope == approvalScope else { throw CancellationError() }
             return item
         }
     }
@@ -862,7 +881,7 @@ import Combine
         XCTAssertNotNil(inbox.notice)
         XCTAssertEqual(service.confirmations, 0)
     }
-    func testLeavingTheAppDropsTheHeldDecisionAndSaysSo() async throws {
+    func testAResetDropsTheHeldDecisionAndSaysSo() async throws {
         let service = Service(item: try Self.routine())
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
         await inbox.load()
@@ -875,7 +894,7 @@ import Combine
         XCTAssertEqual(inbox.waiting.count, 1)
         XCTAssertEqual(inbox.notice, "Your last decision wasn't sent. Review it and decide again.")
     }
-    func testCredentialRotationDuringTheWindowReloadsAndSaysSo() async throws {
+    func testAnotherOwnerDuringTheWindowDropsTheDecisionAndSaysSo() async throws {
         let service = Service(item: try Self.routine())
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
         await inbox.load()
@@ -887,5 +906,178 @@ import Combine
         await until { inbox.waiting.count == 1 }
         XCTAssertEqual(service.confirmations, 0)
         XCTAssertNotNil(inbox.notice)
+    }
+
+    // MARK: Build 82: approved cards that came back
+
+    // Approve, then leave the app inside the Undo window: the decision was dropped unsent.
+    func testLeavingTheAppSendsTheHeldDecision() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .seconds(30))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        await inbox.leave()
+        await swipe.value
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.items.isEmpty, "The list is still forgotten in the background")
+        await inbox.resume()
+        XCTAssertTrue(inbox.waiting.isEmpty, "The approved card stays gone")
+        XCTAssertNil(inbox.notice)
+    }
+    func testLeavingWhileTheCardIsBeingPreparedStillSendsEveryDecision() async throws {
+        let first = try Self.routine("apq_firstrequest"), second = try Self.routine("apq_secondrequest")
+        let service = Service(item: first)
+        service.others = [second]
+        service.pausePrepare = true
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .seconds(30))
+        await inbox.load()
+        let one = Task { await inbox.decide(first, decision: .approve) }
+        await until { service.prepareContinuation != nil }
+        service.pausePrepare = false
+        let two = Task { await inbox.decide(second, decision: .approve) }
+        await until { inbox.held?.item.id == second.id }
+        let leave = Task { await inbox.leave() }
+        await until { inbox.held == nil }
+        // Back before it finished: a refresh must wait for both decisions.
+        let back = Task { await inbox.resume() }
+        service.prepareContinuation?.resume()
+        await one.value; await two.value; await leave.value; await back.value
+        XCTAssertEqual(service.confirmed, [first.id, second.id])
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertTrue(inbox.canDecide)
+    }
+    func testAFailedSendAfterLeavingReturnsTheCardAndSaysSo() async throws {
+        let service = Service(item: try Self.routine())
+        service.confirmFailure = .http(409)
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .seconds(30))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        await inbox.leave()
+        await swipe.value
+        await inbox.resume()
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertEqual(inbox.notice, "Your last decision wasn't sent. Review it and decide again.")
+    }
+    // The access token renewing for any reason dropped the decision without a word.
+    func testCredentialRenewalInTheWindowPreparesAFreshCardAndSends() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        service.renewCredential()
+        XCTAssertNil(inbox.review, "The card of the old credential is void at once")
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        await swipe.value
+        XCTAssertEqual(service.preparations, 2)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertEqual(inbox.done.map(\.status), ["approved"])
+    }
+    func testCredentialRenewalWhilePreparingStillSends() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        service.whilePreparing = { [unowned service] in
+            if service.preparations == 1 { service.renewCredential() }
+        }
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertEqual(service.preparations, 2)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+    }
+    func testCredentialRenewalWhileConfirmingReadsTheResultAndNeverResends() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        service.whileConfirming = { service.renewCredential() }
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertEqual(inbox.done.map(\.status), ["approved"])
+    }
+    func testUndoAfterACredentialRenewalSendsNothing() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        service.renewCredential()
+        inbox.undo()
+        await swipe.value
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertEqual(inbox.waiting.count, 1)
+    }
+    func testARequestThatChangedDuringARenewalIsNotSent() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        service.item = try Self.item(overrides: ["action_digest": String(repeating: "a", count: 64)])
+        service.renewCredential()
+        await swipe.value
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertEqual(inbox.notice, "This request changed. Review it and decide again.")
+    }
+    func testCredentialRenewalWithNothingDecidedKeepsTheListAndReloads() async throws {
+        let service = Service(item: try Self.routine())
+        service.stableOwner = "owner"
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        service.renewCredential()
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertTrue(inbox.canDecide)
+        await until { service.loads == 2 && !inbox.busy }
+        XCTAssertEqual(inbox.waiting.count, 1)
+    }
+    func testDecisionsLeaveTheListForEveryCardKindAndStayGoneAfterARefresh() async throws {
+        let cards: [(OwnerApprovalRequest, OwnerApprovalDecision, String?, [String]?)] = [
+            (try Self.item(), .approve, nil, nil),
+            (try Self.item(), .deny, nil, nil),
+            (try Self.item(question: true), .answer, "Tuesday", nil),
+            (try Self.item(question: true, overrides: ["choices": [["id": "a", "label": "A"], ["id": "b", "label": "B"]]]), .answer, nil, ["b"])
+        ]
+        for (item, decision, answer, picked) in cards {
+            let service = Service(item: item)
+            service.cardLifetime = 300
+            let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+            await inbox.load()
+            await inbox.decide(item, decision: decision, answer: answer, choiceIDs: picked)
+            XCTAssertEqual(service.confirmations, 1)
+            XCTAssertTrue(inbox.waiting.isEmpty)
+            await inbox.load()
+            XCTAssertTrue(inbox.waiting.isEmpty)
+        }
+    }
+    // Control issues 300-second cards by its clock. A phone a second behind refused them all.
+    func testAFullLengthCardIsAcceptedWhenThePhoneClockRunsBehind() throws {
+        let item = try Self.item()
+        let server = Date.now
+        let card = OwnerApprovalConfirmation(confirmation_id: "icf_" + String(repeating: "d", count: 32),
+            confirmation_token: String(repeating: "e", count: 64), expires_at: server.addingTimeInterval(300),
+            decision: .approve, action_digest: Self.digest, request: item)
+        for behind in [0, 0.2, 2, 120] as [TimeInterval] {
+            XCTAssertTrue(card.validates(for: item, decision: .approve, answer: nil, now: server.addingTimeInterval(-behind)), "\(behind)")
+        }
+        XCTAssertFalse(card.validates(for: item, decision: .approve, answer: nil, now: server.addingTimeInterval(-301)))
+    }
+    func testAPolicyRefusalKeepsTheCardAndDoesNotAskToSignIn() async throws {
+        let service = Service(item: try Self.routine())
+        service.confirmFailure = .refusedByPolicy
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertEqual(inbox.notice, OwnerApprovalFailure.refusedByPolicy.localizedDescription)
     }
 }

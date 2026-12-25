@@ -228,6 +228,19 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(element(app, "Owner done apq_fixtureapproval").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Queue approval"].exists, "The only approvable card was sent")
     }
+    // Build 82: leaving the app inside the Undo window dropped the approval, and the card came back.
+    func testLeavingTheAppRightAfterApprovingStillSendsIt() throws {
+        let app = try open(undo: 60)
+        swipe(app, approve: true)
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(element(app, "Inbox updated time").waitForExistence(timeout: 10))
+        report(app, contains: "prepares=1 confirms=1")
+        XCTAssertTrue(element(app, "Owner request apq_fixtureapproval").waitForNonExistence(timeout: 5))
+        attach(app, "approved-then-left")
+    }
     func testPeekShowsBothSidesWithoutDeciding() throws {
         // The peek is over before the app is idle, so photograph it from another thread.
         let taken = expectation(description: "peek")

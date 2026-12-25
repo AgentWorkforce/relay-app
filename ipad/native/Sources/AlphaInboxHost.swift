@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The drawer and Inbox share one canonical read, scoped to this account session.
 struct AlphaInboxHost<Content: View>: View {
@@ -20,8 +21,14 @@ struct AlphaInboxHost<Content: View>: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active { inbox.reset() }
-                else { Task { await refresh() } }
+                // A notification or Control Center only makes the app inactive; nothing changes.
+                switch phase {
+                case .background:
+                    let time = BackgroundTime()
+                    Task { await inbox.leave(); time.end() }
+                case .active: Task { await inbox.resume() }
+                default: break
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: RelayPushState.notificationArrived)) { _ in
                 Task { await refresh() }
@@ -31,5 +38,20 @@ struct AlphaInboxHost<Content: View>: View {
     private func refresh() async {
         guard scenePhase == .active, inbox.review == nil, !Task.isCancelled else { return }
         await inbox.load()
+    }
+}
+
+/// Keeps the app running long enough to finish sending a decision after it is left.
+@MainActor private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Owner Inbox decision") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

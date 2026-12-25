@@ -18,6 +18,7 @@ final class RepairCloudURLProtocol: URLProtocol {
         return nativeDeviceGrant ? (nativeBootstrapDenied ? "owner-inbox:access" : device + " owner-inbox:access") : device
     }
     static var pushFailuresRemaining = 0
+    static var inboxConfirms = false
     static var badVerificationLink = false
     static var requests: [URLRequest] = []
 
@@ -46,7 +47,8 @@ final class RepairCloudURLProtocol: URLProtocol {
             body = token
 
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/delegates/inbox":
-            body = ["items": [], "truncated": false]
+            body = Self.inboxConfirms ? ["items": [], "truncated": false, "capabilities": ["owner_confirmation_v1":
+                ["version": 1, "human_client_only": true, "max_age_seconds": 300]]] : ["items": [], "truncated": false]
         case "/cloud/api/v1/auth/token/refresh":
             body = ["accessToken": "access-fixture-refreshed", "refreshToken": "refresh-fixture-rotated",
                     "scope": Self.tokenScope, "accessTokenExpiresAt": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
@@ -269,6 +271,46 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertTrue(client.paired)
         XCTAssertEqual(client.signInFailures, 0)
         XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
+    }
+
+    private func nativeInboxClient() async -> RelayClient {
+        RepairCloudURLProtocol.nativeDeviceGrant = true
+        RepairCloudURLProtocol.inboxConfirms = true
+        addTeardownBlock { RepairCloudURLProtocol.inboxConfirms = false }
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)), for: "cloudAccessExpiresAt")
+        writeSecure("ios_native", for: "cloudClientKind")
+        writeSecure(RepairCloudURLProtocol.workspaceID, for: "cloudGrantWorkspaceID")
+        let client = RelayClient()
+        await client.resumePendingSignIn()
+        XCTAssertTrue(client.paired)
+        return client
+    }
+    func testRenewingTheAccessTokenVoidsCardsButKeepsTheOwner() async throws {
+        let client = await nativeInboxClient()
+        let scope = client.approvalScope, owner = client.approvalOwner
+        writeSecure(ISO8601DateFormatter().string(from: Date().addingTimeInterval(10)), for: "cloudAccessExpiresAt")
+        _ = try? await client.loadApprovalInbox()
+        XCTAssertEqual(readSecure("cloudAccessToken"), "access-fixture-refreshed")
+        XCTAssertNotEqual(client.approvalScope, scope)
+        XCTAssertEqual(client.approvalOwner, owner)
+        client.advanceSessionGeneration()
+        XCTAssertNotEqual(client.approvalOwner, owner)
+    }
+    func testACancelledRefreshDoesNotBlockTheNextDecision() async throws {
+        let client = await nativeInboxClient()
+        _ = try await client.loadApprovalInbox()
+        let refresh = Task { try await client.loadApprovalInbox() }
+        refresh.cancel()
+        _ = try? await refresh.value
+        let stamp = ISO8601DateFormatter()
+        let item = try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: [
+            "kind": "approval", "request_id": "apq_testapproval", "status": "pending", "requester": ["agent_id": "a", "name": "planner"],
+            "created_at": stamp.string(from: .now), "action_digest": String(repeating: "b", count: 64), "single_use": true,
+            "actions": [["class": "merge", "target": "demo/repo#12"]]])
+        do { _ = try await client.prepareApproval(item, decision: .approve, answer: nil, choiceIDs: nil); XCTFail("The fixture has no such route") }
+        catch OwnerApprovalFailure.http(let status) { XCTAssertEqual(status, 404, "The request reached the server") }
     }
 
     func testFreshNativeExchangeCannotDowngradeToLegacyMessaging() async throws {
