@@ -128,6 +128,14 @@ enum SessionSummaryState: Equatable {
         }
     }
 
+    init(response: JSONObject) throws {
+        if let summary = response["summary"] as? JSONObject, summary["status"] as? String == "unsupported" {
+            self = .hidden
+        } else {
+            self.init(try SessionSummary(response))
+        }
+    }
+
     /// What a failed request for `requested` means. Nil: ask for the short
     /// summary instead.
     static func afterFailure(status: Int?, code: String, requested: SessionSummary.Kind) -> SessionSummaryState? {

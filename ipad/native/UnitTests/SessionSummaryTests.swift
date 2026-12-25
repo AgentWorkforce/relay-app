@@ -50,6 +50,11 @@ final class SessionSummaryTests: XCTestCase {
         }
     }
 
+    func testUnsupportedRecordedSummaryHidesTheSecondarySection() throws {
+        XCTAssertEqual(try SessionSummaryState(response: ["summary": ["status": "unsupported"]]), .hidden)
+        XCTAssertThrowsError(try SessionSummaryState(response: ["summary": ["status": "invalid"]]))
+    }
+
     func testTheInnerSummaryObjectIsParsedStrictly() {
         let rejected: [JSONObject] = [
             [:],

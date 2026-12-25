@@ -2208,7 +2208,7 @@ private enum SecureStore {
         guard let workspaceID = cloudWorkspaceID,
               let path = AgentSessionSummary.path(workspaceID: workspaceID, sessionID: sessionID,
                                                    source: source, site: .current) else {
-            throw RelayAPIError(message: "The session summary needs a workspace and a published session source. Refresh and try again.")
+            throw RelayAPIError(message: "This session has no linked summary yet. Refresh and try again.")
         }
         return path
     }
@@ -2363,7 +2363,7 @@ private enum SecureStore {
             guard let path = SessionSummaryRequest.path(sessionID: id, workspaceID: workspaceID,
                                                         source: source, kind: kind) else { return .hidden }
             do {
-                return SessionSummaryState(try SessionSummary(try await authorizedCloudCall(path)))
+                return try SessionSummaryState(response: await authorizedCloudCall(path))
             } catch let failure as RelayAPIError {
                 guard let state = SessionSummaryState.afterFailure(status: failure.status, code: failure.code,
                                                                    requested: kind) else {
