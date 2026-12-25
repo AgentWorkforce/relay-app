@@ -142,6 +142,23 @@ composer. They require choosing an agent; there is no automatic cross-agent
 orchestration service in this candidate. The plus button opens agent creation;
 the microphone chooses an online agent for the existing voice-call flow.
 
+## Alpha session summaries
+
+Alpha 84 reads the recorded short summary with
+`GET /cloud/api/v1/workspaces/:workspace/sessions/:session/summary?source=:source&kind=short`.
+The source comes from the summary catalog or the published harness (Claude Code
+uses `claude`), never an agent name. Control returns a nested `summary` object;
+a ready summary has `status`, `kind`, `summary`, `model`, `builtAt` and `state`.
+It does not return a title, so rows keep their published title and the overview
+shows the recorded text. Empty and unsupported summaries are normal empty states.
+
+Control has no generation POST. Alpha's **Refresh** action re-reads the saved
+projection; generation happens upstream. Production still uses its hosted
+`reflex/sessions/:session/analysis` GET and generation POST, since its configured
+origin does not expose the Control summary route. Only an explicit
+`session_not_found` 404 suppresses the action; a route or generic 404 stays a
+retryable error.
+
 ## Staging owner Inbox
 
 The staging shell scopes `AlphaInboxHost` with `client.approvalScope`, then shares its Inbox model with `OwnerApprovalInboxView(inbox:)` and the drawer badge. Other hosts can embed `OwnerApprovalInboxView(service: client.ownerApprovalService)` directly. An optional `agentArtwork` closure maps the exact requester agent ID to an existing CLI asset name; unknown agents use a terminal icon. The view supplies its own Inbox title and refresh control and uses the shell’s navigation stack.

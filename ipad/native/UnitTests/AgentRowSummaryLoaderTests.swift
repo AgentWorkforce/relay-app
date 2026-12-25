@@ -296,12 +296,12 @@ import XCTest
         let response: JSONObject = ["sessionId": "session-1", "requests": [JSONObject](),
                                     "analyses": [["id": "analysis-1", "sessionId": "session-1", "status": "completed",
                                                   "result": ["brief": ["title": "Brief title", "description": "Brief line"]]]]]
-        XCTAssertEqual(RelayClient.rowSummary(from: response, sessionID: "session-1"),
+        XCTAssertEqual(RelayClient.rowSummary(from: response, sessionID: "session-1", site: .production),
                        AgentRowSummary(title: "Brief title", line: "Brief line"))
-        XCTAssertNil(RelayClient.rowSummary(from: response, sessionID: "session-2"))
-        XCTAssertNil(RelayClient.rowSummary(from: ["unexpected": true], sessionID: "session-1"))
+        XCTAssertNil(RelayClient.rowSummary(from: response, sessionID: "session-2", site: .production))
+        XCTAssertNil(RelayClient.rowSummary(from: ["unexpected": true], sessionID: "session-1", site: .production))
         XCTAssertEqual(RelayClient.rowSummary(from: ["sessionId": "session-1", "requests": [JSONObject](),
-                                                     "analyses": [JSONObject]()], sessionID: "session-1"),
+                                                     "analyses": [JSONObject]()], sessionID: "session-1", site: .production),
                        AgentRowSummary())
     }
 }

@@ -85,7 +85,7 @@ final class SessionSummaryTests: XCTestCase {
     func testRequestPathCarriesWorkspaceSourceAndKindOnly() throws {
         XCTAssertEqual(SessionSummaryRequest.pathTemplate, "/sessions/{id}/summary")
         let path = try XCTUnwrap(SessionSummaryRequest.path(
-            sessionID: "session/1 a", workspaceID: workspace, source: "claude", kind: .long))
+            sessionID: "session/1 a", workspaceID: workspace, source: "claude", kind: .long, site: .production))
         let url = try XCTUnwrap(URL(string: "https://agentrelay.com/cloud/api/v1" + path))
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         XCTAssertEqual(components.percentEncodedPath, "/cloud/api/v1/sessions/session%2F1%20a/summary")
@@ -93,15 +93,15 @@ final class SessionSummaryTests: XCTestCase {
             "workspace": workspace, "source": "claude", "kind": "long",
         ])
         XCTAssertTrue(try XCTUnwrap(SessionSummaryRequest.path(
-            sessionID: "s", workspaceID: workspace, source: "codex", kind: .short)).hasSuffix("source=codex&kind=short"))
+            sessionID: "s", workspaceID: workspace, source: "codex", kind: .short, site: .production)).hasSuffix("source=codex&kind=short"))
         XCTAssertTrue(try XCTUnwrap(SessionSummaryRequest.path(
-            sessionID: "s", workspaceID: workspace, source: "gemini", kind: .long)).contains("source=gemini&"))
+            sessionID: "s", workspaceID: workspace, source: "gemini", kind: .long, site: .production)).contains("source=gemini&"))
         let encoded = try XCTUnwrap(SessionSummaryRequest.path(
-            sessionID: "s", workspaceID: workspace, source: "a+b c", kind: .short))
+            sessionID: "s", workspaceID: workspace, source: "a+b c", kind: .short, site: .production))
         XCTAssertTrue(encoded.contains("source=a%2Bb%20c&"))
-        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: "not-a-workspace", source: "codex", kind: .short))
-        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: workspace, source: "  ", kind: .short))
-        XCTAssertNil(SessionSummaryRequest.path(sessionID: "", workspaceID: workspace, source: "codex", kind: .short))
+        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: "not-a-workspace", source: "codex", kind: .short, site: .production))
+        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: workspace, source: "  ", kind: .short, site: .production))
+        XCTAssertNil(SessionSummaryRequest.path(sessionID: "", workspaceID: workspace, source: "codex", kind: .short, site: .production))
     }
 
     func testTheMissingSourceSentinelMeansNoSource() throws {
@@ -111,7 +111,7 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(SessionSummaryRequest.usableSource(""))
         XCTAssertNil(SessionSummaryRequest.usableSource(nil))
         XCTAssertEqual(SessionSummaryRequest.usableSource("codex"), "codex")
-        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: workspace, source: "\u{2014}", kind: .long))
+        XCTAssertNil(SessionSummaryRequest.path(sessionID: "s", workspaceID: workspace, source: "\u{2014}", kind: .long, site: .production))
 
         let row = try XCTUnwrap(SummarySearchResult([
             "sessionId": "s", "source": "\u{2014}", "summary": "Title",

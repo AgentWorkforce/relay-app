@@ -1,18 +1,12 @@
 import Foundation
 
-/// What the Agent overview says when it has no generated brief to show.
-///
-/// A relay registration publishes its native session ID (`metadata.session_id`),
-/// the same ID Cloud History files the session under. Cloud only knows the
-/// session once the agent's machine has shared it with History, so a 404 for
-/// the session means "not in History", not a fault: the overview says so and
-/// offers no Generate, which would be refused the same way.
+/// What the Agent overview says when it has no saved summary to show.
 enum AgentOverviewState {
-    /// Whether a Cloud failure for a session's analysis means Cloud History
-    /// has no copy of the session. Other 404 codes (a missing workspace, say)
-    /// stay errors.
-    static func isMissingFromHistory(status: Int?, code: String) -> Bool {
-        status == 404 && ["", "not_found", "session_not_found"].contains(code.lowercased())
+    /// Only an explicit session failure proves History has no copy. A generic
+    /// 404 can mean a missing route, workspace, or proxy, so it stays retryable.
+    static func isMissingFromHistory(status: Int?, code: String, message: String = "") -> Bool {
+        status == 404 && code.lowercased() == "session_not_found" &&
+            message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "route not found"
     }
 
     static let missingFromHistory =
@@ -21,7 +15,7 @@ enum AgentOverviewState {
 
     /// The line under the objective and original request when no brief exists.
     static func hint(hasSessionID: Bool, hasObjective: Bool, canLoadSummaries: Bool,
-                     loading: Bool, missingFromHistory: Bool) -> String {
+                     loading: Bool, missingFromHistory: Bool, site: RelaySite = .current) -> String {
         if !hasSessionID {
             return hasObjective ? "No Cloud session summary is linked to this chat."
                                 : "This agent has not published a session summary."
@@ -29,6 +23,7 @@ enum AgentOverviewState {
         guard canLoadSummaries else { return "Cloud access needs approval. Enable summaries once in Settings." }
         if missingFromHistory { return Self.missingFromHistory }
         if loading { return "Checking for a saved summary…" }
+        if site == .staging { return "No recorded summary yet. Refresh to check for an updated summary." }
         return hasObjective ? "Generate a Cloud summary for more detail."
                             : "Generate a short summary to see what this agent is working on."
     }

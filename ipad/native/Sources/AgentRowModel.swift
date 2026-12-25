@@ -84,7 +84,7 @@ struct AgentRowModel: Equatable {
         var titles: [String] = []
         var lines: [String] = []
         if hasSession {
-            let brief = loaded.overview?.hasBrief == true
+            let brief = loaded.overview?.hasSummary == true
                 ? AgentRowSummary(title: loaded.overview?.title ?? "", line: loaded.overview?.description ?? "")
                 : loaded.rowSummary ?? AgentRowSummary()
             var recordedShort = "", recordedLong = ""

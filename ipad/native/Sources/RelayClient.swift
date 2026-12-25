@@ -347,7 +347,11 @@ struct RelayAPIError: LocalizedError {
 enum RelayErrorBody {
     static func identifiers(in json: JSONObject) -> (code: String, reason: String) {
         let problem = object(json["error"])
-        let code = string(problem["code"]).isEmpty ? string(json["code"]) : string(problem["code"])
+        let controlCode = (json["error"] as? String).flatMap {
+            $0.range(of: "^[A-Za-z][A-Za-z0-9_]*$", options: .regularExpression) != nil ? $0 : nil
+        }
+        let code = [string(problem["code"]), string(json["code"]), controlCode ?? ""]
+            .first { !$0.isEmpty } ?? ""
         return (code, string(problem["reason"]))
     }
 }
@@ -738,7 +742,8 @@ private enum SecureStore {
                 try await Task.sleep(for: .seconds(retryDelay))
                 continue
             }
-            let serverDetail = string(problem["message"]).isEmpty ? string(json["error"]) : string(problem["message"])
+            let serverDetail = [string(problem["message"]), string(json["message"]), string(json["error"])]
+                .first { !$0.isEmpty } ?? ""
             let detail = code == "database_overloaded"
                 ? "Agent Relay is busy. Try again in a moment."
                 : (serverDetail.isEmpty ? "Agent Relay returned HTTP \(http.statusCode)" : serverDetail)
@@ -2191,8 +2196,21 @@ private enum SecureStore {
         let encoded = sessionID.addingPercentEncoding(withAllowedCharacters: allowed) ?? sessionID
         return "/workspaces/\(workspaceID)/reflex/sessions/\(encoded)"
     }
+    private var rowSummarySources: [String: String] = [:]
+    private func summarySource(for agent: RelayAgent) -> String? {
+        AgentSessionSummary.source(canonical: sessionSources[agent.sessionID], harness:
+            SessionFork.statedHarness(for: agent, roster: relayAgents + fleetAgents, spawned: spawnedSessions))
+    }
     private func summaryPath(_ sessionID: String) throws -> String {
-        try sessionPath(sessionID) + "/analysis"
+        let source = sessionSources[sessionID] ?? rowSummarySources[sessionID] ??
+            (relayAgents + fleetAgents + conversations).lazy
+                .filter { $0.sessionID == sessionID }.compactMap { self.summarySource(for: $0) }.first
+        guard let workspaceID = cloudWorkspaceID,
+              let path = AgentSessionSummary.path(workspaceID: workspaceID, sessionID: sessionID,
+                                                   source: source, site: .current) else {
+            throw RelayAPIError(message: "The session summary needs a workspace and a published session source. Refresh and try again.")
+        }
+        return path
     }
     func loadGoal(for agent: RelayAgent) async {
         let id = agent.sessionID
@@ -2208,22 +2226,23 @@ private enum SecureStore {
     func loadSummary(for agent: RelayAgent) async {
         let id = agent.sessionID
         guard !id.isEmpty, canLoadSummaries, !loadingSummaryIDs.contains(id) else { return }
+        rowSummarySources[id] = summarySource(for: agent)
         loadingSummaryIDs.insert(id)
         defer { loadingSummaryIDs.remove(id) }
         let previous = summaries[id]
         if previous == nil { summaries[id] = SessionOverview(status: .loading) }
         do {
             let data = try await authorizedCloudCall(summaryPath(id))
-            let raw = try JSONSerialization.data(withJSONObject: data)
-            summaries[id] = try SessionOverview.decode(raw, sessionID: id)
+            summaries[id] = try AgentSessionSummary.decode(data, sessionID: id, site: .current)
             sessionsMissingFromHistory.remove(id)
         } catch let failure as RelayAPIError
-                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code) {
+                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code, message: failure.message) {
             // Not an error to show in red: the session was never shared with
             // History. A brief from an earlier load is kept.
-            summaries[id] = previous?.hasBrief == true ? previous : nil
+            summaries[id] = previous?.hasSummary == true ? previous : nil
             sessionsMissingFromHistory.insert(id)
         } catch {
+            sessionsMissingFromHistory.remove(id)
             summaries[id] = SessionOverview(status: .failed, title: previous?.title ?? "",
                                             description: previous?.description ?? "", error: UserFacingError.message(for: error))
         }
@@ -2239,6 +2258,7 @@ private enum SecureStore {
     /// A person's or channel's row shows no session lines, so it loads none.
     func rowAppeared(_ agent: RelayAgent) {
         let showsSession = !agent.isHuman && agent.source != .channel
+        if showsSession { rowSummarySources[agent.sessionID] = summarySource(for: agent) }
         rowSummaryLoader.rowAppeared(agent.id, sessionID: showsSession ? agent.sessionID : "")
     }
     func rowDisappeared(_ agent: RelayAgent) {
@@ -2251,18 +2271,19 @@ private enum SecureStore {
     private func resetRowSummaries() {
         rowSummaryLoader.reset()
         rowSummaries = [:]
+        rowSummarySources = [:]
     }
-    /// One session's brief for its row, from the analysis the agent overview
+    /// One session's summary for its row, from the same reader the agent overview
     /// reads. Nil when the load failed: the row keeps what it had and the
     /// failure is not shown. A session Cloud History has no copy of has no
     /// brief, which is an answer, not a failure.
     private func fetchRowSummary(_ id: String) async -> AgentRowSummary? {
         #if DEBUG
         if RelayUITestFixture.enabled {
-            return RelayUITestFixture.rowSummaryResponse(sessionID: id).flatMap { Self.rowSummary(from: $0, sessionID: id) }
+            return RelayUITestFixture.rowSummaryResponse(sessionID: id).flatMap { Self.rowSummary(from: $0, sessionID: id, site: .production) }
         }
         #endif
-        if let loaded = summaries[id], loaded.hasBrief {
+        if let loaded = summaries[id], loaded.hasSummary {
             return AgentRowSummary(title: loaded.title, line: loaded.description)
         }
         if sessionsMissingFromHistory.contains(id) { return AgentRowSummary() }
@@ -2273,15 +2294,14 @@ private enum SecureStore {
             guard cloudWorkspaceID == workspaceID, sessionGeneration == generation else { return nil }
             return Self.rowSummary(from: response, sessionID: id)
         } catch let failure as RelayAPIError
-                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code) {
+                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code, message: failure.message) {
             return AgentRowSummary()
         } catch {
             return nil
         }
     }
-    static func rowSummary(from response: JSONObject, sessionID: String) -> AgentRowSummary? {
-        guard let raw = try? JSONSerialization.data(withJSONObject: response),
-              let overview = try? SessionOverview.decode(raw, sessionID: sessionID) else { return nil }
+    static func rowSummary(from response: JSONObject, sessionID: String, site: RelaySite = .current) -> AgentRowSummary? {
+        guard let overview = try? AgentSessionSummary.decode(response, sessionID: sessionID, site: site) else { return nil }
         return AgentRowSummary(title: overview.title, line: overview.description)
     }
     /// What the list row for `agent` shows.
@@ -2337,7 +2357,7 @@ private enum SecureStore {
         }
     }
     private func fetchSessionSummary(_ id: String, workspaceID: String, source: String) async -> SessionSummaryState {
-        var kind = SessionSummary.Kind.long
+        var kind: SessionSummary.Kind = RelaySite.current == .staging ? .short : .long
         var backoffSeconds = 1
         while true {
             guard let path = SessionSummaryRequest.path(sessionID: id, workspaceID: workspaceID,
@@ -2365,6 +2385,12 @@ private enum SecureStore {
     func requestSummary(for agent: RelayAgent) async {
         let id = agent.sessionID
         guard !id.isEmpty, canLoadSummaries, summaries[id]?.pending != true else { return }
+        // Control records summaries upstream and has no generation POST.
+        // The existing action re-reads that projection on Alpha.
+        if RelaySite.current == .staging {
+            await loadSummary(for: agent)
+            return
+        }
         do {
             _ = try await authorizedCloudCall(summaryPath(id), method: "POST")
             summaries[id] = SessionOverview(status: .queued, title: summaries[id]?.title ?? "",
@@ -2375,10 +2401,11 @@ private enum SecureStore {
                                             description: summaries[id]?.description ?? "",
                                             error: "The daily summary limit has been reached. Try again tomorrow.")
         } catch let failure as RelayAPIError
-                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code) {
-            if summaries[id]?.hasBrief != true { summaries[id] = nil }
+                    where AgentOverviewState.isMissingFromHistory(status: failure.status, code: failure.code, message: failure.message) {
+            if summaries[id]?.hasSummary != true { summaries[id] = nil }
             sessionsMissingFromHistory.insert(id)
         } catch {
+            sessionsMissingFromHistory.remove(id)
             summaries[id] = SessionOverview(status: .failed, title: summaries[id]?.title ?? "",
                                             description: summaries[id]?.description ?? "", error: UserFacingError.message(for: error))
         }

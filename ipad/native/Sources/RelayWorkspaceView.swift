@@ -1472,7 +1472,7 @@ struct RelayWorkspaceView: View {
                 if !collapsed && AgentOverviewState.offersGenerate(hasSessionID: !agent.sessionID.isEmpty,
                                                                     canLoadSummaries: client.canLoadSummaries,
                                                                     missingFromHistory: missingFromHistory) {
-                    Button(overview?.hasBrief == true ? "Regenerate" : "Generate") {
+                    Button(RelaySite.current == .staging ? "Refresh" : (overview?.hasSummary == true ? "Regenerate" : "Generate")) {
                         Task { await client.requestSummary(for: agent) }
                     }
                     .font(.caption).buttonStyle(.borderless)
@@ -1480,15 +1480,17 @@ struct RelayWorkspaceView: View {
                 }
             }
             if collapsed {
-                if let overview, overview.hasBrief {
-                    Text(overview.title).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                if let overview, overview.hasSummary {
+                    Text(overview.title.isEmpty ? overview.description : overview.title).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 } else if !agent.objective.isEmpty {
                     Text(agent.objective).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 } else if !agent.sessionTitle.isEmpty {
                     Text(agent.sessionTitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                 }
-            } else if let overview, overview.hasBrief {
-                Text(overview.title).font(.system(size: 13, weight: .medium))
+            } else if let overview, overview.hasSummary {
+                if !overview.title.isEmpty {
+                    Text(overview.title).font(.system(size: 13, weight: .medium))
+                }
                 Text(overview.description).font(.system(size: 12)).foregroundStyle(.secondary)
                     .lineLimit(3)
             } else {

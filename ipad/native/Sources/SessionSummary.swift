@@ -1,6 +1,7 @@
 import Foundation
 
-/// A session's hosted summary: `GET /sessions/:id/summary` on the Cloud API.
+/// A session's recorded summary. Alpha uses Control's workspace-scoped
+/// short reader; hosted production keeps the legacy Cloud contract below.
 /// The whole contract is kept here, so it changes in one place.
 ///
 /// - Query: `workspace` (the signed-in workspace), `source` (the session's
@@ -75,7 +76,7 @@ struct SessionSummary: Equatable {
 
 enum SessionSummaryRequest {
     /// Relative to the Cloud API base; `{id}` is the percent-encoded session ID.
-    /// The Cloud proxy route is pending: until it exists Cloud answers 404 and the section stays hidden.
+    /// Hosted production's path. Alpha delegates to AgentSessionSummary.path.
     static let pathTemplate = "/sessions/{id}/summary"
     /// The source Cloud reports when it has none for the session.
     static let missingSourceSentinel = "\u{2014}"
@@ -87,7 +88,12 @@ enum SessionSummaryRequest {
         return source
     }
 
-    static func path(sessionID: String, workspaceID: String, source: String, kind: SessionSummary.Kind) -> String? {
+    static func path(sessionID: String, workspaceID: String, source: String, kind: SessionSummary.Kind,
+                     site: RelaySite = .current) -> String? {
+        if site == .staging {
+            guard kind == .short else { return nil }
+            return AgentSessionSummary.path(workspaceID: workspaceID, sessionID: sessionID, source: source, site: site)
+        }
         guard UUID(uuidString: workspaceID) != nil, let source = usableSource(source),
               !sessionID.isEmpty, sessionID.count <= 512 else { return nil }
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
