@@ -291,12 +291,10 @@ pub(crate) async fn drain_with_cursors(
                     report.delivered += 1;
                     "delivered"
                 }
-                InjectOutcome::Refused(_) => {
-                    report.refused += 1;
-                    "refused"
-                }
-                // The server has already durably begun the attempt. Never infer
-                // a retryable lease from a process result that might be partial.
+                // Refused also covers temporary consent/runtime/account changes.
+                // It is not an explicit permanent discard and must not consume
+                // the upstream message. Begin already fenced this attempt: retain
+                // an uncertain outcome rather than ACKing or reinjecting it.
                 _ => {
                     report.uncertain += 1;
                     "uncertain"
