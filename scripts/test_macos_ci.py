@@ -109,7 +109,14 @@ class MacChecks(unittest.TestCase):
         self.assertEqual(placed(WANT_PACKAGE="false", WANT_SWIFT="false")[1], [overflow, overflow, "pool"])
         for stamp in ("", "bad", "1800000011", "1799999890"):
             self.assertEqual(placed(MINI_IDLE_AT=stamp), [[overflow] * 3] * 2)
-        self.assertEqual(placed(GITHUB_RUN_ATTEMPT="2"), [[overflow] * 3] * 2)
+        for attempt in ("2", "3", ""):
+            self.assertEqual(placed(GITHUB_RUN_ATTEMPT=attempt), [["pool"] * 3] * 2)
+        rows = matrix("pool")
+        route(rows, dict(env, MINI_IDLE_AT=""))
+        self.assertEqual([r["retry_runner"] for r in rows], ["pool", "pool"])
+        for key in ("runner", "core_runner", "swift_runner"):
+            self.assertIn("runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix." + key + " }}", CI)
+        self.assertNotIn("retry_runner", matrix(intel="true")[0])
         for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW="")):
             self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
 
