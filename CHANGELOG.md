@@ -18,6 +18,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **More kinds of agents send their questions to you.** Questions from OpenCode, Pi and Oh My Pi sessions now go the same way: on macOS and Linux for sessions in a terminal, and on Windows too for OpenCode sessions Agent Relay runs. Antigravity CLI questions while its Agent Relay hooks are on, and Devin questions in sessions Agent Relay starts, can go that way too; these are not yet proven in live sessions. Settings lists which sessions this reaches.
 
+- **macOS, Linux and Windows: a question an agent asks as soon as Agent Relay starts it reaches you.** A question from an agent's very first task, asked before Agent Relay had finished setting the agent up, was shown in the agent's own session instead of going to Needs your input. Agent Relay now waits a few seconds for the setup to finish and then sends the question to you. Seen with Grok; Claude Code and Devin agents Agent Relay starts are covered too.
+
 - **macOS, Linux and Windows: agents can raise a blocker in Needs your input themselves,** marked blocking, urgent or normal, with ready answers for you when the question has fixed ones.
 
 - **macOS, Linux and Windows: Agent Relay works in more Antigravity chats at once.** With several Antigravity chats open, or one running a long command, Agent Relay could refuse commands from another chat. It now tells the chats apart in more of these cases.
