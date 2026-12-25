@@ -226,6 +226,13 @@ struct MachinePage: View {
     @Environment(\.uiZoom) private var zoom
     @State private var open: RosterAgent?
 
+    private var citedAgent: RosterAgent? {
+        guard let citation = model.remoteSkipCitation, citation.owner == model.readIdentity,
+              citation.machine == machineID, let key = citation.agent.sharedSessionKey,
+              !model.hiddenSessionIDs.contains(key) else { return nil }
+        return citation.agent
+    }
+
     var body: some View {
         let machine = model.machines.first { $0.id == machineID }
         let groups = machine?.agentGroups(in: model.relay.roster) ?? []
@@ -272,7 +279,8 @@ struct MachinePage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: machineID) { open = nil }
+        .onChange(of: machineID) { open = citedAgent }
+        .onChange(of: citedAgent, initial: true) { open = citedAgent }
     }
 }
 

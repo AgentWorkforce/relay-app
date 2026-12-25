@@ -36,7 +36,8 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(model.draft, "")
         let question = core.lastParams("skip_panel.ask")?["question"] as? String ?? ""
         let context = (core.lastParams("skip_panel.ask")?["page"] as? [String: Any])?["text"] as? String
-        XCTAssertEqual(context, "Session: Fix login\nReference: codex:one\nOnly the reference is available; no transcript has been read.")
+        XCTAssertTrue(context?.contains("Session: Fix login\nReference: codex:one\nOnly the reference is available; no transcript has been read.") == true)
+        XCTAssertTrue(context?.contains("Session index and workspace history could not be read.") == true)
         XCTAssertTrue(question.hasSuffix("What needs me?"))
         XCTAssertEqual(core.callCount("messages.send"), 0)
         XCTAssertEqual(core.callCount("messages.history"), 0)
@@ -95,7 +96,7 @@ final class LocalAssistantTests: XCTestCase {
         _ = await eventually { model.isEnabled }
         let beforeReconnect = model.contextSelectionToken
         let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false, sessionId: "visible", source: "codex", status: .notShared, title: "Visible")], sessions: [])
-        model.recordVisibleSessions(rows, owner: "me|workspace")
+        model.readSessionRows = { $0 == "me|workspace" ? rows : [] }
         XCTAssertEqual(model.visibleSessions(owner: "me|workspace").map(\.id), ["codex:visible"])
         XCTAssertTrue(model.visibleSessions(owner: "another-owner").isEmpty)
         XCTAssertTrue(model.captureContext(reference: "current", text: "Current facts", token: beforeReconnect))
@@ -104,7 +105,7 @@ final class LocalAssistantTests: XCTestCase {
         model.connectionChanged()
         await model.refreshState()
         XCTAssertTrue(model.isEnabled)
-        XCTAssertTrue(model.visibleSessions(owner: "me|workspace").isEmpty, "A reconnect cannot recycle the previous page snapshot")
+        XCTAssertEqual(model.visibleSessions(owner: "me|workspace").map(\.id), ["codex:visible"], "The active owner can read the current source after reconnecting")
         XCTAssertFalse(model.captureContext(reference: "old-connection", text: "Old facts", token: beforeReconnect))
         let beforeOwnerSwitch = model.contextSelectionToken
         running.cancel()
@@ -115,7 +116,7 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertTrue(model.captureContext(reference: "new-owner", text: "New facts", token: model.contextSelectionToken))
     }
 
-    func testDefaultQuestionUsesOnlyTheRecordedVisiblePageAndExcludesHiddenRows() async {
+    func testDefaultQuestionUsesLoadedRowsAndExcludesHiddenRows() async {
         let core = FakeCore()
         defer { core.stop() }
         let available = available
@@ -126,10 +127,10 @@ final class LocalAssistantTests: XCTestCase {
         defer { running.cancel() }
         _ = await eventually { model.isEnabled }
         let rows = LocalSessionRow.merge(uploads: ["visible", "hidden"].map { UploadSession(included: false, isAgent: false, sessionId: $0, source: "codex", status: .notShared, title: $0) }, sessions: [])
-        model.recordVisibleSessions(rows, owner: "me|workspace")
-        model.show(model.visiblePage(owner: "me|workspace", hidden: ["codex:hidden"]))
+        model.readSessionRows = { $0 == "me|workspace" ? rows : [] }
+        model.show(.home)
         model.draft = "What needs me?"
-        await model.sendLocal()
+        await model.sendLocal(hidden: ["codex:hidden"])
         let context = (core.lastParams("skip_panel.ask")?["page"] as? [String: Any])?["text"] as? String ?? ""
         XCTAssertTrue(context.contains("codex:visible"))
         XCTAssertFalse(context.contains("codex:hidden"))
@@ -243,7 +244,7 @@ final class LocalAssistantTests: XCTestCase {
         defer { running.cancel() }
         _ = await eventually { model.isEnabled }
         let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false, sessionId: "hidden-later", source: "codex", status: .notShared, title: "Private hidden title")], sessions: [])
-        model.recordVisibleSessions(rows, owner: "me|workspace")
+        model.readSessionRows = { $0 == "me|workspace" ? rows : [] }
         model.show(model.visiblePage(owner: "me|workspace"))
         XCTAssertTrue(model.captureContext(reference: "session:codex:hidden-later", text: "Private captured transcript", sessionIDs: ["codex:hidden-later"]))
         model.scopes = [OrchestratorScope(kind: "Session", title: "Private hidden title", reference: "session:codex:hidden-later")]

@@ -69,7 +69,7 @@ final class LocalSpeechIntegrationTests: XCTestCase {
         defer { running.cancel() }
         _ = await eventually { model.isEnabled }
         let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false, sessionId: "hidden-later", source: "codex", status: .notShared, title: "Private hidden title")], sessions: [])
-        model.recordVisibleSessions(rows, owner: "owner|workspace")
+        model.readSessionRows = { $0 == "owner|workspace" ? rows : [] }
         model.show(model.visiblePage(owner: "owner|workspace"))
         XCTAssertTrue(model.captureContext(reference: "session:codex:hidden-later", text: "Private captured transcript", sessionIDs: ["codex:hidden-later"]))
         model.scopes = [OrchestratorScope(kind: "Session", title: "Private hidden title", reference: "session:codex:hidden-later")]

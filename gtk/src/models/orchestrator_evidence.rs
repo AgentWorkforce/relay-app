@@ -74,12 +74,8 @@ pub fn orchestrator_metadata(
     lines.join("\n").chars().take(10_000).collect()
 }
 
-pub fn orchestrator_roster_rows(
-    subject: &RosterAgent,
-    roster: &[RosterAgent],
-    visible: &[LocalSessionRow],
-) -> Vec<LocalSessionRow> {
-    let agents: Vec<_> = if subject.kind == "human" {
+pub fn orchestrator_roster_agents<'a>(subject: &'a RosterAgent, roster: &'a [RosterAgent]) -> Vec<&'a RosterAgent> {
+    if subject.kind == "human" {
         roster
             .iter()
             .filter(|agent| {
@@ -91,7 +87,15 @@ pub fn orchestrator_roster_rows(
             .collect()
     } else {
         vec![subject]
-    };
+    }
+}
+
+pub fn orchestrator_roster_rows(
+    subject: &RosterAgent,
+    roster: &[RosterAgent],
+    visible: &[LocalSessionRow],
+) -> Vec<LocalSessionRow> {
+    let agents = orchestrator_roster_agents(subject, roster);
     visible
         .iter()
         .filter(|row| {

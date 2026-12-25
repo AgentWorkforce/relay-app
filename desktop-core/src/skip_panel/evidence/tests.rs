@@ -29,7 +29,7 @@ fn digest(n: usize, outcome: Option<&str>) -> Digest {
         last_ms: Some(NOW - n as i64 * 1_000),
         asked: Some(format!("Please do task {n}")),
         outcome: outcome.map(str::to_owned),
-        running: false,
+        ..Digest::default()
     }
 }
 
@@ -172,8 +172,8 @@ fn an_empty_period_says_so() {
     let ev = evidence(&params(), vec![], &HashSet::new(), Instant::now());
     assert!(ev
         .text
-        .contains("No sessions the person can see were active in Today."));
-    assert_eq!(ev.fallback, "No sessions you can see were active in today.");
+        .contains("No sessions with recorded activity were found for today."));
+    assert_eq!(ev.fallback, "No sessions with recorded activity were found for today.");
     assert!(ev.references.is_empty());
 }
 

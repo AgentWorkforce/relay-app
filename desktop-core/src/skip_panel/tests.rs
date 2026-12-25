@@ -112,7 +112,7 @@ fn a_page_opens_with_its_contents_and_the_summary_request() {
     let (role, content) = &turns[0];
     assert_eq!(role, "user");
     assert!(content.starts_with(PAGE_PREAMBLE));
-    assert!(content.contains("Page: Sessions\n---\n- fix-ci · claude · working\n---"));
+    assert!(content.contains("Context: Sessions\n---\n- fix-ci · claude · working\n---"));
     assert!(!content.contains(APP_CONTROL));
     assert!(!content.contains("ACTIONS:"));
     assert!(!QUESTION_SUFFIX.contains("ACTIONS:"));

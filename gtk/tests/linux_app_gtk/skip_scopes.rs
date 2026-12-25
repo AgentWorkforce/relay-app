@@ -85,17 +85,31 @@ fn time_scope_carries_visible_metadata_without_reading_more_history(
     assert_eq!(case.called("uploader.sessions.list").len(), reads);
 }
 
-fn no_scope_uses_only_last_visible_session_page(runtime: &tokio::runtime::Runtime) {
-    let case = Case::with(runtime, local);
-    open(&case);
-    case.app.go(Page::Sessions);
-    case.app.set_session_search("title:Fix");
-    case.settle();
-    case.app.go(Page::Home);
-    send(&case, "What needs me?");
-    let text = context(&case);
-    assert!(text.contains("Fix login"));
-    assert!(!text.contains("Docs") && !text.contains("API work"));
+fn home_reads_loaded_sessions_and_evidence_without_opening_the_table(runtime: &tokio::runtime::Runtime) {
+    for indexed in [true, false] {
+        let case = Case::with(runtime, |core| {
+            local(core);
+            if indexed {
+                core.answer("skip_panel.evidence", json!({
+                    "text": "Workspace session evidence: Fixed deployment.",
+                    "references": [],
+                    "matched": 1, "detailed": 1, "listed": 0,
+                    "fallback": "Fixed deployment.", "build_ms": 1
+                }));
+            }
+        });
+        open(&case);
+        case.pump(|case| case.app.with_state(|state| state.sessions.len() == 2 && state.local_sessions.len() == 3));
+        send(&case, "What needs me?");
+        let text = context(&case);
+        if indexed {
+            assert!(text.contains("Workspace session evidence: Fixed deployment."));
+            assert_eq!(case.called("skip_panel.evidence").len(), 1);
+        } else {
+            assert!(text.contains("Session index and workspace history could not be read."));
+            assert!(text.contains("Fix login") && text.contains("Docs") && text.contains("API work"));
+        }
+    }
 }
 
 fn roster_scope_includes_only_proven_visible_sessions(runtime: &tokio::runtime::Runtime) {
@@ -197,8 +211,8 @@ fn retired_table_ask_draft_cannot_cross_workspace_owners(runtime: &tokio::runtim
 
 pub const TESTS: &[(&str, Test)] = &[
     (
-        "no_scope_uses_only_last_visible_session_page",
-        no_scope_uses_only_last_visible_session_page,
+        "home_reads_loaded_sessions_and_evidence_without_opening_the_table",
+        home_reads_loaded_sessions_and_evidence_without_opening_the_table,
     ),
     (
         "time_scope_carries_visible_metadata_without_reading_more_history",

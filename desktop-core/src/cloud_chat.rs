@@ -1427,6 +1427,15 @@ pub fn projects_of(saved: Option<&SavedProjects>, refreshing: bool, now_ms: i64)
     }
 }
 
+/// The same authorized shared history read used by the machine's session view.
+pub(crate) async fn shared_session_history(
+    core: &Arc<Core>,
+    session_id: &str,
+    source: Option<&str>,
+) -> Result<HistoryPage, RpcError> {
+    chat(core)?.history(session_id, source, None).await
+}
+
 /// Answers `method`, or `None` when this module has no such method.
 pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<Value, RpcError>> {
     Some(match method {

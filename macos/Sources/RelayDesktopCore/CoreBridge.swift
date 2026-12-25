@@ -338,6 +338,8 @@ public final class CoreClient: @unchecked Sendable {
 
     static func timeout(for method: String) -> TimeInterval {
         if [CoreMethod.hello, CoreMethod.subscribe, CoreMethod.daemonShutdown].contains(method) { return 5 }
+        if method == CoreMethod.skipPanelEvidence { return 12 }
+        if method == CoreMethod.skipPanelState { return 30 }
         // Live account checks may renew credentials and repair the workspace key.
         if [CoreMethod.accountStatus, CoreMethod.toolsCheck].contains(method) { return 11 * 60 }
         if isRead(method) { return 30 }

@@ -48,11 +48,24 @@ impl App {
         if self.session_hidden(key) {
             return;
         }
-        if !self.open_skip_session(Some(key)) {
-            let session_id = key.split_once(':').map_or(key, |(_, id)| id);
-            self.go(Page::Sessions);
-            self.set_session_search(session_id);
+        if self.open_skip_session(Some(key)) {
+            return;
         }
+        if let Some((source, id)) = key.split_once(':') {
+            let roster = self.with_state(|state| state.roster.clone());
+            for machine in self.workspace_machines().into_iter().filter(|machine| machine.id != crate::models::WorkspaceMachine::THIS_COMPUTER) {
+                if let Some(agent) = machine.agents(&roster).into_iter().find(|agent| {
+                    agent.provider.as_deref() == Some(source) && agent.session_id.as_deref() == Some(id)
+                }) {
+                    self.show_machine(&machine);
+                    self.open_remote_session(agent);
+                    return;
+                }
+            }
+        }
+        let session_id = key.split_once(':').map_or(key, |(_, id)| id);
+        self.go(Page::Sessions);
+        self.set_session_search(session_id);
     }
 
     pub(in crate::ui) fn open_skip_session(&self, id: Option<&str>) -> bool {

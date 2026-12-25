@@ -31,6 +31,7 @@ pub mod local;
 #[cfg(test)]
 mod tests;
 pub mod voice;
+mod workspace_evidence;
 
 use local::Local;
 
@@ -53,17 +54,17 @@ const SUGGESTION_CHARS: usize = 200;
 const SUGGESTIONS_PREFIX: &str = "SUGGESTIONS:";
 
 /// What Skip is told the page is for.
-pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay desktop app. Use what is on it to help me.";
+pub const PAGE_PREAMBLE: &str = "I'm using the Agent Relay desktop app. Use the supplied context, including any session evidence and its coverage limits, to help me.";
 
 /// What Skip is asked when a page opens.
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
 
 /// Added to each question for an answer-only reply with optional next questions.
-pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. When referring to a session, cite its handle in square brackets exactly as the page gives it, such as [S3], or its exact [id: ...] where the page lists ids, so the person can open it. Never invent a handle or an ID. If it helps, end with a SUGGESTIONS: line as before.)";
+pub const QUESTION_SUFFIX: &str = "(Use the supplied context and earlier conversation. Do not operate the app or emit action commands. When referring to a session, cite its handle in square brackets exactly as the page gives it, such as [S3], or its exact [id: ...] where the page lists ids, so the person can open it. Never invent a handle or an ID. If it helps, end with a SUGGESTIONS: line as before.)";
 
 /// Added instead to a question spoken on a call: the answer is said aloud,
 /// so it is asked for in a sentence or two rather than as a panel answer.
-pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line or action commands. Explain any navigation in words; do not operate the app.)";
+pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Use the supplied context and earlier conversation to answer in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line or action commands. Explain any navigation in words; do not operate the app.)";
 
 /// What Skip is told it can do in the app. The core takes only these
 /// (`action_of`); the app runs them.
@@ -207,9 +208,12 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
     if title.is_empty() && text.is_empty() {
         return Err(RpcError::invalid_params("There is nothing on this page to ask about."));
     }
-    let opening = format!(
-        "{PAGE_PREAMBLE}\n\nPage: {title}\n---\n{text}\n---\n\n{SUMMARY_REQUEST}"
-    );
+    let opening = format!("{PAGE_PREAMBLE}\n\nContext: {title}\n---\n{text}\n---");
+    let opening = if params.question.is_none() || params.turns.first().is_some_and(|turn| turn.role == "assistant") {
+        format!("{opening}\n\n{SUMMARY_REQUEST}")
+    } else {
+        opening
+    };
     let mut turns = vec![("user".to_string(), opening)];
     let Some(question) = params.question.as_deref().map(str::trim) else {
         return Ok(turns);
@@ -390,8 +394,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Most entries a list in `SkipEvidenceParams` may carry.
 const EVIDENCE_ENTRIES: usize = 20_000;
 
-/// Skip's evidence for a question about work in a period, read from the
-/// session index; refused while the panel is off.
+/// Skip's evidence for a question about work in a period, from the local
+/// index and authorized workspace history; refused while the panel is off.
 async fn gather(
     core: &Arc<Core>,
     panel: &SkipPanel,
@@ -411,17 +415,26 @@ async fn gather(
     }
     let started = std::time::Instant::now();
     let home = core.config().home.clone();
-    let (local, digests) = tokio::join!(
-        agent_relay_node::relay::local_methods::sessions_list(core),
-        uploader.skip_digests(home, params.since_ms, params.until_ms)
+    let budget = std::time::Duration::from_secs(4);
+    let (local, index, workspace) = tokio::join!(
+        tokio::time::timeout(budget, agent_relay_node::relay::local_methods::sessions_list(core)),
+        tokio::time::timeout(budget, uploader.skip_digests(home, params.since_ms, params.until_ms)),
+        workspace_evidence::read(core, &params),
     );
-    let running = local
-        .sessions
-        .iter()
-        .filter(|session| session.live && session.running != Some(false))
-        .filter_map(|session| session.upload_key())
-        .collect();
-    Ok(evidence::evidence(&params, digests?, &running, started))
+    let index = index.ok().and_then(Result::ok);
+    let coverage = evidence::Coverage {
+        index: index.is_some(),
+        workspace: workspace.complete,
+    };
+    let (digests, running) = evidence::merge(
+        &params,
+        index.unwrap_or_default(),
+        local.map(|local| local.sessions).unwrap_or_default(),
+        workspace.digests,
+    );
+    Ok(evidence::evidence_with_coverage(
+        &params, digests, &running, started, coverage,
+    ))
 }
 
 /// The panel for `core`, as its account keeps it.

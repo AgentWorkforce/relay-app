@@ -48,12 +48,6 @@ struct LocalSessionsView: View {
         .onChange(of: visible) { reportVisibility() }
         .onChange(of: model.selectedLocalSession == nil) { reportVisibility() }
         .onChange(of: model.readIdentity) { selection = []; collapsed = []; deletion = []; confirmsDeletion = false; pageIndex = 0 }
-        .onChange(of: rows, initial: true) { _, rows in
-            model.skipPanel.recordVisibleSessions(rows.filter { !model.hiddenSessionIDs.contains($0.id) }, owner: model.readIdentity)
-        }
-        .onChange(of: model.skipPanel.isEnabled) { _, enabled in
-            if enabled { model.skipPanel.recordVisibleSessions(rows.filter { !model.hiddenSessionIDs.contains($0.id) }, owner: model.readIdentity) }
-        }
         .onChange(of: model.sessionSearch) { pageIndex = 0 }
         .onChange(of: model.sessionGrouping) { pageIndex = 0 }
         .onChange(of: rowsPerPage) { pageIndex = 0 }

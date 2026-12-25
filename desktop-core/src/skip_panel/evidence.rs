@@ -2,8 +2,8 @@
 //! history collector already keeps (`history.db`'s catalog): every
 //! session's title, project, branch, first and last activity, first prompt
 //! and last assistant text are indexed in the background as transcripts
-//! change, so gathering them for a question is one bounded, newest-first
-//! read of that index — no transcript is parsed when the person asks.
+//! change. Home combines a bounded local catalog read with the shared
+//! history that Your machines can already open.
 //!
 //! Hidden sessions, sessions reset away and delegated children are left
 //! out. The text is capped per session and in total; every session that
@@ -11,7 +11,7 @@
 //! counted.
 
 use crate::contract::skip_panel::{
-    SkipEvidence, SkipEvidenceParams, SkipEvidenceReference, SkipEvidenceTask,
+    SkipEvidence, SkipEvidenceParams, SkipEvidenceReference,
 };
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -52,8 +52,9 @@ pub struct Digest {
     pub last_ms: Option<i64>,
     pub asked: Option<String>,
     pub outcome: Option<String>,
-    /// Running on this computer now.
     pub running: bool,
+    pub machine: Option<String>,
+    pub activity: Option<String>,
 }
 
 fn failed() -> RpcError {
@@ -134,29 +135,102 @@ fn digest_of(row: &ai_hist::CatalogSession) -> Digest {
         last_ms: row.last_activity_ms,
         asked: text(&row.first_prompt),
         outcome: text(&row.last_assistant_text),
-        running: false,
+        ..Digest::default()
+    }
+}
+
+pub(super) fn in_period(params: &SkipEvidenceParams, ms: i64) -> bool {
+    ms >= params.since_ms && params.until_ms.is_none_or(|until| ms <= until)
+}
+
+/// The catalog supplies outcomes, even for sessions that are no longer open.
+/// Discovery adds sessions the catalog has not indexed.
+pub(super) fn merge(
+    params: &SkipEvidenceParams,
+    index: Vec<Digest>,
+    local: Vec<agent_relay_node::relay::contract::agents::LocalSession>,
+    workspace: Vec<Digest>,
+) -> (Vec<Digest>, HashSet<String>) {
+    let mut by_key: HashMap<_, _> = index.into_iter().map(|digest| (digest.key.clone(), digest)).collect();
+    let mut running = HashSet::new();
+    let visible: HashSet<_> = params.titles.iter().map(|row| row.key.as_str()).collect();
+    for session in local {
+        let key = session.upload_key().unwrap_or_else(|| session.target.key());
+        if session.running.unwrap_or(session.live) {
+            running.insert(key.clone());
+        }
+        // Discovery is broader than the rows shown by the app after a reset.
+        if visible.contains(key.as_str()) && session.updated_at_ms.is_some_and(|ms| in_period(params, ms)) {
+            by_key.entry(key.clone()).or_insert_with(|| Digest {
+                key,
+                source: session.target.kind.source().into(),
+                title: session.title,
+                project: session.project,
+                last_ms: session.updated_at_ms,
+                ..Digest::default()
+            });
+        }
+    }
+    for shared in workspace {
+        match by_key.entry(shared.key.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let local = entry.get_mut();
+                if shared.outcome.is_some() && (local.outcome.is_none() || shared.last_ms >= local.last_ms) {
+                    local.outcome = shared.outcome;
+                }
+                local.last_ms = local.last_ms.max(shared.last_ms);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(shared); }
+        }
+    }
+    let mut digests: Vec<_> = by_key.into_values().collect();
+    digests.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.key.cmp(&b.key)));
+    (digests, running)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Coverage {
+    pub index: bool,
+    pub workspace: bool,
+}
+
+impl Coverage {
+    fn notes(self) -> impl Iterator<Item = &'static str> {
+        [
+            (!self.index).then_some("The local session index was unavailable."),
+            (!self.workspace).then_some("Some workspace session history could not be checked."),
+        ].into_iter().flatten()
     }
 }
 
 /// Skip's evidence for `params` from `digests` (newest first), with the
 /// sessions in `running` marked so. `started` is when gathering began.
-pub fn evidence(
+#[cfg(test)]
+fn evidence(
     params: &SkipEvidenceParams,
     digests: Vec<Digest>,
     running: &HashSet<String>,
     started: Instant,
+) -> SkipEvidence {
+    evidence_with_coverage(params, digests, running, started, Coverage { index: true, workspace: true })
+}
+
+pub(super) fn evidence_with_coverage(
+    params: &SkipEvidenceParams,
+    digests: Vec<Digest>,
+    running: &HashSet<String>,
+    started: Instant,
+    coverage: Coverage,
 ) -> SkipEvidence {
     let hidden: HashSet<&str> = params.hidden.iter().map(String::as_str).collect();
     let digests = select(params, digests, running, &hidden);
     let mut handles = Handles::new(&params.handles, &hidden);
     let matched = digests.len();
     let mut out = Text::new(preamble(params));
+    out.lines.extend(coverage.notes().map(str::to_owned));
     let (detailed, listed) = if digests.is_empty() {
         out.lines.push(String::new());
-        out.lines.push(format!(
-            "No sessions the person can see were active in {}.",
-            params.period
-        ));
+        out.lines.push(empty_period(params));
         (0, 0)
     } else {
         let counts = sessions(&mut out, &digests, &mut handles, matched);
@@ -169,10 +243,10 @@ pub fn evidence(
     };
     out.section(
         "Relay tasks the app shows:",
-        tasks(&params.tasks, &handles),
+        tasks(params, &handles),
         TEXT_CHARS,
     );
-    let fallback = fallback(params, &digests, &handles);
+    let fallback = fallback(params, &digests, &handles, coverage);
     let text = clip_lines(out.lines.join("\n"), TEXT_CHARS);
     SkipEvidence {
         text,
@@ -210,7 +284,9 @@ fn select(
         .map(|r| (r.key.as_str(), r.title.as_str()))
         .collect();
     for digest in &mut digests {
-        digest.running = running.contains(&digest.key);
+        if digest.machine.is_none() {
+            digest.running = running.contains(&digest.key);
+        }
         if let Some(title) = titles
             .get(digest.key.as_str())
             .filter(|t| !t.trim().is_empty())
@@ -226,7 +302,7 @@ fn select(
 fn preamble(params: &SkipEvidenceParams) -> Vec<String> {
     vec![
         format!(
-            "Agent Relay's session index for {} ({}{}). This is every session the person can see in the app that was active in that period, not only what a page shows.",
+            "Agent Relay's session index for {} ({}{}). This covers the sessions found in the local index, local discovery and available shared history from the workspace roster.",
             params.period,
             format_args!("since {}", local_time(params.since_ms, true)),
             params
@@ -235,7 +311,7 @@ fn preamble(params: &SkipEvidenceParams) -> Vec<String> {
                 .unwrap_or_else(|| ", until now".into())
         ),
         "Each session has a handle such as [S1]. Cite sessions only by their handle in square brackets, exactly as written here, so the app can link them. Never invent a handle.".into(),
-        "Answer what got done from the Outcome lines, newest first. Lead with the answer; don't open with a disclaimer about what you can see. When a session has no outcome recorded, say so for that session.".into(),
+        "Answer what got done from the Outcome lines, newest first. State the relevant coverage limits. A running status, an activity note or an excerpt alone does not prove a task was completed.".into(),
     ]
 }
 
@@ -322,6 +398,9 @@ fn detail(handle: &str, digest: &Digest) -> String {
     if let Some(asked) = &digest.asked {
         lines.push(format!("  Asked: {}", clip(asked, ASKED_CHARS)));
     }
+    if let Some(activity) = &digest.activity {
+        lines.push(format!("  Reported activity: {activity}"));
+    }
     lines.push(match &digest.outcome {
         Some(outcome) => format!("  Outcome: {}", clip(outcome, OUTCOME_CHARS)),
         None => "  Outcome: none recorded yet.".into(),
@@ -335,6 +414,9 @@ fn line(handle: &str, digest: &Digest) -> String {
 
 fn facts(digest: &Digest) -> String {
     let mut facts = vec![digest.source.clone()];
+    if let Some(machine) = &digest.machine {
+        facts.push(format!("shared from {machine}"));
+    }
     if let Some(project) = &digest.project {
         facts.push(match &digest.branch {
             Some(branch) => format!("project {project}, branch {branch}"),
@@ -388,9 +470,11 @@ fn overlaps(digests: &[Digest], handles: &Handles) -> Vec<String> {
         .collect()
 }
 
-fn tasks(tasks: &[SkipEvidenceTask], handles: &Handles) -> Vec<String> {
-    tasks
+fn tasks(params: &SkipEvidenceParams, handles: &Handles) -> Vec<String> {
+    params.tasks
         .iter()
+        .filter(|task| params.keys.as_ref().is_none_or(|keys| task.keys.iter().any(|key| keys.contains(key))))
+        .filter(|task| !task.keys.iter().any(|key| params.hidden.contains(key)))
         .take(TASKS)
         .map(|task| {
             let mut line = format!("- {}", clip(&task.title, TITLE_CHARS));
@@ -414,24 +498,24 @@ fn tasks(tasks: &[SkipEvidenceTask], handles: &Handles) -> Vec<String> {
         .collect()
 }
 
-/// The plain answer, straight from the index.
-fn fallback(params: &SkipEvidenceParams, digests: &[Digest], handles: &Handles) -> String {
+fn empty_period(params: &SkipEvidenceParams) -> String {
+    let sessions = if params.keys.is_some() { "selected sessions" } else { "sessions" };
+    format!("No {sessions} with recorded activity were found for {}.", params.period.to_lowercase())
+}
+
+/// The plain answer directly from the available evidence.
+fn fallback(params: &SkipEvidenceParams, digests: &[Digest], handles: &Handles, coverage: Coverage) -> String {
+    let mut lines: Vec<_> = coverage.notes().map(str::to_owned).collect();
     if digests.is_empty() {
-        return format!(
-            "No sessions you can see were active in {}.",
-            params.period.to_lowercase()
-        );
+        lines.push(empty_period(params));
+        return lines.join("\n");
     }
-    let mut lines = vec![format!(
-        "**{}: {} {} active**",
+    lines.push(format!(
+        "**{}: {} {} with recorded activity**",
         params.period,
         digests.len(),
-        if digests.len() == 1 {
-            "session"
-        } else {
-            "sessions"
-        }
-    )];
+        if digests.len() == 1 { "session" } else { "sessions" }
+    ));
     for digest in digests.iter().take(FALLBACK_SESSIONS) {
         let Some(handle) = handles.get(&digest.key) else {
             continue;
@@ -445,8 +529,11 @@ fn fallback(params: &SkipEvidenceParams, digests: &[Digest], handles: &Handles) 
             .outcome
             .as_deref()
             .map(|o| clip(o, FALLBACK_OUTCOME_CHARS))
-            .unwrap_or_else(|| "No outcome recorded yet.".into());
-        lines.push(format!("- [{handle}] ({state}): {outcome}"));
+            .unwrap_or_else(|| digest.activity.as_deref().filter(|text| !text.is_empty())
+                .map(|text| format!("Reported activity: {}. No outcome recorded yet.", clip(text, FALLBACK_OUTCOME_CHARS)))
+                .unwrap_or_else(|| "No outcome recorded yet.".into()));
+        let location = digest.machine.as_ref().map(|machine| format!(", {machine}")).unwrap_or_default();
+        lines.push(format!("- [{handle}] ({state}{location}): {outcome}"));
     }
     if digests.len() > FALLBACK_SESSIONS {
         lines.push(format!(
@@ -540,7 +627,7 @@ fn local_time(ms: i64, with_day: bool) -> String {
     }
 }
 
-fn clip(text: &str, chars: usize) -> String {
+pub(super) fn clip(text: &str, chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= chars {
         flat

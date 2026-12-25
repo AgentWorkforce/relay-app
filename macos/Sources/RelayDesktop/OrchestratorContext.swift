@@ -179,13 +179,15 @@ struct AskContextTray: View {
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 .map { agent in
                     let rows = OrchestratorEvidence.rosterRows(agent, roster: model.relay.roster, visible: visible)
+                    let shared = OrchestratorEvidence.rosterAgents(agent, roster: model.relay.roster)
+                        .compactMap(\.sharedSessionKey).filter { !model.hiddenSessionIDs.contains($0) }
                     return Choice(id: agent.address ?? agent.name, title: agent.name,
                         hint: kind == .agent ? (agent.provider ?? "") : "",
                         detail: agent.description + "\n" + OrchestratorEvidence.metadata(rows),
-                        reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]", sessionIDs: Set(rows.map(\.id)))
+                        reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]", sessionIDs: Set(rows.map(\.id) + shared))
                 }
         case .session:
-            return visible.map {
+            return visible.prefix(SkipPageDescriber.sessionRows).map {
                 Choice(id: $0.id, title: $0.title,
                        hint: [$0.source, $0.agentName.map { "@\($0)" }].compactMap { $0 }.joined(separator: " · "),
                        detail: SkipPageDescriber.session($0, entries: model.skipPanel.transcript?.id == $0.id ? model.skipPanel.transcript?.entries ?? [] : []).text,

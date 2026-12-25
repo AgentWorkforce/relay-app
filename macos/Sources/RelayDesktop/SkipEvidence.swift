@@ -7,10 +7,6 @@ import RelayDesktopCore
 /// asks the same.
 enum SkipEvidenceRequest {
     static let periods = ["Today", "This week", "This month"]
-    /// A local answer that has written nothing by then gives way to the
-    /// session index's own list (`SkipEvidence.fallback`).
-    static let fallbackAfter: Duration = .seconds(45)
-
     /// The chosen Time scope's period, else today; its start in local time.
     static func period(_ scopes: [OrchestratorScope], now: Date = Date()) -> (label: String, since: Date) {
         let label = scopes.last(where: { $0.kind == "Time" && periods.contains($0.title) })?.title ?? "Today"
@@ -26,9 +22,9 @@ enum SkipEvidenceRequest {
         var keys = Set<String>()
         var narrowed = false
         for scope in scopes {
-            if SkipEvidenceRequest.namesSessions(scope), let ids = captured[scope.id] {
+            if SkipEvidenceRequest.namesSessions(scope) {
                 narrowed = true
-                keys.formUnion(ids)
+                keys.formUnion(captured[scope.id, default: []])
             } else if scope.kind == "Task", scope.reference.hasPrefix("work-group:") {
                 narrowed = true
                 let id = String(scope.reference.dropFirst("work-group:".count))

@@ -725,6 +725,10 @@ final class AppModel {
             }
         }
         relay.model = self
+        skipPanel.readSessionRows = { [weak self] owner in
+            guard let self, self.readIdentity == owner, self.isCoreConnected else { return [] }
+            return self.sessionSearchSource.rows(model: self, relay: self.relay).values
+        }
         savedSessionViews = defaults.data(forKey: SavedSessionViews.preferenceKey).map { SavedSessionViews(data: $0) }
             ?? .starting(grouping: sessionGrouping, sort: sessionSort, columns: sessionColumns)
         if let view = savedSessionViews.defaultView { applySessionView(view) }
@@ -2083,6 +2087,7 @@ final class AppModel {
     }
 
     func showMachine(_ machine: WorkspaceMachine) {
+        remoteSkipCitation = nil
         if machine.kind == .thisComputer {
             showLocalSessions(search: "")
         } else {
@@ -2110,14 +2115,22 @@ final class AppModel {
         page = .agents
     }
 
+    private(set) var remoteSkipCitation: (owner: String, machine: String, agent: RosterAgent)?
+
     /// Opens the session a Skip citation names, unless it was hidden since;
     /// one not listed here yet is searched for on Sessions.
     func openSkipCitation(_ key: String) {
         guard !hiddenSessionIDs.contains(key) else { return }
         let sessionID = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? key
-        if !performSkipAction(SkipAppAction(kind: .openSession, sessionId: key)) {
-            showLocalSessions(search: sessionID)
+        if performSkipAction(SkipAppAction(kind: .openSession, sessionId: key)) { return }
+        for machine in machines where machine.kind != .thisComputer {
+            if let agent = machine.agents(in: relay.roster).first(where: { $0.sharedSessionKey == key }) {
+                showMachine(machine)
+                remoteSkipCitation = (readIdentity, machine.id, agent)
+                return
+            }
         }
+        showLocalSessions(search: sessionID)
     }
 
     func showLocalSessions(search: String? = nil) {

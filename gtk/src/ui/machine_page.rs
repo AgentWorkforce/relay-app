@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Opens an agent's session on the machine page.
-    fn open_remote_session(&self, agent: &RosterAgent) {
+    pub(in crate::ui) fn open_remote_session(&self, agent: &RosterAgent) {
         let identity = self.projects_identity();
         self.update_state(|state| state.workspace.remote = Some(RemoteSession::new(agent.clone(), identity)));
         self.render_machine_page();

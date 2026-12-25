@@ -55,8 +55,8 @@ pub fn skip_evidence_keys(
     let mut narrowed = false;
     for scope in scopes {
         if skip_scope_names_sessions(scope) {
+            narrowed = true;
             if let Some(ids) = captured.get(&scope.reference) {
-                narrowed = true;
                 keys.extend(ids.iter().cloned());
             }
         } else if let Some(id) = scope
@@ -155,7 +155,7 @@ pub fn skip_evidence_params(
 /// The answer shown when the local assistant cannot answer: why, then the
 /// session index's own list.
 pub fn skip_fallback_answer(reason: &str, fallback: &str) -> String {
-    format!("{reason}, so here is what the session index shows.\n\n{fallback}")
+    format!("{reason}, so here is what the session evidence shows.\n\n{fallback}")
 }
 
 /// `text` with each known handle, alone or in a list such as `[S1, S4]`,

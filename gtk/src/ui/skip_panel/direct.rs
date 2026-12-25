@@ -117,9 +117,8 @@ impl App {
 
     fn local_assistant_page(&self) -> SkipPageSnapshot {
         let rows = super::context::visible_sessions(self);
-        let page =
-            crate::models::skip_sessions_page(&rows, "", chrono::Utc::now().timestamp_millis());
-        SkipPageSnapshot::new("local-assistant".into(), "Orchestrator".into(), page.text)
+        let context = crate::models::orchestrator_metadata(&rows, None, chrono::Utc::now());
+        SkipPageSnapshot::new("local-assistant".into(), "Orchestrator".into(), context)
     }
 
     pub fn send_skip_message(&self) {
@@ -253,12 +252,13 @@ impl App {
         let task = self
             .inner
             .runtime
-            .spawn(async move { bridge.call::<method::SkipPanelEvidence>(evidence).await });
+            .spawn(async move {
+                tokio::time::timeout(std::time::Duration::from_secs(12), bridge.call::<method::SkipPanelEvidence>(evidence))
+                    .await.ok().and_then(Result::ok)
+            });
         let app = self.downgrade();
         glib::spawn_future_local(async move {
-            // Without an index to read (an older core, history not set up)
-            // the question goes with the page, as before.
-            let evidence = task.await.ok().and_then(Result::ok);
+            let evidence = task.await.ok().flatten();
             let Some(app) = app
                 .upgrade()
                 .filter(|app| app.local_request_current(&request))
@@ -317,27 +317,34 @@ impl App {
         glib::spawn_future_local(async move {
             let mut watching = true;
             let mut wrote = false;
-            let mut slow = false;
-            // With evidence, an answer that has written nothing in time is
-            // stopped and the index's list answers instead.
-            let mut deadline = Box::pin(glib::timeout_future(crate::models::SKIP_FALLBACK_AFTER));
-            let timed = request.evidence.is_some();
+            let mut timeout = None;
+            let mut first = Box::pin(glib::timeout_future(crate::models::SKIP_FALLBACK_AFTER));
+            let mut overall = Box::pin(glib::timeout_future(std::time::Duration::from_secs(200)));
             loop {
                 tokio::select! {
                     result = &mut task => {
                         if let Some(app) = app.upgrade() {
                             let result = result.unwrap_or_else(|_| Err(crate::bridge::CoreError::interrupted()));
-                            app.local_answered(&request, result.map_err(|error| error.message), slow);
+                            let result = if let Some(reason) = timeout {
+                                Err(format!("{} {reason}. Try again.", app.skip_provider_name()))
+                            } else {
+                                result.map_err(|error| error.message)
+                            };
+                            app.local_answered(&request, result, timeout);
                         }
                         return;
                     }
-                    _ = &mut deadline, if timed && !wrote && !slow => {
-                        slow = true;
+                    _ = &mut first, if !wrote && timeout.is_none() => {
+                        timeout = Some("took too long to start answering");
+                        if let Some(cancel) = &watchdog { cancel.cancel(); }
+                    }
+                    _ = &mut overall, if timeout.is_none() => {
+                        timeout = Some("took too long to finish answering");
                         if let Some(cancel) = &watchdog { cancel.cancel(); }
                     }
                     changed = updates.changed(), if watching => {
                         if changed.is_err() { watching = false; continue; }
-                        wrote = true;
+                        wrote |= !updates.borrow().is_empty();
                         if let Some(app) = app.upgrade().filter(|app| app.local_request_current(&request)) {
                             app.update_state(|state| state.skip.partial = updates.borrow().clone());
                             app.render_skip_panel();
@@ -357,7 +364,7 @@ impl App {
             })
     }
 
-    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>, slow: bool) {
+    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>, timeout: Option<&str>) {
         if !self.local_request_current(request) {
             return;
         }
@@ -366,11 +373,8 @@ impl App {
         let result = match (result, &request.evidence) {
             (Err(error), Some(evidence)) => {
                 let name = self.skip_provider_name();
-                let reason = if slow {
-                    format!("{name} took too long to start answering")
-                } else {
-                    format!("{name} couldn't answer ({error})")
-                };
+                let reason = timeout.map(|reason| format!("{name} {reason}"))
+                    .unwrap_or_else(|| format!("{name} couldn't answer ({error})"));
                 Ok(SkipAnswer {
                     message: crate::models::skip_fallback_answer(&reason, &evidence.fallback),
                     suggestions: Vec::new(),
@@ -462,7 +466,10 @@ fn ask_params(
     let text = match evidence {
         Some(evidence) if page.text.trim().is_empty() || !request.scoped => evidence.text.clone(),
         Some(evidence) => format!("{}\n\n{}", page.text, evidence.text),
-        None => page.text.clone(),
+        None => format!(
+            "Session index and workspace history could not be read. Use the available context and explain the gap when it affects the answer.\n\n{}",
+            page.text
+        ),
     };
     SkipAskParams {
         page: SkipPage {

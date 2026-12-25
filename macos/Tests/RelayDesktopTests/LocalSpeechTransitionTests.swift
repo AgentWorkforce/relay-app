@@ -45,7 +45,7 @@ final class LocalSpeechTransitionTests: XCTestCase {
         _ = await eventually { model.isEnabled }
         let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false,
             sessionId: "visible", source: "codex", status: .notShared, title: "Visible")], sessions: [])
-        model.recordVisibleSessions(rows, owner: "owner|workspace")
+        model.readSessionRows = { $0 == "owner|workspace" ? rows : [] }
         model.show(model.visiblePage(owner: "owner|workspace"))
         model.draft = "Keep this typed draft"
         model.scopes = [OrchestratorScope(kind: "Session", title: "Visible", reference: "codex:visible")]

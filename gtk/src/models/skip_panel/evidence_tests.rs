@@ -131,7 +131,7 @@ fn hidden_sessions_and_scopes_shape_the_request() {
     assert_eq!(params.tasks[0].keys, ["codex:one"]);
     assert_eq!(
         skip_fallback_answer("Codex couldn't answer (Sign in to Codex.)", "- [S1] (not running): Merged."),
-        "Codex couldn't answer (Sign in to Codex.), so here is what the session index shows.\n\n- [S1] (not running): Merged."
+        "Codex couldn't answer (Sign in to Codex.), so here is what the session evidence shows.\n\n- [S1] (not running): Merged."
     );
 }
 

@@ -335,6 +335,8 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String, Vec
                 .map(|agent| {
                     let rows =
                         crate::models::orchestrator_roster_rows(agent, &state.roster, &visible);
+                    let shared = crate::models::orchestrator_roster_agents(agent, &state.roster)
+                        .into_iter().filter_map(|agent| Some(format!("{}:{}", agent.provider.as_deref()?, agent.session_id.as_deref()?)));
                     (
                         agent.name.clone(),
                         if kind == "Agent" {
@@ -351,11 +353,14 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String, Vec
                             "[{kind}: @{}]",
                             agent.address.as_ref().unwrap_or(&agent.name)
                         ),
-                        rows.iter().map(|row| row.key()).collect(),
+                        rows.iter().map(|row| row.key()).chain(shared).collect(),
                     )
                 })
-                .collect()
-        }),
+                .collect::<Vec<_>>()
+        }).into_iter().map(|(name, hint, detail, reference, mut keys): (_, _, _, _, Vec<String>)| {
+            keys.retain(|key| !app.session_hidden(key));
+            (name, hint, detail, reference, keys)
+        }).collect(),
         "Session" => visible
             .into_iter()
             .take(200)
@@ -409,13 +414,9 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String, String, Vec
 }
 
 pub(super) fn visible_sessions(app: &App) -> Vec<crate::models::LocalSessionRow> {
-    let keys = app
-        .shell()
-        .map(|shell| shell.agent_chats.row_keys())
-        .unwrap_or_default();
-    app.session_rows()
+    app.local_session_rows()
         .into_iter()
-        .filter(|row| keys.contains(&row.key()) && !app.session_hidden(&row.key()))
+        .filter(|row| !app.session_hidden(&row.key()))
         .take(60)
         .collect()
 }

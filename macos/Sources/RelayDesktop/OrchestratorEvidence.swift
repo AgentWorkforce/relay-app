@@ -56,11 +56,14 @@ enum OrchestratorEvidence {
         }
     }
 
+    static func rosterAgents(_ subject: RosterAgent, roster: [RosterAgent]) -> [RosterAgent] {
+        guard subject.kind == "human" else { return [subject] }
+        guard let owner = subject.ownerHash, !owner.isEmpty else { return [] }
+        return roster.filter { $0.kind == "agent" && $0.ownerHash == owner }
+    }
+
     static func rosterRows(_ subject: RosterAgent, roster: [RosterAgent], visible: [LocalSessionRow]) -> [LocalSessionRow] {
-        let agents: [RosterAgent]
-        if subject.kind == "human" {
-            agents = roster.filter { agent in agent.kind == "agent" && subject.ownerHash.map { !$0.isEmpty && agent.ownerHash == $0 } == true }
-        } else { agents = [subject] }
+        let agents = rosterAgents(subject, roster: roster)
         return Array(visible.filter { row in agents.contains { agent in
             (agent.address.map { !$0.isEmpty && row.relay?.registration?.address == $0 } == true)
                 || (agent.provider == row.source && agent.sessionId == row.sessionID)
@@ -73,5 +76,13 @@ enum OrchestratorEvidence {
         let rows = visible.filter { row in group.members.flatMap(\.flattened).contains { $0.session.source == row.source && $0.session.sessionId == row.sessionID } }
         let summary = group.generatedSummary.isEmpty ? "No current generated summary is available." : group.generatedSummary
         return (OrchestratorScope(kind: "Task", title: group.label, reference: "work-group:\(group.id)"), String("Task summary: \(summary)\n\(metadata(rows, now: now))".prefix(10_000)))
+    }
+}
+
+
+extension RosterAgent {
+    var sharedSessionKey: String? {
+        guard let provider, !provider.isEmpty, let sessionId, !sessionId.isEmpty else { return nil }
+        return "\(provider):\(sessionId)"
     }
 }

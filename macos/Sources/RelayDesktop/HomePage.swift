@@ -34,7 +34,7 @@ enum HomeCopy {
     ]
     static let otherMachines = "What's running on my other machines?"
     static let otherMachinesPrompt = "Summarize the other machines and their agent counts. Do not infer task status from counts."
-    /// What Skip can answer from this computer's sessions, tasks and
+    /// What Skip can answer from available sessions, tasks and
     /// machines; spend isn't offered because Skip is given no cost data.
     static let starters: [HomeQuestion] = [
         HomeQuestion(icon: "checkmark.circle", label: suggestions[0]),
@@ -144,7 +144,7 @@ private struct HomeConversation: View {
                     ProgressView().controlSize(.mini)
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
                         let since = panel.thread?.askedAt.map { clock.date.timeIntervalSince($0) }
-                        Text(since.map { "\(OrchestratorTiming.thinking) \(OrchestratorTiming.duration($0))" } ?? "\(panel.providerName) is thinking…")
+                        Text(since.map { "\(OrchestratorTiming.thinking) \(OrchestratorTiming.duration($0))" } ?? OrchestratorTiming.thinking)
                             .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).monospacedDigit()
                     }
                 }
