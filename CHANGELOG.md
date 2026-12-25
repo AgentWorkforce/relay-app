@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: provider setup explains when Agent Relay needs a fresh app sign-in.** When the hosted service requires a verified desktop login, the provider shows the sign-in action instead of a generic authorization error.
+
 - **macOS: Antigravity chats that start Relay commands at the same moment refuse each other far less often.** Agent Relay now checks the Antigravity app's signature once each time it looks up which chat is asking, instead of about ten times, which cut that check from about three seconds to about 0.3 on the Mac we measured. On macOS and Linux, when it still cannot tell which chat is asking, it now keeps looking for up to 12 seconds instead of three before refusing with `not_a_relay_session`. A call can still be refused when two chats start commands at practically the same instant and neither command ends within that time; running it again works once the other command has finished. Windows keeps its existing check.
 - **macOS, Linux and Windows: words you type beside ticked choices reach the agent.** When an agent's question let you tick several choices and also type an answer, Agent Relay passed on only the ticked choices. The agent now gets your words too.
 - **Windows: choosing a Codex chat's reply command no longer scans every running program.** Agent Relay looked through all running programs before handing each message to Codex, only to choose that command. The check of running programs that can still happen before a message is handed over now stops waiting after a quarter of a second, and Agent Relay limits how many of its file checks run at once.

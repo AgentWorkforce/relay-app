@@ -89,9 +89,7 @@ async fn renew(
         return Change::Retry;
     };
     // Bodies may echo secret input on an older backend; never expose them.
-    if answer.status == 403
-        && answer.body["error"].as_str() == Some("An Agent Relay app login is required.")
-    {
+    if answer.status == 403 && answer.body["error"].as_str() == Some("desktop_login_required") {
         return Change::SignInRequired;
     }
     if grant.id.is_some() && matches!(answer.status, 404 | 410) {

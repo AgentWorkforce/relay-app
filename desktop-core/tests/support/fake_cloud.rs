@@ -691,7 +691,13 @@ fn route(
 }
 
 fn provider_credentials_route(state:&mut State,method:&str,path:&str,body:&Value)->(u16,Value) {
-    if state.provider_grant_status != 200 {return (state.provider_grant_status,json!({"error":if state.provider_grant_status==403 {"An Agent Relay app login is required."} else {"Unavailable"}}));}
+    if state.provider_grant_status != 200 {
+        return if state.provider_grant_status == 403 {
+            (403, json!({"error":"desktop_login_required","message":"An Agent Relay app login is required."}))
+        } else {
+            (state.provider_grant_status, json!({"error":"Unavailable"}))
+        };
+    }
     if method == "POST" {
         let id=format!("grant-{}",body["provider"].as_str().unwrap());
         if let Some(existing)=state.provider_grants.get(&id) {
