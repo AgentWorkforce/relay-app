@@ -3,7 +3,8 @@
 //! and only while Core's discovery lists it live.
 use super::routes::{holding, HOOK_PID};
 use super::*;
-use crate::attestation_route::tests::{fixture_with, registration, CAST};
+use crate::attestation_route::tests::{fixture_with, registration, CAST, WORKSPACE};
+use agent_relay_node::relay::cloud_session::AgentOwner;
 use agent_relay_node::relay::sessions::{CallerMiss, DiscoveredSession, SessionDirectory};
 use agent_relay_node::relay::store::Registration;
 use agent_relay_node::relay::workspace::Secret;
@@ -137,8 +138,18 @@ pub(super) async fn fresh(listed: bool) -> (Fixture, Relaycast) {
     fresh_on(listed, Relaycast::start().await).await
 }
 
+/// The signed-in person whose install is attached to the bound Cloud
+/// workspace: Core registers a new Desktop chat only for them.
+pub(super) fn owner() -> AgentOwner {
+    AgentOwner {
+        user_id: "user-1".into(),
+        workspace_id: Some(WORKSPACE.into()),
+    }
+}
+
 async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
     let f = fixture_with(|_| Arc::new(Discovery(listed)));
+    *f.cloud.owner.lock().unwrap() = Some(owner());
     let url = relaycast.url.clone();
     f.core
         .store
@@ -192,6 +203,12 @@ async fn a_new_chat_s_first_identity_call_puts_it_on_the_relay() {
     assert_eq!(registered.len(), 1);
     assert_eq!(registered[0].base_url, relaycast.url);
     assert_eq!(relaycast.registrations(), 1);
+    assert_eq!(
+        f.core
+            .store
+            .read(|store| store.owner_of(&registered[0].agent_id).cloned()),
+        Some(owner())
+    );
     assert!(super::super::registered(&f.core, FRESH).is_some());
     assert_eq!(
         accepted(&account, &f.core, HOOK_PID, FRESH, &holding(&f, FRESH)),
