@@ -1319,17 +1319,22 @@ without it the core ran for the session only (`.core.session`).
 A build copied over another product's app in place (Finder's **Replace**,
 `ditto`) leaves no bundle of that product to find, while launchd keeps
 starting that product's core label from the same path, now this build. The
-takeover finds such a core by `launchctl list` and `print`: a job under
-another product's core label (`ProductTakeover.product(ofCoreLabel:)`) whose
-program is inside this app's own bundle (`ProductTakeoverInPlace.swift`).
-That product is then replaced like a found one: its labels booted out, it is
-remembered, its data carried over. Data this build made while it ran in that
-product's place is not the person's: a data directory without a marker, or
-with `kept` written then, is moved whole to
-`<bundle id>.before-takeover-<launch time>` beside it (never deleted; this
-build's own core, if loaded on it, is stopped first and registered again by
-the app) and the replaced product's data is carried over; a `kept` written
-without an in-place core still stands. After any product is replaced, its
+takeover finds such a core by `launchctl list` and `print`: a job under the
+core label (`ProductTakeover.product(ofCoreLabel:)`) of another of Agent
+Relay's own products (`ProductTakeover.isAgentRelayProduct`, never a
+development build) whose program is inside this app's own bundle
+(`ProductTakeoverInPlace.swift`), and only while this app is signed as
+itself. That product is then replaced like a found one: its labels booted
+out, it is remembered, its data carried over. Whatever it found, the takeover acts only
+after this app's own signature is checked again, right before anything is
+stopped, moved or retired: a copy not signed as this product leaves every
+other product, a carry an earlier launch left pending and pending settings
+alone.
+This build's own core is never stopped and its data is never moved aside:
+the replaced product's data is carried over only into an absent or empty
+data directory of this build's, and a directory that already has data is
+kept (marker `kept`), leaving both as they are. A marker that is already
+there stands. After any product is replaced, its
 relay-socket pointer (`relay-socket`, or `relay-socket.<profile>`) and core
 socket in `~/.agentworkforce/desktop` are removed rather than pointed here,
 since a client never falls back from one build's pointer to another's, and

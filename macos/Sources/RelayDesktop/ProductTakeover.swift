@@ -497,6 +497,17 @@ struct ProductTakeover {
         // other, so its core is booted out and whether it survives is known
         // before its defaults are merged.
         let ids = Set(found.keys).union(remembered).union(pendingSettingsSources()).subtracting(unmarked).sorted()
+        // Only this product's own signed code replaces others: this app's
+        // signature is checked here, right before anything is stopped,
+        // moved or retired, and never trusted from detection. A copy that
+        // is not signed as this product (re-signed, ad hoc, altered) touches
+        // nothing, whether it found the other product, was copied over it
+        // in place, or resumes what an earlier launch left; settings that
+        // are pending stay pending.
+        guard ids.isEmpty || system.verifyProduct(bundleURL, bundleIdentifier) else {
+            Self.logger.notice("not replacing \(ids.joined(separator: ", "), privacy: .public): this app is not signed as \(bundleIdentifier, privacy: .public)")
+            return []
+        }
         var acted: [String] = []
         var settled: [String] = []
         var unsettled: [String] = []
