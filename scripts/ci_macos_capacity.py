@@ -56,8 +56,17 @@ def route(rows, env=os.environ, clock=time.time, read=actions):
             or env.get("MACOS_X64_CHECKS") != pool or env.get("INTEL_ONLY") == "true"):
         return
 
+    # A failed-jobs rerun can reuse a previous matrix. Preserve a non-overflow
+    # label so runs-on can check the attempt at job dispatch as well.
+    for row in rows:
+        row["retry_runner"] = pool
+    if env.get("GITHUB_RUN_ATTEMPT") != "1":
+        for row in rows:
+            row.update(runner=pool, swift_runner=pool, core_runner=pool)
+        return
+
     stamp = env.get("MINI_IDLE_AT", "")
-    idle = (env.get("GITHUB_RUN_ATTEMPT") == "1" and len(stamp) == 10
+    idle = (len(stamp) == 10
             and stamp.isascii() and stamp.isdecimal() and 0 <= clock() - int(stamp) < 120)
     lanes = [("runner", env.get("WANT_PACKAGE") == "true"),
              ("swift_runner", env.get("WANT_SWIFT") == "true"),
