@@ -88,6 +88,25 @@ hand: stable releases are built from `main`.
    it, the release check refuses stable while the feature's `Beta-only:`
    commit is still in the range it checks.
 
+## Declaring every change
+
+Every change a user can see says which channel it is for. A commit that adds
+a bullet to `CHANGELOG.md` ends its message with one of these trailers, and
+so does the squashed message that lands:
+
+- `Stable: yes`: the change is ready for everyone.
+- `Beta-only: <key>`: it is behind the gate, with a row above.
+- `Beta-graduated: <key>`: stable now has the feature.
+
+Nobody adds the trailer for the author. Writing `Stable: yes` is the author
+saying the change is ready for stable, and the review checks that claim.
+
+A commit already on `main` without its trailer is declared by a later commit
+whose message ends with `Stable: <sha>`, the earlier commit's hash (7 to 40
+hex digits), once someone has checked that the change is ready for stable.
+If it is not ready, gate it instead, in a commit with `Beta-only: <key>`, and
+then declare the earlier commit the same way.
+
 ## The release check
 
 `agent/release.sh` refuses a stable promote, before it publishes anything,
@@ -105,3 +124,9 @@ same check when it resolves a stable publication. Beta is never checked.
   reverted.
 - A `Beta-graduated: <key>` trailer clears the key for the `Beta-only:`
   commits before it.
+- A commit that adds a bullet to `CHANGELOG.md` with none of the trailers in
+  [declaring every change](#declaring-every-change), and that no later
+  `Stable: <sha>` names, refuses stable the same way. Only commits whose own
+  copy of this file has that section are checked, so commits from before the
+  rule pass. A bullet the same commit removes elsewhere in the file was
+  moved, as the promoted changelog does, and needs no trailer.

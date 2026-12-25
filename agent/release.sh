@@ -80,10 +80,19 @@ write_state() {
 # commit that counts does not count, and a later `Beta-graduated: <key>`
 # clears the key. Beta is never checked. flows/lib/release-worker.mjs
 # (betaGuardViolations) is the Cloud flow's copy of this rule.
+#
+# It also refuses a stable whose range has a commit that adds a CHANGELOG.md
+# bullet without saying which channel the change is for
+# (docs/beta-features.md#declaring-every-change): `Stable: yes`,
+# `Beta-only: <key>` or `Beta-graduated: <key>` on the commit, or a later
+# `Stable: <sha>` naming it. Only commits whose own docs/beta-features.md has
+# the "Declaring every change" section are held to it, so commits from before
+# the rule pass. A bullet the same commit removes elsewhere was moved, not
+# added. undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
-  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad=""
+  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" ruled=0 own d added removed said
   local -a range
-  local -A cancelled=() graduated=()
+  local -A cancelled=() graduated=() declared=()
   [ "$channel" = stable ] || return 0
   base=$(git for-each-ref --merged "$src" --format='%(refname:short)' 'refs/tags/released-v*' | grep -E '^released-v[0-9]{4}\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
   if [ -n "$base" ]; then
@@ -95,6 +104,7 @@ beta_guard() {
   revs=$(git rev-list --topo-order "${range[@]}") || { echo "beta check: cannot list the commits of ${range[*]}; refusing" >&2; return 1; }
   doc=$(git show "$src:docs/beta-features.md" 2>/dev/null || true)
   keys=$(awk '/^\| *Key *\| *Feature *\|/ { t = 1; next } t && !/^\|/ { exit } t' <<<"$doc" | sed -n 's/^| *`\([a-z0-9-]*\)` *|.*/\1/p')
+  ! grep -qxF '## Declaring every change' <<<"$doc" || ruled=1
   for c in $revs; do
     [ -z "${cancelled[$c]:-}" ] || continue
     msg=$(git log -1 --format=%B "$c") || { echo "beta check: cannot read commit $c; refusing" >&2; return 1; }
@@ -109,12 +119,36 @@ beta_guard() {
       if [ -z "$t" ] || [ -n "${graduated[$t]:-}" ]; then continue; fi
       grep -qxF -- "$t" <<<"$keys" || bad+="  ${c:0:12} $(git log -1 --format=%s "$c") (Beta-only: $t)"$'\n'
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Oo][Nn][Ll][Yy]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
+    said=${declared[$c]:-}
+    ! grep -qiE '^(beta-only|beta-graduated): *[^ ]' <<<"$trailers" || said=1
+    while IFS= read -r t; do
+      if [ "${t,,}" = yes ]; then
+        said=1
+      elif [[ $t =~ ^[0-9a-f]{7,40}$ ]]; then
+        x=$(git rev-parse -q --verify "$t^{commit}" 2>/dev/null) && declared[$x]=1
+      fi
+    done < <(sed -n -E 's/^[Ss][Tt][Aa][Bb][Ll][Ee]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
+    [ "$ruled" = 1 ] || continue
+    # Newest first: the first commit without the section ends the rule for
+    # every commit before it.
+    own=$(git cat-file -p "$c:docs/beta-features.md" 2>/dev/null || true)
+    grep -qxF '## Declaring every change' <<<"$own" || { ruled=0; continue; }
+    [ -z "$said" ] || continue
+    x=$(git rev-parse -q --verify "$c^" 2>/dev/null) || continue
+    d=$(git diff -U0 --no-renames "$x" "$c" -- CHANGELOG.md) || { echo "beta check: cannot read the changelog change of $c; refusing" >&2; return 1; }
+    added=$(grep -E '^\+- ' <<<"$d" | cut -c2- || true)
+    removed=$(grep -E '^-- ' <<<"$d" | cut -c2- || true)
+    [ -z "$added" ] || [ -z "$(grep -vxF -f <(printf '%s\n' "$removed") <<<"$added" || true)" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
   done
   if [ -n "$bad" ]; then
     printf 'refusing stable: these beta-only commits since %s have no row in docs/beta-features.md at %s (ungated, or graduated without a Beta-graduated trailer):\n%s' "${base:-the last 1000 commits}" "$src" "$bad" >&2
     return 1
   fi
-  echo "beta check: no ungated beta-only commit since ${base:-the last 1000 commits}"
+  if [ -n "$undeclared" ]; then
+    printf 'refusing stable: these commits since %s add a changelog note without saying which channel it is for (end the commit message with `Stable: yes` or `Beta-only: <key>`; for a commit already on main, land a commit whose message ends with `Stable: <its sha>` once it is ready for stable):\n%s' "${base:-the last 1000 commits}" "$undeclared" >&2
+    return 1
+  fi
+  echo "beta check: no ungated beta-only commit and no undeclared changelog note since ${base:-the last 1000 commits}"
 }
 cd "$HOME/build/relay-app"
 git fetch -q origin main

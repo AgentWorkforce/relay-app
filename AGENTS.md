@@ -9,6 +9,7 @@ This repository takes no pull requests. If the maintainers did not assign you th
 - Desktop-only concerns—sign-in, hosted MCP, provider setup, attestation and session history (`desktop-core/src/history`) through plugin hooks—belong in `desktop-core/`. Never put them in relay’s core.
 - Add platform-specific Unreleased notes for user-visible changes, excluding build/CI/test/iOS-only changes.
 - A beta-only feature lands on `main` only behind the beta gate, with a row in [docs/beta-features.md](docs/beta-features.md) and a `Beta-only: <key>` trailer in its commit message; stable is refused otherwise.
+- A commit that adds a changelog note ends its message with `Stable: yes` or `Beta-only: <key>`; stable is refused otherwise. See [declaring every change](docs/beta-features.md#declaring-every-change).
 - Never stop, kill or disable the running core: the `agent-relay.service` user unit on Linux, the loaded `com.agentrelay.desktop*.core*` LaunchAgent on macOS, or the `Agent Relay (<account>)` logon task on Windows. Restart it if needed.
 - Maintainers publish releases; do not dispatch release workflows or push `desktop-v*`/`released-v*` tags.
 

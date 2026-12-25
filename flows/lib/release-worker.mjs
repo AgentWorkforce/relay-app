@@ -99,6 +99,34 @@ export function betaGuardViolations(commits, doc) {
   }
   return bad;
 }
+export const DECLARE_SECTION = '## Declaring every change';
+/** True when a CHANGELOG.md patch adds a bullet it does not also remove (a moved bullet is not new). */
+export function addsChangelogNote(patch) {
+  const lines = patch.split('\n');
+  const removed = new Set(lines.filter(line => line.startsWith('-- ')).map(line => line.slice(1)));
+  return lines.some(line => line.startsWith('+- ') && !removed.has(line.slice(1)));
+}
+/**
+ * commits newest first, [{ sha, message, ruled, addsNote }]: ruled when the
+ * commit's own docs/beta-features.md has the DECLARE_SECTION, addsNote when
+ * it adds a changelog bullet. Returns [{ sha, subject }] that refuse stable:
+ * release.sh's undeclared list.
+ */
+export function undeclaredNoteCommits(commits) {
+  const cancelled = new Set(); const declared = new Set(); const bad = [];
+  for (const { sha: commitSha, message, ruled, addsNote } of commits) {
+    if ([...cancelled].some(revert => commitSha.startsWith(revert))) continue;
+    for (const match of message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)) cancelled.add(match[1]);
+    let said = [...declared].some(prefix => commitSha.startsWith(prefix))
+      || trailerValues(message, 'Beta-only').length > 0 || trailerValues(message, 'Beta-graduated').length > 0;
+    for (const value of trailerValues(message, 'Stable')) {
+      if (/^yes$/i.test(value)) said = true;
+      else if (/^[0-9a-f]{7,40}$/.test(value)) declared.add(value);
+    }
+    if (ruled && addsNote && !said) bad.push({ sha: commitSha, subject: message.split('\n')[0] });
+  }
+  return bad;
+}
 const stableTag = /^refs\/tags\/released-v([0-9]{4})\.([0-9]+)\.([0-9]+)$/;
 function betaGuard(sourceSha) {
   const refs = [];
@@ -130,6 +158,23 @@ function betaGuard(sourceSha) {
   catch (error) { if (!String(error.stderr).includes('404')) throw error; }
   const bad = betaGuardViolations(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message })), doc);
   if (bad.length) throw Error(`refusing stable: these beta-only commits since ${base ?? 'the last 1000 commits'} have no row in docs/beta-features.md at ${sourceSha} (ungated, or graduated without a Beta-graduated trailer): ${bad.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject} (Beta-only: ${entry.key})`).join('; ')}`);
+  if (!doc.split('\n').includes(DECLARE_SECTION)) return;
+  // Newest first. The commit that adds the section is the oldest one held to
+  // it, so nothing before it is fetched.
+  const checked = [];
+  for (const entry of commits) {
+    const detail = api(`commits/${entry.sha}`);
+    const files = detail.files ?? [];
+    const changelog = files.find(file => file.filename === 'CHANGELOG.md');
+    // GitHub lists at most 300 files and leaves out large patches: with
+    // either, the commit is taken to add a note.
+    const addsNote = files.length >= 300 || (changelog ? (changelog.patch === undefined ? changelog.additions > 0 : addsChangelogNote(changelog.patch)) : false);
+    checked.push({ sha: entry.sha, message: entry.commit.message, ruled: true, addsNote });
+    const rule = files.find(file => file.filename === 'docs/beta-features.md');
+    if (rule?.patch?.split('\n').includes(`+${DECLARE_SECTION}`)) break;
+  }
+  const undeclared = undeclaredNoteCommits(checked);
+  if (undeclared.length) throw Error(`refusing stable: these commits since ${base ?? 'the last 1000 commits'} add a changelog note without saying which channel it is for (end the commit message with \`Stable: yes\` or \`Beta-only: <key>\`; for a commit already on main, land a commit whose message ends with \`Stable: <its sha>\` once it is ready for stable): ${undeclared.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject}`).join('; ')}`);
 }
 const env = () => {
   if (!process.env.DESKTOP_RELEASE_GH_TOKEN) throw Error('Cloud release credential DESKTOP_RELEASE_GH_TOKEN is not configured');
