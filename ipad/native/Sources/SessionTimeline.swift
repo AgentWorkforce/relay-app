@@ -204,7 +204,8 @@ enum SessionTimeline {
                 }
             }
         }
-        var rows: [SessionEventRow] = shared.sorted {
+        let rootIDs = Set(messages.map(\.id) + relayLog.map(\.id))
+        var rows: [SessionEventRow] = shared.filter { $0.thread.rootID.map { !rootIDs.contains($0) } ?? true }.sorted {
             ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id)
         }.map(\.row)
         for event in ChatEntryRules.withoutToolEchoes(ChatEntryRules.withoutCopies(events)) {
@@ -214,6 +215,7 @@ enum SessionTimeline {
             let left = $0.element.event.ts ?? .distantPast, right = $1.element.event.ts ?? .distantPast
             return left == right ? $0.offset < $1.offset : left < right
         }.map(\.element)
+        let messages = MessageThreads.timeline(messages, otherRootIDs: Set(relayLog.map(\.id)))
         var result: [ChatTimelineItem] = []
         result.reserveCapacity(messages.count + rows.count)
         var m = 0, e = 0

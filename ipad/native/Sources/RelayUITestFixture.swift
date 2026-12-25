@@ -73,6 +73,7 @@ enum RelayUITestFixture {
     static func response(_ path: String, method: String = "GET", body: JSONObject? = nil) -> Any? {
         if let unitTestResponder { return unitTestResponder(path, method, body) }
         guard enabled else { return nil }
+        if let thread = MessageThreadFixture.response(path, method: method, body: body) { return thread }
         if let log = AgentSessionLogFixture.response(path) { return log }
         if path == "/dm/conversations/all" || path.hasPrefix("/console/messages?") { return [JSONObject]() }
         if let handoff = MobileHandoffFixture.response(path, method: method, body: body) { return handoff }

@@ -91,6 +91,7 @@ struct OutgoingMessage: Identifiable, Equatable {
 
     let id: String
     let agentID: String
+    var threadID: String? = nil
     let text: String
     let attachments: [RelayAttachment]
     let createdAt: Date
@@ -124,6 +125,7 @@ struct OutgoingHistoryRow: Equatable {
     let attachmentIDs: [String]
     let mine: Bool
     let createdAt: Date?
+    var threadID: String? = nil
 }
 
 /// What a tap on a failed bubble does.
@@ -162,8 +164,8 @@ struct OutgoingMessages {
     @discardableResult
     mutating func begin(agentID: String, text: String, attachments: [RelayAttachment],
                         history: [OutgoingHistoryRow]?, now: Date = Date(),
-                        id: String = UUID().uuidString) -> OutgoingMessage {
-        let message = OutgoingMessage(id: id, agentID: agentID, text: text, attachments: attachments,
+                        id: String = UUID().uuidString, threadID: String? = nil) -> OutgoingMessage {
+        let message = OutgoingMessage(id: id, agentID: agentID, threadID: threadID, text: text, attachments: attachments,
                                       createdAt: now, earlierRowIDs: history.map { Set($0.map(\.id)) })
         all.append(message)
         return message
@@ -241,7 +243,7 @@ struct OutgoingMessages {
             let attachmentIDs = message.attachments.map(\.id)
             let earliest = message.createdAt.addingTimeInterval(-Self.clockSkew)
             let row = history.first { row in
-                row.mine && row.text == message.text && row.attachmentIDs == attachmentIDs &&
+                row.mine && row.threadID == message.threadID && row.text == message.text && row.attachmentIDs == attachmentIDs &&
                     !earlierRowIDs.contains(row.id) && !claimed.contains(row.id) &&
                     (row.createdAt.map { $0 >= earliest } ?? false)
             }

@@ -10,6 +10,7 @@ struct AgentRelayLog: Equatable {
         let incoming: Bool
         let text: String
         let date: Date?
+        var thread = MessageThreadMetadata()
 
         /// Whose receipt this message has: the one other party of a direct
         /// message. Nil for a channel post or group message, which has several.
@@ -155,7 +156,8 @@ enum AgentRelayLogReader {
                 let others = thread.participants.filter { $0 != agent.name }
                 result.messages[id] = .init(id: id, sender: sender,
                     counterpart: others.count == 1 ? others[0] : "",
-                    incoming: incoming, text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date))
+                    incoming: incoming, text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date),
+                    thread: MessageThreadMetadata(item, messageID: id))
             }
             if older || previous.threads[thread.id] == nil {
                 result.threads[thread.id]?.before = page.count == pageSize ? page.last?["id"] as? String : nil
@@ -177,7 +179,8 @@ enum AgentRelayLogReader {
                           let channel = item["channel_name"] as? String, !channel.isEmpty,
                           let text = item["text"] as? String, !text.isEmpty else { continue }
                     result.messages[id] = .init(id: id, sender: agent.name, counterpart: "#" + channel, incoming: false,
-                        text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date))
+                        text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date),
+                        thread: MessageThreadMetadata(item, messageID: id))
                 }
                 if !older { result.channelNewest = page.first?["id"] as? String }
                 if older || !previous.channelLoaded {

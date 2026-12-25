@@ -103,6 +103,7 @@ struct RelayWorkspaceView: View {
     @FocusState private var phoneSearchFocused: Bool
     @FocusState private var commandFocused: Bool
     @State private var outgoing = OutgoingMessages()
+    @State private var messageThread: MessageThreadPresentation?
     /// The answer to a question Relaycast accepted, by "<chat id>|<ref>": its
     /// first tap's time and its identity. Kept after the answer's bubble
     /// leaves, so a card whose answer history has not shown yet never offers
@@ -180,6 +181,7 @@ struct RelayWorkspaceView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(item: $messageThread) { MessageThreadView(client: client, presentation: $0) }
         .sheet(isPresented: $showCompose) { compose() }
         .sheet(item: $alphaComposeRequest) { request in compose(request: request.text) }
         .sheet(isPresented: $alphaVoicePicker) { alphaVoiceAgents }
@@ -1710,7 +1712,11 @@ struct RelayWorkspaceView: View {
                                 case .message(let message):
                                     if let position = messagePositions[message.id],
                                        let question = questionCard(message, at: position, in: agent) {
-                                        question
+                                        VStack(alignment: .leading) {
+                                            question
+                                            threadButton(id: message.id, rootID: message.thread.rootID,
+                                                         count: MessageThreads.replyCount(for: message, in: client.messages), in: agent)
+                                        }
                                     } else {
                                         messageRow(message, in: agent, showsDelivery: message.mine && (agent.source != .channel || message.id == lastMineID))
                                     }
@@ -1722,6 +1728,9 @@ struct RelayWorkspaceView: View {
                                             if row.event.key.source == "relaycast",
                                                let message = relayLog?.messages[row.event.key.eventID] {
                                                 sessionLogDelivery(message, in: agent)
+                                                threadButton(id: message.id, rootID: message.thread.rootID,
+                                                             count: max(message.thread.replyCount, relayLog?.messages.values.filter { $0.thread.rootID == message.id }.count ?? 0), in: agent,
+                                                             canReply: message.counterpart == client.messagingHandle)
                                             }
                                         }
                                     }.id(MobileChatScrollTarget.message(row.id))
@@ -1943,6 +1952,10 @@ struct RelayWorkspaceView: View {
                             in: RoundedRectangle(cornerRadius: alpha ? 20 : 12))
                 if !message.mine { Spacer(minLength: 45) }
             }
+            if message.hasServerID {
+                threadButton(id: message.id, rootID: message.thread.rootID,
+                             count: MessageThreads.replyCount(for: message, in: client.messages), in: agent)
+            }
             // Part of the row so it scrolls into view and
             // slides with the bubble when times are revealed.
             if showsDelivery {
@@ -1956,6 +1969,18 @@ struct RelayWorkspaceView: View {
             }
             }
         }.id(MobileChatScrollTarget.message(message.id))
+    }
+    private func threadButton(id: String, rootID: String?, count: Int, in agent: RelayAgent,
+                              canReply: Bool = true) -> some View {
+        Button {
+            messageFocused = false
+            messageThread = MessageThreadPresentation(messageID: rootID ?? id, agent: agent, canReply: canReply)
+        } label: {
+            Label(rootID != nil ? "View thread" : count > 0 ? "\(count) \(count == 1 ? "reply" : "replies")" : "Reply in thread",
+                  systemImage: "bubble.left.and.bubble.right")
+                .font(.caption).frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("Open thread \(id)")
     }
     @ViewBuilder
     private func sessionLogDelivery(_ message: AgentRelayLog.Message, in agent: RelayAgent) -> some View {
@@ -2018,7 +2043,7 @@ struct RelayWorkspaceView: View {
     private var historyRows: [OutgoingHistoryRow] {
         client.messages.filter(\.hasServerID).map {
             OutgoingHistoryRow(id: $0.id, text: $0.text, attachmentIDs: $0.attachments.map(\.id),
-                               mine: $0.mine, createdAt: $0.createdAt)
+                               mine: $0.mine, createdAt: $0.createdAt, threadID: $0.thread.rootID)
         }
     }
     private func senderLabel(_ message: RelayMessage, in agent: RelayAgent) -> String {

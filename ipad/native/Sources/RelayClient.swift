@@ -267,6 +267,7 @@ struct RelayMessage: Identifiable {
     /// False when Relaycast sent no id and the row index stands in for one.
     let hasServerID: Bool
     let attachments: [RelayAttachment]
+    var thread: MessageThreadMetadata
     init(_ data: JSONObject, index: Int) {
         hasServerID = !string(data["id"]).isEmpty
         id = hasServerID ? string(data["id"]) : String(index)
@@ -278,6 +279,7 @@ struct RelayMessage: Identifiable {
         createdAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
             ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
         attachments = objects(data["attachments"]).map { RelayAttachment($0) }
+        thread = MessageThreadMetadata(data, messageID: id)
     }
 }
 
@@ -469,6 +471,7 @@ private enum SecureStore {
     @Published var unreadConversationIDs: Set<String> = []
     @Published var hiddenConversationIDs: Set<String> = []
     @Published var messages: [RelayMessage] = []
+    @Published private(set) var messageThreads: [String: RelayMessageThread] = [:]
     @Published var summaryCredentialReady = SecureStore.read("cloudRefreshToken") != nil
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
         didSet {
@@ -477,6 +480,7 @@ private enum SecureStore {
                 resetPeople()
                 resetRowSummaries()
                 resetSessionEvents()
+                messageThreads = [:]
                 attachmentImages.clear()
             }
         }
@@ -609,7 +613,7 @@ private enum SecureStore {
     var notificationCenter = RelayNotificationCenter.system
     private var conversationsInitialized = false
     private var registeredPushToken: String?
-    private var selectedConversation: String?
+    @Published private(set) var selectedConversation: String?
     /// The conversation whose history `messages` holds from a successful
     /// read; nil while it has not loaded since the conversation was opened.
     private var loadedHistoryConversation: String?
@@ -2422,7 +2426,9 @@ private enum SecureStore {
 
     func agentRelayLogKey(for agent: RelayAgent) -> String { agent.id + "|" + agent.sessionID }
 
-    func agentRelayLog(for agent: RelayAgent) -> AgentRelayLog? { agentRelayLogs[agentRelayLogKey(for: agent)] }
+    func agentRelayLog(for agent: RelayAgent) -> AgentRelayLog? {
+        agentRelayLogs[agentRelayLogKey(for: agent)].map { MessageThreads.applying(messageThreads, to: $0) }
+    }
 
     /// Independent of History/summary availability. Reads only documented
     /// workspace-key APIs; it neither adopts an agent token nor marks other
@@ -2659,6 +2665,7 @@ private enum SecureStore {
     /// even when the workspace id stays the same.
     func advanceSessionGeneration() {
         sessionGeneration += 1
+        messageThreads = [:]
         invalidateOwnerApprovalCards()
         attachmentImages.clear()
         resetSessionEvents()
@@ -2722,8 +2729,8 @@ private enum SecureStore {
                 path = "/dm/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/messages?limit=100"
             }
             let result = try await api(path, agent: true)
-            guard selectedConversation == agent.id else { return }
-            messages = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
+            guard selectedConversation == agent.id, opening == startedIn else { return }
+            messages = MessageThreads.applying(messageThreads, to: objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) })
             loadedHistoryConversation = agent.id
             if agent.source == .channel { await loadChannelSenders(in: messages) }
             error = nil
@@ -2740,6 +2747,23 @@ private enum SecureStore {
         // recheck do not.
         await refreshDelivery(for: agent, recheckingIn: startedIn)
     }
+    /// Reads the canonical root and every reply through the existing person token.
+    /// The thread endpoint also resolves a DM row whose history omitted thread_id.
+    func loadMessageThread(_ messageID: String) async throws -> RelayMessageThread {
+        let session = sessionGeneration, workspace = cloudWorkspaceID
+        let thread = try await MessageThreadReader.read(messageID: messageID) { path in
+            try self.checkSession(session)
+            guard workspace == self.cloudWorkspaceID else { throw CancellationError() }
+            return try await self.api(path, agent: true)
+        }
+        try checkSession(session)
+        try Task.checkCancellation()
+        guard workspace == cloudWorkspaceID else { throw CancellationError() }
+        messageThreads[thread.parent.id] = thread
+        messages = MessageThreads.applying(messageThreads, to: messages)
+        return thread
+    }
+
     /// What a read of an agent's DM history found.
     enum DirectHistory {
         /// The thread's messages, oldest first.
@@ -2997,11 +3021,21 @@ private enum SecureStore {
     /// `alerts`: false for a sheet that shows the failure itself. The app's
     /// alert would close that sheet, and the typed text with it.
     func send(_ text: String, attachments: [RelayAttachment], to agent: RelayAgent,
-              idempotencyKey: String = UUID().uuidString, alerts: Bool = true) async -> RelaySendOutcome {
+              idempotencyKey: String = UUID().uuidString, alerts: Bool = true,
+              threadID: String? = nil) async -> RelaySendOutcome {
         // Every send reaches here (composer, failed-bubble retry, voice), so a
         // new attempt shows its handoff failure even when the detail repeats.
         forgetHandoffDismissal(for: agent)
         return await RelaySendFlow.run(post: {
+            if let threadID {
+                // Thread replies use their own endpoint for DMs and channels.
+                // It does not accept attachments; never silently drop a file.
+                guard attachments.isEmpty, let path = MessageThreadReader.path(threadID) else {
+                    throw RelayAPIError(message: "Thread replies currently support text only")
+                }
+                return try await api(path, agent: true, method: "POST", body: ["text": text],
+                                     idempotencyKey: idempotencyKey)
+            }
             if agent.source == .channel {
                 // Posting needs no membership, but only members are sent the
                 // channel's later messages, so the first post joins it.
@@ -3032,6 +3066,11 @@ private enum SecureStore {
             Task { if self.selectedConversation == agent.id { await self.loadHistory(for: agent, reportsErrors: false) } }
         }, afterAcceptance: { [weak self] in
             guard let self else { return }
+            if let threadID {
+                _ = try? await self.loadMessageThread(threadID)
+                if self.selectedConversation == agent.id { await self.loadHistory(for: agent, reportsErrors: false) }
+                return
+            }
             #if DEBUG
             MobileHandoffFixture.trace("post accepted; refreshing")
             #endif
