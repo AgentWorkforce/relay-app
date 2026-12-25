@@ -11,9 +11,10 @@ stay visible; no POST is repeated automatically.
 
 Known replies are grouped under their parent in the main timeline, including
 Alpha's combined DM/shared-session timeline. Root counts use distinct reply
-IDs rather than adding fetched counts to history counts. Metadata learned by
-opening a thread survives a legacy DM history refresh, in memory for the
-current identity/workspace. A thread refresh updates its parent indicator.
+IDs rather than adding fetched counts to history counts. Regular DM history
+provides thread metadata directly. Metadata learned by opening a shared-log
+thread survives refreshes of that projection, in memory for the current
+identity/workspace. A thread refresh updates its parent indicator.
 Foreground thread sheets reconcile every five seconds and on existing DM or
 channel APNs refresh notifications. This uses the app's existing push/poll
 architecture; it does not introduce a messaging WebSocket or SSE connection.
@@ -34,17 +35,25 @@ provider session context, and is not treated as a Relay message root.
   `parent_id`, `parentId`, `reply_to`, `replyTo`, `thread_reply_count`,
   `threadReplyCount`, `replyCount`, `thread_participants`,
   `threadParticipants`, `last_reply_at`, and `lastReplyAt`.
-- Relaycast `packages/server/src/engine/dm.ts:getDmMessages` selects neither
-  `messages.threadId` nor reply counts. It returns replies alongside ordinary
-  messages without the information needed to distinguish them. The workspace
-  `GET /dm/conversations/:id/messages` projection likewise omits thread fields
-  (`packages/server/src/engine/dmAll.ts:getDmMessagesForWorkspace`). These APIs need nullable
-  `thread_id` and root `reply_count` in each row. Until that backend update,
-  previously unseen DM threads have no automatic count/grouping. Opening any
-  affected row still resolves the real thread through the replies endpoint,
-  and the client retains that knowledge during this signed-in session. The
-  client does not issue one extra request for every DM row to work around the
-  missing batch metadata.
+- Regular DM history, `GET /v1/dm/:conversation_id/messages`, already returns
+  `thread_id`, `reply_count`, `last_reply_at`, and unread reply fields in both
+  relaycast-cloud (pinned to `@relaycast/engine` 15.0.0) and Relaycast main
+  (`packages/engine/src/engine/dm.ts:getDmMessages`). This support was added on
+  December 16 in [relaycast#766](https://github.com/AgentWorkforce/relaycast/pull/766).
+  This is the route `RelayClient.swift` calls. Its rows pass through
+  `RelayMessage` and `MessageThreadMetadata`, which already decode the thread
+  ID, numeric reply count, and nullable last-reply timestamp. Regular DMs can
+  therefore discover and group previously unseen threads directly from history.
+- The remaining history metadata gap is the workspace-key
+  `GET /dm/conversations/:id/messages` projection used by shared agent session
+  logs in `AgentRelayLog.swift`
+  (`packages/engine/src/engine/dmAll.ts:getDmMessagesForWorkspace`). It omits
+  thread fields and needs nullable `thread_id` and root `reply_count` in each
+  row. Until that projection is updated, shared logs cannot automatically
+  discover previously unseen threads. Opening an affected row still resolves
+  its real thread through the replies endpoint, and the client retains that
+  knowledge during this signed-in session. The client does not issue one extra
+  request for every shared-log row to work around the missing batch metadata.
 - `GET /v1/messages/:id/replies` returns `{parent, replies}`, oldest first,
   with `limit` and `after`. `POST` to the same route accepts text, blocks and
   data, requires an agent token, and supports `Idempotency-Key`. Its fanout
@@ -70,4 +79,5 @@ roots, cache invalidation, channel/DM reply routing, text-only enforcement and
 retry matching. `MessageThreadUITests` uses offline fixtures to open/render a
 thread, send a reply, and reconcile an incoming reply without flattening it.
 The existing outgoing-message, session-timeline and Relay-log suites provide
-regression coverage. Alpha's build number remains 84.
+regression coverage. Alpha's staging Debug and Release build number is 85;
+production's build number is unchanged.
