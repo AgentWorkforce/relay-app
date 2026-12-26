@@ -36,6 +36,27 @@ def matrix(pool="", full="true", intel="false"):
     return json.loads(result["macos"])
 
 
+class LinuxMatrixChecks(unittest.TestCase):
+    def test_x64_core_override_does_not_move_native_arm_or_gtk(self):
+        gate = CI.split("          LINUX_RUNNER: >-", 1)[1].split("          LINUX_ARM64_RUNNER:", 1)[0]
+        for guard in ("github.repository == 'AgentWorkforce/relay-app'", "github.workflow_ref == format(",
+                      "!inputs.release-analytics", "!inputs.request-id", "!inputs.uncached-linux-core",
+                      "steps.changes.outputs.shell == 'false' || steps.changes.outputs.probe == 'false'",
+                      "vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest'"):
+            self.assertIn(guard, gate)
+        for runner in ("checks-pool", "ubuntu-latest"):
+            output = run_step("matrices", LINUX_RUNNER=runner, LINUX_CHECKS_RUNNER="checks-pool",
+                              LINUX_ARM64_RUNNER="arm", LINUX_2204_RUNNER="jammy",
+                              LINUX_2204_ARM64_RUNNER="jammy-arm", FULL_MATRIX="true",
+                              MACOS_HEAVY_RUNNER="heavy", MACOS_SECONDARY_RUNNER="secondary",
+                              MACOS_X64_RUNNER="intel", MACOS_X64_CHECKS="", INTEL_ONLY="false",
+                              WINDOWS_RUNNER="win", WINDOWS_ARM64_RUNNER="win-arm")
+            core = json.loads(output["linux_probe"])
+            self.assertEqual([(r["runner"], r["zig_host"]) for r in core],
+                             [(runner, "x86_64-linux"), ("arm", "aarch64-linux")])
+            self.assertEqual([r["runner"] for r in json.loads(output["linux"])], ["jammy", "jammy-arm"])
+
+
 class MacChecks(unittest.TestCase):
     def test_dispatch_does_not_queue_behind_builds(self):
         changes = CI.split("  changes:\n", 1)[1].split("    permissions:", 1)[0]

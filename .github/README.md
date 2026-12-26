@@ -28,8 +28,13 @@ Change detection, compatibility gates and snapshot evidence run on GitHub-hosted
 Ubuntu so they can start while build workers are busy. Shell scripts and Probe use
 `CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
 `CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
-matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
-`CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
+matrix also uses `CI_LINUX_CHECKS_RUNNER` for x64 on direct, trusted Desktop
+CI runs when Shell or Probe is omitted. When both run, they can occupy both
+check runner slots, so x64 core uses `CI_LINUX_RUNNER` (default `ubuntu-latest`).
+This also keeps release and uncached builds on their general runners. ARM64
+core stays on `CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`).
+
+For macOS arm64,
 `CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
 and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests.
 `CI_MACOS_CHECKS_X64_RUNNER` selects a pool for all three x64 jobs on
@@ -186,6 +191,14 @@ builds it with the release's resolved version; the Linux release package job
 reuses that validated artifact too. Core artifacts are retained for seven
 days. `probe-version` also flows to the Linux unsigned CI packages so the
 package version matches its downloaded core.
+
+Linux runs the GTK window suite in two processes with separate Xvfb displays
+and D-Bus sessions. This avoids repeated bus startup attempts on headless hosts.
+Each executes alternating cases on its own main thread. Both must pass. To
+reproduce this locally, set `RELAY_GTK_PARALLEL=1` when running the GTK window
+test without an outer `xvfb-run`. The default local and Windows runs stay serial.
+Linux dev and test builds omit debug symbols but retain debug assertions.
+Offline storage builds use two compile jobs and still run tests serially.
 
 Every `Linux tests (arch)` run that tests the GTK app also checks its glibc
 floor (2.34) on the lib test binary it built, so a libm or glibc symbol newer
