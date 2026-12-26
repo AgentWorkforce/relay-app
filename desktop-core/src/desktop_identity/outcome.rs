@@ -4,6 +4,11 @@
 //! agent and Cloud's reason. Tokens and key material are never logged.
 use serde_json::Value;
 
+pub(super) struct RefusedAgent {
+    pub id: String,
+    pub name: String,
+}
+
 /// One line: the identity count sent, whether the attestation key went with
 /// them, Cloud's `synced` answer, and each skipped agent id with its reason.
 pub(super) fn describe(body: &Value, response: &Value) -> String {
@@ -44,36 +49,47 @@ pub(super) fn log(body: &Value, response: &Value) {
 
 /// A Cloud ownership refusal is not a removed registration. Give the person
 /// a safe next step without implying that this sign-in owns the agent.
-pub(super) fn owner_refusal(body: &Value, response: &Value) -> Option<String> {
-    let identities = body["identities"].as_array()?;
-    let names: Vec<&str> = response["skipped"]
-        .as_array()?
+pub(super) fn refused_agents(body: &Value, response: &Value) -> Vec<RefusedAgent> {
+    let Some(identities) = body["identities"].as_array() else {
+        return Vec::new();
+    };
+    let Some(skipped) = response["skipped"].as_array() else {
+        return Vec::new();
+    };
+    skipped
         .iter()
         .filter(|row| row["reason"] == "not_owned")
         .filter_map(|row| {
             let id = row["agent_id"].as_str()?;
-            identities
+            let name = identities
                 .iter()
                 .find(|identity| identity["agent_id"].as_str() == Some(id))?["name"]
-                .as_str()
+                .as_str()?;
+            Some(RefusedAgent {
+                id: id.into(),
+                name: name.into(),
+            })
         })
-        .collect();
-    if names.is_empty() {
+        .collect()
+}
+
+pub(super) fn owner_refusal(refused: &[RefusedAgent]) -> Option<String> {
+    if refused.is_empty() {
         return None;
     }
-    let agents = names
+    let agents = refused
         .iter()
-        .map(|name| format!("@{name}"))
+        .map(|agent| format!("@{}", agent.name))
         .collect::<Vec<_>>()
         .join(", ");
     Some(format!(
-        "Cloud could not verify ownership of {agents} for this account. This sync did not remove the local registration or its message history. Ask a workspace owner to review the registration; if the original owner cannot be proved, use the audited owner takeover flow."
+        "Cloud could not verify ownership of {agents} for this account. This sync did not remove the local registration or its message history. Ask a workspace owner to review the registration. For help with an audited resolution, contact https://agentrelay.com/support. Do not send agent tokens or workspace keys."
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{describe, owner_refusal};
+    use super::{describe, owner_refusal, refused_agents};
     use serde_json::json;
 
     #[test]
@@ -123,9 +139,10 @@ mod tests {
             {"agent_id": "agent-b", "reason": "unverified"},
             {"agent_id": "other", "reason": "not_owned"}
         ]});
-        let message = owner_refusal(&body, &response).unwrap();
+        let message = owner_refusal(&refused_agents(&body, &response)).unwrap();
         assert!(message.contains("@first"));
-        assert!(message.contains("audited owner takeover"));
+        assert!(message.contains("https://agentrelay.com/support"));
+        assert!(message.contains("Do not send agent tokens or workspace keys"));
         assert!(!message.contains("@second"));
         assert!(!message.contains("other"));
         assert!(!message.contains("secret"));
