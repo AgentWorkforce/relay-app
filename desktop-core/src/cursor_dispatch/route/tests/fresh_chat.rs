@@ -4,6 +4,7 @@
 use super::routes::{holding, HOOK_PID};
 use super::*;
 use crate::attestation_route::tests::{fixture_with, registration, CAST};
+use agent_relay_node::relay::cloud_session::AgentOwner;
 use agent_relay_node::relay::sessions::{CallerMiss, DiscoveredSession, SessionDirectory};
 use agent_relay_node::relay::store::Registration;
 use agent_relay_node::relay::workspace::Secret;
@@ -121,7 +122,7 @@ impl Relaycast {
         }
     }
 
-    fn registrations(&self) -> usize {
+    pub(super) fn registrations(&self) -> usize {
         self.requests
             .lock()
             .unwrap()
@@ -137,8 +138,17 @@ pub(super) async fn fresh(listed: bool) -> (Fixture, Relaycast) {
     fresh_on(listed, Relaycast::start().await).await
 }
 
+/// The signed-in owner Desktop attaches for the fixture's Cloud workspace.
+pub(super) fn signed_in() -> AgentOwner {
+    AgentOwner {
+        user_id: "user-1".into(),
+        workspace_id: Some(WORKSPACE.into()),
+    }
+}
+
 async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
     let f = fixture_with(|_| Arc::new(Discovery(listed)));
+    *f.cloud.owner.lock().unwrap() = Some(signed_in());
     let url = relaycast.url.clone();
     f.core
         .store
@@ -156,7 +166,7 @@ async fn fresh_on(listed: bool, relaycast: Relaycast) -> (Fixture, Relaycast) {
     (f, relaycast)
 }
 
-fn cursor_registrations(f: &Fixture) -> Vec<Registration> {
+pub(super) fn cursor_registrations(f: &Fixture) -> Vec<Registration> {
     let target = Target::new(SessionKind::CursorCli, FRESH);
     f.core.store.read(|store| {
         store

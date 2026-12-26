@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Linux: a new Cursor chat says when to retry right after Agent Relay restarts.** If a new Cursor chat's first Agent Relay call comes while Agent Relay is still verifying the signed-in owner, Cursor now says so and asks the chat to retry shortly (`cursor_owner_pending`). Before, the call was refused as an unknown chat. The chat is not put on the relay until the owner is verified, and the next call after that puts it there. Windows has no Cursor hooks, so nothing changes there.
+
 - **macOS, Linux and Windows: questions your agents ask go to Needs your input.** While **Send agents' questions to you** is on in Settings, a question an agent's session asks now goes there by default, marked blocking, with its Yes/No or other choices, instead of as a direct message, and your answer is passed back to the session. If the inbox does not take the question, Agent Relay tries to send it as a direct message. If you set an agent to receive questions, they still go to that agent as direct messages.
 
 - **More kinds of agents send their questions to you.** Questions from OpenCode, Pi and Oh My Pi sessions now go the same way: on macOS and Linux for sessions in a terminal, and on Windows too for OpenCode sessions Agent Relay runs. Antigravity CLI questions while its Agent Relay hooks are on, and Devin questions in sessions Agent Relay starts, can go that way too; these are not yet proven in live sessions. Settings lists which sessions this reaches.

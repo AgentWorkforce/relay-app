@@ -139,6 +139,7 @@ pub(crate) const REFUSAL_CLASSES: &[&str] = &[
     // Cursor's attested transport (`cursor_dispatch`).
     "cursor_attestation_unavailable",
     "cursor_chat_unknown",
+    "cursor_owner_pending",
     "cursor_hook_unverified",
     "cursor_intent_missing",
     "cursor_intent_ambiguous",

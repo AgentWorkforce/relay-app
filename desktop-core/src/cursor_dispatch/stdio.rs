@@ -25,6 +25,7 @@ pub(super) fn message(class: &str, probe: &Path, socket: Option<&Path>) -> Strin
              send.",
             whoami()
         ),
+        "cursor_owner_pending" => super::route::OWNER_PENDING.to_owned(),
         "cursor_args_too_large" => {
             "Agent Relay cannot attest a call with more than 32 KB of arguments.".to_owned()
         }
