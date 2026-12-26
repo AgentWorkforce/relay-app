@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: ownerless chats get a clear warning after an update.** When Cloud cannot verify a local agent's owner, Activity names the affected chat and directs a workspace owner or administrator to review it. Identity sync does not delete the local registration or its message history.
+- **macOS, Linux and Windows: ownerless chats get a system notification after an update.** When Cloud cannot verify a local agent's owner, Activity and a system notification name the affected chat and direct a workspace owner or administrator to review it. Identity sync does not delete the local registration or its message history.
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
 - **Linux and Windows: Coordination settings reload after a reconnect or account switch.** The app clears the displayed settings and errors, then reloads them once the current account is confirmed. Late refresh replies leave recent saves intact.
 
