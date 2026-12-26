@@ -29,7 +29,7 @@ mod route;
 mod stdio;
 
 pub use intents::Intents;
-pub(crate) use route::{intent, route, status};
+pub(crate) use route::{intent, route, status, OWNER_PENDING};
 
 use crate::mcp_settings::Binding;
 use agent_relay_node::relay::outbound::Request;

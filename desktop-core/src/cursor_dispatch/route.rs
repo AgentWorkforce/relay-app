@@ -19,6 +19,7 @@ use agent_relay_node::relay::{
     outbound::{Outbound, OutboundError, Request},
     process::{ProcessTable, SystemProcesses},
     store::{SessionKind, Target},
+    workspace::validated_base_url,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -33,6 +34,11 @@ pub(super) const LOCAL_RESPONSE_BUDGET: Duration = Duration::from_secs(75);
 const _: () = assert!(LOCAL_RESPONSE_BUDGET.as_millis() > DISPATCH_BUDGET.as_millis());
 
 const REFUSED: &str = "Agent Relay could not attest this Cursor call.";
+/// What a `cursor_owner_pending` refusal tells the chat: it is not stuck,
+/// and the next call after Desktop attaches the owner registers it.
+pub(crate) const OWNER_PENDING: &str = "Agent Relay is still verifying the signed-in owner of \
+     this workspace, so it has not put this Cursor chat on the relay yet. Nothing was sent. \
+     Retry this call shortly.";
 const UNKNOWN: &str = "The MCP outcome is unknown. Do not repeat an ambiguous send.";
 
 /// The class only, never call data; to stderr and the core's `core.log`.
@@ -45,7 +51,11 @@ fn log_refusal(class: &str) {
 
 fn refused(class: &'static str) -> OutboundError {
     log_refusal(class);
-    OutboundError::new(409, refusal_class(class), REFUSED)
+    let message = match class {
+        "cursor_owner_pending" => OWNER_PENDING,
+        _ => REFUSED,
+    };
+    OutboundError::new(409, refusal_class(class), message)
 }
 
 /// Whether Cursor's calls are attested now: this build's helper and hooks
@@ -262,8 +272,26 @@ async fn admitted(
 /// it, one identity sync to Cloud; the announce budget leaves room for both
 /// (they have taken around 10 s together). Both run on as their own tasks
 /// past `deadline`, so a slow registration still finishes for the next call.
-/// What happened goes to `core.log`, without the chat.
+/// What happened goes to `core.log`, without the chat. While Core cannot
+/// yet name the chat's owner ([`owner_verified`]) nothing is registered and
+/// the call is refused as `cursor_owner_pending`, for a retry shortly.
 async fn register(core: &Arc<Core>, sid: &str, deadline: Instant) -> Result<(), &'static str> {
+    if let Err(pending) = owner_verified(core) {
+        // Only a chat Core would register is told to retry: one its
+        // discovery does not list stays unknown, as registering answers it.
+        let (sessions, target) = (
+            core.plugins.sessions.clone(),
+            Target::new(SessionKind::CursorCli, sid),
+        );
+        let listed = tokio::task::spawn_blocking(move || sessions.find_session(&target).is_some())
+            .await
+            .unwrap_or(false);
+        agent_relay_node::relay::diagnostics::write(format_args!(
+            "[cursor-dispatch] not putting a chat on the relay before its owner is verified"
+        ));
+        let class = if listed { pending } else { "cursor_chat_unknown" };
+        return Err(class);
+    }
     let started = Instant::now();
     let registering = {
         let (core, target) = (core.clone(), Target::new(SessionKind::CursorCli, sid));
@@ -306,6 +334,43 @@ async fn register(core: &Arc<Core>, sid: &str, deadline: Instant) -> Result<(), 
         started.elapsed().as_millis()
     ));
     Ok(())
+}
+
+/// Whether Core can name the signed-in owner of a chat it puts on the relay
+/// now, refused as `cursor_owner_pending` while it cannot. On a Cloud
+/// workspace an agent is created only for the owner the account binding
+/// names: after a restart the binding is back before Desktop re-attaches
+/// the owner (`agent_owner` is unset until then), and a later sign-in cannot
+/// prove who created an ownerless agent. So nothing is registered until the
+/// owner is attached and matches the bound workspace; the next call after
+/// that registers the chat. A workspace key from another source names no
+/// Cloud owner and is left to registration, as before.
+fn owner_verified(core: &Core) -> Result<(), &'static str> {
+    let Some(workspace) = core.workspace() else {
+        return Ok(());
+    };
+    if !workspace.source.is_cloud() {
+        return Ok(());
+    }
+    let pending = "cursor_owner_pending";
+    let cloud = core
+        .store
+        .read(|store| store.cloud.clone())
+        .ok_or(pending)?;
+    let gate_url = cloud.gate_url.as_deref().and_then(validated_base_url);
+    if cloud.base_url != workspace.base_url
+        || gate_url != workspace.gate_url
+        || (!workspace.is_gate_only() && cloud.key != workspace.key)
+    {
+        return Err(pending);
+    }
+    let bound = cloud.account_workspace_id.as_deref().ok_or(pending)?;
+    core.plugins
+        .cloud
+        .agent_owner()
+        .filter(|owner| !owner.user_id.is_empty() && owner.workspace_id.as_deref() == Some(bound))
+        .map(|_| ())
+        .ok_or(pending)
 }
 
 #[derive(Deserialize)]

@@ -197,6 +197,7 @@ fn attesting_after(class: &str) -> Option<bool> {
     match class {
         "cursor_attestation_unavailable" => Some(false),
         "cursor_chat_unknown"
+        | "cursor_owner_pending"
         | "cursor_hook_unverified"
         | "account_changed"
         | "deadline_expired"
@@ -256,6 +257,16 @@ pub fn answer(
                 return json!({});
             };
             eprintln!("[cursor-guide-hook] Agent Relay refused to attest the call: {class}");
+            // Core is still verifying the signed-in owner, so it has not put
+            // the chat on the relay: the helper would only find no
+            // announcement. Say so, and that a retry shortly goes through.
+            if class == "cursor_owner_pending" {
+                let message = format!(
+                    "{} (Agent Relay refused the call: {class}.)",
+                    crate::cursor_dispatch::OWNER_PENDING
+                );
+                return json!({"permission": "deny", "agent_message": message});
+            }
             // While Cursor's calls are attested, the helper refuses this
             // call with Core's reason; the probe command is only for a chat
             // whose MCP calls carry no identity.
@@ -650,6 +661,29 @@ mod tests {
             assert_eq!(output, json!({}), "{class}");
             assert_eq!(relay.status_asked.get(), 0, "{class} says Core attests");
         }
+    }
+
+    #[test]
+    fn an_owner_pending_call_is_denied_with_a_retry_message() {
+        let never = || -> Commands { panic!("an owner-pending call names no commands") };
+        let relay = Fake::refusing(false, "cursor_owner_pending");
+        let output = answer(
+            &mcp_call(SERVER, "send_relay_message"),
+            SERVER,
+            &relay,
+            never,
+        );
+        assert_eq!(output["permission"], "deny");
+        let message = output["agent_message"].as_str().unwrap();
+        assert!(
+            message.contains("still verifying the signed-in owner"),
+            "{message}"
+        );
+        assert!(message.contains("Retry this call shortly"), "{message}");
+        assert!(message.contains("cursor_owner_pending"), "{message}");
+        assert!(!message.contains("whoami"), "{message}");
+        assert_eq!(relay.status_asked.get(), 0);
+        assert_eq!(attesting_after("cursor_owner_pending"), Some(true));
     }
 
     #[test]

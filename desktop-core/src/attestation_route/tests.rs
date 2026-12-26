@@ -37,6 +37,9 @@ pub(crate) struct FakeCloud {
     put_response: Mutex<Option<Value>>,
     pub(crate) next_put_gate: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     post_delay_ms: std::sync::atomic::AtomicU64,
+    /// Whom new registrations name as their owner: none, as before Desktop
+    /// attaches the signed-in install, unless a test sets one.
+    pub(crate) owner: Mutex<Option<AgentOwner>>,
 }
 
 impl CloudAccess for FakeCloud {
@@ -51,7 +54,7 @@ impl CloudAccess for FakeCloud {
         })
     }
     fn agent_owner(&self) -> Option<AgentOwner> {
-        None
+        self.owner.lock().unwrap().clone()
     }
     fn identity_sync_generation(&self) -> u64 {
         self.generation.load(std::sync::atomic::Ordering::SeqCst)
