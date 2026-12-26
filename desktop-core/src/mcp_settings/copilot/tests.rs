@@ -210,6 +210,7 @@ fn hosted(binding: &Binding, credential: &str) -> HostedConfig {
         copilot_stdio: None,
         cursor_stdio: None,
         antigravity_stdio: None,
+        opencode_stdio: None,
     }
 }
 #[test]

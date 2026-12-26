@@ -53,6 +53,12 @@ fn main() {
             agent_relay_desktop_core::cursor_dispatch::SUBCOMMAND => {
                 std::process::exit(agent_relay_desktop_core::cursor_dispatch::main(rest))
             }
+            agent_relay_desktop_core::opencode_dispatch::SUBCOMMAND => {
+                std::process::exit(agent_relay_desktop_core::opencode_dispatch::main(rest))
+            }
+            agent_relay_desktop_core::opencode_dispatch::TICKET_SUBCOMMAND => {
+                std::process::exit(agent_relay_desktop_core::opencode_dispatch::ticket_main(rest))
+            }
             agent_relay_desktop_core::antigravity_dispatch::SUBCOMMAND => {
                 std::process::exit(agent_relay_desktop_core::antigravity_dispatch::main(rest))
             }

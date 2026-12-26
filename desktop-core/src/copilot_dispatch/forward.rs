@@ -32,6 +32,7 @@ pub(crate) enum Client {
     Copilot,
     Cursor,
     Antigravity,
+    OpenCode,
 }
 
 pub(crate) fn error(id: &Value, code: i32, message: &'static str) -> Value {
@@ -250,6 +251,12 @@ fn status_error(
         }
         (Client::Antigravity, 400) => {
             "Agent Relay rejected this MCP call. Repair Antigravity in Agent Relay's Providers settings before another call."
+        }
+        (Client::OpenCode, 401 | 403) => {
+            "Agent Relay authentication changed. Repair OpenCode in Agent Relay's Providers settings."
+        }
+        (Client::OpenCode, 400) => {
+            "Agent Relay rejected this MCP call. Repair OpenCode in Agent Relay's Providers settings before another call."
         }
         _ => return Err(IN_DOUBT),
     };

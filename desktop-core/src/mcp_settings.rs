@@ -29,6 +29,7 @@ mod lifecycle_tests;
 mod logout;
 mod manager;
 mod native;
+mod opencode;
 #[cfg(test)]
 mod profile_socket_tests;
 pub(crate) mod providers;

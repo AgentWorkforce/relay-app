@@ -696,6 +696,7 @@ fn an_own_copy_that_cannot_be_written_does_not_stop_copilot_hook_setup() {
             copilot_stdio: None,
             cursor_stdio: None,
             antigravity_stdio: None,
+            opencode_stdio: None,
         };
         app.write_copilot(&hosted).unwrap();
         assert!(app.copilot_hooks_ready());
