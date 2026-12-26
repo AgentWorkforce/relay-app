@@ -6642,6 +6642,47 @@ const TESTS: &[(&str, Test)] = &[
     ),
 ];
 
+// GTK must stay on the main thread. Run alternating cases in separate
+// processes with independent X servers, retaining the harness's normal filters.
+#[cfg(target_os = "linux")]
+fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
+    let binary = std::env::current_exe().expect("resolve the GTK test executable");
+    let names: Vec<_> = selected.iter().map(|(name, _)| *name).collect();
+    assert!(!names.is_empty(), "no GTK tests selected");
+    assert_eq!(
+        names.iter().collect::<std::collections::HashSet<_>>().len(),
+        names.len(),
+        "duplicate GTK test names cannot be split by --exact"
+    );
+    let mut children = Vec::new();
+    for shard in 0..2.min(names.len()) {
+        // An empty filter would run the entire suite.
+        let cases = names.iter().skip(shard).step_by(2);
+        let child = std::process::Command::new("xvfb-run")
+            .args(["-a", "-n", if shard == 0 { "99" } else { "199" }])
+            // A headless runner may have no session bus. Without one GTK
+            // repeatedly tries to launch a bus during widget updates.
+            .args(["dbus-run-session", "--"])
+            .arg(&binary)
+            .arg("--exact")
+            .args(cases)
+            .env_remove("RELAY_GTK_PARALLEL")
+            .spawn();
+        children.push(child);
+    }
+    // Always reap both processes, even if one failed to start or test.
+    let mut result = ExitCode::SUCCESS;
+    for (index, child) in children.into_iter().enumerate() {
+        match child.and_then(|mut child| child.wait()) {
+            Ok(status) if status.success() => continue,
+            Ok(status) => eprintln!("GTK shard {index} exited with {status}"),
+            Err(error) => eprintln!("GTK shard {index} failed: {error}"),
+        }
+        result = ExitCode::FAILURE;
+    }
+    result
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::parse(std::env::args().skip(1));
     #[cfg(unix)]
@@ -6663,6 +6704,10 @@ fn main() -> ExitCode {
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))
         .collect();
+    #[cfg(target_os = "linux")]
+    if std::env::var("RELAY_GTK_PARALLEL").as_deref() == Ok("1") {
+        return parallel_windows(&selected);
+    }
     // GTK's Win32 IME context leaves its window-message filter behind when
     // it is freed ("gtk_im_context_ime_message_filter: assertion failed"),
     // and after a few dozen cases a message reaches it and the harness dies

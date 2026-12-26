@@ -268,7 +268,17 @@ jobs:
           INTEL_ONLY: ${{ inputs.intel-only }}
           FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
           LINUX_CHECKS_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
-          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          # The checks pool has two slots. Don't queue the shared core prerequisite behind
+          # Shell and Probe when both are selected. Keep release builds separate.
+          LINUX_RUNNER: >-
+            ${{ github.repository == 'AgentWorkforce/relay-app' && github.workflow == 'Desktop CI' &&
+                github.workflow_ref == format('{0}/.github/workflows/desktop-ci.yml@{1}', github.repository, github.ref) &&
+                !inputs.release-analytics && !inputs.request-id && !inputs.uncached-linux-core &&
+                ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+                 (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' ||
+                  startsWith(github.ref, 'refs/heads/ci/') || startsWith(github.ref, 'refs/heads/review/')))) &&
+                (steps.changes.outputs.shell == 'false' || steps.changes.outputs.probe == 'false') &&
+                vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
           LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
           LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
@@ -1276,6 +1286,9 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.linux-matrix) }}
     env:
       GLIBC_FLOOR: "2.34"
+      # Keep dev and test dependencies identical without caching debug symbols.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1285,7 +1298,7 @@ jobs:
       - name: Install GTK 4 and Xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb
+          sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb xauth dbus
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -1310,11 +1323,11 @@ jobs:
 
       - name: Test offline storage producer fences and cancellation (Unix)
         if: needs.changes.outputs.linux_integration == 'true'
-        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 2 --lib history::storage_maintenance:: -- --test-threads=1'
 
       - name: Test the public offline storage CLI (Unix)
         if: needs.changes.outputs.linux_integration == 'true'
-        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli -- --test-threads=1
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 2 --test storage_cli -- --test-threads=1
 
       - name: Build and test the native visibility host
         if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.linux_integration == 'true'
@@ -1347,6 +1360,7 @@ jobs:
       - name: Test the app's window
         if: needs.changes.outputs.linux == 'true'
         env:
+          RELAY_GTK_PARALLEL: "1"
           RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
         run: |
           # Harness-only runs retain the no-core path. Integration-selected
@@ -1355,7 +1369,7 @@ jobs:
             export RELAY_NATIVE_VISIBILITY_HOST="$GITHUB_WORKSPACE/target/debug/examples/native_visibility_host"
             export RELAY_NATIVE_VISIBILITY_PROBE="$GITHUB_WORKSPACE/probe-build/agent-relay-probe"
           fi
-          xvfb-run -a bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk
+          bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk
 
       - name: Upload native visibility evidence
         if: always()
