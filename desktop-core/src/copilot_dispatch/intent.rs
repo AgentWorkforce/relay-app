@@ -85,6 +85,8 @@ pub(crate) struct Registry {
     http: Arc<AtomicUsize>,
     /// Cursor's announced calls, which its `cursor-mcp` helper consumes.
     pub(crate) cursor_intents: crate::cursor_dispatch::Intents,
+    /// OpenCode's issued tickets, which its `opencode-mcp` helper redeems.
+    pub(crate) opencode_tickets: crate::opencode_dispatch::Tickets,
 }
 
 impl Default for Registry {
@@ -94,6 +96,7 @@ impl Default for Registry {
             verifier: Arc::new(super::peer::Kernel),
             http: Default::default(),
             cursor_intents: Default::default(),
+            opencode_tickets: Default::default(),
         }
     }
 }
@@ -124,6 +127,7 @@ impl Registry {
             verifier,
             http: Default::default(),
             cursor_intents: Default::default(),
+            opencode_tickets: Default::default(),
         }
     }
     pub(super) fn http_permit(&self) -> Result<Permit, &'static str> {

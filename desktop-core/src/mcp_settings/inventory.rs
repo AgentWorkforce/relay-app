@@ -236,6 +236,7 @@ impl Installer {
         };
         let detail = self.copilot_detail(copilot, self.cursor_detail(id, state, selected, detail));
         let detail = self.copilot_connection_detail(id, state, detail);
+        let detail = Self::opencode_detail(id, detail);
         self.development_detail(id, detail)
     }
 

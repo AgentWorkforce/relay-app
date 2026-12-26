@@ -145,6 +145,13 @@ pub(crate) const REFUSAL_CLASSES: &[&str] = &[
     "cursor_intent_capacity",
     "cursor_args_too_large",
     "cursor_call_invalid",
+    // OpenCode's attested transport (`opencode_dispatch`).
+    "opencode_transport_unavailable",
+    "opencode_helper_unverified",
+    "opencode_chat_unverified",
+    "opencode_ticket_invalid",
+    "opencode_ticket_capacity",
+    "opencode_call_invalid",
 ];
 
 /// A diagnostic refusal class: a member of [`REFUSAL_CLASSES`]. Anything else

@@ -6,6 +6,7 @@ fn hosted() -> HostedConfig {
         copilot_stdio: None,
         cursor_stdio: None,
         antigravity_stdio: None,
+        opencode_stdio: None,
         endpoint: "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions".into(),
         headers: BTreeMap::from([("Authorization".into(), "Bearer fixture-grant".into())]),
     }
@@ -554,4 +555,82 @@ fn droid_config_lives_in_factory_home_and_follows_the_override() {
         home.join("alternate").join(".factory").join("mcp.json")
     );
     assert_eq!(resolve(Some("~")), default);
+}
+
+fn opencode_transport(root: &Path) -> CopilotStdio {
+    let command = root.join(".local/bin/agent-relay-probe");
+    fs::create_dir_all(command.parent().unwrap()).unwrap();
+    fs::write(&command, "").unwrap();
+    CopilotStdio {
+        command,
+        args: crate::opencode_dispatch::arguments(
+            &super::super::Binding {
+                site_url: "https://agentrelay.com".into(),
+                workspace_id: "w".into(),
+                account_id: "a".into(),
+            },
+            false,
+            None,
+        ),
+    }
+}
+
+#[test]
+fn opencode_1_runs_the_attested_helper_without_its_grant_and_2_stays_remote() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = hosted();
+    config.opencode_stdio = Some(opencode_transport(root.path()));
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, root.path().join("opencode.jsonc"));
+    fs::write(&v1.path, "{ // keep\n mcp: {other:{type:'local',command:['other']}}}").unwrap();
+    v1.install(&config).unwrap();
+    assert!(v1.inspect(Some(&config)).unwrap().configured);
+    let installed = fs::read_to_string(&v1.path).unwrap();
+    assert!(installed.contains("keep") && installed.contains("other"));
+    assert!(!installed.contains("fixture-grant"), "no grant in OpenCode's file");
+    let entry = &v1.servers(&installed).unwrap()[NAME];
+    assert_eq!(entry["type"], "local");
+    assert_eq!(entry["enabled"], true);
+    assert_eq!(entry["timeout"], copilot::OPENCODE_TIMEOUT_MS);
+    let command = entry["command"].as_array().unwrap();
+    assert_eq!(command[1], crate::opencode_dispatch::SUBCOMMAND);
+    assert!(copilot::managed_opencode_stdio(entry, Some(&config.endpoint), None));
+    // A remote entry an older build wrote is replaced, and removal leaves
+    // other servers.
+    let old = ProviderFile::new(Provider::OpenCodeV1, root.path().join("old.json"));
+    old.install(&hosted()).unwrap();
+    old.install(&config).unwrap();
+    assert!(old.inspect(Some(&config)).unwrap().configured);
+    assert!(!fs::read_to_string(&old.path).unwrap().contains("fixture-grant"));
+    v1.remove(Some(&config.endpoint)).unwrap();
+    assert!(!v1.inspect(None).unwrap().present);
+    assert!(v1.servers(&v1.read().unwrap()).unwrap().contains_key("other"));
+    // OpenCode 2.x names its chat itself and keeps the remote entry.
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, root.path().join("v2.json"));
+    v2.install(&config).unwrap();
+    let entry = &v2.servers(&v2.read().unwrap()).unwrap()[NAME];
+    assert_eq!(entry["type"], "remote");
+}
+
+#[test]
+fn only_the_exact_opencode_helper_entry_is_agent_relays() {
+    let root = tempfile::tempdir().unwrap();
+    let transport = opencode_transport(root.path());
+    let mut config = hosted();
+    config.opencode_stdio = Some(transport.clone());
+    let entry = config.entry(Provider::OpenCodeV1);
+    let helper = Some(transport.command.as_path());
+    assert!(copilot::managed_opencode_stdio(&entry, None, helper));
+    let mut extra = entry.clone();
+    extra["environment"] = json!({"X": "1"});
+    assert!(!copilot::managed_opencode_stdio(&extra, None, helper));
+    let mut other = entry.clone();
+    other["command"][0] = json!("/usr/local/bin/someone-else");
+    assert!(!copilot::managed_opencode_stdio(&other, None, helper));
+    let mut flag = entry.clone();
+    flag["command"].as_array_mut().unwrap().push(json!("--token"));
+    assert!(!copilot::managed_opencode_stdio(&flag, None, helper));
+    let mut cursor = entry.clone();
+    cursor["command"][1] = json!("cursor-mcp");
+    assert!(!copilot::managed_opencode_stdio(&cursor, None, helper));
+    assert!(!copilot::managed_opencode_stdio(&entry, Some("https://elsewhere.example/cloud/api/v1/mcp/shared-sessions"), helper));
 }

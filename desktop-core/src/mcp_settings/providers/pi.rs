@@ -236,6 +236,7 @@ mod tests {
             copilot_stdio: None,
             cursor_stdio: None,
             antigravity_stdio: None,
+            opencode_stdio: None,
             endpoint: "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions".into(),
             headers: BTreeMap::from([("Authorization".into(), "Bearer synthetic-grant".into())]),
         }

@@ -290,6 +290,9 @@ impl Installer {
                     self.cursor_session_socket().as_deref(),
                 ),
             }),
+            opencode_stdio: (id == "opencode")
+                .then(|| self.opencode_stdio(pinned))
+                .flatten(),
         })
     }
 
@@ -331,6 +334,9 @@ impl Installer {
         if id == "cursor" {
             proof.present |= !cfg!(windows) && self.cursor_hooks_ready();
             proof.configured &= self.cursor_hooks_ready();
+        }
+        if id == "opencode" {
+            proof.configured &= self.opencode_plugin_ready(&files, config.as_ref());
         }
         Ok(proof)
     }
@@ -383,6 +389,10 @@ impl Installer {
         for file in files.iter().skip(1) {
             file.remove(Some(&config.endpoint))?;
         }
+        if id == "opencode" {
+            // Before the entry, so its first call already gets a ticket.
+            self.write_opencode_plugin(&files, config)?;
+        }
         files
             .first()
             .ok_or("Provider configuration location is unavailable")?
@@ -404,6 +414,9 @@ impl Installer {
         }
         for file in files {
             file.remove(endpoint)?;
+        }
+        if id == "opencode" {
+            self.remove_opencode_plugin()?;
         }
         if id == "grok" {
             providers::token_file::remove(&self.grok_credentials_path())?;
@@ -508,14 +521,17 @@ impl Installer {
                     .as_ref()
                     .is_some_and(|value| value["mcp"].get("servers").is_some())
             });
-            files.push(ProviderFile::new(
-                if v2 {
-                    Provider::OpenCodeV2
-                } else {
-                    Provider::OpenCodeV1
-                },
-                path.clone(),
-            ));
+            files.push(
+                ProviderFile::new(
+                    if v2 {
+                        Provider::OpenCodeV2
+                    } else {
+                        Provider::OpenCodeV1
+                    },
+                    path.clone(),
+                )
+                .with_copilot_helper(self.cursor_helper()),
+            );
         }
         Ok(files)
     }

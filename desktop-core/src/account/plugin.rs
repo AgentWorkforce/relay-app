@@ -390,6 +390,18 @@ impl AccountPlugin for Plugin {
                 self.0.clone(), outbound, pid, uid, request,
             )));
         }
+        if let Some(opencode) = crate::opencode_dispatch::which(request) {
+            use crate::opencode_dispatch::Route;
+            let account = self.0.clone();
+            return Some(match opencode {
+                Route::Ticket => Box::pin(crate::opencode_dispatch::ticket(
+                    account, outbound, pid, uid, request,
+                )),
+                Route::Mcp => Box::pin(crate::opencode_dispatch::route(
+                    account, outbound, pid, uid, request,
+                )),
+            });
+        }
         if let Some(cursor) = crate::cursor_dispatch::which(request) {
             use crate::cursor_dispatch::Route;
             let account = self.0.clone();

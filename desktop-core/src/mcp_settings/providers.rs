@@ -10,6 +10,7 @@ use std::{
 
 mod copilot;
 mod json_document;
+pub(crate) mod opencode_plugin;
 mod paths;
 pub(crate) mod pi;
 #[cfg(test)]
@@ -60,6 +61,11 @@ pub(crate) struct HostedConfig {
     pub cursor_stdio: Option<CopilotStdio>,
     /// Antigravity's app-owned bridge; its provider grant remains in Core.
     pub antigravity_stdio: Option<CopilotStdio>,
+    /// OpenCode 1.x's app-owned `opencode-mcp` helper
+    /// (`crate::opencode_dispatch`), which forwards to `endpoint` with
+    /// `headers` held in Core. OpenCode 2.x keeps the remote entry: it names
+    /// its chat in each call itself.
+    pub opencode_stdio: Option<CopilotStdio>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -96,6 +102,14 @@ impl HostedConfig {
             if let Some(stdio) = &self.antigravity_stdio {
                 return json!({"command":stdio.command,"args":stdio.args,
                     "tools":{"join_relay":{"eager":true}}});
+            }
+        }
+        if provider == Provider::OpenCodeV1 {
+            if let Some(stdio) = &self.opencode_stdio {
+                let mut command = vec![json!(stdio.command)];
+                command.extend(stdio.args.iter().map(|arg| json!(arg)));
+                return json!({"type":"local","command":command,"enabled":true,
+                    "timeout":copilot::OPENCODE_TIMEOUT_MS});
             }
         }
         if provider == Provider::CopilotHarness {
@@ -195,6 +209,7 @@ impl ProviderFile {
                 .and_then(|h| match self.provider {
                     Provider::Cursor => h.cursor_stdio.as_ref(),
                     Provider::Antigravity => h.antigravity_stdio.as_ref(),
+                    Provider::OpenCodeV1 | Provider::OpenCodeV2 => h.opencode_stdio.as_ref(),
                     _ => h.copilot_stdio.as_ref(),
                 })
                 .map(|s| s.command.as_path())
@@ -419,6 +434,7 @@ fn managed_for(
 fn managed_with_helper(entry: &Value, endpoint: Option<&str>, helper: Option<&Path>) -> bool {
     copilot::managed_stdio(entry, endpoint, helper)
         || copilot::managed_cursor_stdio(entry, endpoint, helper)
+        || copilot::managed_opencode_stdio(entry, endpoint, helper)
         || recognized::json(entry, endpoint, None)
         || owned_http(entry)
 }

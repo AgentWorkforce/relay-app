@@ -97,6 +97,65 @@ pub(super) fn managed_cursor_stdio(
         .is_some_and(|url| endpoint.is_none_or(|expected| expected == url))
 }
 
+/// OpenCode's per-request timeout for its `opencode-mcp` entry, in
+/// milliseconds: longer than the helper's 75-second wait for Core, which
+/// covers putting a new chat on the relay. OpenCode's default is 5 seconds.
+pub(super) const OPENCODE_TIMEOUT_MS: u64 = 80_000;
+
+/// OpenCode 1.x's `opencode-mcp` entry: `{"type":"local","command":[…],
+/// "enabled":true,"timeout":…}`, its command exactly a known helper and
+/// `opencode-mcp --site <s> --workspace <w> --account <a>`, then optionally
+/// `--socket <path>` and `--dev`, in that order. It carries no credential.
+pub(super) fn managed_opencode_stdio(
+    entry: &Value,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+) -> bool {
+    let Some(object) = entry.as_object() else {
+        return false;
+    };
+    if object.len() != 4
+        || entry["type"] != "local"
+        || entry["enabled"] != true
+        || !entry["timeout"].is_u64()
+    {
+        return false;
+    }
+    let Some(command) = entry["command"]
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return false;
+    };
+    let [program, args @ ..] = command.as_slice() else {
+        return false;
+    };
+    if !known_helper(Path::new(program), helper)
+        || args.len() < 7
+        || args[0] != crate::opencode_dispatch::SUBCOMMAND
+        || args[1] != "--site"
+        || args[3] != "--workspace"
+        || args[5] != "--account"
+    {
+        return false;
+    }
+    let rest = match &args[7..] {
+        ["--socket", socket, rest @ ..] if Path::new(socket).is_absolute() => rest,
+        rest => rest,
+    };
+    if !matches!(rest, [] | ["--dev"]) {
+        return false;
+    }
+    let binding = super::super::Binding {
+        site_url: args[2].into(),
+        workspace_id: args[4].into(),
+        account_id: args[6].into(),
+    };
+    binding
+        .endpoint()
+        .is_some_and(|url| endpoint.is_none_or(|expected| expected == url))
+}
+
 /// Antigravity's managed stdio entry carries no bearer, and must name this
 /// helper and its exact account binding before it can be replaced or removed.
 pub(super) fn managed_antigravity_stdio(
