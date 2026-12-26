@@ -48,13 +48,24 @@ To revert, unset only `CI_MACOS_CHECKS_X64_RUNNER` and start a new run.
 The general x64 runner must be native Intel.
 
 For automatic overflow, set both `CI_MACOS_CHECKS_ARM64_RUNNER` and
-`CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. After a
-successful provider trial, set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
+`CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. Obtain owner
+approval for hosted spending on the intended refs, including unmerged CI
+snapshots and review branches, before the provider trial. After it passes,
+set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
 `blacksmith-6vcpu-macos-15`. The controller reports idle capacity through
-`CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old places
-one selected package or test job on that pool, preferring x64 packaging.
+`CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old lets one
+selected job use the pool, preferring x64 packaging. CI checks other active
+Desktop CI runs for queued or running pool jobs. An earlier run still
+choosing its runners, a busy pool or an incomplete queue check sends the
+jobs to overflow. The check cannot reserve a runner.
 Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
-or on a rerun, all selected macOS checks use overflow. No running job moves.
+all selected macOS checks use overflow on the first attempt.
+
+Automatic overflow is limited to six Blacksmith macOS jobs per workflow
+run. Reruns use the configured mini pool, including retries of individual
+jobs. A new dispatch has its own limit. There is no combined budget across
+runs. No running job moves.
+
 Unset the overflow variable to resume static routing. This only applies to
 direct Desktop CI runs on main pushes or manually dispatched trusted refs.
 The separate fast-path review gate, nightly checks and signing are unchanged.

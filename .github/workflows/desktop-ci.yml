@@ -251,6 +251,7 @@ jobs:
       - name: Select target architectures
         id: matrices
         env:
+          GH_TOKEN: ${{ github.workflow == 'Desktop CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.token || '' }}
           MACOS_OVERFLOW: >-
             ${{ github.repository == 'AgentWorkforce/relay-app' && github.workflow == 'Desktop CI' &&
                 github.workflow_ref == format('{0}/.github/workflows/desktop-ci.yml@{1}', github.repository, github.ref) &&
@@ -600,7 +601,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_package == 'true' && !inputs.skip-packages
     name: macOS package (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -755,7 +756,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     name: macOS Swift tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.swift_runner }}
+    runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix.swift_runner }}
     permissions:
       contents: read
     strategy:
@@ -820,7 +821,7 @@ jobs:
       # On the disposable minis restoring the combined debug and release
       # cache took over nine minutes, longer than rebuilding both profiles.
       - name: Cache native visibility builds
-        if: matrix.swift_runner != vars.CI_MACOS_CHECKS_HEAVY_RUNNER && matrix.swift_runner != vars.CI_MACOS_CHECKS_ARM64_RUNNER
+        if: (github.run_attempt == '1' || !matrix.retry_runner) && matrix.swift_runner != vars.CI_MACOS_CHECKS_HEAVY_RUNNER && matrix.swift_runner != vars.CI_MACOS_CHECKS_ARM64_RUNNER
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: probe-${{ matrix.arch }}-macos
@@ -857,7 +858,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.core_runner }}
+    runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix.core_runner }}
     env:
       CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh x64
       CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh arm64

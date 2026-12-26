@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 import unittest
 
-from ci_macos_capacity import route
+from ci_macos_capacity import available, route
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,20 +97,63 @@ class MacChecks(unittest.TestCase):
     def test_overflow_respects_signal_and_selected_lanes(self):
         overflow = "blacksmith-6vcpu-macos-15"
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", MACOS_OVERFLOW=overflow,
-                   GITHUB_RUN_ATTEMPT="1", MINI_IDLE_AT="1800000000", WANT_SWIFT="true",
+                   GITHUB_RUN_ID="2", GITHUB_RUN_ATTEMPT="1", MINI_IDLE_AT="1800000000", WANT_SWIFT="true",
                    WANT_PACKAGE="true", WANT_CORE="true")
         def placed(**overrides):
             rows = matrix("pool")
-            route(rows, dict(env, **overrides), lambda: 1800000010)
+            route(rows, dict(env, **overrides), lambda: 1800000010,
+                  lambda _: {"total_count": 1, "workflow_runs": [{"id": 2}]})
             return [[row[key] for key in ("runner", "swift_runner", "core_runner")] for row in rows]
         self.assertEqual(placed(), [[overflow] * 3, ["pool", overflow, overflow]])
         self.assertEqual(placed(WANT_PACKAGE="false")[1], [overflow, "pool", overflow])
         self.assertEqual(placed(WANT_PACKAGE="false", WANT_SWIFT="false")[1], [overflow, overflow, "pool"])
         for stamp in ("", "bad", "1800000011", "1799999890"):
             self.assertEqual(placed(MINI_IDLE_AT=stamp), [[overflow] * 3] * 2)
-        self.assertEqual(placed(GITHUB_RUN_ATTEMPT="2"), [[overflow] * 3] * 2)
+        for attempt in ("2", "3", ""):
+            self.assertEqual(placed(GITHUB_RUN_ATTEMPT=attempt), [["pool"] * 3] * 2)
+        rows = matrix("pool")
+        route(rows, dict(env, MINI_IDLE_AT=""))
+        self.assertEqual([r["retry_runner"] for r in rows], ["pool", "pool"])
+        for key in ("runner", "core_runner", "swift_runner"):
+            self.assertIn("runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix." + key + " }}", CI)
+        self.assertNotIn("retry_runner", matrix(intel="true")[0])
         for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW="")):
             self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
+
+    def test_pool_contention(self):
+        def free(jobs, other=1):
+            def read(path):
+                if path.startswith("workflows/"):
+                    ids = [2] if "queued" in path else [other]
+                    return {"total_count": len(ids), "workflow_runs": [{"id": i} for i in ids]}
+                self.assertEqual(path, f"runs/{other}/jobs?per_page=100")
+                return {"total_count": len(jobs), "jobs": jobs}
+            return available("2", "pool", read)
+        selecting = {"name": "Changed components", "status": "in_progress", "labels": ["ubuntu-latest"]}
+        ready = dict(selecting, status="completed")
+        self.assertFalse(free([selecting]))
+        self.assertTrue(free([selecting], other=3))
+        for status in ("queued", "in_progress"):
+            job = {"name": "package", "status": status, "labels": ["pool"]}
+            self.assertFalse(free([ready, job]))
+            self.assertFalse(free([ready, job], other=3))
+            self.assertTrue(free([ready, dict(job, labels=["other"])]))
+            self.assertTrue(free([ready, dict(job, status="completed")]))
+
+    def test_queue_lookup_errors_and_expiry(self):
+        def offline(_):
+            raise subprocess.TimeoutExpired("gh", 3)
+        self.assertFalse(available("2", "pool", offline))
+        self.assertFalse(available("2", "pool", lambda _: {}))
+        self.assertFalse(available("2", "pool", lambda _: {"total_count": 6, "workflow_runs": [{"id": 2}]}))
+        env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_RUN_ID="2", MINI_IDLE_AT="1800000000", WANT_PACKAGE="true",
+                   MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")
+        rows = matrix("pool")
+        timestamps = iter([1800000119, 1800000120])
+        route(rows, env, lambda: next(timestamps),
+              lambda _: {"total_count": 1, "workflow_runs": [{"id": 2}]})
+        self.assertEqual(rows[1]["runner"], env["MACOS_OVERFLOW"])
 
     def test_native_required_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
