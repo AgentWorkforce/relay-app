@@ -693,7 +693,7 @@ fn route(
 fn provider_credentials_route(state:&mut State,method:&str,path:&str,body:&Value)->(u16,Value) {
     if state.provider_grant_status != 200 {
         return if state.provider_grant_status == 403 {
-            (403, json!({"error":"desktop_login_required","message":"An Agent Relay app login is required."}))
+            (403, json!({"error":"An Agent Relay app login is required.","error_code":"desktop_reauth_required"}))
         } else {
             (state.provider_grant_status, json!({"error":"Unavailable"}))
         };
