@@ -252,7 +252,11 @@ impl Identities {
                     self.hub.activity(Level::Warning, message);
                 }
                 let newly_refused = {
-                    let mut reported = self.state.reported_owner_refusals.lock().unwrap();
+                    let mut reported = self
+                        .state
+                        .reported_owner_refusals
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let previous = reported
                         .as_ref()
                         .filter(|(seen_account, _)| seen_account == &account)
