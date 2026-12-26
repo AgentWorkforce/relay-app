@@ -42,9 +42,38 @@ pub(super) fn log(body: &Value, response: &Value) {
     agent_relay_node::relay::diagnostics::write(format_args!("{line}"));
 }
 
+/// A Cloud ownership refusal is not a removed registration. Give the person
+/// a safe next step without implying that this sign-in owns the agent.
+pub(super) fn owner_refusal(body: &Value, response: &Value) -> Option<String> {
+    let identities = body["identities"].as_array()?;
+    let names: Vec<&str> = response["skipped"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["reason"] == "not_owned")
+        .filter_map(|row| {
+            let id = row["agent_id"].as_str()?;
+            identities
+                .iter()
+                .find(|identity| identity["agent_id"].as_str() == Some(id))?["name"]
+                .as_str()
+        })
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let agents = names
+        .iter()
+        .map(|name| format!("@{name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "Cloud could not verify ownership of {agents} for this account. This sync did not remove the local registration or its message history. Ask a workspace owner to review the registration; if the original owner cannot be proved, use the audited owner takeover flow."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{describe, owner_refusal};
     use serde_json::json;
 
     #[test]
@@ -81,5 +110,24 @@ mod tests {
             "[desktop-identity] sent 0 identities without the attestation key; \
              Cloud synced: true; skipped: none"
         );
+    }
+
+    #[test]
+    fn an_owner_refusal_names_only_submitted_agents_and_never_their_tokens() {
+        let body = json!({"identities": [
+            {"agent_id": "agent-a", "name": "first", "token": "secret-token-a"},
+            {"agent_id": "agent-b", "name": "second", "token": "secret-token-b"}
+        ]});
+        let response = json!({"skipped": [
+            {"agent_id": "agent-a", "reason": "not_owned"},
+            {"agent_id": "agent-b", "reason": "unverified"},
+            {"agent_id": "other", "reason": "not_owned"}
+        ]});
+        let message = owner_refusal(&body, &response).unwrap();
+        assert!(message.contains("@first"));
+        assert!(message.contains("audited owner takeover"));
+        assert!(!message.contains("@second"));
+        assert!(!message.contains("other"));
+        assert!(!message.contains("secret"));
     }
 }

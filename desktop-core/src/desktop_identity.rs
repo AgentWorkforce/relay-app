@@ -9,7 +9,7 @@ use agent_relay_node::relay::cloud_session::{
 };
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
-use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
+use agent_relay_node::relay::state::{Level, Verification, WorkspaceStatus};
 use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, SessionKind, Target};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
@@ -25,9 +25,9 @@ mod failure;
 mod native;
 mod outcome;
 mod payload;
+mod receipts;
 mod refusal;
 mod synced;
-mod receipts;
 use receipts::paths as receipt_paths;
 
 const FRESH_MARGIN: Duration = Duration::from_secs(60);
@@ -244,6 +244,9 @@ impl Identities {
                     return;
                 }
                 outcome::log(&payload.body, &response);
+                if let Some(message) = outcome::owner_refusal(&payload.body, &response) {
+                    self.hub.activity(Level::Warning, message);
+                }
                 self.state.forget_refusal();
                 self.state
                     .remember_synced(account.clone(), generation, payload, &response);
@@ -1808,6 +1811,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unchanged_not_owned_registration_waits_for_refresh() {
         let (_temp, core, cloud) = core();
+        let mut events = core.hub.subscribe();
         let chat = registration("first", "agent-1", KEY);
         core.store
             .update(|store| {
@@ -1822,6 +1826,11 @@ mod tests {
         }));
         core.sync_desktop_identities().await;
         assert!(!core.codex_identity_accepted(&chat.target));
+        let warnings = activity_lines(&mut events);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0, "warning");
+        assert!(warnings[0].1.contains("@first"));
+        assert!(warnings[0].1.contains("audited owner takeover"));
         *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
         tokio::time::advance(Duration::from_secs(61)).await;
         core.sync_desktop_identities().await;
@@ -1831,6 +1840,7 @@ mod tests {
             "unchanged not_owned rows do not retry every minute"
         );
         assert!(!core.codex_identity_accepted(&chat.target));
+        assert!(activity_lines(&mut events).is_empty());
         tokio::time::advance(Duration::from_secs(30 * 60)).await;
         core.sync_desktop_identities().await;
         assert_eq!(
