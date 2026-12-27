@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: session uploads no longer get stuck on sites that take direct uploads only.** When a batch could not go straight to the upload inbox, or was retried after part of it was accepted, Agent Relay posted it to a route those sites do not have, and the batch stayed blocked even after **Retry**. It now sends what is left of the batch as a direct upload, or waits and tries direct again later.
+- **macOS, Linux and Windows: session uploads no longer get stuck on sites that take direct uploads only.** When a batch could not go straight to the upload inbox, or was retried after part of it was accepted, Agent Relay posted it to a route those sites do not have, and the batch stayed blocked even after **Retry**. It now sends what is left of the batch as a direct upload, or waits and tries direct again later. A batch that cannot go as a direct upload at all is set aside with an error instead of being retried, and Agent Relay checks the site's upload route again after a while.
 
 - **macOS: Agent Relay tools work across concurrent Antigravity chats.** When Antigravity keeps several conversations open, each chat can use its own Relay MCP tools. Agent Relay checks the helper's stdio pipes against Antigravity before accepting the chat ID. On Linux and Windows, MCP calls with several open conversations still report that chat verification is unavailable.
 - **macOS and Linux: Antigravity socket commands keep working beside long turns.** A sibling chat whose current turn exceeds 256 KiB no longer makes `agent-relay-probe` reject every chat. Windows still identifies socket callers only when Antigravity has one conversation open.

@@ -467,8 +467,11 @@ fn reset_job_retry(conn: &Connection, job_id: &str) -> Result<()> {
     // Provisional singleton rejections may all have come from a receiver-wide
     // or schema failure. An explicit/build retry re-tests them after the
     // receiver or probe changes; accepted and proven-suppressed progress stays.
+    // An object stored for what was left after those rejections no longer
+    // holds what is left once they are re-tested: its key goes with them, so
+    // the next send stores the batch's undecided revisions afresh.
     conn.execute(
-        "UPDATE delivery_batches SET rejected_revision_ids='[]',isolation_frontier='[]' WHERE job_id=?",
+        "UPDATE delivery_batches SET upload_key=CASE WHEN rejected_revision_ids='[]' THEN upload_key END,rejected_revision_ids='[]',isolation_frontier='[]' WHERE job_id=?",
         [job_id],
     )?;
     if let Some(child) = super::live_lane::child(conn, job_id)? {
