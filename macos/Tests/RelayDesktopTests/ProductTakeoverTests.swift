@@ -122,6 +122,36 @@ final class ProductTakeoverTests: XCTestCase {
         XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.replacedKey] as? [String], [Self.other])
     }
 
+    func testACopyNotSignedAsThisProductReplacesNothingItFound() throws {
+        for flipsAfterDetection in [false, true] {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let plist = try fixture.agent(id: Self.other, suffix: ".local", in: fixture.launchAgents)
+            let bundle = try fixture.app(named: "Example", id: Self.other)
+            try fixture.data(for: Self.other)
+            fixture.os.loaded = ["\(Self.other).core.local"]
+            fixture.os.running = [FakeApp(id: Self.other, url: bundle)]
+            if flipsAfterDetection {
+                // Signed when detection checks the other product, no longer
+                // by the time anything is acted on.
+                fixture.os.afterVerify = { url in
+                    if url == bundle { fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent) }
+                }
+            } else {
+                fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent)
+            }
+
+            XCTAssertEqual(fixture.takeover.run(), [])
+            XCTAssertEqual(fixture.os.events, [], "nothing is stopped, trashed, quit, removed or moved")
+            XCTAssertEqual(fixture.os.verified.last, "\(fixture.ownBundle.lastPathComponent) \(Self.own)",
+                           "this app's signature is checked last, right before acting")
+            XCTAssertTrue(fixture.os.loaded.contains("\(Self.other).core.local"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: plist.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: bundle.path))
+            XCTAssertNil(fixture.os.domains[Self.own]?[ProductTakeover.replacedKey])
+        }
+    }
+
     func testAnAppWhoseCoreCouldNotBeStoppedIsAskedThenForcedAfterFiveSeconds() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -859,6 +889,8 @@ final class ProductTakeoverTests: XCTestCase {
         var unsigned: Set<String> = []
         /// Every signature check: "<bundle name> <claimed id>".
         var verified: [String] = []
+        /// Runs after each signature check, to change what the next one sees.
+        var afterVerify: ((URL) -> Void)?
         let trash: URL
 
         init(trash: URL) { self.trash = trash }
@@ -924,6 +956,7 @@ final class ProductTakeoverTests: XCTestCase {
                 },
                 verifyProduct: { url, id in
                     self.verified.append("\(url.lastPathComponent) \(id)")
+                    defer { self.afterVerify?(url) }
                     return !self.unsigned.contains(url.lastPathComponent)
                 })
         }
