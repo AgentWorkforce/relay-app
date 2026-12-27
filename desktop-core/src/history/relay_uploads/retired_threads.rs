@@ -1,18 +1,13 @@
 //! Codex threads taken off the relay stay off it until there is new
 //! activity in them.
 //!
-//! The core's unregister drops a registration and records nothing about its
-//! session, so the next auto-activation pass (one a Codex Stop hook starts at
-//! once, among them) would admit the same thread again under a fresh
-//! automatic name. A rotated-away lead's thread then holds a name next to
-//! the lead's fresh session. This journal is what keeps it off: every pass
-//! compares the registrations with the ones it saw last, and a Codex thread
-//! whose unarchived registration disappeared is retired. That includes one
-//! the core had already marked ended (`missing_since`): a supervisor stops
-//! the session before it unregisters it, and the core may notice the stop in
-//! between. A core's own removal of an ended automatic registration retires
-//! its thread too, which is harmless: activity re-admits it. Retired threads are left out of what the session policy
-//! admits ([`without`]).
+//! This journal backs up Core's retirement marks. Each pass compares the
+//! registrations with those it saw last and marks a Codex thread retired if
+//! its unarchived registration disappeared. That includes rows Core marked
+//! ended (`missing_since`) before unregister: a supervisor may stop the
+//! session first. Core's removal of an ended automatic registration also
+//! marks the thread here. The session policy leaves held threads out of what
+//! it admits ([`without`]).
 //!
 //! A retired thread comes back by itself only on activity well after it was
 //! retired: its provider records an update [`SETTLE_MS`] or more later, so

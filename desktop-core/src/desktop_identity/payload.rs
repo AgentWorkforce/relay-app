@@ -96,15 +96,10 @@ fn registration_matches_workspace(
     key == Some(&cloud.key) || (verified && key == active.map(|workspace| &workspace.key))
 }
 
-/// Whether `row`, synced for the automatically activated `registration`,
-/// names a name another registration here holds over it, by its name or its
-/// address before `@`. An automatic registration speaks only as its own
-/// identity: never as a lead's or any other session's name. Another
-/// registration holds a name over it when a person or the session itself
-/// made that one, or when that one's claim to the name ([`claim`]) is
-/// stronger: so a fresh session renamed to the lead's name keeps it beside a
-/// rotated-away session that came back with the same name. A registration a
-/// person or the session itself made keeps every row.
+/// Whether another registration on the same relay holds a name on this
+/// automatic row. Match Core's alias resolver: a current claim beats a
+/// forwarding alias, a manual current claim beats an automatic one, and
+/// automatic current claims are ordered by time, then Relaycast agent id.
 pub(super) fn claims_another(store: &Store, registration: &Registration, row: &Value) -> bool {
     if registration.auto_activated != Some(true) {
         return false;
@@ -115,35 +110,30 @@ pub(super) fn claims_another(store: &Store, registration: &Registration, row: &V
         .and_then(|address| address.split_once('@'))
         .map(|(name, _)| name);
     [name, address].into_iter().flatten().any(|name| {
-        let own = claim(registration, name);
+        let Some(own) = current_claim(registration, name) else {
+            return false;
+        };
         store.registrations.iter().any(|other| {
             other.target != registration.target
-                && other.answers_to(name)
-                && (other.auto_activated != Some(true) || claim(other, name) > own)
+                && other.base_url == registration.base_url
+                && current_claim(other, name)
+                    .is_some_and(|claim| other.auto_activated != Some(true) || claim > own)
         })
     })
 }
 
-/// How strongly `registration` claims `name`: its own name or current alias
-/// over a forwarding one, then the later registration of that name.
-fn claim(
-    registration: &Registration,
-    name: &str,
-) -> (bool, Option<chrono::DateTime<chrono::FixedOffset>>) {
-    let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
-    if registration.name == name {
-        return (true, at(&registration.registered_at));
-    }
-    match &registration.alias {
-        Some(alias) if alias.name == name => (true, at(&alias.registered_at)),
-        _ => (
-            false,
-            registration
-                .retired()
-                .find(|alias| alias.name == name)
-                .and_then(|alias| at(&alias.registered_at)),
-        ),
-    }
+/// Core compares whole milliseconds. An unreadable time sorts below a valid
+/// one, and equal or both unreadable times use the id of the exact name.
+fn current_claim<'a>(registration: &'a Registration, name: &str) -> Option<(Option<i64>, &'a str)> {
+    let (registered_at, agent_id) = match registration.alias.as_ref() {
+        Some(alias) if alias.name == name => (&alias.registered_at, &alias.agent_id),
+        _ if registration.name == name => (&registration.registered_at, &registration.agent_id),
+        _ => return None,
+    };
+    let at = chrono::DateTime::parse_from_rfc3339(registered_at)
+        .ok()
+        .map(|time| time.timestamp_millis());
+    Some((at, agent_id))
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.

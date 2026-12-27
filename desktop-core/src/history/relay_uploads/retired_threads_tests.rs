@@ -168,6 +168,54 @@ fn new_activity_or_joining_by_hand_ends_the_mark() {
     assert!(retired.retired(&[codex(OTHER)]).is_empty());
 }
 
+#[test]
+fn a_workspace_key_rotation_keeps_the_retirement_on_the_original_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let mut old = registration("lead", OLD);
+    old.workspace_key = Some(Secret::new("previous-workspace-key-fixture"));
+    let mut fresh = registration("lead", FRESH);
+    fresh.workspace_key = Some(Secret::new("current-workspace-key-fixture"));
+    fresh.agent_id = "fresh-agent".into();
+
+    let journal = RetiredThreads::open(root.path());
+    journal.observe(seen(&[old]), NOW);
+    journal.observe(seen(std::slice::from_ref(&fresh)), NOW + 10);
+    drop(journal);
+
+    let journal = RetiredThreads::open(root.path());
+    journal.observe(seen(&[fresh]), NOW + 20);
+    let targets = [codex(OLD), codex(FRESH)];
+    assert_eq!(journal.retired(&targets), [codex(OLD)]);
+    let fresh_activity = HashMap::from([(codex(FRESH), NOW + 10 + SETTLE_MS)]);
+    let held = journal.still_retired(journal.retired(&targets), &fresh_activity);
+    assert_eq!(held, [codex(OLD)].into_iter().collect());
+}
+
+#[test]
+fn two_addresses_on_one_host_keep_separate_retired_threads() {
+    let journal = RetiredThreads::default();
+    let first = registration("first", OLD);
+    let second = registration("second", FRESH);
+    assert_eq!(first.machine_prefix, second.machine_prefix);
+    assert_ne!(
+        first.direct_address("test-desk"),
+        second.direct_address("test-desk")
+    );
+    journal.observe(seen(&[first.clone(), second.clone()]), NOW);
+    journal.observe(seen(&[second]), NOW + 10);
+    journal.observe(seen(&[first]), NOW + 20);
+
+    let targets = [codex(OLD), codex(FRESH)];
+    assert_eq!(journal.retired(&targets), [codex(FRESH)]);
+    let first_activity = HashMap::from([(codex(OLD), NOW + 20 + SETTLE_MS)]);
+    let held = journal.still_retired(journal.retired(&targets), &first_activity);
+    assert_eq!(held, [codex(FRESH)].into_iter().collect());
+    assert_eq!(
+        retired_threads::without(Admission::All, &targets, &held),
+        Admission::Only([codex(OLD)].into_iter().collect())
+    );
+}
+
 /// Through the session policy the core asks: the rotation's unregister is
 /// seen even before its `agents` event reaches the watcher, and the old
 /// thread stays off while the fresh one is admitted.

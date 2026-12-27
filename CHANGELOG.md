@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: a Codex chat taken off the relay while it runs stays off.** Agent Relay no longer puts it back on by itself at its next check, or after a restart, so another session can take its name. It joins by itself again only once the chat is used again, at least five minutes later, or when it is added by hand. A chat that joined by itself also never syncs a name another agent on this computer answers to.
+- **macOS, Linux and Windows: a Codex chat taken off the relay while it runs stays off.** Agent Relay no longer puts it back on by itself at its next check, or after a restart, so another session can take its name. It joins by itself again only once the chat is used again, at least five minutes later, or when it is added by hand. When two chats claim the same name, an automatically joined chat syncs it only if its current claim wins.
 
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.
 

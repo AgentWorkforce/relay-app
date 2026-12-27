@@ -1168,9 +1168,16 @@ mod tests {
             ]
         );
 
-        // With no other holder, an automatic registration's alias is its own.
+        // Core drops the contested alias when it saves the store. Reapply
+        // the automatic rename after the lead releases it.
+        assert!(core.store.read(|store| {
+            store.registration_for(&old.target).unwrap().alias.is_none()
+        }));
         core.store
-            .update(|store| store.update(lead.clone()))
+            .update(|store| {
+                store.update(lead.clone());
+                store.update(old.clone());
+            })
             .unwrap();
         assert_eq!(names(snapshot()).len(), 3);
         core.store
@@ -1265,6 +1272,134 @@ mod tests {
             id(&old),
         );
         assert_eq!(rows(), [own, renamed, old_own]);
+    }
+
+    #[test]
+    fn equal_time_alias_claims_match_core_across_workspace_keys() {
+        use agent_relay_node::relay::store::Store;
+
+        let at = "2026-12-20T07:50:05.000Z";
+        let contender = |name, primary_id, alias_id: &str, key, registered_at: &str| {
+            let mut chat = registration(name, primary_id, key);
+            chat.auto_activated = Some(true);
+            chat.alias = Some(AgentAlias {
+                name: "layered-repo".into(),
+                agent_id: alias_id.into(),
+                token: Secret::new(format!("{alias_id}-fixture")),
+                registered_at: registered_at.into(),
+                gate: None,
+                owner_input_generation: None,
+            });
+            chat
+        };
+        for (old_at, fresh_at, expected) in [
+            (at, at, "alias-z"),
+            ("2026-12-20T07:50:05.0009Z", at, "alias-z"),
+            ("invalid", "invalid", "alias-z"),
+            (at, "invalid", "alias-a"),
+            ("invalid", at, "alias-z"),
+            ("2026-12-20T07:50:05.001Z", at, "alias-a"),
+        ] {
+            // The primary id order is the opposite of the alias id order.
+            let old = contender("old", "primary-z", "alias-a", KEY, old_at);
+            let fresh = contender("fresh", "primary-a", "alias-z", LOCAL_KEY, fresh_at);
+            for registrations in [vec![old.clone(), fresh.clone()], vec![fresh, old]] {
+                let mut snapshot = Store::default();
+                snapshot.registrations.extend(registrations);
+                let mut core_snapshot = snapshot.clone();
+                assert_eq!(
+                    core_snapshot.yield_contested_automatic_aliases(),
+                    ["layered-repo"]
+                );
+                let desktop_winners = snapshot
+                    .registrations
+                    .iter()
+                    .filter_map(|registration| {
+                        let (alias, _) = registration.alias_credential()?;
+                        let row = json!({
+                            "name": alias.name,
+                            "address": alias.direct_address("test-desk"),
+                        });
+                        (!payload::claims_another(&snapshot, registration, &row))
+                            .then_some(alias.agent_id)
+                    })
+                    .collect::<Vec<_>>();
+                let core_winners = core_snapshot
+                    .registrations
+                    .iter()
+                    .filter_map(|registration| {
+                        registration
+                            .alias
+                            .as_ref()
+                            .map(|alias| alias.agent_id.as_str())
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(desktop_winners, [expected]);
+                assert_eq!(core_winners, [expected]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_forwarding_address_cannot_hide_or_adopt_the_current_codex_thread() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let alias = |id: &str, at| AgentAlias {
+            name: "layered-repo".into(),
+            agent_id: id.into(),
+            token: Secret::new(format!("{id}-fixture")),
+            registered_at: iso8601_from_seconds(at),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let mut old = registration("old", "old-primary", KEY);
+        old.retired_aliases = Some(vec![RetiredAlias {
+            alias: alias("old-alias", 30.0),
+            retired_at: iso8601_from_seconds(chrono::Utc::now().timestamp() as f64),
+        }]);
+        let mut fresh = registration("fresh", "fresh-primary", KEY);
+        fresh.auto_activated = Some(true);
+        fresh.alias = Some(alias("fresh-alias", 20.0));
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(old.clone(), Secret::new("old-fixture")));
+                assert!(store.add(fresh.clone(), Secret::new("fresh-fixture")));
+            })
+            .unwrap();
+        assert!(core.store.read(|store| {
+            store
+                .registration_named("old")
+                .unwrap()
+                .retired()
+                .any(|alias| alias.agent_id == "old-alias")
+        }));
+        core.sync_desktop_identities().await;
+
+        let account = cloud.account().unwrap();
+        let generation = cloud.identity_sync_generation();
+        let body = core.sync_payload(&account, generation, None).unwrap().body;
+        let rows = body["identities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (&row["address"], &row["native_session"]["id"]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                (&json!("old@test-desk-old-primary"), &json!(old.target.id)),
+                (
+                    &json!("fresh@test-desk-fresh-primary"),
+                    &json!(fresh.target.id)
+                ),
+                (
+                    &json!("layered-repo@test-desk-fresh-alias"),
+                    &json!(fresh.target.id)
+                ),
+            ]
+        );
     }
 
     #[tokio::test]
