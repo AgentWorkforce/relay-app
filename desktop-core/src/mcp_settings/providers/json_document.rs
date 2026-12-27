@@ -18,7 +18,10 @@ fn parse(original: &str) -> Result<Value> {
 fn route(provider: Provider, value: &Value) -> Result<Vec<&'static str>> {
     match provider {
         Provider::OpenCodeV1 => {
-            if V2_SETTINGS.iter().any(|key| value["mcp"].get(key).is_some()) {
+            if V2_SETTINGS
+                .iter()
+                .any(|key| value["mcp"].get(key).is_some())
+            {
                 return Err("OpenCode uses the v2 MCP schema; select the matching adapter".into());
             }
             Ok(vec!["mcp"])
@@ -84,7 +87,9 @@ fn opencode_schema(provider: Provider, value: &Value) -> Result<Option<Value>> {
             let mut servers = take_servers(&mut out)?;
             for name in stray {
                 if let Some(entry) = out.remove(&name) {
-                    servers.entry(name).or_insert_with(|| opencode_entry(entry, true));
+                    servers
+                        .entry(name)
+                        .or_insert_with(|| opencode_entry(entry, true));
                 }
             }
             out.insert("servers".into(), Value::Object(servers));
@@ -98,7 +103,8 @@ fn opencode_schema(provider: Provider, value: &Value) -> Result<Option<Value>> {
             let servers = take_servers(&mut out)?;
             out.remove("timeout");
             for (name, entry) in servers {
-                out.entry(name).or_insert_with(|| opencode_entry(entry, false));
+                out.entry(name)
+                    .or_insert_with(|| opencode_entry(entry, false));
             }
             Ok(Some(Value::Object(out)))
         }
@@ -126,7 +132,10 @@ fn opencode_entry(mut entry: Value, to_v2: bool) -> Value {
                 object.insert("enabled".into(), json!(!disabled));
             }
         }
-        match object.get("timeout").map(|t| t.get("execution").and_then(Value::as_u64)) {
+        match object
+            .get("timeout")
+            .map(|t| t.get("execution").and_then(Value::as_u64))
+        {
             Some(Some(ms)) => {
                 object.insert("timeout".into(), json!(ms));
             }
