@@ -513,13 +513,16 @@ impl Installer {
                 .iter()
                 .filter(|path| *path != primary && path.exists()),
         ) {
-            let existing = fs::read_to_string(path)
-                .ok()
-                .and_then(|text| json5::from_str::<Value>(&text).ok());
+            // OpenCode's configuration files are global: every installed
+            // OpenCode reads all of them, so the version Agent Relay detects
+            // decides every file. Without a version, each file's own layout
+            // decides (an `mcp.servers` list or OpenCode 2's `mcp.timeout`).
+            // Either way nothing of the person's is moved or removed: only
+            // Agent Relay's own entry is placed (see `providers`).
             let v2 = major.map(|major| major >= 2).unwrap_or_else(|| {
-                existing
-                    .as_ref()
-                    .is_some_and(|value| value["mcp"].get("servers").is_some())
+                fs::read_to_string(path)
+                    .ok()
+                    .is_some_and(|text| providers::opencode_2_layout(&text))
             });
             files.push(
                 ProviderFile::new(

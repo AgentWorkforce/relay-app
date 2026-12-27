@@ -241,9 +241,11 @@ impl ProviderFile {
     /// server named agent-relay is never considered proof of ownership.
     pub(crate) fn remove(&self, endpoint: Option<&str>) -> Result<()> {
         self.change(None, endpoint)?;
-        let servers = self.servers(&self.read()?)?;
+        let current = self.read()?;
+        let servers = self.servers(&current)?;
         if servers
             .values()
+            .chain(self.elsewhere(&current)?.values())
             .any(|entry| managed_for(self.provider, entry, endpoint, self.helper_for(None)))
         {
             return Err("Provider configuration changed while removing; retry removal".into());
@@ -256,15 +258,23 @@ impl ProviderFile {
         let servers = self.servers(&original)?;
         let endpoint = hosted.map(|h| h.endpoint.as_str());
         let helper = self.helper_for(hosted);
-        let present = servers
+        // Agent Relay's entries left where the other OpenCode version keeps
+        // servers: they count as present, and as not yet configured.
+        let elsewhere = self
+            .elsewhere(&original)?
             .values()
             .any(|entry| managed_for(self.provider, entry, endpoint, helper));
+        let present = elsewhere
+            || servers
+                .values()
+                .any(|entry| managed_for(self.provider, entry, endpoint, helper));
         let private =
             fs::metadata(&self.path).is_ok_and(|meta| private_fs::private_to_owner(&meta, 0o077));
         let schema_ready = self.provider != Provider::Muse
             || json5::from_str::<Value>(&original).is_ok_and(|root| root["schema_version"] == 1);
         let configured = private
             && schema_ready
+            && !elsewhere
             && (self.provider != Provider::Copilot || !servers.contains_key(COPILOT_MCP_SERVER))
             && hosted.is_some_and(|h| {
                 servers
@@ -320,15 +330,17 @@ impl ProviderFile {
         if replacement == original && (hosted.is_none() || private) {
             return Ok(());
         }
-        if matches!(self.provider, Provider::OpenCodeV1 | Provider::OpenCodeV2)
-            && json_document::opencode_migrates(self.provider, &original)
-        {
-            opencode_backup(&self.path, &original)?;
-        }
-        files::update(&self.path, |current| {
+        let written = files::update_checked(&self.path, |current| {
             (current == original).then_some(replacement)
         })
-        .map_err(|_| "Cannot write provider configuration".to_string())
+        .map_err(|_| "Cannot write provider configuration".to_string())?;
+        if !written {
+            // The file changed after it was read, or is not one this user
+            // may write privately: nothing was written, so report it rather
+            // than let a later check judge an unchanged file.
+            return Err("Provider configuration changed while writing; retry".into());
+        }
+        Ok(())
     }
 
     fn render(
@@ -357,6 +369,18 @@ impl ProviderFile {
             _ => json_document::servers(self.provider, original),
         }
     }
+
+    /// Servers in the place only the other OpenCode version uses; empty for
+    /// every other provider.
+    fn elsewhere(&self, original: &str) -> Result<Map<String, Value>> {
+        json_document::opencode_elsewhere(self.provider, original)
+    }
+}
+
+/// Whether OpenCode's configuration text is laid out for OpenCode 2, for
+/// choosing the adapter when the installed OpenCode's version is unknown.
+pub(crate) fn opencode_2_layout(text: &str) -> bool {
+    json_document::opencode_2_layout(text)
 }
 
 pub(super) fn safe_parent(path: &Path) -> Result<()> {
@@ -419,26 +443,6 @@ fn update_servers(
 
 fn managed(entry: &Value, endpoint: Option<&str>) -> bool {
     managed_with_helper(entry, endpoint, None)
-}
-
-/// Keeps an OpenCode configuration as it was before Agent Relay first moved
-/// its MCP servers between OpenCode's two schemas, beside it as
-/// `<file>.relay-desktop-backup` (private to its owner). An existing backup
-/// is kept: it is the oldest state, so moving back and forth never loses it.
-fn opencode_backup(path: &Path, original: &str) -> Result<()> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".relay-desktop-backup");
-    let backup = PathBuf::from(name);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    match options.open(&backup) {
-        Ok(mut file) => std::io::Write::write_all(&mut file, original.as_bytes())
-            .map_err(|_| "Cannot back up provider configuration".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(_) => Err("Cannot back up provider configuration".into()),
-    }
 }
 
 fn managed_for(

@@ -17,15 +17,7 @@ fn parse(original: &str) -> Result<Value> {
 
 fn route(provider: Provider, value: &Value) -> Result<Vec<&'static str>> {
     match provider {
-        Provider::OpenCodeV1 => {
-            if V2_SETTINGS
-                .iter()
-                .any(|key| value["mcp"].get(key).is_some())
-            {
-                return Err("OpenCode uses the v2 MCP schema; select the matching adapter".into());
-            }
-            Ok(vec!["mcp"])
-        }
+        Provider::OpenCodeV1 => Ok(vec!["mcp"]),
         Provider::OpenCodeV2 | Provider::OpenClaw => Ok(vec!["mcp", "servers"]),
         Provider::Muse => {
             if value.get("mcpServers").is_some() && value.get("mcp_servers").is_some() {
@@ -45,119 +37,100 @@ fn route(provider: Provider, value: &Value) -> Result<Vec<&'static str>> {
     }
 }
 
-/// The settings OpenCode 2 keeps beside its servers in `mcp`; OpenCode 1
-/// keeps every server directly under `mcp`, so it has none of these.
-const V2_SETTINGS: [&str; 2] = ["servers", "timeout"];
-
-/// `mcp` rewritten for `provider`'s OpenCode schema, when it is written in
-/// the other one. OpenCode 1 keeps each server directly under `mcp` and
-/// says `enabled`, with a number of milliseconds for `timeout`; OpenCode 2
-/// keeps them under `mcp.servers`, says `disabled`, and takes `timeout` as
-/// an object (`execution` is the per-request one). Every server moves and
-/// keeps its settings, so switching OpenCode in either direction leaves the
-/// person's own servers working and the schema the installed version reads:
-/// OpenCode 2 refuses unknown keys in `mcp`, and OpenCode 1 would read
-/// `servers` as a server. A name in both schemas keeps the entry already
-/// written for the target one. OpenCode 2's `mcp.timeout` has no OpenCode 1
-/// equivalent and is dropped; the file's first migration is backed up
-/// (see [`opencode_migrates`]).
-fn opencode_schema(provider: Provider, value: &Value) -> Result<Option<Value>> {
-    let Some(mcp) = value.get("mcp") else {
-        return Ok(None);
+/// Whether `value` is something OpenCode reads as one MCP server directly
+/// under `mcp`: an OpenCode 1 local or remote entry, or the `{"enabled": …}`
+/// override OpenCode 1 allows for a server defined elsewhere. Both OpenCode
+/// 1.18 and 2.x decide by this shape, not by the key: a server may be named
+/// `servers` or `timeout`.
+fn opencode_server(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
     };
-    let mcp = mcp
-        .as_object()
-        .ok_or("MCP configuration must be an object")?;
-    let take_servers = |out: &mut Map<String, Value>| match out.remove("servers") {
-        None => Ok(Map::new()),
-        Some(Value::Object(servers)) => Ok(servers),
-        Some(_) => Err::<_, String>("MCP servers must be an object".into()),
-    };
-    match provider {
-        Provider::OpenCodeV2 => {
-            let stray: Vec<String> = mcp
-                .keys()
-                .filter(|key| !V2_SETTINGS.contains(&key.as_str()))
-                .cloned()
-                .collect();
-            if stray.is_empty() {
-                return Ok(None);
-            }
-            let mut out = mcp.clone();
-            let mut servers = take_servers(&mut out)?;
-            for name in stray {
-                if let Some(entry) = out.remove(&name) {
-                    servers
-                        .entry(name)
-                        .or_insert_with(|| opencode_entry(entry, true));
-                }
-            }
-            out.insert("servers".into(), Value::Object(servers));
-            Ok(Some(Value::Object(out)))
-        }
-        Provider::OpenCodeV1 => {
-            if !V2_SETTINGS.iter().any(|key| mcp.contains_key(*key)) {
-                return Ok(None);
-            }
-            let mut out = mcp.clone();
-            let servers = take_servers(&mut out)?;
-            out.remove("timeout");
-            for (name, entry) in servers {
-                out.entry(name)
-                    .or_insert_with(|| opencode_entry(entry, false));
-            }
-            Ok(Some(Value::Object(out)))
-        }
-        _ => Ok(None),
-    }
+    matches!(
+        object.get("type").and_then(Value::as_str),
+        Some("local" | "remote")
+    ) || (object.len() == 1 && object.get("enabled").is_some_and(Value::is_boolean))
 }
 
-/// One server's entry in OpenCode 2's form (`to_v2`) or OpenCode 1's.
-fn opencode_entry(mut entry: Value, to_v2: bool) -> Value {
-    let Some(object) = entry.as_object_mut() else {
-        return entry;
+/// Whether `key` in `mcp` is OpenCode 2's own structure (its `servers`
+/// container or its `timeout` defaults) rather than a server of that name.
+fn opencode_structural(key: &str, value: &Value) -> bool {
+    matches!(key, "servers" | "timeout") && !opencode_server(value)
+}
+
+/// An OpenCode file's servers split by where they sit: directly under `mcp`
+/// (OpenCode 1's place) and under `mcp.servers` (OpenCode 2's). OpenCode
+/// 1.18 and 2.x each read both places (verified with 1.18.30 and 2.5.1),
+/// so Agent Relay never moves a person's servers between them: it only puts
+/// its own entry where the installed version keeps servers and takes its own
+/// entries out of the other place.
+struct OpenCodeServers {
+    mcp: Map<String, Value>,
+    top: Map<String, Value>,
+    /// `None` when there is no `mcp.servers` container (or `servers` is a
+    /// server of that name).
+    nested: Option<Map<String, Value>>,
+}
+
+fn opencode_servers(source: &str, value: &Value) -> Result<OpenCodeServers> {
+    // A duplicated `mcp` or `servers` key is read as its last copy by
+    // OpenCode, hiding the first one's servers: fail closed rather than edit
+    // or judge only one of them.
+    spans::unique(source, &["mcp", "servers"])?;
+    let mcp = match value.get("mcp") {
+        None => Map::new(),
+        Some(Value::Object(mcp)) => mcp.clone(),
+        Some(_) => return Err("OpenCode MCP configuration must be an object".into()),
     };
-    if to_v2 {
-        if let Some(enabled) = object.remove("enabled") {
-            if let Some(enabled) = enabled.as_bool() {
-                object.insert("disabled".into(), json!(!enabled));
-            }
-        }
-        if let Some(ms) = object.get("timeout").and_then(Value::as_u64) {
-            object.insert("timeout".into(), json!({"execution": ms}));
-        }
+    let nested = match mcp.get("servers") {
+        Some(servers) if opencode_structural("servers", servers) => Some(
+            servers
+                .as_object()
+                .ok_or("OpenCode MCP servers must be an object")?
+                .clone(),
+        ),
+        _ => None,
+    };
+    let top = mcp
+        .iter()
+        .filter(|(key, entry)| !opencode_structural(key, entry))
+        .map(|(key, entry)| (key.clone(), entry.clone()))
+        .collect();
+    Ok(OpenCodeServers { mcp, top, nested })
+}
+
+/// Whether OpenCode's file is laid out for OpenCode 2: it has an
+/// `mcp.servers` container or OpenCode 2's `mcp.timeout` defaults. Used
+/// only when the installed OpenCode's version cannot be read.
+pub(super) fn opencode_2_layout(original: &str) -> bool {
+    parse(original).ok().is_some_and(|value| {
+        value["mcp"].as_object().is_some_and(|mcp| {
+            mcp.iter()
+                .any(|(key, entry)| opencode_structural(key, entry))
+        })
+    })
+}
+
+/// The servers OpenCode keeps in the place the other OpenCode version uses
+/// (`mcp.servers` for OpenCode 1, directly under `mcp` for OpenCode 2), for
+/// judging whether any of Agent Relay's entries remain there. Empty for every
+/// other provider.
+pub(super) fn opencode_elsewhere(provider: Provider, original: &str) -> Result<Map<String, Value>> {
+    if !matches!(provider, Provider::OpenCodeV1 | Provider::OpenCodeV2) {
+        return Ok(Map::new());
+    }
+    let value = parse(original)?;
+    let source = if original.trim().is_empty() {
+        "{}"
     } else {
-        if let Some(disabled) = object.remove("disabled") {
-            if let Some(disabled) = disabled.as_bool() {
-                object.insert("enabled".into(), json!(!disabled));
-            }
-        }
-        match object
-            .get("timeout")
-            .map(|t| t.get("execution").and_then(Value::as_u64))
-        {
-            Some(Some(ms)) => {
-                object.insert("timeout".into(), json!(ms));
-            }
-            Some(None) if !object["timeout"].is_u64() => {
-                object.remove("timeout");
-            }
-            _ => {}
-        }
-        // OpenCode 2-only fields OpenCode 1 would refuse.
-        for key in ["codemode", "pool", "protocol", "identity", "cwd"] {
-            object.remove(key);
-        }
-    }
-    entry
-}
-
-/// Whether rendering for `provider` moves `original`'s MCP servers from the
-/// other OpenCode schema, so the file is backed up before it is written.
-pub(super) fn opencode_migrates(provider: Provider, original: &str) -> bool {
-    parse(original)
-        .ok()
-        .is_some_and(|value| opencode_schema(provider, &value).is_ok_and(|mcp| mcp.is_some()))
+        original
+    };
+    let servers = opencode_servers(source, &value)?;
+    Ok(if provider == Provider::OpenCodeV1 {
+        servers.nested.unwrap_or_default()
+    } else {
+        servers.top
+    })
 }
 
 fn at<'a>(value: &'a Value, path: &[&str]) -> Result<Option<&'a Map<String, Value>>> {
@@ -178,9 +151,18 @@ fn at<'a>(value: &'a Value, path: &[&str]) -> Result<Option<&'a Map<String, Valu
 }
 
 pub(super) fn servers(provider: Provider, original: &str) -> Result<Map<String, Value>> {
-    let mut value = parse(original)?;
-    if let Some(mcp) = opencode_schema(provider, &value)? {
-        value["mcp"] = mcp;
+    let value = parse(original)?;
+    let source = if original.trim().is_empty() {
+        "{}"
+    } else {
+        original
+    };
+    match provider {
+        Provider::OpenCodeV1 => return Ok(opencode_servers(source, &value)?.top),
+        Provider::OpenCodeV2 => {
+            return Ok(opencode_servers(source, &value)?.nested.unwrap_or_default())
+        }
+        _ => {}
     }
     let route = route(provider, &value)?;
     let mut servers = at(&value, &route)?.cloned().unwrap_or_default();
@@ -207,16 +189,15 @@ pub(super) fn render(
     endpoint: Option<&str>,
     helper: Option<&Path>,
 ) -> Result<String> {
+    if matches!(provider, Provider::OpenCodeV1 | Provider::OpenCodeV2) {
+        return render_opencode(provider, original, hosted, endpoint, helper);
+    }
     let mut value = parse(original)?;
     let mut result = if original.trim().is_empty() {
         "{}".to_string()
     } else {
         original.to_string()
     };
-    if let Some(mcp) = opencode_schema(provider, &value)? {
-        result = spans::replace(&result, &["mcp"], &mcp)?;
-        value["mcp"] = mcp;
-    }
     let route = route(provider, &value)?;
     let mut servers = at(&value, &route)?.cloned().unwrap_or_default();
     let before = servers.clone();
@@ -242,6 +223,108 @@ pub(super) fn render(
         return Err("Could not safely edit provider JSON configuration".into());
     }
     if value == parse(original)? {
+        return Ok(original.to_string());
+    }
+    Ok(result)
+}
+
+/// OpenCode's file with Agent Relay's entry where `provider`'s OpenCode
+/// keeps servers (directly under `mcp` for OpenCode 1, under `mcp.servers`
+/// for OpenCode 2) and none of its entries in the other place. A person's
+/// own servers stay exactly where and as they are, in either place: both
+/// OpenCode versions read both. A different server already using Agent
+/// Relay's name in either place is refused, since OpenCode 1 lets the one
+/// directly under `mcp` win and OpenCode 2 the one under `mcp.servers`.
+/// Only the containers that change are rewritten: `mcp.servers` alone when
+/// only it changes, otherwise `mcp`.
+fn render_opencode(
+    provider: Provider,
+    original: &str,
+    hosted: Option<&HostedConfig>,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+) -> Result<String> {
+    let value = parse(original)?;
+    let source = if original.trim().is_empty() {
+        "{}".to_string()
+    } else {
+        original.to_string()
+    };
+    let OpenCodeServers {
+        mcp,
+        mut top,
+        nested,
+    } = opencode_servers(&source, &value)?;
+    let had_nested = nested.is_some();
+    let mut nested = nested.unwrap_or_default();
+    let (before_top, before_nested) = (top.clone(), nested.clone());
+    let v2 = provider == Provider::OpenCodeV2;
+    let name = provider.server_name();
+    if v2 && hosted.is_some() && !had_nested && mcp.contains_key("servers") {
+        return Err("A server named servers takes the place of OpenCode 2's servers list; rename it before connecting".into());
+    }
+    let (target, elsewhere) = if v2 {
+        (&mut nested, &mut top)
+    } else {
+        (&mut top, &mut nested)
+    };
+    if hosted.is_some()
+        && elsewhere
+            .get(name)
+            .is_some_and(|entry| !managed_for(provider, entry, endpoint, helper))
+    {
+        return Err(format!("A different server already uses the {name} name"));
+    }
+    elsewhere.retain(|_, entry| !managed_for(provider, entry, endpoint, helper));
+    update_servers(target, hosted, endpoint, provider, helper)?;
+    let top_changed = top != before_top;
+    let nested_changed = nested != before_nested;
+    if !top_changed && !nested_changed {
+        return Ok(original.to_string());
+    }
+    let mut expected = value.clone();
+    let result = if top_changed
+        || !value.get("mcp").is_some_and(Value::is_object)
+        || (!v2 && nested.is_empty())
+    {
+        // Rebuild `mcp`: OpenCode 2's structure is kept as it was (with
+        // `servers` updated), every other server is kept as written, and a
+        // `servers` container that only held Agent Relay's entries is
+        // dropped for OpenCode 1.
+        let mut out = Map::new();
+        for (key, entry) in &mcp {
+            if opencode_structural(key, entry) {
+                if key == "servers" {
+                    if !(nested.is_empty() && !before_nested.is_empty() && !v2) {
+                        out.insert(key.clone(), Value::Object(nested.clone()));
+                    }
+                } else {
+                    out.insert(key.clone(), entry.clone());
+                }
+            } else if let Some(entry) = top.get(key) {
+                out.insert(key.clone(), entry.clone());
+            }
+        }
+        for (key, entry) in &top {
+            if !out.contains_key(key) {
+                out.insert(key.clone(), entry.clone());
+            }
+        }
+        if !had_nested && !nested.is_empty() {
+            out.insert("servers".into(), Value::Object(nested.clone()));
+        }
+        let out = Value::Object(out);
+        set(&mut expected, &["mcp"], out.clone())?;
+        spans::replace(&source, &["mcp"], &out)?
+    } else {
+        let out = Value::Object(nested.clone());
+        set(&mut expected, &["mcp", "servers"], out.clone())?;
+        spans::replace(&source, &["mcp", "servers"], &out)?
+    };
+    if parse(&result)? != expected {
+        return Err("Could not safely edit provider JSON configuration".into());
+    }
+    if expected == parse(original)? {
         return Ok(original.to_string());
     }
     Ok(result)
