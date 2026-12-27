@@ -1103,6 +1103,49 @@ jobs:
             }
             if (Test-Path -LiteralPath $replacedShortcut) { Remove-Item -LiteralPath $replacedShortcut -Force }
           }
+          # Setup over the same version while its logon task runs the core
+          # (PrepareToInstall, RestoreRunning): Setup ends the core and a
+          # program from the install root and starts the task again. Then a
+          # program there that Setup cannot end, as its process refuses
+          # termination: Setup stops with exit code 7 before writing anything
+          # and starts the task it ended again, unchanged.
+          function Wait-TaskRunning([string] $when) {
+            for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskPath '\' -TaskName $task).State -ne 'Running'; $i++) { Start-Sleep -Seconds 1 }
+            if ((Get-ScheduledTask -TaskPath '\' -TaskName $task).State -ne 'Running') { throw "The logon task is not running $when" }
+          }
+          $fakeDir = "$root\ci-stop"
+          $fake = "$fakeDir\gdbus.exe"
+          New-Item -ItemType Directory -Force $fakeDir | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" $fake
+          $locked = $null
+          try {
+            Start-ScheduledTask -TaskPath '\' -TaskName $task
+            Wait-TaskRunning 'before Setup over the same version'
+            $loose = Start-Process $fake -ArgumentList '-n', '600', '127.0.0.1' -WindowStyle Hidden -PassThru
+            $repair = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+            if ($repair.ExitCode -ne 0) { throw "Setup over the running same version exited $($repair.ExitCode)" }
+            if (-not $loose.HasExited) { throw "Setup left $fake running" }
+            Wait-TaskRunning 'after Setup over the same version'
+            Add-Type -Namespace Ci -Name Kernel -MemberDefinition '[DllImport("advapi32.dll", SetLastError = true)] public static extern bool SetKernelObjectSecurity(IntPtr handle, int information, byte[] descriptor);'
+            $locked = Start-Process $fake -ArgumentList '-n', '600', '127.0.0.1' -WindowStyle Hidden -PassThru
+            # Everyone may query it and wait for it; nobody may end it. The
+            # handle taken here first keeps every right, to end it after.
+            $handle = $locked.Handle
+            $descriptor = New-Object System.Security.AccessControl.RawSecurityDescriptor 'D:(A;;0x101410;;;WD)'
+            $bytes = New-Object byte[] $descriptor.BinaryLength
+            $descriptor.GetBinaryForm($bytes, 0)
+            if (-not [Ci.Kernel]::SetKernelObjectSecurity($handle, 4, $bytes)) { throw 'Could not keep the test program from being ended' }
+            $refused = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+            if ($refused.ExitCode -ne 7) { throw "Setup with a program it cannot end exited $($refused.ExitCode), not 7" }
+            if ($locked.HasExited) { throw "Setup ended $fake despite its process refusing it" }
+            Wait-TaskRunning 'after Setup stopped'
+            $action = (Get-ScheduledTask -TaskPath '\' -TaskName $task).Actions[0]
+            if ($action.Execute.Trim('"') -ine $app -or $action.Arguments -ne '--headless') { throw "Setup changed the task to $($action.Execute) $($action.Arguments)" }
+          } finally {
+            if ($locked -and -not $locked.HasExited) { $locked.Kill(); $locked.WaitForExit() }
+            Stop-ScheduledTask -TaskPath '\' -TaskName $task -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
           Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           # The uninstaller finishes removing its own folder just after it exits.
           for ($i = 0; $i -lt 30 -and (Test-Path $root); $i++) { Start-Sleep -Seconds 1 }

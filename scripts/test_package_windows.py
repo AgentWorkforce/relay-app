@@ -232,18 +232,49 @@ class WindowsPackageTests(unittest.TestCase):
         prepare = iss.split('function PrepareToInstall(var NeedsRestart: Boolean): String;', 1)[1]
         prepare = prepare.split('\nend;', 1)[0]
         self.assertLess(prepare.index('TaskWasRunning := TaskRunning;'),
-                        prepare.index('StopForUpgrade;'))
-        stop = iss.split('procedure StopForUpgrade;', 1)[1].split('\nend;', 1)[0]
+                        prepare.index('RecordRunning;'))
+        self.assertLess(prepare.index('RecordRunning;'), prepare.index('Stopped := True;'))
+        self.assertLess(prepare.index('Stopped := True;'), prepare.index('if StopForUpgrade then'))
+        # A program left running stops Setup before it writes anything.
+        self.assertIn("Result := 'Setup could not close {#ProductName}", prepare)
+        stop = iss.split('function StopForUpgrade: Boolean;', 1)[1].split('\nend;', 1)[0]
         self.assertIn("$_.Name -ieq ''agent-relay.exe''", stop)
         self.assertIn("$_.Name -ieq ''gdbus.exe''", stop)
         self.assertIn("$_.Name -ieq ''agent-relay-probe.exe''", stop)
         self.assertNotIn('$own', stop)
         self.assertNotIn('--headless', stop)
-        where = iss.split('procedure StopWhere(', 1)[1].split('\nend;', 1)[0]
-        self.assertIn('Wait-Process -Id $ended -Timeout 15', where)
+        # The logon task is ended through Task Scheduler before its core, so
+        # its restart-on-failure setting does not bring the core back.
+        self.assertLess(stop.index('Stop-ScheduledTask'), stop.index('StopWhere('))
+        where = iss.split('function StopWhere(Filter: String): Boolean;', 1)[1].split('\nend;', 1)[0]
+        # Verified: it looks again until none is left, and fails at a deadline.
+        self.assertIn('while ($true)', where)
+        self.assertIn("if ($found.Count -eq 0) { exit 0 }", where)
+        self.assertIn("if ((Get-Date) -gt $deadline) { exit 1 }", where)
+        self.assertIn("') = 0;", where)
+        # One handle per program, checked against the program found, so a
+        # reused process number is never ended.
+        self.assertLess(where.index('$null = $process.Handle;'), where.index('$now = Get-CimInstance'))
+        self.assertIn('$now.CreationDate -eq $program.CreationDate', where)
+        self.assertNotIn('Stop-Process', where)
+        self.assertNotIn('Wait-Process', where)
         repoint = iss.split('function RepointTask: Boolean;', 1)[1].split('\nend;', 1)[0]
         self.assertIn('if TaskWasRunning then', repoint)
         self.assertNotIn('$running', repoint)
+        post = iss.split('procedure CurStepChanged(CurStep: TSetupStep);', 1)[1].split('\nend;', 1)[0]
+        self.assertLess(post.index('Installed := True;'), post.index('RepointTask'))
+        # What Setup ended is started again when nothing else does: on this
+        # version after an install, and as it was after a cancel or rollback.
+        restore = iss.split('procedure RestoreRunning;', 1)[1].split('\nend;', 1)[0]
+        self.assertIn('if not Stopped then', restore)
+        self.assertIn('if TaskWasRunning and not Installed then', restore)
+        self.assertIn('Start-ScheduledTask', restore)
+        self.assertIn("ExecAsOriginalUser(Exe, '--headless'", restore)
+        self.assertIn('(WizardSilent or not Installed)', restore)
+        deinit = iss.split('procedure DeinitializeSetup;', 1)[1].split('\nend;', 1)[0]
+        self.assertIn('RestoreRunning;', deinit)
+        record = iss.split('procedure RecordRunning;', 1)[1].split('\nend;', 1)[0]
+        self.assertIn('if TaskWasRunning then', record)
         uninstall = iss.split('procedure CurUninstallStepChanged', 1)[1]
         self.assertIn('StopRunning(True);', uninstall)
 
