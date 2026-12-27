@@ -777,18 +777,23 @@ steps, with these differences (agent-relay-node `harness/opencode.rs`,
 - The server's Basic credentials use the username `opencode`, the only one
   OpenCode 2 accepts, and the server counts as up only on an authenticated
   JSON answer: OpenCode 2 serves its web page with a 200 to anyone.
-- **Full access only.** A spawn with full access off is refused with
-  "OpenCode 2 agents can be spawned with full access only: …". A confined
-  agent asks its owner through the tools Agent Relay's plugin adds, and the
-  plugin is not loaded into a spawned 2.x server (next item).
-- **The plugin is not loaded into a spawned server,** so a spawned 2.x agent
-  replies through MCP only, not on the relay-send socket. The inline
-  configuration names it under OpenCode 1's `plugin` key; OpenCode 2's key is
-  `plugins`. (An OpenCode 2.5.1 TUI does load the global
-  `plugins/agent-relay.js`; see below.)
-- **Questions.** OpenCode 2 asks through forms, which question escalation
-  does not read, so a spawned agent's question tool is denied rather than
-  left waiting on a form nobody sees.
+- **Full access only.** A spawn with full access off is refused
+  (`OPENCODE2_CONFINED`) before any server starts. OpenCode 2 loads and
+  reloads plugin code from configs in every folder up to `/`, from the
+  person's global config, from `[path, options]` entries and from files that
+  an auto-loaded `.opencode/plugins/` plugin imports, so a confined agent's
+  ordinary edits could run as code inside its server; no deny list covers
+  that. OpenCode 1 agents can still be spawned confined.
+- **The plugin is loaded into a spawned server.** OpenCode 2 reads plugins
+  from `plugins` (not OpenCode 1's `plugin`), loads an inline entry only as a
+  package directory and rejects a callable default export, so a 2.x spawn
+  gets a private plugin package under `plugins`. OpenCode 1 spawns load the
+  plugin exactly as before.
+- **Questions reach the owner.** OpenCode 2 asks through forms. The
+  translator lists a question form in the shape the question poll already
+  reads and answers it through the form reply route, so a spawned 2.x
+  agent's question goes to the owner's Needs your input with its header,
+  options and multi-select, and the answer is passed back.
 - A reasoning effort without a model is refused at launch: OpenCode 2 sets
   the effort only together with the model.
 - Native continuation is always off for a 2.x binding; once the server is
@@ -803,7 +808,9 @@ OpenCode 1. Discovery lists the chat as `opencode-open`, delivery
 (`prompt_async` with a `msg_relay_` id) is answered and correlated, and
 OpenCode 2 puts the chat's id in every MCP call's
 `_meta["ai.opencode/sessionID"]` itself, so Cloud links Agent Relay's MCP
-tools to the synced chat without the 1.x `opencode-mcp` helper. Gaps:
+tools to the synced chat without the 1.x `opencode-mcp` helper. The
+plugin's question hook hands a 2.x chat's question tool to Agent Relay, as
+for OpenCode 1, so it reaches Needs your input. Gaps:
 
 - OpenCode 2 keeps sessions in new tables (`session_v2`, `session_message`,
   `session_part`) in `opencode.db`. The reads that use OpenCode 1's
