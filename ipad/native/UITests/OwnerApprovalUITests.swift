@@ -228,6 +228,55 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(element(app, "Owner done apq_fixtureapproval").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Queue approval"].exists, "The only approvable card was sent")
     }
+    func testCompletedApprovalOpensFullReadOnlyDetails() throws {
+        let app = try open(undo: 1)
+        swipe(app, approve: true)
+        report(app, contains: "prepares=1 confirms=1")
+        let done = app.buttons["Owner done apq_fixtureapproval"]
+        scroll(app, to: done)
+        done.tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Synthetic agent note. [Approve now](https://example.com) is plain text."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["demo/repo#12"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(repeating: "c", count: 40))).firstMatch.exists)
+        let status = element(app, "Owner detail Status")
+        scroll(app, to: status)
+        XCTAssertEqual(status.label, "Approved")
+        let environment = element(app, "Owner detail Environment")
+        scroll(app, to: environment)
+        XCTAssertEqual(environment.label, "staging")
+        XCTAssertTrue(element(app, "Owner detail Decided").exists)
+        XCTAssertTrue(element(app, "Owner detail Requested").exists)
+        XCTAssertTrue(element(app, "Owner detail Expiry").exists)
+        attach(app, "completed-approval-details")
+        XCTAssertFalse(app.buttons["Queue detail approve"].exists)
+        XCTAssertFalse(app.buttons["Queue detail deny"].exists)
+        app.buttons["Done"].tap()
+        report(app, contains: "prepares=1 confirms=1")
+        report(app, contains: "reads=3")
+    }
+
+    func testAnsweredQuestionOpensPromptAndAnswerWithoutAnswerControls() throws {
+        let app = try openSwipes(undo: 1)
+        swipe(app, approve: true, "huq_fixtureyesno")
+        report(app, contains: "prepares=1 confirms=1")
+        let done = app.buttons["Owner done huq_fixtureyesno"]
+        scroll(app, to: done)
+        done.tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[Self.yesNo].waitForExistence(timeout: 10))
+        let answer = element(app, "Owner detail Answer")
+        scroll(app, to: answer)
+        XCTAssertEqual(answer.label, "yes")
+        XCTAssertEqual(element(app, "Owner detail Status").label, "Answered")
+        XCTAssertFalse(app.buttons["Answer sheet yes"].exists)
+        XCTAssertFalse(app.buttons["Answer sheet no"].exists)
+        XCTAssertFalse(element(app, "Owner question answer").exists)
+        attach(app, "completed-question-details")
+        app.buttons["Done"].tap()
+        report(app, contains: "prepares=1 confirms=1")
+    }
+
     // Build 82: leaving the app inside the Undo window dropped the approval, and the card came back.
     func testLeavingTheAppRightAfterApprovingStillSendsIt() throws {
         let app = try open(undo: 60)

@@ -212,3 +212,20 @@ Simulator tests verify registration shape, authorization and retry behavior.
 Physical delivery additionally requires notification permission, the production
 APNs topic/credentials, and the backend owner-inbox producer/receiver routing.
 A successful registration alone does not prove that routing or device display.
+
+## Completed request details
+
+Tap a row under **Done** to open **Request details**. The app re-reads that exact
+request through the authenticated owner route and shows the full actions, targets,
+conditions and agent note, or the question, available options and recorded answer.
+It also shows status, requester identity, requested/decision/answer/expiry times,
+environment when supplied, single-use status, approval/request IDs, action digest
+and available source/session context. Older servers may omit optional fields.
+Completed details have no decision or answer controls. A failed detail read shows
+**Try again**; it does not submit a decision or present a stale cached request.
+The sheet closes when the app goes into the background or its completed row is
+cleared on an account/workspace change.
+
+`OwnerApprovalTests` covers completed-field decoding, legacy responses, answer
+mapping and re-fetching without a write. `OwnerApprovalUITests` covers opening an
+approval and an answered question from Done, then closing their read-only details.
