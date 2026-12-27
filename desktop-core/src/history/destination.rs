@@ -930,6 +930,7 @@ fn send_with_budget(
     suppressed_progress: &[String],
     rejected_progress: &[String],
     frontier_progress: &[IsolationTask],
+    direct: Option<&direct_s3::DirectUploadSource>,
 ) -> Result<DeliveryAcknowledgment> {
     budget.remaining()?;
     require(
@@ -1133,7 +1134,7 @@ fn send_with_budget(
             if failure == DeliveryFailure::RateLimited {
                 return Err(error);
             }
-            let retryable = failure == DeliveryFailure::Transient;
+            let retryable = direct_s3::retryable(failure, &error, stage, direct);
             if !progressed || !retryable {
                 return Err(error);
             }
@@ -1248,16 +1249,8 @@ impl Receiver for RelayHistoryReceiver {
         Some(self)
     }
     fn published_limits(&self, ctx: &LimitsContext<'_>) -> PublishedLimits {
-        self.state.published_limits_or_ask(|| {
-            fetch_limits(
-                Stage {
-                    cache: &self.state.0.session,
-                    base_url: self.base_url.as_deref(),
-                    published: &self.state,
-                },
-                ctx,
-            )
-        })
+        self.state
+            .published_limits_or_ask(|| fetch_limits(self.stage(), ctx))
     }
     fn supported_kinds(&self) -> &[&str] {
         &DELIVERABLE_KINDS
@@ -1291,11 +1284,7 @@ impl Receiver for RelayHistoryReceiver {
         let budget = CallBudget::new(context);
         budget.remaining().map_err(|error| verdict(&error))?;
         self.admit(batch)?;
-        let stage = Stage {
-            cache: &self.state.0.session,
-            base_url: self.base_url.as_deref(),
-            published: &self.state,
-        };
+        let stage = self.stage();
         let source = self.direct_upload.as_ref();
         if let Some(sent) = direct_s3::route(stage, source, payload, batch, context, &budget) {
             return sent;
@@ -1308,8 +1297,9 @@ impl Receiver for RelayHistoryReceiver {
             context.suppressed_revision_ids,
             context.rejected_revision_ids,
             context.isolation_frontier,
+            source,
         )
-        .map_err(|error| direct_s3::posted(&self.state.0.direct, source.is_some(), &error))
+        .map_err(|error| direct_s3::posted(stage, source, &error))
     }
 }
 

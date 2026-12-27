@@ -62,8 +62,8 @@ use admission::decide;
 use base64::Engine;
 use chrono::Utc;
 use credentials::Grant;
-pub(super) use direct_only::posted;
-use direct_only::{decided, merged, no_batch_route};
+use direct_only::{decided, holds, merged, no_batch_route, undecided_left, unsendable};
+pub(super) use direct_only::{posted, retryable};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -99,32 +99,29 @@ pub struct DirectUploadSource {
 
 /// What a receiver remembers about each source between sends: whether
 /// Control said the feature is off, when it asked to wait, and the last
-/// credentials it handed out; and whether the receiver has no batch route,
-/// so every batch must go as an object. Process memory only, so a restart
-/// asks again.
+/// credentials it handed out; and which receivers have no batch route, so
+/// every batch to them must go as an object. Process memory only, so a
+/// restart asks again.
 #[derive(Default)]
 pub(super) struct Memory {
     sources: HashMap<(String, String), Entry>,
-    /// The receiver answered a batch POST 404 while upload credentials
-    /// could be asked for: a direct-only site. A batch is then never posted:
-    /// a retry sends what is left of it as a new object, and a send that
-    /// cannot go as an object now waits for a later pass.
-    no_batch_route: bool,
+    /// Receivers (by base URL and upload source) that answered a batch POST
+    /// 404 while upload credentials could be asked for, and when: direct-only
+    /// sites. Until the note lapses (see [`direct_only`]) a batch to one is
+    /// never posted: a retry sends what is left of it as a new object, and a
+    /// send that cannot go as an object now waits for a later pass.
+    no_batch_route: HashMap<direct_only::Scope, i64>,
 }
 impl Memory {
     /// The host replaced the session: no credentials asked with the old one
-    /// are kept, nor what Control said about presigned URLs to it.
+    /// are kept, nor what Control said about presigned URLs to it, nor which
+    /// receivers had no batch route.
     pub(super) fn forget_grants(&mut self) {
         for entry in self.sources.values_mut() {
             entry.grant = None;
             entry.presigned = None;
         }
-    }
-    /// The receiver answered a batch POST 404: it has no batch route.
-    pub(super) fn note_no_batch_route(&mut self) {
-        if !std::mem::replace(&mut self.no_batch_route, true) {
-            eprintln!("receiver has no batch route; sending every batch as an object");
-        }
+        self.no_batch_route.clear();
     }
 }
 impl std::fmt::Debug for Memory {
@@ -132,7 +129,7 @@ impl std::fmt::Debug for Memory {
         formatter
             .debug_struct("Memory")
             .field("sources", &self.sources.len())
-            .field("no_batch_route", &self.no_batch_route)
+            .field("no_batch_route", &self.no_batch_route.len())
             .finish_non_exhaustive()
     }
 }
@@ -240,7 +237,7 @@ impl Upload {
     /// batch (its own id) the batch route would post for that remainder.
     /// `None` when nothing is left or the remainder cannot go as an object.
     fn remaining(payload: &PreparedPayload, decided: &HashSet<&str>) -> Option<Self> {
-        let (_, request) = Self::request(payload)?;
+        let (_, request) = Self::parsed(payload)?;
         let left: Vec<_> = request
             .batch
             .records
@@ -252,6 +249,12 @@ impl Upload {
             return None;
         }
         let child = child_batch(&request.batch, &left);
+        // The parent's grants for sessions already decided are not the
+        // remainder's: only a grant one of its own sessions needs keeps it
+        // off the object route.
+        if !super::acquisition::entries_for(&child, &request.acquisition).is_empty() {
+            return None;
+        }
         let body = wire_body(
             child.clone(),
             &request.acquisition,
@@ -263,6 +266,11 @@ impl Upload {
     /// The wire body and request a payload carries, when its batch can go as
     /// an object at all.
     fn request(payload: &PreparedPayload) -> Option<(String, Request)> {
+        Self::parsed(payload).filter(|(_, request)| request.acquisition.is_empty())
+    }
+    /// The wire body and request a payload carries, when it is one this
+    /// receiver could post from an origin that is a valid key segment.
+    fn parsed(payload: &PreparedPayload) -> Option<(String, Request)> {
         if payload.mapping_version != MAPPING_VERSION
             || payload.content_type != "application/json"
             || payload.sha256 != hash(payload.body.as_bytes())
@@ -276,7 +284,7 @@ impl Upload {
         }
         .ok()?;
         let postable = request.protocol_version == 1 && validate_request(&request).is_ok();
-        if !postable || !request.acquisition.is_empty() || !origin_valid(&request.batch.origin_id) {
+        if !postable || !origin_valid(&request.batch.origin_id) {
             return None;
         }
         Some((body, request))
@@ -319,12 +327,20 @@ fn object_key(
     sha256: &[u8; 32],
     seq: u64,
 ) -> String {
-    let batch = sigv4::hex(&Sha256::digest(batch_id.as_bytes()));
     let digest = sigv4::hex(sha256);
     format!(
-        "{prefix}o={origin_id}/b={}/d={}-w{seq}.json.zst",
-        &batch[..32],
+        "{prefix}o={origin_id}/{}/d={}-w{seq}.json.zst",
+        batch_segment(batch_id),
         &digest[..32]
+    )
+}
+
+/// The key segment naming `batch_id`: `b=` and the first 32 hex digits of
+/// the SHA-256 of the id.
+fn batch_segment(batch_id: &str) -> String {
+    format!(
+        "b={}",
+        &sigv4::hex(&Sha256::digest(batch_id.as_bytes()))[..32]
     )
 }
 
@@ -423,7 +439,14 @@ pub(super) fn route(
         && context.suppressed_revision_ids.is_empty()
         && context.rejected_revision_ids.is_empty()
         && context.isolation_frontier.is_empty();
-    let direct_only = no_batch_route(&stage);
+    let direct_only = no_batch_route(&stage, source);
+    // With no batch route to fall back on, a session that cannot be read is
+    // the reconnect it is, not a wait.
+    if direct_only {
+        if let Err(error) = stage.session() {
+            return Some(Err(verdict(&error)));
+        }
+    }
     let upload = if first {
         Upload::of(payload)
     } else if direct_only {
@@ -434,8 +457,10 @@ pub(super) fn route(
         None
     };
     // A batch that cannot go as an object is posted, and fails as it would
-    // have.
-    let upload = upload?;
+    // have; with no batch route, what is left of it is set aside instead.
+    let Some(upload) = upload else {
+        return (direct_only && undecided_left(batch, context)).then(|| Err(unsendable()));
+    };
     match send(stage, source, budget, upload) {
         Ok(Some(ack)) if first => Some(Ok(ack)),
         Ok(Some(ack)) => Some(Ok(merged(ack, batch, context))),
@@ -512,6 +537,16 @@ fn resume(
         budget,
     };
     let decided = decided(context);
+    // The object holds what was left when it was stored. Once the verdict
+    // it was stored after has changed (a retry re-tests provisional
+    // rejections), its admission settles nothing: a later pass stores what
+    // is left now.
+    if !holds(key, batch, &decided) {
+        return Err(Box::new(ReceiverFailure {
+            upload: Some(super::StoredUpload::Forgotten),
+            ..DeliveryFailure::Transient.into()
+        }));
+    }
     let revisions: Vec<String> = batch
         .records
         .iter()
