@@ -295,6 +295,26 @@ impl SessionColumnLayout {
     pub fn hides_upload_label(&self) -> bool {
         self.compact
     }
+    /// What a drawn table depends on: the visible columns in order with
+    /// their widths, and whether the upload label is hidden. The expanding
+    /// column's width is left out (as 0): it follows the window by the pixel,
+    /// and its cells are resized in place rather than rebuilt.
+    pub fn drawn_shape(&self) -> (Vec<(SessionColumn, i32)>, bool) {
+        let expanding = self.expanding_column();
+        let columns = self
+            .visible()
+            .into_iter()
+            .map(|column| {
+                let width = if Some(column) == expanding {
+                    0
+                } else {
+                    self.width(column)
+                };
+                (column, width)
+            })
+            .collect();
+        (columns, self.compact)
+    }
     pub fn has_widths(&self) -> bool {
         !self.widths.is_empty()
     }
@@ -337,6 +357,26 @@ impl SessionColumnLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_narrow_window_moving_by_a_pixel_keeps_the_drawn_shape() {
+        // The expanding column follows the window; its cells are resized in
+        // place, so the table must not be rebuilt (and lose its scroll
+        // position) for it.
+        let saved = SessionColumnLayout::default();
+        let (narrow, wider) = (saved.presented(740), saved.presented(743));
+        assert_ne!(narrow.value(), wider.value());
+        assert_eq!(narrow.drawn_shape(), wider.drawn_shape());
+        let session = narrow.drawn_shape().0;
+        assert!(session.contains(&(SessionColumn::Session, 0)));
+        // A column appearing or a fixed width changing is a new shape.
+        assert_ne!(narrow.drawn_shape(), saved.presented(2000).drawn_shape());
+        let mut resized = saved.clone();
+        resized.set_width(SessionColumn::Updated, 200);
+        assert_ne!(
+            resized.presented(2000).drawn_shape(),
+            saved.presented(2000).drawn_shape()
+        );
+    }
     #[test]
     fn compact_table_fits_minimum_window_without_overwriting_display_choices() {
         let mut saved = SessionColumnLayout::default();

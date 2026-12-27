@@ -27,7 +27,7 @@ fn watch_table_width(app: &App, panel: &AgentChatsPanel) {
             return gtk::glib::ControlFlow::Break;
         };
         let layout = app.session_columns().presented(width);
-        let key = resize_key(&layout);
+        let key = (layout.drawn_shape(), zoom);
         let changed = previous.borrow().as_ref() != Some(&key);
         if changed {
             previous.replace(Some(key));
@@ -37,30 +37,6 @@ fn watch_table_width(app: &App, panel: &AgentChatsPanel) {
         }
         gtk::glib::ControlFlow::Continue
     });
-}
-
-fn resize_key(
-    layout: &SessionColumnLayout,
-) -> (Vec<(SessionColumn, i32)>, bool, crate::prefs::UiZoom) {
-    let shape = layout
-        .visible()
-        .into_iter()
-        .map(|column| {
-            (
-                column,
-                if Some(column) == layout.expanding_column() {
-                    0
-                } else {
-                    layout.width(column)
-                },
-            )
-        })
-        .collect();
-    (
-        shape,
-        layout.hides_upload_label(),
-        crate::ui::zoom::current(),
-    )
 }
 
 pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {

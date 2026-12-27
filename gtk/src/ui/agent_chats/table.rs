@@ -80,7 +80,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         app.hidden_sessions(),
         all_rows.len(),
         app.projects_identity(),
-        layout.value(),
+        layout.drawn_shape(),
         now.timestamp() / 60,
         crate::ui::zoom::current(),
         serde_json::to_string(&rows).unwrap_or_default()
