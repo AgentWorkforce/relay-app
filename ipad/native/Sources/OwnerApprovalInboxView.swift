@@ -8,6 +8,7 @@ struct OwnerApprovalInboxView: View {
     @AppStorage("relay.ownerInboxHintDismissed") private var swiped = false
     @StateObject private var inbox: OwnerApprovalInbox
     @State private var why: OwnerApprovalRequest?
+    @State private var completed: OwnerApprovalRequest?
     /// Opened once the sheet is gone; leaving the page under it would strand the sheet.
     @State private var opening: RelayAgent?
     private let routes: OwnerWhyRoutes
@@ -55,17 +56,23 @@ struct OwnerApprovalInboxView: View {
                 // Its own IDs: one lazy stack holds both lists, so a done row keyed by the
                 // request ID was drawn with the card that had just left the list, buttons and all.
                 ForEach(inbox.done, id: \.doneRowID) { item in
-                    HStack(spacing: 12) {
-                        OwnerApprovalAgentIcon(artwork: agentArtwork(item.requester.agent_id), size: 40)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: item.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            HStack(spacing: 4) {
-                                Text(item.status.capitalized)
-                                    .foregroundStyle(item.status == "denied" ? AlphaTheme.red : item.status == "approved" ? AlphaTheme.green : .secondary)
-                                Text("· " + doneTime(item.settledAt))
-                            }.font(.caption)
-                        }
-                    }.padding(.vertical, 6).accessibilityElement(children: .combine)
+                    Button { completed = item } label: {
+                        HStack(spacing: 12) {
+                            OwnerApprovalAgentIcon(artwork: agentArtwork(item.requester.agent_id), size: 40)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: item.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                HStack(spacing: 4) {
+                                    Text(item.status.capitalized)
+                                        .foregroundStyle(item.status == "denied" ? AlphaTheme.red : item.status == "approved" ? AlphaTheme.green : .secondary)
+                                    Text("· " + doneTime(item.settledAt))
+                                }.font(.caption)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityElement(children: .combine)
+                    .accessibilityHint("Shows request details")
                     .accessibilityIdentifier("Owner done " + item.id)
                 }
                 if let updated = inbox.updatedAt {
@@ -107,10 +114,17 @@ struct OwnerApprovalInboxView: View {
         .sheet(item: $why, onDismiss: openPending) { item in
             OwnerWhyView(item: item, routes: routes) { opening = $0; why = nil }
         }
+        .sheet(item: $completed, onDismiss: openPending) { item in
+            OwnerApprovalDetailView(requestID: item.id, inbox: inbox, routes: routes,
+                                    open: { opening = $0; completed = nil }, readOnly: true) { _, _, _ in }
+        }
+        .onChange(of: inbox.done) { _, items in
+            if let completed, !items.contains(where: { $0.id == completed.id }) { self.completed = nil }
+        }
         .onChange(of: scenePhase) { _, phase in
             // A passing alert leaves a typed reply alone; leaving the app closes it.
             // AlphaInboxHost sends what was decided and clears the list.
-            if phase == .background { why = nil }
+            if phase == .background { why = nil; completed = nil }
         }
         // Finding Undo takes longer by ear than by eye.
         .onChange(of: voiceOver, initial: true) { _, on in inbox.undoWindow = Self.undoWindow(voiceOver: on) }
@@ -772,6 +786,7 @@ private struct OwnerApprovalDetailView: View {
     @ObservedObject var inbox: OwnerApprovalInbox
     let routes: OwnerWhyRoutes
     let open: (RelayAgent) -> Void
+    var readOnly = false
     let queue: (OwnerApprovalRequest, OwnerApprovalDecision, OwnerQuestionStyle.Answer?) -> Void
     @State private var item: OwnerApprovalRequest?
     @State private var notice: String?
@@ -787,21 +802,28 @@ private struct OwnerApprovalDetailView: View {
                     }
                     if let item {
                         OwnerApprovalCardContent(item: item)
-                        if item.kind == "approval" {
+                        if !readOnly, item.kind == "approval", item.status == "pending" {
                             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                                 HStack(spacing: 12) {
                                     decision("Deny", .deny, item: item, now: timeline.date)
                                     decision("Approve", .approve, item: item, now: timeline.date)
                                 }
                             }
-                        } else if item.kind == "question", item.status == "pending", inbox.supportsDecisions {
+                        } else if !readOnly, item.kind == "question", item.status == "pending", inbox.supportsDecisions {
                             OwnerAnswerControls(item: item, inbox: inbox) { queue(item, .answer, $0) }
                         }
-                        if item.status != "pending" {
-                            Text("This request is \(item.status).").font(.subheadline)
-                        } else if !inbox.supportsDecisions {
+                        if !readOnly, item.status == "pending", !inbox.supportsDecisions {
                             Text("Owner confirmations are not available on this server yet.")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Divider()
+                        ForEach(OwnerApprovalDetails(item).fields, id: \.label) { field in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: field.label).font(.caption).foregroundStyle(.secondary)
+                                Text(verbatim: field.value).font(.subheadline).textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("Owner detail " + field.label)
+                            }
                         }
                         Divider()
                         OwnerWhySection(item: item, routes: routes, open: open)
@@ -879,21 +901,11 @@ private struct OwnerApprovalCardContent: View {
                     Text(verbatim: OwnerApprovalText.prose(note)).font(.subheadline).textSelection(.enabled)
                 }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             }
-            if item.kind == "approval", item.single_use != true || item.replacement_required == true {
+            if item.kind == "approval", item.status == "pending", item.single_use != true || item.replacement_required == true {
                 Text("This request must be replaced before it can be approved. You can still deny it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let deadline = item.expires_at {
-                Text("Request expires \(deadline.formatted(date: .abbreviated, time: .standard)).")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("No request deadline.").font(.caption).foregroundStyle(.secondary)
-            }
-            Text(verbatim: "Request: " + OwnerApprovalText.visible(item.id))
-                .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-            Text(verbatim: "Digest: " + OwnerApprovalText.visible(item.action_digest))
-                .font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+
         }
     }
 }

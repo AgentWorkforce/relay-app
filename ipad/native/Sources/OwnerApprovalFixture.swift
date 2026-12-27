@@ -16,6 +16,7 @@ import Foundation
     let approvalScope = "owner-approval-offline-fixture"
     private var requests: [[String: Any]]
     private var cards: [String: OwnerApprovalConfirmation] = [:]
+    private var answers: [String: String] = [:]
     private(set) var preparations = 0
     private(set) var confirmations = 0
     private(set) var reads = 0
@@ -44,6 +45,7 @@ import Foundation
         var approval = common
         approval.merge([
             "kind": "approval", "request_id": "apq_fixtureapproval", "single_use": true, "replacement_required": false,
+            "environment": "staging",
             "approve_url": "https://agentrelay.com/cloud/dashboard/approvals/apq_fixtureapproval",
             "actions": [["class": "merge", "target": "demo/repo#12", "conditions": [
                 ["type": "head_sha", "sha": String(repeating: "c", count: 40)], ["type": "ci_green"]
@@ -118,6 +120,9 @@ import Foundation
                                                                                     other: other, structured: structured),
             request: request, choice_id: ordered?.first, choice_ids: structured ? ordered ?? [] : ordered, other: other)
         cards[card.confirmation_id] = card
+        if decision == .answer {
+            answers[card.confirmation_id] = OwnerApprovalText.answerLabel(answer, choiceIDs: ordered, of: request)
+        }
         return card
     }
     func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
@@ -130,6 +135,8 @@ import Foundation
               let index = requests.firstIndex(where: { $0["request_id"] as? String == issued.request.id }),
               requests[index]["status"] as? String == "pending" else { throw OwnerApprovalFailure.http(409) }
         if let picked = issued.cardChoiceIDs { requests[index]["choice_id"] = picked.first; requests[index]["choice_ids"] = picked }
+        if let answer = answers.removeValue(forKey: issued.confirmation_id) { requests[index]["answer"] = answer }
+        if issued.decision == .approve { requests[index]["approval_id"] = "apr_fixtureapproval" }
         requests[index]["status"] = issued.decision == .approve ? "approved" : issued.decision == .deny ? "denied" : "answered"
         requests[index][issued.decision == .answer ? "answered_at" : "decided_at"] = ISO8601DateFormatter().string(from: .now)
         cards = cards.filter { $0.value.request.id != issued.request.id }
