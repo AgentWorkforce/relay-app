@@ -714,6 +714,7 @@ mod tests {
             cleared: None,
             gate: None,
             owner_input_generation: None,
+            registered_target: None,
         }
     }
 
