@@ -97,7 +97,9 @@ fn registration_matches_workspace(
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.
-/// Require both the original spawn binding and the current account credit.
+/// Require current account credit and either the original owner binding or an
+/// exact Cloud launch receipt for an unbound worker. A requester is an agent,
+/// so its spawn record cannot stand in for the person who authorized the launch.
 fn spawn_matches_owner(
     spawn: &SpawnOrigin,
     owner: &AgentOwner,

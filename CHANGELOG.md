@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Codex joins on macOS, Linux and Windows wait for Cloud to accept the chat’s original registration.** When Cloud skips that registration, Agent Relay explains that identity sync must accept it before the chat can join.
+
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.
 
 - **macOS, Linux and Windows: provider setup explains when Agent Relay needs a fresh app sign-in.** When the hosted service requires a verified desktop login, the provider shows the sign-in action instead of a generic authorization error.

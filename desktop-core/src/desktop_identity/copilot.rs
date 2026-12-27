@@ -27,9 +27,13 @@ impl Identities {
         &self,
         target: &Target,
     ) -> Option<(Registration, String)> {
-        let account = self.plugins.cloud.account()?;
-        let generation = self.plugins.cloud.identity_sync_generation();
-        if target.kind != SessionKind::Copilot || !self.copilot_attestation_verified() {
+        let cloud = &self.plugins.cloud;
+        let account = cloud.account()?;
+        let generation = cloud.identity_sync_generation();
+        if target.kind != SessionKind::Copilot
+            || !self.copilot_attestation_verified()
+            || !cloud.may_sync_identities()
+        {
             return None;
         }
         let (support, _) = self.native_support(&account, generation);
@@ -47,9 +51,15 @@ impl Identities {
                 identity,
             ))
         })?;
-        self.state
-            .identity_synced(&account, generation, &source, &identity)
-            .then_some((registration, source))
+        let current = self.sync_payload(&account, generation, Some(target))?;
+        (current.body["source_id"] == source
+            && cloud.may_sync_identities()
+            && cloud.account().as_ref() == Some(&account)
+            && cloud.identity_sync_generation() == generation
+            && self
+                .state
+                .identity_synced_in_payload(&account, generation, &current, &identity))
+        .then_some((registration, source))
     }
 }
 

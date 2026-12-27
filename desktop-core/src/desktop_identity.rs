@@ -10,7 +10,7 @@ use agent_relay_node::relay::cloud_session::{
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
 use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
-use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, SessionKind, Target};
+use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 pub(crate) mod async_handoff;
 mod capability_retry;
 pub(crate) mod claude;
+mod codex;
 mod copilot;
 mod failure;
 mod native;
@@ -144,49 +145,6 @@ impl Identities {
         self.sync_current_desktop_identities().await;
     }
 
-    /// The canonical Codex registration for this exact thread must have a
-    /// current credential and an accepted receipt in the current snapshot.
-    pub(crate) fn codex_identity_accepted(&self, target: &Target) -> bool {
-        if target.kind != SessionKind::Codex {
-            return false;
-        }
-        let Some(account) = self.plugins.cloud.account() else {
-            return false;
-        };
-        let generation = self.plugins.cloud.identity_sync_generation();
-        let (support, _) = self.native_support(&account, generation);
-        let Some(identity) = self.store.read(|store| {
-            let registration = store.registration_for(target)?;
-            if registration.missing_since.is_some() {
-                return None;
-            }
-            let token = store.tokens.get(&registration.name)?;
-            match &registration.spawn {
-                Some(spawn) => {
-                    native::spawned_identity(registration, spawn, token, &self.machine_prefix)
-                }
-                None => Some(native::sending_identity(
-                    registration,
-                    token,
-                    &self.machine_prefix,
-                    support,
-                )),
-            }
-        }) else {
-            return false;
-        };
-        if identity["native_session"] != json!({"kind": "codex", "id": target.id}) {
-            return false;
-        }
-        let Some(current) = self.sync_payload(&account, generation, None) else {
-            return false;
-        };
-        self.state
-            .identity_synced_in_payload(&account, generation, &current, &identity)
-            && self.plugins.cloud.account().as_ref() == Some(&account)
-            && self.plugins.cloud.identity_sync_generation() == generation
-    }
-
     async fn sync_before(&self, deadline: Instant) -> Option<()> {
         let wait = deadline.checked_duration_since(Instant::now())?;
         // Keep the lock through an in-flight PUT even if the hook stops
@@ -245,9 +203,9 @@ impl Identities {
                 }
                 outcome::log(&payload.body, &response);
                 self.state.forget_refusal();
-                self.state
+                let complete = self.state
                     .remember_synced(account.clone(), generation, payload, &response);
-                self.note_identity_sync(Some(true));
+                self.note_identity_sync(Some(complete));
                 self.apply_mcp_links(&account.workspace_id, &clears, &response);
             }
             Err(error) => self.sync_failed(account, generation, payload.body, error),
@@ -607,6 +565,8 @@ impl Identities {
 
 #[cfg(test)]
 mod tests {
+    mod receipts;
+
     use super::failure::identity_sync_unsupported;
     use super::*;
     use agent_relay_node::relay::cloud_session::{CloudAccess, CloudAccount};
@@ -619,7 +579,7 @@ mod tests {
     use agent_relay_node::relay::state::{SpawnClaim, SpawnClaimState, SpawnState, SpawnStatus};
     use agent_relay_node::relay::store::{
         iso8601_from_seconds, AgentAlias, CloudWorkspace, Registration, RetiredAlias, SessionKind,
-        SpawnOrigin, SpawnOwner, Target,
+        SpawnOrigin, SpawnOwner, SpawnRequester, Target,
     };
     use agent_relay_node::relay::workspace::Secret;
     use futures_util::future::BoxFuture;
@@ -643,6 +603,7 @@ mod tests {
         identity_sync_generation: AtomicU64,
         /// What every request answers; an accepted count when unset.
         response: Mutex<Option<Value>>,
+        on_sync_check: Mutex<Option<Box<dyn Fn() -> bool + Send>>>,
         /// Runs when a request is sent, before it answers.
         on_request: Mutex<Option<Box<dyn Fn() + Send>>>,
         /// When set, every request fails with this error.
@@ -665,6 +626,10 @@ mod tests {
     }
 
     impl CloudAccess for FakeCloud {
+        fn may_sync_identities(&self) -> bool {
+            self.on_sync_check.lock().unwrap().as_ref().is_none_or(|check| check())
+        }
+
         fn identity_sync_generation(&self) -> u64 {
             self.identity_sync_generation.load(Ordering::SeqCst)
         }
@@ -1202,6 +1167,25 @@ mod tests {
             .unwrap();
         assert!(core.claude_identity_accepted(&account, generation, &targets[1], &signer));
         assert_eq!(signer.sender().binds_credential, versioned);
+
+        // An exact launch receipt cannot override a conflicting persisted owner.
+        let original = core.store.read(|store| {
+            store.registration_for(&targets[0]).unwrap().clone()
+        });
+        core.store.update(|store| {
+            let mut worker = original.clone();
+            worker.spawn.as_mut().unwrap().owner = Some(SpawnOwner {
+                user_id: "different-user".into(),
+                workspace_id: WORKSPACE.into(),
+                relay_workspace_id: "rw_cast".into(),
+                actor_id: "different-actor".into(),
+                authority_hash: "authority-fixture".into(),
+            });
+            store.update(worker);
+        }).unwrap();
+        assert!(!core.codex_identity_accepted(&targets[0]));
+        core.store.update(|store| store.update(original)).unwrap();
+
         for field in [
             "relay_workspace_id",
             "node_id",
@@ -1266,7 +1250,10 @@ mod tests {
             node_name: "test-desk".into(),
             invocation_id: "invocation-1".into(),
             harness: "codex".into(),
-            requester: None,
+            requester: Some(SpawnRequester {
+                name: "launch-requester".into(),
+                agent_id: "launch-requester-id".into(),
+            }),
             launcher: None,
             process: None,
             worker_cwd: None,
@@ -1385,7 +1372,8 @@ mod tests {
             (
                 // A worker started under B without a bound owner can be
                 // credited to A after B releases and A claims this node.
-                // The current A claim and per-agent credit are insufficient.
+                // The current A claim, per-agent credit, and requester record
+                // cannot prove which person authorized the launch.
                 "unbound old worker after node transfer",
                 SpawnOrigin {
                     owner: None,
@@ -1407,6 +1395,16 @@ mod tests {
                 SpawnOrigin {
                     owner: Some(SpawnOwner {
                         workspace_id: "other-workspace".into(),
+                        ..bound_owner.clone()
+                    }),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "owner in another Relaycast workspace",
+                SpawnOrigin {
+                    owner: Some(SpawnOwner {
+                        relay_workspace_id: "other-relay-workspace".into(),
                         ..bound_owner.clone()
                     }),
                     ..origin.clone()
@@ -1771,10 +1769,11 @@ mod tests {
         let body = cloud.writes()[0].2.clone().unwrap();
         let account = core.plugins.cloud.account().unwrap();
         let generation = core.plugins.cloud.identity_sync_generation();
-        assert!(!core.state.identity_synced(
+        let current = core.sync_payload(&account, generation, None).unwrap();
+        assert!(!core.state.identity_synced_in_payload(
             &account,
             generation,
-            body["source_id"].as_str().unwrap(),
+            &current,
             &body["identities"][0]
         ));
     }

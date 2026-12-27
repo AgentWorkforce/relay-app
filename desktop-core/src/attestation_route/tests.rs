@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+mod codex_join;
+
 pub(crate) const WORKSPACE: &str = "50587328-441d-4acb-b8f3-dbe1b3c5de99";
 pub(crate) const CAST: &str = "https://cast.agentrelay.com";
 const KEY: &str = "rk_live_cloudcloud";
@@ -130,7 +132,14 @@ impl SessionDirectory for Directory {
 struct CodexJoinDirectory;
 impl SessionDirectory for CodexJoinDirectory {
     fn sessions(&self) -> Vec<DiscoveredSession> {
-        vec![DiscoveredSession {
+        self.caller(IN_REGISTERED).into_iter().collect()
+    }
+
+    fn caller(&self, pid: i32) -> Result<DiscoveredSession, CallerMiss> {
+        if pid != IN_REGISTERED {
+            return Err(CallerMiss::NotASession);
+        }
+        Ok(DiscoveredSession {
             target: Target::new(SessionKind::Codex, FIRST_CODEX_JOIN),
             title: "Fresh Codex chat".into(),
             directory: None,
@@ -138,7 +147,7 @@ impl SessionDirectory for CodexJoinDirectory {
             host: None,
             live: true,
             holder: None,
-        }]
+        })
     }
 
     fn codex_hook_turn_matches(&self, pid: i32, thread: &str, turn: &str) -> bool {
