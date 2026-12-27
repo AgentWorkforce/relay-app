@@ -123,7 +123,7 @@ service-callers-dev-attest = []
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f0db014c8bee1c9aeb239c048c1e01d3eaf85d67", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "55fcc41ce1730777faaec930dd3d55d5efa8a472", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
