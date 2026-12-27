@@ -139,8 +139,9 @@ pub(super) fn undecided_left(batch: &HistoryExportBatch, context: &ReceiverConte
 /// `batch` not in `decided`. Its key names the batch it was stored as: the
 /// child batch of what was left (a retry's remainder, which may be all of
 /// it when only an isolation frontier was saved) or, when nothing was
-/// decided, the batch itself. Only the key's own batch segment counts,
-/// second from its end: the prefix Control served may hold anything.
+/// decided, the batch itself. Only the key's own tail counts, as
+/// [`super::object_key`] writes it (`o=<origin>/b=<batch>/d=<digest>-w<seq>
+/// .json.zst`): the prefix Control served may hold anything.
 pub(super) fn holds(key: &str, batch: &HistoryExportBatch, decided: &HashSet<&str>) -> bool {
     let left: Vec<_> = batch
         .records
@@ -148,9 +149,31 @@ pub(super) fn holds(key: &str, batch: &HistoryExportBatch, decided: &HashSet<&st
         .filter(|record| !decided.contains(record.revision_id.as_str()))
         .cloned()
         .collect();
-    let named = key.rsplit('/').nth(1);
+    let mut tail = key.rsplit('/');
+    let (leaf, named, origin) = (tail.next(), tail.next(), tail.next());
+    if origin != Some(format!("o={}", batch.origin_id).as_str()) || !leaf.is_some_and(object_leaf) {
+        return false;
+    }
     let names = |id: &str| named == Some(batch_segment(id).as_str());
     names(&child_batch(batch, &left).batch_id) || (decided.is_empty() && names(&batch.batch_id))
+}
+
+/// Whether `leaf` is an object's own name: `d=`, 32 hex digits, `-w`, the
+/// witness seq, `.json.zst`.
+fn object_leaf(leaf: &str) -> bool {
+    let Some(rest) = leaf
+        .strip_prefix("d=")
+        .and_then(|rest| rest.strip_suffix(".json.zst"))
+    else {
+        return false;
+    };
+    let Some((digest, seq)) = rest.split_once("-w") else {
+        return false;
+    };
+    digest.len() == 32
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        && !seq.is_empty()
+        && seq.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A queued acknowledgment for the remainder of a batch, merged with what
