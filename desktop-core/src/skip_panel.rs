@@ -21,6 +21,7 @@ use agent_relay_node::relay::daemon::{CallContext, Core};
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -223,9 +224,16 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
             "A question about this page is 1 to 2,000 characters.",
         ));
     }
+    append_earlier_turns(&mut turns, &params.turns);
+    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
+    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
+    Ok(turns)
+}
+
+fn append_earlier_turns(turns: &mut Vec<(String, String)>, history: &[SkipTurn]) {
     let mut expected = "assistant";
-    let earlier: Vec<&SkipTurn> = window(&params.turns).collect();
-    let unsummarized = params.turns.first().is_some_and(|turn| turn.role == "user");
+    let earlier: Vec<&SkipTurn> = window(history).collect();
+    let unsummarized = history.first().is_some_and(|turn| turn.role == "user");
     if unsummarized && earlier.first().is_some_and(|turn| turn.role == "user") {
         // No summary came before the person's first question: a
         // placeholder stands in for it, so that question and its answer
@@ -257,9 +265,6 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         // own, unanswered: Skip needs an answer before the new question.
         turns.push(("assistant".into(), "(No answer.)".into()));
     }
-    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
-    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
-    Ok(turns)
 }
 
 /// The earlier turns sent: the page's summary when it opens them, then the
@@ -389,6 +394,79 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, bytes)?;
     fs::rename(&temporary, path)
+}
+
+/// One session as the index has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Digest {
+    /// `source:session_id`.
+    pub key: String,
+    pub source: String,
+    pub title: String,
+    pub project: Option<String>,
+    pub branch: Option<String>,
+    pub first_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+    pub asked: Option<String>,
+    pub outcome: Option<String>,
+    pub running: bool,
+    pub machine: Option<String>,
+    pub activity: Option<String>,
+}
+
+pub(in crate::skip_panel) fn in_period(params: &SkipEvidenceParams, ms: i64) -> bool {
+    ms >= params.since_ms && params.until_ms.is_none_or(|until| ms <= until)
+}
+
+/// The catalog supplies outcomes, even for sessions that are no longer open.
+/// Discovery adds sessions the catalog has not indexed.
+pub(in crate::skip_panel) fn merge(
+    params: &SkipEvidenceParams,
+    index: Vec<Digest>,
+    local: Vec<agent_relay_node::relay::contract::agents::LocalSession>,
+    workspace: Vec<Digest>,
+) -> (Vec<Digest>, HashSet<String>) {
+    let mut by_key: HashMap<_, _> = index.into_iter().map(|digest| (digest.key.clone(), digest)).collect();
+    let mut running = HashSet::new();
+    let visible: HashSet<_> = params.titles.iter().map(|row| row.key.as_str()).collect();
+    for session in local {
+        let key = session.upload_key().unwrap_or_else(|| session.target.key());
+        if session.running.unwrap_or(session.live) {
+            running.insert(key.clone());
+        }
+        // Discovery is broader than the rows shown by the app after a reset.
+        if visible.contains(key.as_str()) && session.updated_at_ms.is_some_and(|ms| in_period(params, ms)) {
+            by_key.entry(key.clone()).or_insert_with(|| Digest {
+                key,
+                source: session.target.kind.source().into(),
+                title: session.title,
+                project: session.project,
+                last_ms: session.updated_at_ms,
+                ..Digest::default()
+            });
+        }
+    }
+    for shared in workspace {
+        match by_key.entry(shared.key.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let local = entry.get_mut();
+                if shared.outcome.is_some() && (local.outcome.is_none() || shared.last_ms >= local.last_ms) {
+                    local.outcome = shared.outcome;
+                }
+                local.last_ms = local.last_ms.max(shared.last_ms);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(shared); }
+        }
+    }
+    let mut digests: Vec<_> = by_key.into_values().collect();
+    digests.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.key.cmp(&b.key)));
+    (digests, running)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::skip_panel) struct Coverage {
+    pub index: bool,
+    pub workspace: bool,
 }
 
 /// Most entries a list in `SkipEvidenceParams` may carry.

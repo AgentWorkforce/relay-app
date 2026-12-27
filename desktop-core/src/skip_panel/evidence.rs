@@ -10,6 +10,8 @@
 //! matches is at least one line, until the total cap, and the rest are
 //! counted.
 
+pub use super::Digest;
+pub(super) use super::{in_period, merge, Coverage};
 use crate::contract::skip_panel::{
     SkipEvidence, SkipEvidenceParams, SkipEvidenceReference,
 };
@@ -38,24 +40,6 @@ pub const TASK_CHARS: usize = 300;
 /// One session in the fallback answer.
 const FALLBACK_OUTCOME_CHARS: usize = 220;
 const FALLBACK_SESSIONS: usize = 15;
-
-/// One session as the index has it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Digest {
-    /// `source:session_id`.
-    pub key: String,
-    pub source: String,
-    pub title: String,
-    pub project: Option<String>,
-    pub branch: Option<String>,
-    pub first_ms: Option<i64>,
-    pub last_ms: Option<i64>,
-    pub asked: Option<String>,
-    pub outcome: Option<String>,
-    pub running: bool,
-    pub machine: Option<String>,
-    pub activity: Option<String>,
-}
 
 fn failed() -> RpcError {
     RpcError::new(
@@ -137,61 +121,6 @@ fn digest_of(row: &ai_hist::CatalogSession) -> Digest {
         outcome: text(&row.last_assistant_text),
         ..Digest::default()
     }
-}
-
-pub(super) fn in_period(params: &SkipEvidenceParams, ms: i64) -> bool {
-    ms >= params.since_ms && params.until_ms.is_none_or(|until| ms <= until)
-}
-
-/// The catalog supplies outcomes, even for sessions that are no longer open.
-/// Discovery adds sessions the catalog has not indexed.
-pub(super) fn merge(
-    params: &SkipEvidenceParams,
-    index: Vec<Digest>,
-    local: Vec<agent_relay_node::relay::contract::agents::LocalSession>,
-    workspace: Vec<Digest>,
-) -> (Vec<Digest>, HashSet<String>) {
-    let mut by_key: HashMap<_, _> = index.into_iter().map(|digest| (digest.key.clone(), digest)).collect();
-    let mut running = HashSet::new();
-    let visible: HashSet<_> = params.titles.iter().map(|row| row.key.as_str()).collect();
-    for session in local {
-        let key = session.upload_key().unwrap_or_else(|| session.target.key());
-        if session.running.unwrap_or(session.live) {
-            running.insert(key.clone());
-        }
-        // Discovery is broader than the rows shown by the app after a reset.
-        if visible.contains(key.as_str()) && session.updated_at_ms.is_some_and(|ms| in_period(params, ms)) {
-            by_key.entry(key.clone()).or_insert_with(|| Digest {
-                key,
-                source: session.target.kind.source().into(),
-                title: session.title,
-                project: session.project,
-                last_ms: session.updated_at_ms,
-                ..Digest::default()
-            });
-        }
-    }
-    for shared in workspace {
-        match by_key.entry(shared.key.clone()) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                let local = entry.get_mut();
-                if shared.outcome.is_some() && (local.outcome.is_none() || shared.last_ms >= local.last_ms) {
-                    local.outcome = shared.outcome;
-                }
-                local.last_ms = local.last_ms.max(shared.last_ms);
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(shared); }
-        }
-    }
-    let mut digests: Vec<_> = by_key.into_values().collect();
-    digests.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.key.cmp(&b.key)));
-    (digests, running)
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Coverage {
-    pub index: bool,
-    pub workspace: bool,
 }
 
 impl Coverage {
@@ -432,14 +361,8 @@ fn facts(digest: &Digest) -> String {
         (_, Some(last)) => facts.push(format!("last active {}", local_time(last, true))),
         _ => {}
     }
-    facts.push(
-        if digest.running {
-            "running now"
-        } else {
-            "not running"
-        }
-        .into(),
-    );
+    let status = if digest.running { "running now" } else { "not running" };
+    facts.push(status.into());
     facts.join(", ")
 }
 

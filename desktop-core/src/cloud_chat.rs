@@ -1144,13 +1144,8 @@ impl Chat {
             let refreshing = matches!(cached.status.as_str(), "queued" | "running");
             (cached.result, Some((cached.stale, refreshing)))
         } else {
-            (
-                Some(
-                    serde_json::from_value::<SkipProjectsReport>(value)
-                        .map_err(|_| unreadable())?,
-                ),
-                None,
-            )
+            let report = serde_json::from_value(value).map_err(|_| unreadable())?;
+            (Some(report), None)
         };
         let accepted = with_state(&self.conversation, |state| -> Result<bool, RpcError> {
             if state.epoch != epoch {
@@ -1234,10 +1229,8 @@ impl Chat {
         // What the current report says now: a refresh may have reworded the
         // nudge since the UI drew it.
         let started = with_state(&self.conversation, |state| {
-            let saved: Option<SavedProjects> = load(&self.projects);
-            let Some(saved) = saved else {
-                return Err(PushOutcomeKind::NotPushable);
-            };
+            let saved = load::<SavedProjects>(&self.projects)
+                .ok_or(PushOutcomeKind::NotPushable)?;
             let Some(session) = saved
                 .report
                 .pushable()
