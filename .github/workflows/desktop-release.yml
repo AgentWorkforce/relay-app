@@ -608,6 +608,8 @@ jobs:
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          # Rust 1.101 passes -mfix-cortex-a53-843419, which Zig 0.13 rejects.
+          toolchain: '1.100.1'
           targets: ${{ matrix.rust_target }}
 
       - name: Resolve the site profile
