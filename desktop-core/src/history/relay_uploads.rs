@@ -38,8 +38,6 @@ pub struct RelayUploads {
     /// The account has looked for this computer's install at least once:
     /// none attached after that means nothing uploads here.
     looked: std::sync::atomic::AtomicBool,
-    /// Codex threads taken off the relay while running, kept off it.
-    pub retired: retired_threads::RetiredThreads,
 }
 
 /// What the uploader reads for each registered session, by `source:id` key.
@@ -336,7 +334,6 @@ impl RelayUploads {
     pub fn new(app_data_dir: &std::path::Path) -> RelayUploads {
         RelayUploads {
             auto_connect: crate::history::auto_connect::AutoConnect::open(app_data_dir),
-            retired: retired_threads::RetiredThreads::open(app_data_dir),
             ..Default::default()
         }
     }
@@ -527,9 +524,6 @@ pub async fn watch(core: Arc<Core>, uploader: Arc<Uploader>, uploads: Arc<RelayU
                     core.hub
                         .invalidated(agent_relay_node::relay::state::Listing::Uploader);
                 }
-                if event.topic == Topic::Invalidated && event.data["what"] == "agents" {
-                    uploads.retired.observe_core(&core);
-                }
                 if event.topic == Topic::Invalidated
                     && matches!(event.data["what"].as_str(), Some("agents" | "uploader"))
                 {
@@ -627,7 +621,7 @@ pub async fn refresh_snapshots(core: Arc<Core>, uploader: Arc<Uploader>) {
     }
 }
 
-pub mod retired_threads;
+mod retired_threads;
 
 #[cfg(test)]
 mod auto_connect_tests;

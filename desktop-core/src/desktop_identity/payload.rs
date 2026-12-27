@@ -96,44 +96,17 @@ fn registration_matches_workspace(
     key == Some(&cloud.key) || (verified && key == active.map(|workspace| &workspace.key))
 }
 
-/// Whether another registration on the same relay holds a name on this
-/// automatic row. Match Core's alias resolver: a current claim beats a
-/// forwarding alias, a manual current claim beats an automatic one, and
-/// automatic current claims are ordered by time, then Relaycast agent id.
-pub(super) fn claims_another(store: &Store, registration: &Registration, row: &Value) -> bool {
-    if registration.auto_activated != Some(true) {
-        return false;
-    }
-    let name = row["name"].as_str();
-    let address = row["address"]
-        .as_str()
-        .and_then(|address| address.split_once('@'))
-        .map(|(name, _)| name);
-    [name, address].into_iter().flatten().any(|name| {
-        let Some(own) = current_claim(registration, name) else {
-            return false;
-        };
-        store.registrations.iter().any(|other| {
-            other.target != registration.target
-                && other.base_url == registration.base_url
-                && current_claim(other, name)
-                    .is_some_and(|claim| other.auto_activated != Some(true) || claim > own)
-        })
-    })
-}
-
-/// Core compares whole milliseconds. An unreadable time sorts below a valid
-/// one, and equal or both unreadable times use the id of the exact name.
-fn current_claim<'a>(registration: &'a Registration, name: &str) -> Option<(Option<i64>, &'a str)> {
-    let (registered_at, agent_id) = match registration.alias.as_ref() {
-        Some(alias) if alias.name == name => (&alias.registered_at, &alias.agent_id),
-        _ if registration.name == name => (&registration.registered_at, &registration.agent_id),
-        _ => return None,
-    };
-    let at = chrono::DateTime::parse_from_rfc3339(registered_at)
-        .ok()
-        .map(|time| time.timestamp_millis());
-    Some((at, agent_id))
+/// Apply Core's claim ordering to the registrations eligible for sync.
+/// This projection leaves Core's store and every primary identity intact.
+pub(super) fn resolve_aliases<'a>(
+    eligible: impl IntoIterator<Item = &'a Registration>,
+) -> Vec<Registration> {
+    let mut projection = Store::default();
+    projection
+        .registrations
+        .extend(eligible.into_iter().cloned());
+    projection.yield_contested_automatic_aliases();
+    projection.registrations
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.
@@ -330,19 +303,14 @@ impl Identities {
             if unresolved_active_key {
                 return None;
             }
-            // An absent registration's token stays on this computer: Cloud
-            // acts as the identities it holds, and an ended session's agent
-            // must not look present anywhere until the session runs again.
-            let mut claude_senders = Vec::new();
-            let identities: Vec<Value> = store
+            // Resolve aliases across the complete eligible set, including
+            // when a caller requests the payload for just one target.
+            let eligible: Vec<_> = store
                 .registrations
                 .iter()
                 .filter(|registration| registration.missing_since.is_none())
-                .filter(|registration| target.is_none_or(|target| registration.target == *target))
-                // A token on this computer is not permission to transfer the
-                // agent when a different person signs in: an agent recorded
-                // for someone else (or another workspace) stays here. Cloud
-                // also verifies each agent's ownership.
+                // A saved token does not transfer a registration to the next
+                // signed-in person or account workspace. Cloud also verifies ownership.
                 .filter(|registration| {
                     store
                         .agent_owners
@@ -359,8 +327,8 @@ impl Identities {
                     ) {
                         return None;
                     }
-                    if let Some(spawn) = &registration.spawn {
-                        let rows = self.worker_rows(
+                    let worker_rows = match &registration.spawn {
+                        Some(spawn) => Some(self.worker_rows(
                             registration,
                             spawn,
                             token,
@@ -372,32 +340,30 @@ impl Identities {
                                 claimed_node: claimed_spawn_node_id,
                                 support,
                             },
-                        )?;
-                        if let Some(sender) = claude::Sender::from_rows(
-                            registration,
-                            &self.machine_prefix,
-                            support,
-                            &rows,
-                        ) {
-                            claude_senders.push(sender);
-                        }
-                        return Some(rows);
-                    }
-                    let mut rows =
-                        native::identities(registration, token, &self.machine_prefix, support);
-                    rows.retain(|row| !claims_another(store, registration, row));
-                    if let Some(sender) = claude::Sender::from_rows(
-                        registration,
-                        &self.machine_prefix,
-                        support,
-                        &rows,
-                    ) {
-                        claude_senders.push(sender);
-                    }
-                    Some(rows)
+                        )?),
+                        None => None,
+                    };
+                    Some((registration, token, worker_rows))
                 })
-                .flatten()
                 .collect();
+            let registrations =
+                resolve_aliases(eligible.iter().map(|(registration, _, _)| *registration));
+            let mut claude_senders = Vec::new();
+            let mut identities = Vec::new();
+            for (registration, (_, token, worker_rows)) in registrations.into_iter().zip(eligible) {
+                if target.is_some_and(|target| registration.target != *target) {
+                    continue;
+                }
+                let rows = worker_rows.unwrap_or_else(|| {
+                    native::identities(&registration, token, &self.machine_prefix, support)
+                });
+                if let Some(sender) =
+                    claude::Sender::from_rows(&registration, &self.machine_prefix, support, &rows)
+                {
+                    claude_senders.push(sender);
+                }
+                identities.extend(rows);
+            }
             let mut body = json!({"source_id": source_id, "identities": identities});
             if support.claude_active_alias {
                 body["claude_attestation_version"] =
