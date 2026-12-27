@@ -199,6 +199,14 @@ var
   { Whether the logon task was running when Setup started (PrepareToInstall):
     its core is ended for the upgrade, so its state no longer says. }
   TaskWasRunning: Boolean;
+  { What PrepareToInstall ended, for RestoreRunning: whether it ended
+    anything (Stopped), and the program paths of the window and of a core
+    started outside the logon task that were running, or ''. }
+  Stopped: Boolean;
+  WindowWasRunning: String;
+  CoreWasRunning: String;
+  { Whether the files are in place: Setup reached ssPostInstall. }
+  Installed: Boolean;
 
 { %LOCALAPPDATA%\Programs\AgentRelay, lowercase, with a trailing backslash. }
 function InstallRoot: String;
@@ -240,16 +248,29 @@ begin
 end;
 
 { Ends the programs running from the install root that Filter, a PowerShell
-  condition on $_ (a Win32_Process), holds for, and waits up to 15 seconds
-  for them to exit, so the files they ran from are free before Setup writes
-  or removes them. Script runs first and may set variables Filter uses. }
-procedure StopWhere(Script: String; Filter: String);
+  condition on $_ (a Win32_Process), holds for, so the files they ran from
+  are free before Setup writes or removes them. It looks again after every
+  round and ends what started in the meantime (a window opened again, a
+  core started again), for up to 20 seconds. Each program is ended and
+  waited for through one handle, opened first and then checked to belong to
+  the program found (the same process number and start time), so a number
+  another program took in the meantime is left alone. True only when none
+  of them runs any more. }
+function StopWhere(Filter: String): Boolean;
 begin
-  PowerShell('$root = ' + PsQuote(InstallRoot) + '; ' + Script +
-    '$ended = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
-    '$_.ExecutablePath.ToLower().StartsWith($root) -and ' + Filter + ' } | ' +
-    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }); ' +
-    'if ($ended) { Wait-Process -Id $ended -Timeout 15 -ErrorAction SilentlyContinue }');
+  Result := PowerShell('$root = ' + PsQuote(InstallRoot) + '; ' +
+    '$deadline = (Get-Date).AddSeconds(20); ' +
+    'while ($true) { ' +
+    '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
+    '$_.ExecutablePath.ToLower().StartsWith($root) -and ' + Filter + ' }); ' +
+    'if ($found.Count -eq 0) { exit 0 }; ' +
+    'if ((Get-Date) -gt $deadline) { exit 1 }; ' +
+    'foreach ($program in $found) { try { ' +
+    '$process = Get-Process -Id $program.ProcessId -ErrorAction Stop; $null = $process.Handle; ' +
+    '$now = Get-CimInstance Win32_Process -Filter (''ProcessId = '' + $program.ProcessId); ' +
+    'if ($now -and $now.CreationDate -eq $program.CreationDate) { $process.Kill(); $null = $process.WaitForExit(5000) } ' +
+    '} catch {} }; ' +
+    'Start-Sleep -Milliseconds 250 }') = 0;
 end;
 
 { Ends the Agent Relay programs running from the install root: the window
@@ -257,9 +278,9 @@ end;
 procedure StopRunning(Everything: Boolean);
 begin
   if Everything then
-    StopWhere('', '$true')
+    StopWhere('$true')
   else
-    StopWhere('', '($_.Name -ieq ''agent-relay.exe'' -and $_.CommandLine -notmatch ''--headless'')');
+    StopWhere('($_.Name -ieq ''agent-relay.exe'' -and $_.CommandLine -notmatch ''--headless'')');
 end;
 
 { Whether the logon task is running now. }
@@ -279,13 +300,45 @@ end;
   folder is included: an in-app update may have installed this version
   there and started it already, and Setup writes every file in that folder.
   Restart Manager cannot close a core or probe, which have no window, so one
-  left running there holds its files and Setup rolls back. A logon task
-  ended here is started again by RepointTask. }
-procedure StopForUpgrade;
+  left running there holds its files and Setup rolls back. A running logon
+  task is ended through Task Scheduler first, which is no failure its
+  restart setting answers. False when one of them is still running. }
+function StopForUpgrade: Boolean;
 begin
-  StopWhere('',
+  if TaskWasRunning then
+    PowerShell('Stop-ScheduledTask -TaskPath ''\'' -TaskName ' + PsQuote(TaskName) + ' -ErrorAction SilentlyContinue');
+  Result := StopWhere(
     '($_.Name -ieq ''agent-relay.exe'' -or $_.Name -ieq ''agent-relay-probe.exe'' -or ' +
     '$_.Name -ieq ''gdbus.exe'')');
+end;
+
+{ Records, before StopForUpgrade ends them, the program paths of the window
+  (agent-relay.exe without --headless) and of a core started outside the
+  logon task (agent-relay.exe --headless while the task is not running),
+  for RestoreRunning. }
+procedure RecordRunning;
+var
+  Found: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  WindowWasRunning := '';
+  CoreWasRunning := '';
+  Found := ExpandConstant('{tmp}\running.txt');
+  if (PowerShell('$root = ' + PsQuote(InstallRoot) + '; $lines = @(); ' +
+    'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
+    '$_.ExecutablePath.ToLower().StartsWith($root) -and $_.Name -ieq ''agent-relay.exe'' } | ' +
+    'ForEach-Object { if ($_.CommandLine -match ''--headless'') { $lines += ''core='' + $_.ExecutablePath } ' +
+    'else { $lines += ''window='' + $_.ExecutablePath } }; ' +
+    'Set-Content -LiteralPath ' + PsQuote(Found) + ' -Value $lines -Encoding UTF8') = 0) and
+    LoadStringsFromFile(Found, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if (WindowWasRunning = '') and (Pos('window=', Lines[I]) = 1) then
+        WindowWasRunning := Copy(Lines[I], 8, Length(Lines[I]))
+      else if (CoreWasRunning = '') and (Pos('core=', Lines[I]) = 1) then
+        CoreWasRunning := Copy(Lines[I], 6, Length(Lines[I]));
+  if TaskWasRunning then
+    CoreWasRunning := '';
 end;
 
 { The product a Setup install already here was made by, when it is not
@@ -311,14 +364,21 @@ end;
 { An open window of an older version would take the new one's launch (one
   instance per account), so it is closed first, and with it the gdbus.exe
   it runs. The core and probe of an older version are ended too
-  (StopForUpgrade); whether the logon task was running is recorded first,
-  and RepointTask starts it on the new version after the files are in
-  place. }
+  (StopForUpgrade); whether the logon task was running, and which window
+  and core ran, are recorded first. RepointTask starts the task on the new
+  version after the files are in place, and RestoreRunning the rest, or
+  everything as it was when Setup does not finish. When one of them cannot
+  be ended Setup stops here, before it writes anything. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   TaskWasRunning := TaskRunning;
-  StopForUpgrade;
-  Result := '';
+  RecordRunning;
+  Stopped := True;
+  if StopForUpgrade then
+    Result := ''
+  else
+    Result := 'Setup could not close {#ProductName}: one of its programs is still running.' + #13#10 + #13#10 +
+      'Quit {#ProductName}, or sign out of Windows and back in, then run Setup again.';
 end;
 
 { As an in-app update does (updates::windows::repoint_task): the logon task,
@@ -415,6 +475,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
+    Installed := True;
     RepointRunValue;
     RemoveReplacedProduct;
     if not RepointTask then
@@ -423,6 +484,49 @@ begin
         'Open {#ProductName}, go to Settings and turn Background service off and on again to restart it.',
         mbError, MB_OK, IDOK);
   end;
+end;
+
+{ The program to start again in place of Before: this version's once the
+  files are in place, else Before itself. }
+function AppToRestart(Before: String): String;
+begin
+  if Installed then
+    Result := ExpandConstant('{app}\bin\agent-relay.exe')
+  else
+    Result := Before;
+end;
+
+{ Starts again what PrepareToInstall ended that nothing else starts. With
+  the files in place, RepointTask has started a logon task that was
+  running on this version; a core that ran outside the task is started on
+  this version here, and the window too in a silent install, which shows
+  no Launch checkbox. When Setup did not finish (cancelled, rolled back, or
+  stopped by a program it could not end), the logon task, the window and
+  the core are started again as they were. }
+procedure RestoreRunning;
+var
+  Code: Integer;
+  Exe: String;
+begin
+  if not Stopped then
+    Exit;
+  if TaskWasRunning and not Installed then
+    PowerShell('Start-ScheduledTask -TaskPath ''\'' -TaskName ' + PsQuote(TaskName) + ' -ErrorAction SilentlyContinue');
+  if CoreWasRunning <> '' then
+  begin
+    Exe := AppToRestart(CoreWasRunning);
+    ExecAsOriginalUser(Exe, '--headless', ExtractFileDir(Exe), SW_HIDE, ewNoWait, Code);
+  end;
+  if (WindowWasRunning <> '') and (WizardSilent or not Installed) then
+  begin
+    Exe := AppToRestart(WindowWasRunning);
+    ExecAsOriginalUser(Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewNoWait, Code);
+  end;
+end;
+
+procedure DeinitializeSetup;
+begin
+  RestoreRunning;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
