@@ -333,7 +333,7 @@ async fn joins_refuse_another_name_and_sign_matching_or_absent_names_without_des
     Ok(())
 }
 #[tokio::test]
-async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registrations_cannot_sign(
+async fn non_relay_and_identity_free_tools_get_no_proof_and_oversized_args_or_missing_registrations_cannot_sign(
 ) -> anyhow::Result<()> {
     let f = registered_copilot().await?;
     let uid = agent_relay_node::relay::peer::current_uid();
@@ -342,7 +342,8 @@ async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registration
         "agent-relay-send_relay_message",
         "agentrelay-relay-send_relay_message",
         "agentrelay-send_relay_message-extra",
-        "agentrelay-unknown_tool",
+        "agentrelay-show_ui",
+        "agentrelay-get_shared_session",
     ] {
         let ordinary = hook_request(name, json!({"path":"fixture"}))?;
         assert_eq!(
@@ -371,6 +372,16 @@ async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registration
     )?;
     assert!(
         f.outbound.handle(IN_REGISTERED, uid, &valid).await.unwrap()["modifiedArgs"]
+            [attestation::FIELD]
+            .is_string()
+    );
+    // An owner question acts as the chat too, so it is ticketed like a send.
+    let question = hook_request(
+        "agentrelay-ask_owner_question",
+        json!({"question":"synthetic question","severity":"normal","idempotency_key":"synthetic-key"}),
+    )?;
+    assert!(
+        f.outbound.handle(IN_REGISTERED, uid, &question).await.unwrap()["modifiedArgs"]
             [attestation::FIELD]
             .is_string()
     );

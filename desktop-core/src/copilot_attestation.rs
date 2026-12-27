@@ -26,7 +26,22 @@ pub(crate) fn qualified_tool(qualified: &str) -> Option<&str> {
     (server == crate::mcp_settings::COPILOT_MCP_SERVER && native_tool(name)).then_some(name)
 }
 
+/// Whether a hosted tool of Agent Relay's server acts as the Copilot chat,
+/// and so gets a ticket and a signed proof: the relay tools below, and every
+/// other underscore-only tool name except the identity-free ones Claude's
+/// proofs skip too ([`crate::claude_attestation::needs_proof`]). That covers
+/// `ask_owner_question`, `request_owner_approval`, the owner-request reads
+/// and any tool Cloud adds later, which Cloud refuses from a Copilot
+/// credential without the chat's proof.
 pub(crate) fn native_tool(name: &str) -> bool {
+    relay_tool(name)
+        || (crate::claude_attestation::relay_tool_name(name)
+            && crate::claude_attestation::needs_proof(name))
+}
+
+/// The relay tools signed since Copilot's calls were first attested,
+/// `list_relay_agents` among them although it needs no identity.
+fn relay_tool(name: &str) -> bool {
     matches!(
         name,
         "list_relay_agents"
@@ -278,7 +293,22 @@ mod tests {
             tool(&json!({"toolName":"other-preview_relay_sender"})),
             None
         );
-        assert_eq!(tool(&json!({"toolName":"agentrelay-unknown_tool"})), None);
+        for name in ["show_ui", "search_shared_sessions", "get_relay_agent_card", "Bad-Name", "has space", ""] {
+            assert_eq!(tool(&json!({"toolName":format!("agentrelay-{name}")})), None, "{name}");
+        }
+        for name in [
+            "ask_owner_question",
+            "request_owner_approval",
+            "get_owner_question",
+            "get_owner_approval_request",
+            "a_tool_cloud_adds_later",
+        ] {
+            assert_eq!(
+                tool(&json!({"toolName":format!("agentrelay-{name}")})),
+                Some(name),
+                "{name}"
+            );
+        }
         for name in [
             "join_relay",
             "leave_relay",

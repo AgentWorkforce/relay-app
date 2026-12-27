@@ -10,7 +10,7 @@ use crate::copilot_dispatch::{
     binding_current, classified, forward, protocol::request_valid,
     protocol::transport_capabilities, refusal_class,
 };
-use crate::cursor_guide::IDENTITY_TOOLS;
+use crate::cursor_guide::identity_tool;
 use crate::desktop_identity::Identities;
 use crate::mcp_settings::{Binding, Installer};
 use agent_relay_node::relay::{
@@ -103,8 +103,9 @@ fn announced(input: &Value, generation: u64) -> Result<Intent, &'static str> {
     let sid = field("conversation_id")?.to_ascii_lowercase();
     let tuid = field("tool_use_id")?;
     let tool = field("tool_name")?;
-    // Only an identity tool carries a proof: Cloud refuses one on any other.
-    if !proof::valid_tuid(tuid) || !IDENTITY_TOOLS.contains(&tool) {
+    // Only a tool that acts as the chat carries a proof: an identity-free
+    // one goes out unsigned, so it is never announced.
+    if !proof::valid_tuid(tuid) || !identity_tool(tool) {
         return Err("cursor_call_invalid");
     }
     let (_, args) = proof::arguments(&hook_arguments(&input["tool_input"])?)?;
@@ -118,8 +119,8 @@ fn announced(input: &Value, generation: u64) -> Result<Intent, &'static str> {
 }
 
 /// [`super::INTENT_ROUTE`]: Cursor's `beforeMCPExecution` hook announces a
-/// call of one of Agent Relay's identity tools; any other tool is refused as
-/// `cursor_call_invalid`. Kept only while Cursor's calls are
+/// call of a tool that acts as the chat ([`identity_tool`]); an
+/// identity-free tool is refused as `cursor_call_invalid`. Kept only while Cursor's calls are
 /// attested, the chat is on the relay, and the hook runs under the process
 /// holding that chat.
 pub(crate) async fn intent(
@@ -504,7 +505,7 @@ impl Dispatch {
         if !attesting {
             return Ok(());
         }
-        if !IDENTITY_TOOLS.contains(&tool.as_str()) {
+        if !identity_tool(&tool) {
             return Ok(());
         }
         let intent = match self.account.copilot_dispatch.cursor_intents.take(

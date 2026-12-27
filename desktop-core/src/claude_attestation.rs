@@ -146,6 +146,16 @@ pub fn needs_proof(tool: &str) -> bool {
     !IDENTITY_FREE_TOOLS.contains(&tool)
 }
 
+/// Whether `tool` is a hosted relay tool name: lowercase letters and
+/// underscores, as every tool Cloud's relay server lists is named. Cursor's
+/// and Copilot's per-chat signing takes only such names, so a malformed or
+/// foreign name is never announced or ticketed.
+pub(crate) fn relay_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool.len() <= 128
+        && tool.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
 pub mod hook;
 
 #[derive(Serialize, Deserialize)]

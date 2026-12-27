@@ -41,8 +41,9 @@ pub const SUBCOMMAND: &str = "cursor-guide-hook";
 /// The Cursor hook events this hook answers.
 pub const EVENTS: [&str; 2] = ["sessionStart", "beforeMCPExecution"];
 
-/// The hosted MCP tools that act as the calling chat's relay identity,
-/// which a Cursor chat cannot use.
+/// The hosted MCP tools a probe command stands in for while Cursor's calls
+/// carry no chat proof: the hook denies these with that command. They act
+/// as the calling chat, as every tool [`identity_tool`] names does.
 pub const IDENTITY_TOOLS: [&str; 7] = [
     "join_relay",
     "send_relay_message",
@@ -52,6 +53,16 @@ pub const IDENTITY_TOOLS: [&str; 7] = [
     "check_relay_inbox",
     "set_relay_agent_card",
 ];
+
+/// Whether a hosted tool acts as the calling chat, and so is announced and
+/// signed with the chat's proof: every tool except the identity-free ones
+/// Claude's proofs skip too ([`crate::claude_attestation::needs_proof`]),
+/// so `ask_owner_question`, `request_owner_approval`, the owner-request
+/// reads and any tool Cloud adds later carry the chat's identity. Cloud
+/// verifies a Cursor proof for whatever tool it names.
+pub fn identity_tool(tool: &str) -> bool {
+    crate::claude_attestation::relay_tool_name(tool) && crate::claude_attestation::needs_proof(tool)
+}
 
 /// Which Cursor chats can use Agent Relay. Cursor runs Cloud agents,
 /// Projects and Remote Control (My Machines) chats in its cloud, where it
@@ -209,7 +220,7 @@ fn attesting_after(class: &str) -> Option<bool> {
 /// Whether a beforeMCPExecution call is an identity tool.
 fn identity_call(input: &Value) -> Option<String> {
     let tool = input["tool_name"].as_str()?;
-    IDENTITY_TOOLS.contains(&tool).then(|| tool.to_string())
+    identity_tool(tool).then(|| tool.to_string())
 }
 
 /// The members of a `beforeMCPExecution` payload Core reads.
@@ -248,8 +259,8 @@ pub fn answer(
         }
         Some("sessionStart") => json!({"additional_context": commands().guidance()}),
         Some("beforeMCPExecution") if input["mcp_server_name"].as_str() == Some(server) => {
-            // Only an identity tool carries a proof: any other call of the
-            // server goes out unsigned and needs no announcement.
+            // Only an identity tool carries a proof: an identity-free call
+            // of the server goes out unsigned and needs no announcement.
             let Some(tool) = identity_call(&input) else {
                 return json!({});
             };
@@ -271,6 +282,12 @@ pub fn answer(
             // call with Core's reason; the probe command is only for a chat
             // whose MCP calls carry no identity.
             if attesting_after(&class).unwrap_or_else(|| relay.attesting()) {
+                return json!({});
+            }
+            // Unattested, only a tool a probe command stands in for is
+            // denied: any other goes out as it did before Cursor's calls
+            // were signed, and Cloud answers it for the credential.
+            if !IDENTITY_TOOLS.contains(&tool.as_str()) {
                 return json!({});
             }
             let message = format!(
@@ -571,6 +588,69 @@ mod tests {
     }
 
     #[test]
+    fn owner_requests_and_every_chat_tool_are_announced_while_attested() {
+        // The owner inbox and other actor tools act as the chat, so a call
+        // of one is announced for Core to sign, not left unsigned.
+        for tool in [
+            "ask_owner_question",
+            "request_owner_approval",
+            "get_owner_question",
+            "get_owner_approval_request",
+            "redeem_owner_approval",
+            "read_relay_conversation",
+            "spawn_relay_agent",
+            "a_tool_cloud_adds_later",
+        ] {
+            let relay = Fake::new(true, true);
+            let never = || -> Commands { panic!("a kept call names no commands") };
+            let mut input: Value = serde_json::from_slice(&mcp_call(SERVER, tool)).unwrap();
+            input["tool_use_id"] = json!("toolu_1");
+            let output = answer(input.to_string().as_bytes(), SERVER, &relay, never);
+            assert_eq!(output, json!({}), "{tool}");
+            let announced = relay.announced.borrow();
+            assert_eq!(announced.len(), 1, "{tool} announced once");
+            assert_eq!(announced[0]["tool_name"], tool);
+        }
+    }
+
+    #[test]
+    fn identity_free_tools_are_never_announced() {
+        for tool in ["list_relay_agents", "get_relay_agent_card", "search_shared_sessions", "show_ui"] {
+            assert!(!identity_tool(tool), "{tool}");
+            let relay = Fake::new(true, true);
+            let never = || -> Commands { panic!("an identity-free call names no commands") };
+            assert_eq!(answer(&mcp_call(SERVER, tool), SERVER, &relay, never), json!({}));
+            assert!(relay.announced.borrow().is_empty(), "{tool} not announced");
+        }
+        for tool in IDENTITY_TOOLS {
+            assert!(identity_tool(tool), "{tool}");
+        }
+    }
+
+    #[test]
+    fn an_unattested_owner_question_is_left_to_cursor_not_denied() {
+        // Without chat proofs only a tool a probe command stands in for is
+        // denied; an owner question goes out as before, for the credential.
+        for tool in ["ask_owner_question", "request_owner_approval"] {
+            let never = || -> Commands { panic!("no probe command stands in for {tool}") };
+            let relay = Fake::off();
+            assert_eq!(answer(&mcp_call(SERVER, tool), SERVER, &relay, never), json!({}), "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_pending_owner_refuses_an_owner_question_with_the_retry_message() {
+        let relay = Fake::refusing(true, "cursor_owner_pending");
+        let never = || -> Commands { panic!("the owner-pending denial names no commands") };
+        let output = answer(&mcp_call(SERVER, "ask_owner_question"), SERVER, &relay, never);
+        assert_eq!(output["permission"], "deny");
+        assert!(output["agent_message"]
+            .as_str()
+            .unwrap()
+            .contains("cursor_owner_pending"));
+    }
+
+    #[test]
     fn unknown_events_and_junk_get_an_empty_answer() {
         let never = || -> Commands { panic!("no commands for an empty answer") };
         for input in [
@@ -708,13 +788,13 @@ mod tests {
     }
 
     #[test]
-    fn a_read_call_is_left_to_cursor_without_asking_core() {
+    fn an_identity_free_read_is_left_to_cursor_without_asking_core() {
         let relay = Fake::new(true, true);
         let never = || -> Commands { panic!("a read names no commands") };
         for tool in [
             "list_relay_agents",
-            "describe_capabilities",
-            "list_relay_channels",
+            "get_relay_agent_card",
+            "list_team_activity",
         ] {
             assert_eq!(
                 answer(&mcp_call(SERVER, tool), SERVER, &relay, never),

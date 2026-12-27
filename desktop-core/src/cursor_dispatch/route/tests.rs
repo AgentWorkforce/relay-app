@@ -154,6 +154,9 @@ fn announcements_read_cursor_s_payload_and_refuse_malformed_calls() {
         );
     }
     assert_eq!(hook_arguments(&Value::Null), Ok(Value::Null));
+    let mut owner = input.clone();
+    owner["tool_name"] = json!("ask_owner_question");
+    assert_eq!(announced(&owner, 9).unwrap().tool, "ask_owner_question");
 }
 
 #[tokio::test]
