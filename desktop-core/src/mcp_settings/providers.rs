@@ -93,31 +93,40 @@ const OWNER: &str = "agent-relay-desktop";
 
 impl HostedConfig {
     fn entry(&self, provider: Provider) -> Value {
-        if provider == Provider::Cursor {
-            if let Some(stdio) = &self.cursor_stdio {
-                return json!({"command":stdio.command,"args":stdio.args});
+        self.stdio_entry(provider)
+            .unwrap_or_else(|| self.remote_entry(provider))
+    }
+
+    /// The entry that starts the provider's app-owned helper, when it has one.
+    fn stdio_entry(&self, provider: Provider) -> Option<Value> {
+        Some(match provider {
+            Provider::Cursor => {
+                let stdio = self.cursor_stdio.as_ref()?;
+                json!({"command":stdio.command,"args":stdio.args})
             }
-        }
-        if provider == Provider::Antigravity {
-            if let Some(stdio) = &self.antigravity_stdio {
-                return json!({"command":stdio.command,"args":stdio.args,
-                    "tools":{"join_relay":{"eager":true}}});
+            Provider::Antigravity => {
+                let stdio = self.antigravity_stdio.as_ref()?;
+                json!({"command":stdio.command,"args":stdio.args,
+                    "tools":{"join_relay":{"eager":true}}})
             }
-        }
-        if provider == Provider::OpenCodeV1 {
-            if let Some(stdio) = &self.opencode_stdio {
+            Provider::OpenCodeV1 => {
+                let stdio = self.opencode_stdio.as_ref()?;
                 let mut command = vec![json!(stdio.command)];
                 command.extend(stdio.args.iter().map(|arg| json!(arg)));
-                return json!({"type":"local","command":command,"enabled":true,
-                    "timeout":copilot::OPENCODE_TIMEOUT_MS});
+                json!({"type":"local","command":command,"enabled":true,
+                    "timeout":copilot::OPENCODE_TIMEOUT_MS})
             }
-        }
-        if provider == Provider::CopilotHarness {
-            if let Some(stdio) = &self.copilot_stdio {
-                return json!({"type":"stdio","command":stdio.command,"args":stdio.args,
-                    "tools":["*"],"timeout":copilot::TIMEOUT_MS,"agentRelayManagedBy":OWNER});
+            Provider::CopilotHarness => {
+                let stdio = self.copilot_stdio.as_ref()?;
+                json!({"type":"stdio","command":stdio.command,"args":stdio.args,
+                    "tools":["*"],"timeout":copilot::TIMEOUT_MS,"agentRelayManagedBy":OWNER})
             }
-        }
+            _ => return None,
+        })
+    }
+
+    /// The entry that reaches the hosted endpoint directly.
+    fn remote_entry(&self, provider: Provider) -> Value {
         let mut entry = json!({"url":self.endpoint,"headers":self.headers});
         entry["headers"][OWNER_HEADER] = json!(OWNER);
         match provider {

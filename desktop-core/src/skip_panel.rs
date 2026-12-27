@@ -223,17 +223,26 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
             "A question about this page is 1 to 2,000 characters.",
         ));
     }
+    append_earlier(&mut turns, &params.turns);
+    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
+    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
+    Ok(turns)
+}
+
+/// Adds the `earlier` turns to `turns`, which ends with the person's opening,
+/// so that they alternate and a question can follow.
+fn append_earlier(turns: &mut Vec<(String, String)>, earlier: &[SkipTurn]) {
     let mut expected = "assistant";
-    let earlier: Vec<&SkipTurn> = window(&params.turns).collect();
-    let unsummarized = params.turns.first().is_some_and(|turn| turn.role == "user");
-    if unsummarized && earlier.first().is_some_and(|turn| turn.role == "user") {
+    let sent: Vec<&SkipTurn> = window(earlier).collect();
+    let unsummarized = earlier.first().is_some_and(|turn| turn.role == "user");
+    if unsummarized && sent.first().is_some_and(|turn| turn.role == "user") {
         // No summary came before the person's first question: a
         // placeholder stands in for it, so that question and its answer
         // are sent as the pair they are.
         turns.push(("assistant".into(), "(No summary.)".into()));
         expected = "user";
     }
-    for turn in earlier {
+    for turn in sent {
         // The conversation alternates. A later question with no answer
         // before it gets a placeholder answer so it is kept; any other turn
         // out of step, or with a role Skip does not take, is left out rather
@@ -257,9 +266,6 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         // own, unanswered: Skip needs an answer before the new question.
         turns.push(("assistant".into(), "(No answer.)".into()));
     }
-    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
-    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
-    Ok(turns)
 }
 
 /// The earlier turns sent: the page's summary when it opens them, then the
