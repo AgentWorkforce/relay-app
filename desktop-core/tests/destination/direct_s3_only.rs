@@ -292,3 +292,64 @@ fn a_site_with_a_batch_route_still_resumes_a_retry_there() {
         },
     );
 }
+
+/// A drain of pending batches after the site showed it has no batch route:
+/// the retry that learned it, the fresh batches queued behind it, and a
+/// later retry after a partial verdict all go as objects. The batch route
+/// is asked once, by the send that learned it is absent, and never again.
+#[test]
+fn a_pending_batch_drain_after_the_404_puts_every_batch_and_posts_none() {
+    isolated(
+        "direct_s3::direct_only::a_pending_batch_drain_after_the_404_puts_every_batch_and_posts_none",
+        |home| {
+            let batch = batch();
+            let fresh = [
+                super::super::isolation_child(&batch, &batch.records[..2]),
+                super::super::isolation_child(&batch, &batch.records[1..]),
+            ];
+            let fake = direct_only(grants(), admits());
+            auth(home, &fake.base, "org-fixture");
+            let receiver = direct(&fake.base);
+            let accepted = ids(&batch, &[0]);
+            let retry = ReceiverContext {
+                accepted_revision_ids: &accepted,
+                ..context(&batch)
+            };
+            let prepared = prepare(batch.clone()).unwrap();
+            let waiting = receiver.send(&prepared, &batch, &retry);
+            assert_eq!(failure(waiting), DeliveryFailure::Transient);
+
+            let ack = receiver.send(&prepared, &batch, &retry).unwrap();
+            assert_eq!(ack.accepted_revision_ids, ids(&batch, &[0, 1, 2]));
+            for pending in &fresh {
+                let prepared = prepare(pending.clone()).unwrap();
+                let ack = receiver.send(&prepared, pending, &context(pending)).unwrap();
+                assert_eq!(ack.batch_id, pending.batch_id);
+                assert_eq!(ack.acceptance_level, AcceptanceLevel::Queued);
+                assert_eq!(ack.accepted_revision_ids, ids(pending, &[0, 1]));
+            }
+            let later = &fresh[1];
+            let accepted = ids(later, &[0]);
+            let partial = ReceiverContext {
+                accepted_revision_ids: &accepted,
+                ..context(later)
+            };
+            let prepared = prepare(later.clone()).unwrap();
+            let ack = receiver.send(&prepared, later, &partial).unwrap();
+            assert_eq!(ack.accepted_revision_ids, ids(later, &[0, 1]));
+
+            let requests = fake.join();
+            assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 1);
+            let puts: Vec<_> = requests.iter().filter(|r| r.method == "PUT").collect();
+            assert_eq!(puts.len(), 4);
+            let sent: Vec<_> = puts.iter().map(|put| put_batch(put).batch_id).collect();
+            assert_eq!(sent[1], fresh[0].batch_id);
+            assert_eq!(sent[2], fresh[1].batch_id);
+            assert_eq!(
+                put_batch(puts[3]).records,
+                later.records[1..],
+                "the later retry puts only what is left"
+            );
+        },
+    );
+}
