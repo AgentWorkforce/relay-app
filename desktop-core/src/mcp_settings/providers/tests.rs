@@ -581,29 +581,45 @@ fn opencode_1_runs_the_attested_helper_without_its_grant_and_2_stays_remote() {
     let mut config = hosted();
     config.opencode_stdio = Some(opencode_transport(root.path()));
     let v1 = ProviderFile::new(Provider::OpenCodeV1, root.path().join("opencode.jsonc"));
-    fs::write(&v1.path, "{ // keep\n mcp: {other:{type:'local',command:['other']}}}").unwrap();
+    fs::write(
+        &v1.path,
+        "{ // keep\n mcp: {other:{type:'local',command:['other']}}}",
+    )
+    .unwrap();
     v1.install(&config).unwrap();
     assert!(v1.inspect(Some(&config)).unwrap().configured);
     let installed = fs::read_to_string(&v1.path).unwrap();
     assert!(installed.contains("keep") && installed.contains("other"));
-    assert!(!installed.contains("fixture-grant"), "no grant in OpenCode's file");
+    assert!(
+        !installed.contains("fixture-grant"),
+        "no grant in OpenCode's file"
+    );
     let entry = &v1.servers(&installed).unwrap()[NAME];
     assert_eq!(entry["type"], "local");
     assert_eq!(entry["enabled"], true);
     assert_eq!(entry["timeout"], copilot::OPENCODE_TIMEOUT_MS);
     let command = entry["command"].as_array().unwrap();
     assert_eq!(command[1], crate::opencode_dispatch::SUBCOMMAND);
-    assert!(copilot::managed_opencode_stdio(entry, Some(&config.endpoint), None));
+    assert!(copilot::managed_opencode_stdio(
+        entry,
+        Some(&config.endpoint),
+        None
+    ));
     // A remote entry an older build wrote is replaced, and removal leaves
     // other servers.
     let old = ProviderFile::new(Provider::OpenCodeV1, root.path().join("old.json"));
     old.install(&hosted()).unwrap();
     old.install(&config).unwrap();
     assert!(old.inspect(Some(&config)).unwrap().configured);
-    assert!(!fs::read_to_string(&old.path).unwrap().contains("fixture-grant"));
+    assert!(!fs::read_to_string(&old.path)
+        .unwrap()
+        .contains("fixture-grant"));
     v1.remove(Some(&config.endpoint)).unwrap();
     assert!(!v1.inspect(None).unwrap().present);
-    assert!(v1.servers(&v1.read().unwrap()).unwrap().contains_key("other"));
+    assert!(v1
+        .servers(&v1.read().unwrap())
+        .unwrap()
+        .contains_key("other"));
     // OpenCode 2.x names its chat itself and keeps the remote entry.
     let v2 = ProviderFile::new(Provider::OpenCodeV2, root.path().join("v2.json"));
     v2.install(&config).unwrap();
@@ -611,89 +627,309 @@ fn opencode_1_runs_the_attested_helper_without_its_grant_and_2_stays_remote() {
     assert_eq!(entry["type"], "remote");
 }
 
+/// A person's servers in both of OpenCode's places, in shapes Agent Relay
+/// must never rewrite: OpenCode 1's camelCase OAuth, integer and float
+/// timeouts, `cwd`, an `{enabled}` override, servers named `timeout` and
+/// `servers`, and OpenCode 2's snake_case OAuth, timeout object, `cwd`,
+/// `codemode` and its `mcp.timeout` defaults.
+const OPENCODE_MIXED: &str = r#"{ // keep top
+  "model": "x",
+  "mcp": {
+    // keep in mcp
+    "oauth1": {"type": "remote", "url": "https://o.example/mcp", "oauth": {"clientId": "c", "callbackPort": 1234}},
+    "slow": {"type": "local", "command": ["/usr/bin/true"], "timeout": 9000, "cwd": "/tmp"},
+    "floaty": {"type": "local", "command": ["/usr/bin/false"], "timeout": 9000.0},
+    "off": {"enabled": false},
+    "timeout": {"type": "local", "command": ["/usr/bin/env"]},
+    "servers2": {"type": "remote", "url": "https://n.example/mcp", "enabled": true}
+  }
+}"#;
+
+fn opencode_person_servers(text: &str) -> (Map<String, Value>, Option<Value>) {
+    let value: Value = json5::from_str(text).unwrap();
+    let mut top = value["mcp"].as_object().cloned().unwrap_or_default();
+    top.remove(NAME);
+    let mut nested = top.remove("servers");
+    if let Some(Value::Object(servers)) = nested.as_mut() {
+        servers.remove(NAME);
+    }
+    (top, nested)
+}
+
 #[test]
-fn opencode_2_moves_a_1_config_into_its_schema_and_keeps_the_persons_servers() {
+fn opencode_repair_never_rewrites_the_persons_servers_in_either_direction() {
+    // Findings 3, 4, 5, 6, 16: no conversion of anyone else's entry.
     let root = tempfile::tempdir().unwrap();
-    let v2 = ProviderFile::new(Provider::OpenCodeV2, root.path().join("opencode.jsonc"));
-    let original = "{ // keep me\n model: 'x',\n mcp: {\n  spacesheep: {type:'remote', url:'https://s.example/mcp', enabled:false},\n  tools: {type:'local', command:['t'], enabled:true, timeout: 9000},\n }\n}";
-    fs::write(&v2.path, original).unwrap();
+    let path = root.path().join("opencode.jsonc");
+    fs::write(&path, OPENCODE_MIXED).unwrap();
+    let (top_before, _) = opencode_person_servers(OPENCODE_MIXED);
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
     v2.install(&hosted()).unwrap();
-    let written = fs::read_to_string(&v2.path).unwrap();
-    assert!(written.contains("keep me"), "comments outside mcp survive");
-    let root_value: Value = json5::from_str(&written).unwrap();
-    let mcp = root_value["mcp"].as_object().unwrap();
-    assert_eq!(mcp.keys().collect::<Vec<_>>(), ["servers"], "nothing OpenCode 2 refuses stays in mcp");
-    let servers = &root_value["mcp"]["servers"];
-    assert_eq!(servers["spacesheep"]["disabled"], true);
-    assert!(servers["spacesheep"].get("enabled").is_none());
-    assert_eq!(servers["tools"]["disabled"], false);
-    assert_eq!(servers["tools"]["timeout"], json!({"execution": 9000}));
-    assert_eq!(servers[NAME]["type"], "remote");
     assert!(v2.inspect(Some(&hosted())).unwrap().configured);
-    // The first migration is kept beside the file.
-    let backup = root.path().join("opencode.jsonc.relay-desktop-backup");
-    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("keep top"));
+    let (top, nested) = opencode_person_servers(&written);
+    assert_eq!(top, top_before, "OpenCode 1 servers stay as written");
+    assert_eq!(
+        nested,
+        Some(json!({})),
+        "only Agent Relay's entry is under mcp.servers"
+    );
+    let value: Value = json5::from_str(&written).unwrap();
+    assert_eq!(value["mcp"]["servers"][NAME]["type"], "remote");
+    // And back to OpenCode 1: Agent Relay's OpenCode 2 entry leaves
+    // mcp.servers, the emptied container goes, the person's are untouched.
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone());
+    v1.install(&hosted()).unwrap();
+    assert!(v1.inspect(Some(&hosted())).unwrap().configured);
+    let written = fs::read_to_string(&path).unwrap();
+    let (top, nested) = opencode_person_servers(&written);
+    assert_eq!(top, top_before);
+    assert_eq!(nested, None);
+    // A person's OpenCode 2 servers stay under mcp.servers for OpenCode 1
+    // (which reads them there too), with OpenCode 2's words and defaults.
+    let v2_text = r#"{"mcp":{"timeout":{"startup":1000},"servers":{"t":{"type":"local","command":["t"],"disabled":false,"timeout":{"catalog":4000},"cwd":"/tmp","codemode":true},"o":{"type":"remote","url":"https://o.example/mcp","oauth":{"client_id":"c","auth_server_metadata_url":"https://o.example/m"}}}}}"#;
+    fs::write(&path, v2_text).unwrap();
+    v1.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let before: Value = serde_json::from_str(v2_text).unwrap();
+    assert_eq!(value["mcp"]["servers"], before["mcp"]["servers"]);
+    assert_eq!(value["mcp"]["timeout"], before["mcp"]["timeout"]);
+    assert_eq!(value["mcp"][NAME]["enabled"], true);
+    assert!(v1.inspect(Some(&hosted())).unwrap().configured);
+}
+
+#[test]
+fn opencode_2_repair_replaces_the_installed_opencode_1_helper_and_removal_removes_it() {
+    // Finding 1 (BLOCKER): the app's own OpenCode 1 helper directly under
+    // `mcp` is recognized as Agent Relay's by the OpenCode 2 adapter.
+    let root = tempfile::tempdir().unwrap();
+    let transport = opencode_transport(root.path());
+    let mut config = hosted();
+    config.opencode_stdio = Some(transport.clone());
+    let path = root.path().join("opencode.json");
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone())
+        .with_copilot_helper(transport.command.clone());
+    fs::write(
+        &path,
+        r#"{"mcp":{"other":{"type":"local","command":["o"]}}}"#,
+    )
+    .unwrap();
+    v1.install(&config).unwrap();
+    assert!(v1.inspect(Some(&config)).unwrap().configured);
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone())
+        .with_copilot_helper(transport.command.clone());
+    // Before repair the leftover helper counts as present, not configured.
+    let before = v2.inspect(Some(&config)).unwrap();
+    assert!(before.present && !before.configured);
+    v2.install(&config).unwrap();
+    assert!(v2.inspect(Some(&config)).unwrap().configured);
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        value["mcp"].get(NAME).is_none(),
+        "the OpenCode 1 helper is gone"
+    );
+    assert_eq!(value["mcp"]["servers"][NAME]["type"], "remote");
+    assert_eq!(
+        value["mcp"]["other"],
+        json!({"type":"local","command":["o"]})
+    );
+    // Removal takes Agent Relay out of both places, and reports truthfully.
+    fs::write(
+        &path,
+        serde_json::to_string(&json!({"mcp":{NAME: config.entry(Provider::OpenCodeV1),
+            "servers":{NAME: config.entry(Provider::OpenCodeV2)}}}))
+        .unwrap(),
+    )
+    .unwrap();
+    v2.remove(Some(&config.endpoint)).unwrap();
+    assert!(!v2.inspect(None).unwrap().present);
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(value["mcp"].get(NAME).is_none());
+    assert!(value["mcp"]["servers"].get(NAME).is_none());
+    // An unreleased build's OpenCode 2 wording of the helper is also ours.
+    let mut worded = config.entry(Provider::OpenCodeV1);
+    worded.as_object_mut().unwrap().remove("enabled");
+    worded["disabled"] = json!(false);
+    worded["timeout"] = json!({"execution": copilot::OPENCODE_TIMEOUT_MS});
+    assert!(copilot::managed_opencode_stdio(
+        &worded,
+        None,
+        Some(&transport.command)
+    ));
+}
+
+#[test]
+fn opencode_servers_named_timeout_or_servers_are_servers() {
+    // Finding 2: decided by shape, not by name, in both adapters.
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.json");
+    let text = r#"{"mcp":{"timeout":{"type":"local","command":["t"]},"servers":{"type":"remote","url":"https://s.example/mcp"}}}"#;
+    fs::write(&path, text).unwrap();
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone());
+    let servers = v1.servers(text).unwrap();
+    assert!(servers.contains_key("timeout") && servers.contains_key("servers"));
+    v1.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        value["mcp"]["timeout"],
+        json!({"type":"local","command":["t"]})
+    );
+    assert_eq!(
+        value["mcp"]["servers"],
+        json!({"type":"remote","url":"https://s.example/mcp"})
+    );
+    assert!(!opencode_2_layout(text));
+    // OpenCode 2 cannot add its list over a server named `servers`.
+    fs::write(&path, text).unwrap();
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
+    assert!(v2.install(&hosted()).unwrap_err().contains("named servers"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    // OpenCode 2's `timeout` defaults are not a server for OpenCode 1.
+    let defaults = r#"{"mcp":{"timeout":{"execution":7000}}}"#;
+    fs::write(&path, defaults).unwrap();
+    assert!(v1.servers(defaults).unwrap().is_empty());
+    v1.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(value["mcp"]["timeout"], json!({"execution":7000}));
+}
+
+#[test]
+fn opencode_files_without_agent_relay_are_left_byte_for_byte() {
+    // Findings 7-11: no migration, so no backup and no edit of a file with
+    // no Agent Relay entry.
+    let root = tempfile::tempdir().unwrap();
+    for (provider, name) in [
+        (Provider::OpenCodeV1, "a.jsonc"),
+        (Provider::OpenCodeV2, "b.jsonc"),
+    ] {
+        let path = root.path().join(name);
+        fs::write(&path, OPENCODE_MIXED).unwrap();
+        ProviderFile::new(provider, path.clone())
+            .remove(None)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), OPENCODE_MIXED);
+        ProviderFile::new(provider, path.clone())
+            .install(&hosted())
+            .unwrap();
+    }
+    let leftovers: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains("backup"))
+        .collect();
+    assert!(leftovers.is_empty(), "no backup files: {leftovers:?}");
+}
+
+#[test]
+fn opencode_inspection_judges_where_agent_relay_actually_is() {
+    // Finding 12: an entry left in the other version's place is present but
+    // not configured; a skipped write is reported.
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.json");
+    let text = serde_json::to_string(
+        &json!({"mcp":{"servers":{NAME: hosted().entry(Provider::OpenCodeV2)}}}),
+    )
+    .unwrap();
+    fs::write(&path, &text).unwrap();
+    private_fs::set_mode(&path, 0o600).unwrap();
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone());
+    let inspection = v1.inspect(Some(&hosted())).unwrap();
+    assert!(inspection.present && !inspection.configured);
+    assert!(!files::update_checked(&path, |_| None).unwrap());
+    assert!(
+        !files::update_checked(&path, |current| (current == "stale").then(String::new)).unwrap()
+    );
+    assert!(files::update_checked(&path, |current| Some(current.to_string())).unwrap());
+}
+
+#[test]
+fn opencode_layout_without_a_version_sees_opencode_2_defaults() {
+    // Finding 13.
+    assert!(opencode_2_layout(
+        r#"{"mcp":{"timeout":{"execution":7000}}}"#
+    ));
+    assert!(opencode_2_layout(r#"{"mcp":{"servers":{}}}"#));
+    assert!(!opencode_2_layout(
+        r#"{"mcp":{"a":{"type":"local","command":["a"]}}}"#
+    ));
+    assert!(!opencode_2_layout("{}"));
+}
+
+#[test]
+fn other_providers_ignore_an_unrelated_top_level_mcp() {
+    // Finding 14.
+    let root = tempfile::tempdir().unwrap();
+    for provider in [Provider::Cursor, Provider::Droid] {
+        let path = root.path().join(format!("{provider:?}.json"));
+        fs::write(&path, r#"{"mcp": null, "mcpServers": {}}"#).unwrap();
+        let file = ProviderFile::new(provider, path.clone());
+        file.install(&hosted()).unwrap();
+        assert!(file.inspect(Some(&hosted())).unwrap().configured);
+        let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["mcp"], Value::Null);
     }
 }
 
 #[test]
-fn opencode_1_moves_a_2_config_back_instead_of_refusing_it() {
+fn opencode_2_keeps_comments_outside_its_servers_list() {
+    // Finding 15: only `mcp.servers` is rewritten when only it changes.
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("opencode.jsonc");
-    let original = "{ mcp: { timeout: {startup: 1000},\n servers: {\n  spacesheep: {type:'remote', url:'https://s.example/mcp', disabled:true, pool:true},\n  tools: {type:'local', command:['t'], disabled:false, timeout:{execution: 9000}},\n }}}";
-    fs::write(&path, original).unwrap();
-    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone());
-    // Reading no longer fails on the other schema.
-    let servers = v1.servers(original).unwrap();
-    assert_eq!(servers["spacesheep"]["enabled"], false);
-    v1.install(&hosted()).unwrap();
-    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let mcp = value["mcp"].as_object().unwrap();
-    assert!(mcp.get("servers").is_none() && mcp.get("timeout").is_none());
-    assert_eq!(mcp["spacesheep"], json!({"type":"remote","url":"https://s.example/mcp","enabled":false}));
-    assert_eq!(mcp["tools"], json!({"type":"local","command":["t"],"enabled":true,"timeout":9000}));
-    assert_eq!(mcp[NAME]["enabled"], true);
-    assert!(v1.inspect(Some(&hosted())).unwrap().configured);
-    // Going forward again restores OpenCode 2's form, and the backup is
-    // still the oldest state.
-    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
-    v2.install(&hosted()).unwrap();
-    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(value["mcp"]["servers"]["tools"]["timeout"], json!({"execution": 9000}));
-    assert_eq!(value["mcp"]["servers"]["spacesheep"]["disabled"], true);
-    assert_eq!(
-        fs::read_to_string(root.path().join("opencode.jsonc.relay-desktop-backup")).unwrap(),
-        original
-    );
+    let text = "{\n mcp: {\n  // keep beside servers\n  timeout: {execution: 7000}, // keep after timeout\n  servers: {},\n },\n}";
+    fs::write(&path, text).unwrap();
+    ProviderFile::new(Provider::OpenCodeV2, path.clone())
+        .install(&hosted())
+        .unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("keep beside servers") && written.contains("keep after timeout"));
 }
 
 #[test]
-fn an_opencode_name_in_both_schemas_keeps_the_target_schemas_entry() {
+fn a_foreign_agent_relay_server_in_either_opencode_place_blocks_installation() {
+    // Finding 16: the two versions resolve a name in both places oppositely.
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("opencode.json");
-    fs::write(
-        &path,
-        r#"{"mcp":{"dup":{"type":"local","command":["old"],"enabled":true},"servers":{"dup":{"type":"local","command":["new"],"disabled":false}}}}"#,
-    )
-    .unwrap();
-    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
-    v2.install(&hosted()).unwrap();
-    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(value["mcp"]["servers"]["dup"]["command"], json!(["new"]));
-    assert!(value["mcp"].get("dup").is_none());
+    let foreign = json!({"type":"local","command":["someone-else"]});
+    for (provider, text) in [
+        (
+            Provider::OpenCodeV1,
+            json!({"mcp":{"servers":{NAME: foreign.clone()}}}),
+        ),
+        (Provider::OpenCodeV2, json!({"mcp":{NAME: foreign.clone()}})),
+    ] {
+        let text = serde_json::to_string(&text).unwrap();
+        fs::write(&path, &text).unwrap();
+        let error = ProviderFile::new(provider, path.clone())
+            .install(&hosted())
+            .unwrap_err();
+        assert!(error.contains("different server"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        // Removal never touches it either.
+        ProviderFile::new(provider, path.clone())
+            .remove(None)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
 }
 
 #[test]
-fn an_opencode_config_already_in_its_schema_is_not_backed_up() {
+fn a_duplicated_opencode_container_fails_closed() {
+    // Finding 18.
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("opencode.json");
-    fs::write(&path, r#"{"mcp":{"servers":{}}}"#).unwrap();
-    ProviderFile::new(Provider::OpenCodeV2, path.clone()).install(&hosted()).unwrap();
-    assert!(!root.path().join("opencode.json.relay-desktop-backup").exists());
+    for text in [
+        r#"{"mcp":{"servers":{"a":{"type":"local","command":["1"]}},"servers":{"b":{"type":"local","command":["2"]}}}}"#,
+        r#"{"mcp":{},"mcp":{}}"#,
+    ] {
+        fs::write(&path, text).unwrap();
+        for provider in [Provider::OpenCodeV1, Provider::OpenCodeV2] {
+            let file = ProviderFile::new(provider, path.clone());
+            assert!(file.install(&hosted()).is_err());
+            assert!(file.inspect(None).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
 }
 
 #[test]
@@ -712,10 +948,17 @@ fn only_the_exact_opencode_helper_entry_is_agent_relays() {
     other["command"][0] = json!("/usr/local/bin/someone-else");
     assert!(!copilot::managed_opencode_stdio(&other, None, helper));
     let mut flag = entry.clone();
-    flag["command"].as_array_mut().unwrap().push(json!("--token"));
+    flag["command"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("--token"));
     assert!(!copilot::managed_opencode_stdio(&flag, None, helper));
     let mut cursor = entry.clone();
     cursor["command"][1] = json!("cursor-mcp");
     assert!(!copilot::managed_opencode_stdio(&cursor, None, helper));
-    assert!(!copilot::managed_opencode_stdio(&entry, Some("https://elsewhere.example/cloud/api/v1/mcp/shared-sessions"), helper));
+    assert!(!copilot::managed_opencode_stdio(
+        &entry,
+        Some("https://elsewhere.example/cloud/api/v1/mcp/shared-sessions"),
+        helper
+    ));
 }

@@ -2,6 +2,14 @@ use super::*;
 use std::io::{self, Write};
 
 pub(super) fn update(path: &Path, render: impl FnOnce(&str) -> Option<String>) -> io::Result<()> {
+    update_inner(path, render, &mut false)
+}
+
+fn update_inner(
+    path: &Path,
+    render: impl FnOnce(&str) -> Option<String>,
+    written: &mut bool,
+) -> io::Result<()> {
     let original = match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.is_file()
@@ -32,5 +40,27 @@ pub(super) fn update(path: &Path, render: impl FnOnce(&str) -> Option<String>) -
         return Ok(());
     }
     temporary.persist(path).map_err(|error| error.error)?;
+    *written = true;
     Ok(())
+}
+
+/// [`update`], saying whether the replacement was written: `false` when the
+/// file is not a private file of this user, `render` declined, or the file
+/// changed before the replacement could take its place.
+pub(super) fn update_checked(
+    path: &Path,
+    render: impl FnOnce(&str) -> Option<String>,
+) -> io::Result<bool> {
+    let mut rendered = false;
+    let mut written = false;
+    update_inner(
+        path,
+        |text| {
+            let replacement = render(text);
+            rendered = replacement.is_some();
+            replacement
+        },
+        &mut written,
+    )?;
+    Ok(rendered && written)
 }

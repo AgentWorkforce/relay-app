@@ -114,11 +114,15 @@ pub(super) fn managed_opencode_stdio(
     let Some(object) = entry.as_object() else {
         return false;
     };
-    if object.len() != 4
-        || entry["type"] != "local"
-        || entry["enabled"] != true
-        || !entry["timeout"].is_u64()
-    {
+    // Also the same entry in OpenCode 2's words (`disabled: false` and a
+    // `timeout` of `{"execution": …}`), as an unreleased build of this repair
+    // could leave it, so removal and repair still take it out.
+    let v1_words = entry["enabled"] == true && entry["timeout"].is_u64();
+    let v2_words = entry["disabled"] == false
+        && entry["timeout"]
+            .as_object()
+            .is_some_and(|t| t.len() == 1 && t.get("execution").is_some_and(Value::is_u64));
+    if object.len() != 4 || entry["type"] != "local" || !(v1_words || v2_words) {
         return false;
     }
     let Some(command) = entry["command"]

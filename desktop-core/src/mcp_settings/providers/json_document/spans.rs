@@ -42,6 +42,25 @@ pub(super) fn replace(source: &str, path: &[&str], value: &Value) -> Result<Stri
     ))
 }
 
+/// Fail when any key along `path` appears twice in its object, so a
+/// duplicated container is never read or edited as just one of its copies.
+pub(super) fn unique(source: &str, path: &[&str]) -> Result<()> {
+    let Some((key, rest)) = path.split_first() else {
+        return Ok(());
+    };
+    let fields = fields(source)?;
+    let matches: Vec<_> = fields.iter().filter(|(name, _, _)| name == key).collect();
+    if matches.len() > 1 {
+        return Err("Duplicate MCP configuration keys".into());
+    }
+    match matches.first() {
+        Some((_, start, end)) if !rest.is_empty() && source[*start..*end].starts_with('{') => {
+            unique(&source[*start..*end], rest)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn fields(source: &str) -> Result<Vec<(String, usize, usize)>> {
     let bytes = source.as_bytes();
     let mut cursor = skip(bytes, 0)?;
