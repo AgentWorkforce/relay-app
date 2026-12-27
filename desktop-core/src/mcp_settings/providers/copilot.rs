@@ -114,14 +114,14 @@ pub(super) fn managed_opencode_stdio(
     let Some(object) = entry.as_object() else {
         return false;
     };
-    // Also the same entry in OpenCode 2's words (`disabled: false` and a
-    // `timeout` of `{"execution": …}`), as an unreleased build of this repair
+    // Only the timeout Agent Relay has ever written (since d55dc05f) is
+    // its own: an entry with any other timeout was written by a person.
+    // Also the same entry in OpenCode 2's words (`disabled: false` and
+    // `timeout: {"execution": …}`), as an unreleased build of this repair
     // could leave it, so removal and repair still take it out.
-    let v1_words = entry["enabled"] == true && entry["timeout"].is_u64();
+    let v1_words = entry["enabled"] == true && entry["timeout"] == OPENCODE_TIMEOUT_MS;
     let v2_words = entry["disabled"] == false
-        && entry["timeout"]
-            .as_object()
-            .is_some_and(|t| t.len() == 1 && t.get("execution").is_some_and(Value::is_u64));
+        && entry["timeout"] == serde_json::json!({ "execution": OPENCODE_TIMEOUT_MS });
     if object.len() != 4 || entry["type"] != "local" || !(v1_words || v2_words) {
         return false;
     }

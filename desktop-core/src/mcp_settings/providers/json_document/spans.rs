@@ -78,9 +78,11 @@ fn fields(source: &str) -> Result<Vec<(String, usize, usize)>> {
         if matches!(bytes.get(cursor), Some(b'\'' | b'"')) {
             cursor = string_end(bytes, cursor)?;
         } else {
+            // An unquoted JSON5 key ends at whitespace, its colon, or a
+            // comment before the colon (`servers/* note */: {}`).
             while bytes
                 .get(cursor)
-                .is_some_and(|b| !b.is_ascii_whitespace() && *b != b':')
+                .is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b':' | b'/'))
             {
                 cursor += 1;
             }

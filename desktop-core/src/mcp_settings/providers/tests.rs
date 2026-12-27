@@ -962,3 +962,93 @@ fn only_the_exact_opencode_helper_entry_is_agent_relays() {
         helper
     ));
 }
+
+#[test]
+fn only_the_helper_timeout_agent_relay_ships_is_agent_relays() {
+    // A hand-written copy of the helper with another timeout is a person's,
+    // in either OpenCode's words.
+    let root = tempfile::tempdir().unwrap();
+    let transport = opencode_transport(root.path());
+    let mut config = hosted();
+    config.opencode_stdio = Some(transport.clone());
+    let helper = Some(transport.command.as_path());
+    let shipped = config.entry(Provider::OpenCodeV1);
+    assert!(copilot::managed_opencode_stdio(&shipped, None, helper));
+    let mut longer = shipped.clone();
+    longer["timeout"] = json!(120_000);
+    assert!(!copilot::managed_opencode_stdio(&longer, None, helper));
+    let mut worded = shipped.clone();
+    worded.as_object_mut().unwrap().remove("enabled");
+    worded["disabled"] = json!(false);
+    worded["timeout"] = json!({"execution": copilot::OPENCODE_TIMEOUT_MS});
+    assert!(copilot::managed_opencode_stdio(&worded, None, helper));
+    worded["timeout"] = json!({"execution": 120_000});
+    assert!(!copilot::managed_opencode_stdio(&worded, None, helper));
+    // Such an entry blocks installation and survives removal.
+    let path = root.path().join("opencode.json");
+    let text = serde_json::to_string(&json!({"mcp":{NAME: longer}})).unwrap();
+    for provider in [Provider::OpenCodeV1, Provider::OpenCodeV2] {
+        fs::write(&path, &text).unwrap();
+        let file = ProviderFile::new(provider, path.clone())
+            .with_copilot_helper(transport.command.clone());
+        assert!(file.install(&config).is_err());
+        file.remove(Some(&config.endpoint)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+}
+
+#[test]
+fn inspection_reports_a_foreign_agent_relay_name_in_the_other_opencode_place() {
+    // Inspection agrees with repair, which refuses this file.
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.json");
+    let foreign = json!({"type":"local","command":["someone-else"]});
+    for (provider, value) in [
+        (
+            Provider::OpenCodeV2,
+            json!({"mcp":{NAME: foreign.clone(), "servers":{NAME: hosted().entry(Provider::OpenCodeV2)}}}),
+        ),
+        (
+            Provider::OpenCodeV1,
+            json!({"mcp":{NAME: hosted().entry(Provider::OpenCodeV1), "servers":{NAME: foreign.clone()}}}),
+        ),
+    ] {
+        fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+        private_fs::set_mode(&path, 0o600).unwrap();
+        let file = ProviderFile::new(provider, path.clone());
+        let inspection = file.inspect(Some(&hosted())).unwrap();
+        assert!(inspection.present && !inspection.configured, "{provider:?}");
+        assert!(file
+            .install(&hosted())
+            .unwrap_err()
+            .contains("different server"));
+    }
+}
+
+#[test]
+fn a_comment_between_an_unquoted_opencode_key_and_its_colon_is_valid() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.jsonc");
+    for provider in [Provider::OpenCodeV1, Provider::OpenCodeV2] {
+        fs::write(
+            &path,
+            "{mcp/* a */: {servers/* note */: {}, other // why\n: {type:'local', command:['o']}}}",
+        )
+        .unwrap();
+        let file = ProviderFile::new(provider, path.clone());
+        file.inspect(None).unwrap();
+        file.install(&hosted()).unwrap();
+        assert!(
+            file.inspect(Some(&hosted())).unwrap().configured,
+            "{provider:?}"
+        );
+        file.remove(None).unwrap();
+        let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["mcp"]["other"]["command"], json!(["o"]));
+    }
+    // Duplicates are still found through such comments.
+    fs::write(&path, "{mcp: {servers/* a */: {}, servers/* b */: {}}}").unwrap();
+    assert!(ProviderFile::new(Provider::OpenCodeV2, path.clone())
+        .inspect(None)
+        .is_err());
+}
