@@ -93,30 +93,8 @@ const OWNER: &str = "agent-relay-desktop";
 
 impl HostedConfig {
     fn entry(&self, provider: Provider) -> Value {
-        if provider == Provider::Cursor {
-            if let Some(stdio) = &self.cursor_stdio {
-                return json!({"command":stdio.command,"args":stdio.args});
-            }
-        }
-        if provider == Provider::Antigravity {
-            if let Some(stdio) = &self.antigravity_stdio {
-                return json!({"command":stdio.command,"args":stdio.args,
-                    "tools":{"join_relay":{"eager":true}}});
-            }
-        }
-        if provider == Provider::OpenCodeV1 {
-            if let Some(stdio) = &self.opencode_stdio {
-                let mut command = vec![json!(stdio.command)];
-                command.extend(stdio.args.iter().map(|arg| json!(arg)));
-                return json!({"type":"local","command":command,"enabled":true,
-                    "timeout":copilot::OPENCODE_TIMEOUT_MS});
-            }
-        }
-        if provider == Provider::CopilotHarness {
-            if let Some(stdio) = &self.copilot_stdio {
-                return json!({"type":"stdio","command":stdio.command,"args":stdio.args,
-                    "tools":["*"],"timeout":copilot::TIMEOUT_MS,"agentRelayManagedBy":OWNER});
-            }
+        if let Some(entry) = self.stdio_entry(provider) {
+            return entry;
         }
         let mut entry = json!({"url":self.endpoint,"headers":self.headers});
         entry["headers"][OWNER_HEADER] = json!(OWNER);
@@ -166,6 +144,32 @@ impl HostedConfig {
             }
         }
         entry
+    }
+
+    /// The app-owned stdio helper entry `provider` runs instead of the
+    /// remote one, when the app supplies one for it.
+    fn stdio_entry(&self, provider: Provider) -> Option<Value> {
+        match provider {
+            Provider::Cursor => self
+                .cursor_stdio
+                .as_ref()
+                .map(|stdio| json!({"command":stdio.command,"args":stdio.args})),
+            Provider::Antigravity => self.antigravity_stdio.as_ref().map(|stdio| {
+                json!({"command":stdio.command,"args":stdio.args,
+                    "tools":{"join_relay":{"eager":true}}})
+            }),
+            Provider::OpenCodeV1 => self.opencode_stdio.as_ref().map(|stdio| {
+                let mut command = vec![json!(stdio.command)];
+                command.extend(stdio.args.iter().map(|arg| json!(arg)));
+                json!({"type":"local","command":command,"enabled":true,
+                    "timeout":copilot::OPENCODE_TIMEOUT_MS})
+            }),
+            Provider::CopilotHarness => self.copilot_stdio.as_ref().map(|stdio| {
+                json!({"type":"stdio","command":stdio.command,"args":stdio.args,
+                    "tools":["*"],"timeout":copilot::TIMEOUT_MS,"agentRelayManagedBy":OWNER})
+            }),
+            _ => None,
+        }
     }
 
     fn valid(&self) -> bool {

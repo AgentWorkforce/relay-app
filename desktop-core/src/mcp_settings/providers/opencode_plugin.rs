@@ -117,15 +117,22 @@ mod tests {
 
     #[test]
     fn the_plugin_names_the_probe_and_ticket_command_as_json_literals() {
-        let text = rendered(&stdio(
-            "/Applications/Agent Relay.app/Contents/Helpers/Agent \"Relay\" Helper",
-        ))
-        .unwrap();
+        // An absolute path on every platform: `/Applications/…` is not one
+        // on Windows, where `rendered` refuses it.
+        #[cfg(windows)]
+        let (probe, literal) = (
+            r#"C:\Program Files\Agent Relay\Agent "Relay" Helper.exe"#,
+            r#"const PROBE = "C:\\Program Files\\Agent Relay\\Agent \"Relay\" Helper.exe";"#,
+        );
+        #[cfg(not(windows))]
+        let (probe, literal) = (
+            r#"/Applications/Agent Relay.app/Contents/Helpers/Agent "Relay" Helper"#,
+            r#"const PROBE = "/Applications/Agent Relay.app/Contents/Helpers/Agent \"Relay\" Helper";"#,
+        );
+        let text = rendered(&stdio(probe)).unwrap();
         assert!(text.starts_with(MARKER));
         assert!(!text.contains("__PROBE__") && !text.contains("__ARGS__"));
-        assert!(text.contains(
-            r#"const PROBE = "/Applications/Agent Relay.app/Contents/Helpers/Agent \"Relay\" Helper";"#
-        ));
+        assert!(text.contains(literal), "{text}");
         assert!(text.contains(r#"const ARGS = ["opencode-mcp-ticket","--site","https://agentrelay.example","--workspace","w","--account","a"];"#));
         assert!(rendered(&stdio("relative/probe")).is_err());
     }
