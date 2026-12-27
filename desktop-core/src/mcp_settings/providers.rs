@@ -264,8 +264,13 @@ impl ProviderFile {
         let helper = self.helper_for(hosted);
         // Agent Relay's entries left where the other OpenCode version keeps
         // servers: they count as present, and as not yet configured.
-        let elsewhere = self
-            .elsewhere(&original)?
+        // A different server under Agent Relay's name there blocks repair
+        // (see `json_document`), so it is a conflict here too.
+        let others = self.elsewhere(&original)?;
+        let conflict = others
+            .get(self.provider.server_name())
+            .is_some_and(|entry| !managed_for(self.provider, entry, endpoint, helper));
+        let elsewhere = others
             .values()
             .any(|entry| managed_for(self.provider, entry, endpoint, helper));
         let present = elsewhere
@@ -279,6 +284,7 @@ impl ProviderFile {
         let configured = private
             && schema_ready
             && !elsewhere
+            && !conflict
             && (self.provider != Provider::Copilot || !servers.contains_key(COPILOT_MCP_SERVER))
             && hosted.is_some_and(|h| {
                 servers
