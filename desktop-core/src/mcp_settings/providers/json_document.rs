@@ -250,11 +250,50 @@ fn render_opencode(
     } else {
         original.to_string()
     };
+    let servers = opencode_servers(&source, &value)?;
+    let Some(edit) = place_opencode_entry(provider, servers, hosted, endpoint, helper)? else {
+        return Ok(original.to_string());
+    };
+    let (path, out) = edit.replacement(&value);
+    let mut expected = value;
+    set(&mut expected, path, out.clone())?;
+    let result = spans::replace(&source, path, &out)?;
+    if parse(&result)? != expected {
+        return Err("Could not safely edit provider JSON configuration".into());
+    }
+    if expected == parse(original)? {
+        return Ok(original.to_string());
+    }
+    Ok(result)
+}
+
+/// OpenCode's servers after Agent Relay's entry was placed (or removed), with
+/// what the `servers` container held before.
+struct OpenCodeEdit {
+    mcp: Map<String, Value>,
+    top: Map<String, Value>,
+    nested: Map<String, Value>,
+    before_nested: Map<String, Value>,
+    had_nested: bool,
+    v2: bool,
+    top_changed: bool,
+}
+
+/// Put Agent Relay's entry where `provider`'s schema reads it (`mcp.servers`
+/// for OpenCode 2, `mcp` for OpenCode 1) and drop Agent Relay's managed entries
+/// from the other place. `None` when nothing changed.
+fn place_opencode_entry(
+    provider: Provider,
+    servers: OpenCodeServers,
+    hosted: Option<&HostedConfig>,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+) -> Result<Option<OpenCodeEdit>> {
     let OpenCodeServers {
         mcp,
         mut top,
         nested,
-    } = opencode_servers(&source, &value)?;
+    } = servers;
     let had_nested = nested.is_some();
     let mut nested = nested.unwrap_or_default();
     let (before_top, before_nested) = (top.clone(), nested.clone());
@@ -278,56 +317,67 @@ fn render_opencode(
     elsewhere.retain(|_, entry| !managed_for(provider, entry, endpoint, helper));
     update_servers(target, hosted, endpoint, provider, helper)?;
     let top_changed = top != before_top;
-    let nested_changed = nested != before_nested;
-    if !top_changed && !nested_changed {
-        return Ok(original.to_string());
+    if !top_changed && nested == before_nested {
+        return Ok(None);
     }
-    let mut expected = value.clone();
-    let result = if top_changed
-        || !value.get("mcp").is_some_and(Value::is_object)
-        || (!v2 && nested.is_empty())
-    {
-        // Rebuild `mcp`: OpenCode 2's structure is kept as it was (with
-        // `servers` updated), every other server is kept as written, and a
-        // `servers` container that only held Agent Relay's entries is
-        // dropped for OpenCode 1.
+    Ok(Some(OpenCodeEdit {
+        mcp,
+        top,
+        nested,
+        before_nested,
+        had_nested,
+        v2,
+        top_changed,
+    }))
+}
+
+impl OpenCodeEdit {
+    /// The path to rewrite and its new value: only `mcp.servers` when nothing
+    /// else changed and the container stays, otherwise the whole `mcp` object.
+    fn replacement(&self, value: &Value) -> (&'static [&'static str], Value) {
+        if self.top_changed
+            || !value.get("mcp").is_some_and(Value::is_object)
+            || (!self.v2 && self.nested.is_empty())
+        {
+            (&["mcp"], Value::Object(self.rebuilt_mcp()))
+        } else {
+            (&["mcp", "servers"], Value::Object(self.nested.clone()))
+        }
+    }
+
+    /// Rebuild `mcp`: OpenCode 2's structure is kept as it was (with `servers`
+    /// updated), every other server is kept as written, and a `servers`
+    /// container that only held Agent Relay's entries is dropped for OpenCode 1.
+    fn rebuilt_mcp(&self) -> Map<String, Value> {
         let mut out = Map::new();
-        for (key, entry) in &mcp {
-            if opencode_structural(key, entry) {
-                if key == "servers" {
-                    if !(nested.is_empty() && !before_nested.is_empty() && !v2) {
-                        out.insert(key.clone(), Value::Object(nested.clone()));
-                    }
-                } else {
-                    out.insert(key.clone(), entry.clone());
-                }
-            } else if let Some(entry) = top.get(key) {
-                out.insert(key.clone(), entry.clone());
+        for (key, entry) in &self.mcp {
+            if let Some(kept) = self.kept_entry(key, entry) {
+                out.insert(key.clone(), kept);
             }
         }
-        for (key, entry) in &top {
+        for (key, entry) in &self.top {
             if !out.contains_key(key) {
                 out.insert(key.clone(), entry.clone());
             }
         }
-        if !had_nested && !nested.is_empty() {
-            out.insert("servers".into(), Value::Object(nested.clone()));
+        if !self.had_nested && !self.nested.is_empty() {
+            out.insert("servers".into(), Value::Object(self.nested.clone()));
         }
-        let out = Value::Object(out);
-        set(&mut expected, &["mcp"], out.clone())?;
-        spans::replace(&source, &["mcp"], &out)?
-    } else {
-        let out = Value::Object(nested.clone());
-        set(&mut expected, &["mcp", "servers"], out.clone())?;
-        spans::replace(&source, &["mcp", "servers"], &out)?
-    };
-    if parse(&result)? != expected {
-        return Err("Could not safely edit provider JSON configuration".into());
+        out
     }
-    if expected == parse(original)? {
-        return Ok(original.to_string());
+
+    /// What an existing `mcp` key becomes in the rebuilt object, or `None` to
+    /// drop it.
+    fn kept_entry(&self, key: &str, entry: &Value) -> Option<Value> {
+        if !opencode_structural(key, entry) {
+            return self.top.get(key).cloned();
+        }
+        if key != "servers" {
+            return Some(entry.clone());
+        }
+        let emptied_for_v1 = !self.v2 && self.nested.is_empty() && !self.before_nested.is_empty();
+        (!emptied_for_v1).then(|| Value::Object(self.nested.clone()))
     }
-    Ok(result)
 }
 
 /// Remove this attempt's exact owned entries, restore prior owned entries only
