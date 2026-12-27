@@ -18,6 +18,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: a Codex chat taken off the relay while it runs stays off.** Agent Relay no longer puts it back on by itself at its next check, or after a restart, so another session can take its name. You can add it back by hand. Otherwise it can rejoin after new activity at least five minutes after removal, or when the retirement mark expires after 30 days. When two chats claim the same name, Desktop keeps their original identities and uses Core’s ordering to decide which automatic alias to sync.
 
+- **macOS: a site build copied over Agent Relay keeps its own data, and takes over only when it is signed by Agent Relay.** When a site build replaces Agent Relay's app in place, it now carries Agent Relay's data over only while the site build has no data of its own; if it has, both stay as they are and nothing is moved, where before the site build's data was moved aside. The site build never stops its own background service. It replaces Agent Relay, or finishes a takeover an earlier launch left unfinished, only when the site build itself is signed by Agent Relay; an unsigned or altered copy changes nothing.
+
 ## v2026.12.26
 
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.
