@@ -4531,13 +4531,31 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     const IDLE: &str = "Waiting for validated priority-one advisories.";
     const LEGACY: &str = "Your workspace does not provide urgent alerts yet.";
     let case = Case::with(runtime, |core| {
+        // A display report updates the Core's status. Keep later status reads
+        // consistent with that report while the app's startup calls overlap.
+        let reported = Arc::new(AtomicUsize::new(0));
+        let status_reported = reported.clone();
         core.answer(
             "coordination_advisories.status",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": IDLE}),
+            Answer::with(move |_| {
+                let notification_status = if status_reported.load(Ordering::SeqCst) == 0 {
+                    IDLE
+                } else {
+                    LEGACY
+                };
+                async move {
+                    Ok(json!({"enabled": true, "notifications_enabled": true, "notification_status": notification_status}))
+                }
+            }),
         );
         core.answer(
             "coordination_advisories.notifications.display",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": LEGACY}),
+            Answer::with(move |_| {
+                reported.store(1, Ordering::SeqCst);
+                async {
+                    Ok(json!({"enabled": true, "notifications_enabled": true, "notification_status": LEGACY}))
+                }
+            }),
         );
     });
     case.sign_in();
