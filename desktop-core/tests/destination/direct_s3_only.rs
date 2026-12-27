@@ -583,3 +583,99 @@ fn an_isolation_cut_short_by_the_404_keeps_its_progress() {
         },
     );
 }
+
+/// Saved progress that is only an isolation frontier (nothing accepted or
+/// rejected yet) sends the whole batch as a remainder object under its
+/// child batch. While its admission is still pending, later passes ask
+/// about that object: they neither forget it nor store another, even
+/// though each grant would name a newer witness.
+#[test]
+fn a_frontier_only_remainder_is_asked_about_until_admitted_never_stored_again() {
+    isolated(
+        "direct_s3::direct_only::a_frontier_only_remainder_is_asked_about_until_admitted_never_stored_again",
+        |home| {
+            let (_directory, path, conn, job_id) = queue();
+            let fake = direct_only(
+                Box::new(|base, at, _| match at {
+                    0 => error(503, "upload_credentials_unavailable"),
+                    _ => {
+                        let mut grant = sts(base, "fixture-session-token");
+                        grant["witnessSeq"] = json!(7 + at);
+                        Reply::json(200, grant)
+                    }
+                }),
+                Box::new(|_, at, request| match at {
+                    0..=5 => admission(request, "pending", None),
+                    _ => admission(request, "admitted", None),
+                }),
+            );
+            auth(home, &fake.base, "org-fixture");
+            let receiver = direct(&fake.base);
+            drain_at(&path, &receiver, 0);
+            let (batch_id, payload): (String, String) = conn
+                .query_row(
+                    "SELECT id,payload FROM delivery_batches WHERE job_id=?",
+                    [&job_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            let batch: HistoryExportBatch = serde_json::from_str(&payload).unwrap();
+            // An isolation cut short before any child was decided.
+            let frontier = json!([{"revision_ids": ids(&batch, &[0, 1, 2]), "rejected": false}]);
+            conn.execute(
+                "UPDATE delivery_batches SET isolation_frontier=? WHERE id=?",
+                params![frontier.to_string(), batch_id],
+            )
+            .unwrap();
+            drain_at(&path, &receiver, DAY_MS);
+            let stored = batches(&conn, &job_id)[0].1.clone().expect("pending object");
+            drain_at(&path, &receiver, 2 * DAY_MS);
+            assert_eq!(batches(&conn, &job_id)[0].1, Some(stored), "still asked about");
+            drain_at(&path, &receiver, 3 * DAY_MS);
+            let status = delivery::status(&conn, &job_id).unwrap();
+            assert_eq!(status.acknowledged_records, 3);
+            drop(conn);
+            let requests = fake.join();
+            let puts: Vec<_> = requests.iter().filter(|r| r.method == "PUT").collect();
+            assert_eq!(puts.len(), 1, "one object, never stored again");
+            let sent = put_batch(puts[0]);
+            assert_eq!(sent.batch_id, super::super::isolation_child(&batch, &batch.records).batch_id);
+            assert_eq!(sent.records, batch.records);
+            assert_eq!(count(&requests, "POST", CREDENTIALS), 2);
+            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 7);
+            assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 1);
+        },
+    );
+}
+
+/// Only the key's own batch segment names the object: a served prefix that
+/// happens to hold this batch's segment does not make a key for another
+/// batch's object settle this one.
+#[test]
+fn a_key_whose_prefix_names_the_batch_but_whose_object_does_not_is_forgotten() {
+    isolated(
+        "direct_s3::direct_only::a_key_whose_prefix_names_the_batch_but_whose_object_does_not_is_forgotten",
+        |home| {
+            let batch = batch();
+            let prepared = prepare(batch.clone()).unwrap();
+            let fake = direct_only(unreached(), unreached());
+            auth(home, &fake.base, "org-fixture");
+            let segment = format!("b={}", &format!("{:x}", Sha256::digest(batch.batch_id.as_bytes()))[..32]);
+            let other = super::super::isolation_child(&batch, &batch.records[1..]);
+            let key = format!(
+                "{PREFIX}{segment}/{}",
+                relative_key(&batch.origin_id, &other.batch_id, b"stale")
+            );
+            let context = ReceiverContext {
+                upload_key: Some(&key),
+                ..context(&batch)
+            };
+            let forgotten = direct(&fake.base)
+                .send(&prepared, &batch, &context)
+                .unwrap_err();
+            assert_eq!(forgotten.failure, DeliveryFailure::Transient);
+            assert_eq!(forgotten.upload, Some(StoredUpload::Forgotten));
+            assert!(fake.join().is_empty());
+        },
+    );
+}

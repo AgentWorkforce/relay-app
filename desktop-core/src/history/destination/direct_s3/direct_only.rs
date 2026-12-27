@@ -136,21 +136,21 @@ pub(super) fn undecided_left(batch: &HistoryExportBatch, context: &ReceiverConte
 }
 
 /// Whether the object stored under `key` holds exactly the revisions of
-/// `batch` not in `decided`: its key names the batch it was stored as, the
-/// batch itself or the child batch of what was left.
+/// `batch` not in `decided`. Its key names the batch it was stored as: the
+/// child batch of what was left (a retry's remainder, which may be all of
+/// it when only an isolation frontier was saved) or, when nothing was
+/// decided, the batch itself. Only the key's own batch segment counts,
+/// second from its end: the prefix Control served may hold anything.
 pub(super) fn holds(key: &str, batch: &HistoryExportBatch, decided: &HashSet<&str>) -> bool {
-    let id = if decided.is_empty() {
-        batch.batch_id.clone()
-    } else {
-        let left: Vec<_> = batch
-            .records
-            .iter()
-            .filter(|record| !decided.contains(record.revision_id.as_str()))
-            .cloned()
-            .collect();
-        child_batch(batch, &left).batch_id
-    };
-    key.contains(&format!("/{}/", batch_segment(&id)))
+    let left: Vec<_> = batch
+        .records
+        .iter()
+        .filter(|record| !decided.contains(record.revision_id.as_str()))
+        .cloned()
+        .collect();
+    let named = key.rsplit('/').nth(1);
+    let names = |id: &str| named == Some(batch_segment(id).as_str());
+    names(&child_batch(batch, &left).batch_id) || (decided.is_empty() && names(&batch.batch_id))
 }
 
 /// A queued acknowledgment for the remainder of a batch, merged with what
