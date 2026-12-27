@@ -100,6 +100,47 @@ async fn an_accepted_announcement_signs_the_identity_call_as_its_chat() {
 }
 
 #[tokio::test]
+async fn owner_requests_are_announced_and_signed_as_their_chat() {
+    // ask_owner_question and request_owner_approval act as the chat: Cloud
+    // refuses them from a Cursor credential without the chat's proof.
+    for (tool, arguments) in [
+        (
+            "ask_owner_question",
+            json!({"question":"synthetic-question","severity":"normal","idempotency_key":"synthetic-key"}),
+        ),
+        (
+            "request_owner_approval",
+            json!({"actions":[{"class":"merge","target":"synthetic/repo#1"}],"idempotency_key":"synthetic-key"}),
+        ),
+    ] {
+        let f = fixture().await;
+        let account = account(&f);
+        let input = json!({
+            "conversation_id": REGISTERED, "tool_use_id": TUID,
+            "tool_name": tool, "tool_input": arguments.to_string(),
+        });
+        let generation = f.cloud.generation.load(std::sync::atomic::Ordering::SeqCst);
+        let now = Instant::now();
+        let intents = &account.copilot_dispatch.cursor_intents;
+        keep(intents, announced(&input, generation).unwrap(), now, now).unwrap();
+        let (reply, posted) = run(dispatch(&f, tool, arguments), &helper_table(&f));
+        assert!(reply.get("error").is_none(), "{tool}: {reply}");
+        let proof = posted.unwrap().1["params"]["arguments"][FIELD]
+            .as_str()
+            .unwrap_or_else(|| panic!("{tool} carries a proof"))
+            .to_owned();
+        let encoded = proof.split('.').nth(1).unwrap();
+        let payload: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap();
+        assert_eq!(
+            (payload["sid"].as_str(), payload["tuid"].as_str(), payload["tool"].as_str()),
+            (Some(sid().as_str()), Some(TUID), Some(tool)),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn announcements_are_refused_while_cursor_s_calls_are_not_attested() {
     // Cloud verifies Cursor proofs, but Cursor is not set up with this
     // build's helper and hooks.

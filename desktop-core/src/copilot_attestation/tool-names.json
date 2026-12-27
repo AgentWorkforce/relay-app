@@ -38,7 +38,19 @@
       "server": "agentrelay",
       "tool": "unknown_tool",
       "qualifiedName": "agentrelay-unknown_tool",
+      "acceptedTool": "unknown_tool"
+    },
+    {
+      "server": "agentrelay",
+      "tool": "show_ui",
+      "qualifiedName": "agentrelay-show_ui",
       "acceptedTool": null
+    },
+    {
+      "server": "agentrelay",
+      "tool": "ask_owner_question",
+      "qualifiedName": "agentrelay-ask_owner_question",
+      "acceptedTool": "ask_owner_question"
     }
   ]
 }
