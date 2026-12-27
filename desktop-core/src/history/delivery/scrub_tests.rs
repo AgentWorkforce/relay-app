@@ -1,11 +1,11 @@
 //! The scrub seam on the upload path: a drain stores and sends only what the
 //! engine returned, and a body the engine refuses is neither stored nor sent.
-use super::worker::{drain, DrainOptions, PreparedBody, Receiver, ReceiverContext};
+use super::worker::{drain, DrainOptions, LimitsContext, PreparedBody, Receiver, ReceiverContext};
 use super::worker::{ReceiverFailure, SingleReceiver};
 use super::*;
 use crate::history::scrub::testing::{refuse, rewrite};
 use crate::history::scrub::{Scrub, ScrubContext, ScrubError, ScrubSurface};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 #[path = "scrub_tests/panics.rs"]
@@ -20,6 +20,7 @@ struct Echo {
     sent: Mutex<Vec<(String, String, String)>>,
     lose_next_ack: AtomicBool,
     partial_next_ack: AtomicBool,
+    panic_on_second_limits_read: Option<AtomicUsize>,
 }
 
 impl Echo {
@@ -44,6 +45,16 @@ impl Receiver for Echo {
     }
     fn concurrent(&self) -> Option<&(dyn Receiver + Sync)> {
         Some(self)
+    }
+    fn published_limits(&self, _: &LimitsContext<'_>) -> PublishedLimits {
+        assert!(
+            !self
+                .panic_on_second_limits_read
+                .as_ref()
+                .is_some_and(|reads| reads.fetch_add(1, Ordering::SeqCst) == 1),
+            "synthetic panic while filling the window"
+        );
+        PublishedLimits::default()
     }
     fn prepare(
         &self,
@@ -144,6 +155,56 @@ fn drain_with(db: &std::path::Path, receiver: &Echo, scrub: ScrubEngine, in_flig
     options.max_in_flight = in_flight;
     let receivers = SingleReceiver::new("fixture", "scrub", receiver);
     drain(db, &receivers, &options, &|| 1_000, &|| false).unwrap();
+}
+
+#[test]
+fn unwinding_after_a_claim_stops_the_window_threads_and_leaves_the_batch_reclaimable() -> Result<()>
+{
+    let (_dir, db, job_id) = fixture_with(
+        &["first", "second"],
+        DeliveryLimits {
+            max_batch_records: 1,
+            ..DeliveryLimits::default()
+        },
+    );
+    let conn = open_db(&db)?;
+    let pending = prepare_batch(&conn, &job_id, 1_000)?
+        .batch_id
+        .context("fixture's first batch")?;
+
+    let (done, unwind) = std::sync::mpsc::channel();
+    let drain_db = db.clone();
+    let worker = std::thread::spawn(move || {
+        let receiver = Echo {
+            // The first read is outside the window. The second happens
+            // after spawning the keepalive, while filling the second slot.
+            panic_on_second_limits_read: Some(AtomicUsize::new(0)),
+            ..Echo::default()
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drain_with(&drain_db, &receiver, ScrubEngine::default_engine(), 2);
+        }));
+        let _ = done.send(result.is_err());
+    });
+    assert!(unwind.recv_timeout(std::time::Duration::from_secs(10))?);
+    worker.join().unwrap();
+    let (state, prepared, expires): (String, bool, i64) = conn.query_row(
+        "SELECT b.state,b.prepared IS NOT NULL,j.lease_until_ms FROM delivery_batches b JOIN delivery_jobs j ON j.id=b.job_id WHERE b.id=?",
+        [&pending],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(state, "leased");
+    assert!(!prepared);
+
+    let receiver = Echo::default();
+    let receivers = SingleReceiver::new("fixture", "scrub", &receiver);
+    let mut options = DrainOptions::new("recovery");
+    options.max_in_flight = 2;
+    let result = drain(&db, &receivers, &options, &|| expires + 1, &|| false)?;
+    assert!(result.issues.is_empty());
+    assert_eq!(receiver.bodies().len(), 2);
+    assert_eq!(result.statuses[0].acknowledged_records, 2);
+    Ok(())
 }
 
 /// Every batch row's stored text for `job_id`.

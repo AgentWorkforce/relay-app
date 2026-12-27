@@ -26,6 +26,7 @@ mod dispatch;
 mod failure;
 mod held;
 mod options;
+mod pipeline;
 mod prepared;
 pub use failure::ReceiverFailure;
 mod session;
@@ -42,11 +43,12 @@ use super::{
 };
 use crate::history::scrub::ScrubEngine;
 use anyhow::{anyhow, bail, Context, Result};
+use pipeline::{Sender, Window};
 use prepared::map;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Condvar, Mutex};
@@ -825,334 +827,59 @@ impl<'a> Worker<'a> {
         receiver: &'a (dyn Receiver + Sync),
         config: &DeliveryJobConfig,
     ) -> Result<Step> {
-        let window = self.options.max_in_flight;
         let host = self.cancelled;
-        let clock = self.clock;
-        let keepalive_conn = self.keepalive;
-        let lease_ms = self.options.lease_ms;
-        let configured_timeout_ms = self.options.request_timeout_ms;
-        let request_deadline = self.options.request_deadline;
-        let max_prepared_bytes = config.limits.max_prepared_bytes;
-        let scrub = &self.options.scrub;
         let lost = AtomicBool::new(false);
         let stopping = || host() || lost.load(Ordering::SeqCst);
+        let sender = Sender {
+            receiver,
+            stopping: &stopping,
+            timeout_ms: self.options.request_timeout_ms,
+            deadline: self.options.request_deadline,
+            max_prepared_bytes: config.limits.max_prepared_bytes,
+            scrub: &self.options.scrub,
+        };
         let (to_senders, tasks) = mpsc::channel::<Task>();
         let tasks = Mutex::new(tasks);
         let (to_worker, finished) = mpsc::channel::<Done>();
         std::thread::scope(|scope| {
-            for _ in 0..window {
+            for _ in 0..self.options.max_in_flight {
                 let to_worker = to_worker.clone();
-                let (tasks, lost) = (&tasks, &lost);
-                scope.spawn(move || {
-                    let stopping = || host() || lost.load(Ordering::SeqCst);
-                    loop {
-                        let task = tasks.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                        let Ok(task) = task else {
-                            return;
-                        };
-                        let done = match task {
-                            Task::Map(claim) => {
-                                let mapped = {
-                                    let context = receiver_context(
-                                        &claim,
-                                        &stopping,
-                                        configured_timeout_ms,
-                                        request_deadline,
-                                    );
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        map(receiver, &claim, max_prepared_bytes, scrub, &context)
-                                    }))
-                                    .unwrap_or_else(|_| Err(DeliveryFailure::Transient.into()))
-                                };
-                                Done::Mapped { claim, mapped }
-                            }
-                            Task::Send { claim, payload } => {
-                                let (outcome, sent) = if stopping() {
-                                    (Err(DeliveryFailure::Transient.into()), None)
-                                } else {
-                                    let context = receiver_context(
-                                        &claim,
-                                        &stopping,
-                                        configured_timeout_ms,
-                                        request_deadline,
-                                    );
-                                    let started = Instant::now();
-                                    let outcome = std::panic::catch_unwind(
-                                        std::panic::AssertUnwindSafe(|| {
-                                            let ack =
-                                                receiver.send(&payload, &claim.batch, &context)?;
-                                            check_acknowledgment(&ack, &claim.batch)?;
-                                            Ok(ack)
-                                        }),
-                                    )
-                                    .unwrap_or_else(|_| Err(DeliveryFailure::Transient.into()));
-                                    (
-                                        outcome,
-                                        Some((payload.body.len() as u64, started.elapsed())),
-                                    )
-                                };
-                                Done::Sent(Sent {
-                                    claim,
-                                    outcome,
-                                    sent,
-                                })
-                            }
-                        };
-                        if to_worker.send(done).is_err() {
-                            return;
-                        }
-                    }
-                });
+                let (sender, tasks) = (&sender, &tasks);
+                scope.spawn(move || sender.run(tasks, &to_worker));
             }
             drop(to_worker);
-            // Claimed batches not yet concluded, whether mapping, waiting
-            // their turn to be persisted, or sending.
-            let mut in_flight = 0usize;
-            // Claimed batches not yet handed over to send, in claim order,
-            // each with its mapping once a sender thread returned it.
-            let mut unsent: VecDeque<(String, Option<(ClaimedBatch, Mapped)>)> = VecDeque::new();
-            // Owned here, so a panic on this thread drops it while unwinding
-            // and the senders waiting for tasks return before the scope joins
-            // them.
-            let to_senders = to_senders;
-            let mut held: Option<DeliveryLease> = None;
-            let mut keeper: Option<Keeper<'_>> = None;
-            let mut halted = false;
-            let mut defer = false;
-            let mut progressed = false;
-            let mut error: Option<anyhow::Error> = None;
-            let mut turn = 0usize;
-            let mut prepared_since_claim = false;
+            // The window owns the task sender inside the scope. On unwind it
+            // drops the channel and stops the keepalive before the scope joins.
+            let mut window = Window::new(to_senders);
             loop {
-                while !halted
-                    && in_flight < window
-                    && self.budget()
-                    && !stopping()
-                    && !(self.shared_turns && turn >= SHARED_TURN_BATCHES)
-                {
-                    // Preparing can wait on the busy handler past the budget;
-                    // what it prepared stays pending for the next drain.
-                    if !self.may_attempt() {
-                        halted = true;
-                        break;
-                    }
-                    let next = match &held {
-                        Some(lease) => claim_next(&self.conn, lease, clock),
-                        None => self.open_window(job_id),
-                    };
-                    let claim = match next {
-                        Ok(NextClaim::Claimed(claim)) => *claim,
-                        Ok(NextClaim::Lost) => {
-                            halted = true;
-                            break;
-                        }
-                        Ok(NextClaim::Empty) if prepared_since_claim => break,
-                        Ok(NextClaim::Empty) => {
-                            // Nothing waits to be claimed: prepare the next
-                            // batch while the job is still due.
-                            let due = super::schedule(&self.conn, job_id)
-                                .map(|job| job.state == "active" && job.next_attempt_ms <= clock());
-                            match due {
-                                Ok(true) => {}
-                                Ok(false) => {
-                                    halted = true;
-                                    break;
-                                }
-                                Err(failed) => {
-                                    error = Some(failed);
-                                    halted = true;
-                                    break;
-                                }
-                            }
-                            // Each batch is sized by the limits the latest
-                            // receipt published.
-                            let published = receiver.published_limits(&LimitsContext {
-                                cancelled: &stopping,
-                                timeout_ms: request_timeout_ms(
-                                    configured_timeout_ms,
-                                    request_deadline,
-                                ),
-                            });
-                            let prepared = match self.prepare(job_id, window, published) {
-                                Ok(prepared) => prepared,
-                                Err(failed) => {
-                                    error = Some(failed);
-                                    halted = true;
-                                    break;
-                                }
-                            };
-                            self.prepare_steps += 1;
-                            if prepared.batch_id.is_some() {
-                                prepared_since_claim = true;
-                            } else if !prepared.bootstrap_complete || prepared.scanned_records > 0 {
-                                // Scanning only excluded or unselected rows
-                                // still moves a cursor.
-                                progressed = true;
-                            } else {
-                                halted = true;
-                            }
-                            continue;
-                        }
-                        Err(failed) => {
-                            error = Some(failed);
-                            halted = true;
-                            break;
-                        }
-                    };
-                    prepared_since_claim = false;
-                    progressed = true;
-                    turn += 1;
-                    self.attempts += 1;
-                    self.claimed(&claim, in_flight + 1);
-                    if held.is_none() {
-                        // The window opens: renew its lease while any of its
-                        // batches is in flight.
-                        let stop = std::sync::Arc::new(KeepaliveStop::default());
-                        let lease = claim.lease.clone();
-                        let (signal, lost) = (stop.clone(), &lost);
-                        let renewals = scope.spawn(move || {
-                            keep_alive(
-                                keepalive_conn,
-                                &lease,
-                                lease_ms,
-                                clock,
-                                &signal,
-                                lost,
-                                renew_window,
-                            )
-                        });
-                        keeper = Some(Keeper {
-                            stop,
-                            renewals: Some(renewals),
-                        });
-                        held = Some(claim.lease.clone());
-                    }
-                    let batch_id = claim.batch.batch_id.clone();
-                    if to_senders.send(Task::Map(claim)).is_err() {
-                        error = Some(anyhow!("delivery senders stopped"));
-                        halted = true;
-                        break;
-                    }
-                    unsent.push_back((batch_id, None));
-                    in_flight += 1;
+                if let Err(error) = window.fill(self, job_id, &sender, scope, &lost) {
+                    window.halt(error);
                 }
-                if in_flight == 0 {
+                if window.is_empty() {
                     break;
                 }
-                let done = match finished.recv() {
-                    Ok(done) => done,
-                    Err(_) => {
-                        error.get_or_insert_with(|| anyhow!("delivery senders stopped"));
-                        break;
-                    }
+                let Ok(done) = finished.recv() else {
+                    window.halt(anyhow!("delivery senders stopped"));
+                    break;
                 };
                 match done {
                     Done::Mapped { claim, mapped } => {
-                        let slot = unsent
-                            .iter_mut()
-                            .find(|(batch_id, _)| *batch_id == claim.batch.batch_id)
+                        let slot = window
+                            .mapping_slot(&claim.batch.batch_id)
                             .expect("a mapped batch was claimed in this window");
-                        slot.1 = Some((claim, mapped));
+                        *slot = Some((claim, mapped));
                     }
-                    Done::Sent(Sent {
-                        claim,
-                        outcome,
-                        sent,
-                    }) => {
-                        in_flight -= 1;
-                        // A slot is free again: the next fill may prepare.
-                        prepared_since_claim = false;
-                        match self.finish(&claim, outcome, sent, lost.load(Ordering::SeqCst)) {
-                            Ok(failed) => halted |= failed,
-                            Err(failed) => {
-                                error.get_or_insert(failed);
-                                halted = true;
-                            }
-                        }
+                    Done::Sent(sent) => {
+                        window.finish(self, sent, &lost);
                     }
                 }
-                // Persist, validate and hand over to send every mapped batch
-                // whose earlier claims have all been handed over.
-                while let Some((claim, mapped)) =
-                    unsent.front_mut().and_then(|(_, ready)| ready.take())
-                {
-                    let _ = unsent.pop_front();
-                    let ready = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        self.dispatch_window(receiver, &claim, mapped, config, &stopping, defer)
-                    }))
-                    .unwrap_or_else(|_| Err(DeliveryFailure::Transient.into()));
-                    match ready {
-                        Ok(Some(payload)) => {
-                            if to_senders.send(Task::Send { claim, payload }).is_err() {
-                                in_flight -= 1;
-                                error.get_or_insert_with(|| anyhow!("delivery senders stopped"));
-                                halted = true;
-                            }
-                        }
-                        Ok(None) => {
-                            in_flight -= 1;
-                            prepared_since_claim = false;
-                            defer = true;
-                            halted = true;
-                        }
-                        Err(failure) => {
-                            in_flight -= 1;
-                            // A slot is free again: the next fill may prepare.
-                            prepared_since_claim = false;
-                            match self.finish(
-                                &claim,
-                                Err(failure),
-                                None,
-                                lost.load(Ordering::SeqCst),
-                            ) {
-                                Ok(failed) => halted |= failed,
-                                Err(failed) => {
-                                    error.get_or_insert(failed);
-                                    halted = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                if in_flight == 0 {
-                    // The last outcome released the window's lease.
-                    Keeper::close(&mut keeper);
-                    held = None;
+                window.dispatch(self, &sender, config, &lost);
+                if window.is_empty() {
+                    window.close();
                 }
             }
-            Keeper::close(&mut keeper);
-            drop(to_senders);
-            match error {
-                Some(error) => Err(error),
-                None if progressed => Ok(Step::Progressed),
-                None => Ok(Step::Idle),
-            }
+            window.result()
         })
-    }
-}
-
-/// A window's keepalive thread. Dropping it, including while unwinding, tells
-/// the thread to stop, so the scope that joins it cannot wait forever.
-struct Keeper<'scope> {
-    stop: std::sync::Arc<KeepaliveStop>,
-    renewals: Option<std::thread::ScopedJoinHandle<'scope, ()>>,
-}
-impl Keeper<'_> {
-    /// Stop the keepalive and wait for it.
-    fn close(current: &mut Option<Self>) {
-        let Some(mut keeper) = current.take() else {
-            return;
-        };
-        keeper.stop.stop();
-        if let Some(renewals) = keeper.renewals.take() {
-            // A panicking keepalive thread must not take the drain with it.
-            let _ = renewals.join();
-        }
-    }
-}
-impl Drop for Keeper<'_> {
-    fn drop(&mut self) {
-        self.stop.stop();
     }
 }
 
