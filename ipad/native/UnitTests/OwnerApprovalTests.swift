@@ -127,6 +127,110 @@ import Combine
         }
     }
 
+    func testCompletedApprovalDetailsIncludeDecisionEnvironmentAndExactRequestMetadata() throws {
+        let item = try Self.item(overrides: [
+            "status": "approved", "environment": "staging", "approval_id": "apr_recordedapproval",
+            "created_at": "2026-12-20T08:00:00Z", "decided_at": "2026-12-20T08:15:00Z",
+            "expires_at": "2026-12-20T09:00:00Z", "origin_session_id": "session-original",
+            "origin_session_kind": "codex", "origin_thread_id": "thread-original", "origin_run_id": "run-original"
+        ])
+        let fields = Dictionary(uniqueKeysWithValues: OwnerApprovalDetails(item).fields.map { ($0.label, $0.value) })
+        XCTAssertEqual(fields["Status"], "Approved")
+        XCTAssertEqual(fields["Environment"], "staging")
+        XCTAssertEqual(fields["Approval ID"], "apr_recordedapproval")
+        XCTAssertEqual(fields["Single use"], "Yes")
+        XCTAssertEqual(fields["Replacement required"], "No")
+        XCTAssertEqual(fields["Requested"], item.created_at.formatted(date: .abbreviated, time: .standard))
+        XCTAssertEqual(fields["Decided"], item.decided_at?.formatted(date: .abbreviated, time: .standard))
+        XCTAssertEqual(fields["Expiry"], item.expires_at?.formatted(date: .abbreviated, time: .standard))
+        XCTAssertEqual(fields["Origin session"], "session-original")
+        XCTAssertEqual(fields["Session kind"], "codex")
+        XCTAssertEqual(fields["Origin thread"], "thread-original")
+        XCTAssertEqual(fields["Origin run"], "run-original")
+        XCTAssertEqual(fields["Request ID"], item.id)
+        XCTAssertEqual(fields["Action digest"], Self.digest)
+        XCTAssertEqual(item.actions?.first?.target, "demo/repo#12")
+        XCTAssertEqual(item.actions?.first?.conditions?.count, 2)
+        XCTAssertNotNil(item.note)
+        XCTAssertFalse(item.permits(.approve, answer: nil, now: .now))
+        XCTAssertFalse(item.permits(.deny, answer: nil, now: .now))
+    }
+
+    func testAnsweredQuestionDetailsShowCanonicalAnswerChoicesAndSource() throws {
+        let item = try Self.item(question: true, overrides: [
+            "status": "answered", "answer": "Friday, after QA", "other": "after QA", "choice_ids": ["fri"],
+            "choices": [["id": "thu", "label": "Thursday"], ["id": "fri", "label": "Friday", "description": "After review"]],
+            "multi_select": true, "allow_other": true, "answered_at": "2026-12-20T08:15:00Z",
+            "source": ["harness": "claude_code", "session_id": "source-session", "tool": "Bash", "cwd_label": "demo"]
+        ])
+        let fields = Dictionary(uniqueKeysWithValues: OwnerApprovalDetails(item).fields.map { ($0.label, $0.value) })
+        XCTAssertEqual(fields["Answer"], "Friday, after QA", "The canonical answer already includes the selected labels")
+        XCTAssertEqual(fields["Selected choice IDs"], "fri")
+        XCTAssertEqual(fields["Options"], "[thu] Thursday\n[fri] Friday — After review")
+        XCTAssertEqual(fields["Answered"], item.answered_at?.formatted(date: .abbreviated, time: .standard))
+        XCTAssertEqual(fields["Multiple choices"], "Yes")
+        XCTAssertEqual(fields["Written answer allowed"], "Yes")
+        XCTAssertEqual(fields["Harness"], "Claude Code")
+        XCTAssertEqual(fields["Source session"], "source-session")
+        XCTAssertEqual(fields["Tool"], "Bash")
+        XCTAssertEqual(fields["Working directory"], "demo")
+        XCTAssertNil(fields["Environment"])
+    }
+
+    func testLegacyAndMalformedOptionalDetailFieldsKeepRequestReadable() throws {
+        let item = try Self.item(question: true, overrides: [
+            "status": "answered", "choice_id": "fri", "expires_at": NSNull(),
+            "choices": [["id": "thu", "label": "Thursday"], ["id": "fri", "label": "Friday"]],
+            "answer": ["unexpected": true], "environment": 7, "approval_id": false, "cancelled_at": "invalid"
+        ])
+        let fields = Dictionary(uniqueKeysWithValues: OwnerApprovalDetails(item).fields.map { ($0.label, $0.value) })
+        XCTAssertEqual(fields["Answer"], "Friday")
+        XCTAssertEqual(fields["Selected choice IDs"], "fri")
+        XCTAssertEqual(fields["Expiry"], "No request deadline")
+        XCTAssertNil(fields["Decided"])
+        XCTAssertNil(fields["Cancelled"])
+        XCTAssertNil(item.environment)
+        XCTAssertNil(item.approval_id)
+        let freeText = try Self.item(question: true, overrides: ["status": "answered", "answer": "First\nSecond\u{202E}"])
+        XCTAssertEqual(OwnerApprovalDetails(freeText).fields.first { $0.label == "Answer" }?.value, "First\nSecond\\u{202E}")
+        let legacyApproval = try Self.item(overrides: ["status": "denied"])
+        XCTAssertEqual(OwnerApprovalDetails(legacyApproval).fields.first { $0.label == "Environment" }?.value, "Not provided")
+    }
+
+    func testDoneDetailRefetchesFullRequestWithoutPreparingOrSending() async throws {
+        let service = Service(item: try Self.item(overrides: ["status": "approved"]))
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        XCTAssertEqual(inbox.done.count, 1)
+        service.item = try Self.item(overrides: ["status": "approved", "note": "Full reason from detail route", "environment": "production"])
+        let detail = try await inbox.detail(service.item.id)
+        XCTAssertEqual(service.reads, 1)
+        XCTAssertEqual(detail.note, "Full reason from detail route")
+        XCTAssertEqual(detail.environment, "production")
+        XCTAssertEqual(inbox.done, [detail])
+        XCTAssertTrue(inbox.waiting.isEmpty)
+        XCTAssertEqual(service.preparations, 0)
+        XCTAssertEqual(service.confirmations, 0)
+    }
+
+    func testDoneDetailReadFailureDoesNotReturnCachedContentOrSendDecision() async throws {
+        let service = Service(item: try Self.item(overrides: ["status": "denied"]))
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        service.getFailure = .http(503)
+        do {
+            _ = try await inbox.detail(service.item.id)
+            XCTFail("A failed detail read must not return the cached row")
+        } catch {
+            guard case .http(503) = error as? OwnerApprovalFailure else {
+                return XCTFail("Expected the detail read failure, got \(error)")
+            }
+        }
+        XCTAssertEqual(inbox.done, [service.item])
+        XCTAssertEqual(service.preparations, 0)
+        XCTAssertEqual(service.confirmations, 0)
+    }
+
     func testDetailRefreshesExactPendingRequestBeforeQueuing() async throws {
         let service = Service(item: try Self.item())
         let inbox = OwnerApprovalInbox(service: service)

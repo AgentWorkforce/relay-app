@@ -21,6 +21,12 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     let approve_url: String
     let actions: [Action]?
     let note: String?
+    /// Display-only metadata from the owner's detail route.
+    let environment: String?
+    let approval_id: String?
+    let answer: String?
+    let other: String?
+    let cancelled_at: Date?
     let single_use: Bool?
     let replacement_required: Bool?
     let question: String?
@@ -84,6 +90,7 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
         case kind, request_id, status, severity, requester, created_at, expires_at, action_digest, approve_url
         case actions, note, single_use, replacement_required, question, choices, choice_id, decided_at, answered_at
         case choice_ids, multi_select, allow_other, source
+        case environment, approval_id, answer, other, cancelled_at
         case origin_session_id, origin_session_kind, origin_thread_id, origin_run_id
     }
     init(from decoder: Decoder) throws {
@@ -99,6 +106,11 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
         approve_url = try box.decodeIfPresent(String.self, forKey: .approve_url) ?? ""
         actions = try box.decodeIfPresent([Action].self, forKey: .actions)
         note = try box.decodeIfPresent(String.self, forKey: .note)
+        environment = try? box.decodeIfPresent(String.self, forKey: .environment)
+        approval_id = try? box.decodeIfPresent(String.self, forKey: .approval_id)
+        answer = try? box.decodeIfPresent(String.self, forKey: .answer)
+        other = try? box.decodeIfPresent(String.self, forKey: .other)
+        cancelled_at = try? box.decodeIfPresent(Date.self, forKey: .cancelled_at)
         single_use = try box.decodeIfPresent(Bool.self, forKey: .single_use)
         replacement_required = try box.decodeIfPresent(Bool.self, forKey: .replacement_required)
         question = try box.decodeIfPresent(String.self, forKey: .question)
