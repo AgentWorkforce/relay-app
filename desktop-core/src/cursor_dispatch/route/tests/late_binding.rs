@@ -68,8 +68,8 @@ async fn a_binding_that_lands_after_the_first_identity_call_admits_the_next() {
 /// Cursor's calls are attested for the bound workspace, but the install,
 /// and with it the owner, is not attached: a restarted core before it finds
 /// its install again. Relay refuses the registration as owner pending; the
-/// call is refused without an agent, and the next call after the install
-/// attaches registers the chat.
+/// call is refused as `cursor_owner_pending`, so Cursor retries, without an
+/// agent, and the next call after the install attaches registers the chat.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_owner_that_attaches_after_the_first_identity_call_admits_the_next() {
     let (f, relaycast) = fresh(true).await;
@@ -78,7 +78,7 @@ async fn an_owner_that_attaches_after_the_first_identity_call_admits_the_next() 
 
     assert_eq!(
         admit(&f, HOOK_PID, holding(&f, FRESH)).await,
-        Err("cursor_chat_unknown")
+        Err("cursor_owner_pending")
     );
     assert!(cursor_registrations(&f).is_empty());
     assert_eq!(relaycast.registrations(), 0);
@@ -87,7 +87,7 @@ async fn an_owner_that_attaches_after_the_first_identity_call_admits_the_next() 
     // ownerless is created meanwhile.
     assert_eq!(
         admit(&f, HOOK_PID, holding(&f, FRESH)).await,
-        Err("cursor_chat_unknown")
+        Err("cursor_owner_pending")
     );
     assert_eq!(relaycast.registrations(), 0);
 
