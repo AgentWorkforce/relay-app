@@ -320,6 +320,11 @@ impl ProviderFile {
         if replacement == original && (hosted.is_none() || private) {
             return Ok(());
         }
+        if matches!(self.provider, Provider::OpenCodeV1 | Provider::OpenCodeV2)
+            && json_document::opencode_migrates(self.provider, &original)
+        {
+            opencode_backup(&self.path, &original)?;
+        }
         files::update(&self.path, |current| {
             (current == original).then_some(replacement)
         })
@@ -414,6 +419,26 @@ fn update_servers(
 
 fn managed(entry: &Value, endpoint: Option<&str>) -> bool {
     managed_with_helper(entry, endpoint, None)
+}
+
+/// Keeps an OpenCode configuration as it was before Agent Relay first moved
+/// its MCP servers between OpenCode's two schemas, beside it as
+/// `<file>.relay-desktop-backup` (private to its owner). An existing backup
+/// is kept: it is the oldest state, so moving back and forth never loses it.
+fn opencode_backup(path: &Path, original: &str) -> Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".relay-desktop-backup");
+    let backup = PathBuf::from(name);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(&backup) {
+        Ok(mut file) => std::io::Write::write_all(&mut file, original.as_bytes())
+            .map_err(|_| "Cannot back up provider configuration".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(_) => Err("Cannot back up provider configuration".into()),
+    }
 }
 
 fn managed_for(

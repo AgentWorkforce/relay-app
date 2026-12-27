@@ -612,6 +612,91 @@ fn opencode_1_runs_the_attested_helper_without_its_grant_and_2_stays_remote() {
 }
 
 #[test]
+fn opencode_2_moves_a_1_config_into_its_schema_and_keeps_the_persons_servers() {
+    let root = tempfile::tempdir().unwrap();
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, root.path().join("opencode.jsonc"));
+    let original = "{ // keep me\n model: 'x',\n mcp: {\n  spacesheep: {type:'remote', url:'https://s.example/mcp', enabled:false},\n  tools: {type:'local', command:['t'], enabled:true, timeout: 9000},\n }\n}";
+    fs::write(&v2.path, original).unwrap();
+    v2.install(&hosted()).unwrap();
+    let written = fs::read_to_string(&v2.path).unwrap();
+    assert!(written.contains("keep me"), "comments outside mcp survive");
+    let root_value: Value = json5::from_str(&written).unwrap();
+    let mcp = root_value["mcp"].as_object().unwrap();
+    assert_eq!(mcp.keys().collect::<Vec<_>>(), ["servers"], "nothing OpenCode 2 refuses stays in mcp");
+    let servers = &root_value["mcp"]["servers"];
+    assert_eq!(servers["spacesheep"]["disabled"], true);
+    assert!(servers["spacesheep"].get("enabled").is_none());
+    assert_eq!(servers["tools"]["disabled"], false);
+    assert_eq!(servers["tools"]["timeout"], json!({"execution": 9000}));
+    assert_eq!(servers[NAME]["type"], "remote");
+    assert!(v2.inspect(Some(&hosted())).unwrap().configured);
+    // The first migration is kept beside the file.
+    let backup = root.path().join("opencode.jsonc.relay-desktop-backup");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn opencode_1_moves_a_2_config_back_instead_of_refusing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.jsonc");
+    let original = "{ mcp: { timeout: {startup: 1000},\n servers: {\n  spacesheep: {type:'remote', url:'https://s.example/mcp', disabled:true, pool:true},\n  tools: {type:'local', command:['t'], disabled:false, timeout:{execution: 9000}},\n }}}";
+    fs::write(&path, original).unwrap();
+    let v1 = ProviderFile::new(Provider::OpenCodeV1, path.clone());
+    // Reading no longer fails on the other schema.
+    let servers = v1.servers(original).unwrap();
+    assert_eq!(servers["spacesheep"]["enabled"], false);
+    v1.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mcp = value["mcp"].as_object().unwrap();
+    assert!(mcp.get("servers").is_none() && mcp.get("timeout").is_none());
+    assert_eq!(mcp["spacesheep"], json!({"type":"remote","url":"https://s.example/mcp","enabled":false}));
+    assert_eq!(mcp["tools"], json!({"type":"local","command":["t"],"enabled":true,"timeout":9000}));
+    assert_eq!(mcp[NAME]["enabled"], true);
+    assert!(v1.inspect(Some(&hosted())).unwrap().configured);
+    // Going forward again restores OpenCode 2's form, and the backup is
+    // still the oldest state.
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
+    v2.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(value["mcp"]["servers"]["tools"]["timeout"], json!({"execution": 9000}));
+    assert_eq!(value["mcp"]["servers"]["spacesheep"]["disabled"], true);
+    assert_eq!(
+        fs::read_to_string(root.path().join("opencode.jsonc.relay-desktop-backup")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn an_opencode_name_in_both_schemas_keeps_the_target_schemas_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.json");
+    fs::write(
+        &path,
+        r#"{"mcp":{"dup":{"type":"local","command":["old"],"enabled":true},"servers":{"dup":{"type":"local","command":["new"],"disabled":false}}}}"#,
+    )
+    .unwrap();
+    let v2 = ProviderFile::new(Provider::OpenCodeV2, path.clone());
+    v2.install(&hosted()).unwrap();
+    let value: Value = json5::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(value["mcp"]["servers"]["dup"]["command"], json!(["new"]));
+    assert!(value["mcp"].get("dup").is_none());
+}
+
+#[test]
+fn an_opencode_config_already_in_its_schema_is_not_backed_up() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("opencode.json");
+    fs::write(&path, r#"{"mcp":{"servers":{}}}"#).unwrap();
+    ProviderFile::new(Provider::OpenCodeV2, path.clone()).install(&hosted()).unwrap();
+    assert!(!root.path().join("opencode.json.relay-desktop-backup").exists());
+}
+
+#[test]
 fn only_the_exact_opencode_helper_entry_is_agent_relays() {
     let root = tempfile::tempdir().unwrap();
     let transport = opencode_transport(root.path());
