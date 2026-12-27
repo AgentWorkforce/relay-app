@@ -96,6 +96,16 @@ pub(super) struct Stage<'a> {
     /// Where the limits a receipt publishes are kept.
     pub(super) published: &'a ReceiverState,
 }
+impl RelayHistoryReceiver {
+    /// The stage this receiver's sends and limit asks go to.
+    pub(super) fn stage(&self) -> Stage<'_> {
+        Stage {
+            cache: &self.state.0.session,
+            base_url: self.base_url.as_deref(),
+            published: &self.state,
+        }
+    }
+}
 impl Stage<'_> {
     pub(super) fn session(&self) -> Result<cloud::StoredAuth> {
         self.cache.get(self.base_url)
