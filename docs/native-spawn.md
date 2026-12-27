@@ -644,17 +644,21 @@ OpenCode route already has rather than a launcher of its own.
 `RELAY_DESKTOP_OPENCODE` (exactly that file), `~/.opencode/bin`,
 `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and then
 `PATH`. Its version comes from `opencode --version`, asked once per installed
-file (a new install or an update is asked again). Only OpenCode 1 is offered:
-the managed route speaks OpenCode 1's server, OpenCode 2 changed that server
-(Paseo keeps a second adapter for it), and versions before 1.0 lack parts of
-it. Otherwise the node does not advertise `spawn:opencode`, and a spawn is
-refused with `spawn_harness_unavailable` and one of these reasons:
+file (a new install or an update is asked again). OpenCode 1 and OpenCode 2
+are offered. OpenCode 2 replaced OpenCode 1's server routes with `/api/*`, so
+a 2.x binding sends the managed route's requests through a translator
+(`opencode_existing/v2.rs` in agent-relay-node); see
+[OpenCode 2.x](#opencode-2x) for what differs. Versions before 1.0 lack parts
+of the server, and 3.x is not known. Otherwise the node does not advertise
+`spawn:opencode`, and a spawn is refused with `spawn_harness_unavailable` and
+one of these reasons:
 
 - "OpenCode here did not report its version (opencode --version), …" when
   `--version` fails or prints no version, such as an npm install whose
   postinstall script never ran;
 - "OpenCode 0.x.y is too old to spawn: …";
-- "OpenCode 2.x.y cannot be spawned yet: …".
+- "OpenCode 3.x.y cannot be spawned yet: Agent Relay drives the servers of
+  OpenCode 1 and 2, …".
 
 **Launch.**
 
@@ -765,6 +769,49 @@ person installed it in OpenCode's global `plugins/`:
   the plugin only tags shells and writes the attestation; it opens no
   discovery or delivery socket. Turning the OpenCode plugin off in Settings
   removes the global copy only; spawned servers still load theirs.
+
+<a id="opencode-2x"></a>**OpenCode 2.x.** Spawning works through the same
+steps, with these differences (agent-relay-node `harness/opencode.rs`,
+`opencode_existing/v2.rs`; details in its `docs/harnesses/opencode.md`):
+
+- The server's Basic credentials use the username `opencode`, the only one
+  OpenCode 2 accepts, and the server counts as up only on an authenticated
+  JSON answer: OpenCode 2 serves its web page with a 200 to anyone.
+- **Full access only.** A spawn with full access off is refused with
+  "OpenCode 2 agents can be spawned with full access only: …". A confined
+  agent asks its owner through the tools Agent Relay's plugin adds, and the
+  plugin is not loaded into a spawned 2.x server (next item).
+- **The plugin is not loaded into a spawned server,** so a spawned 2.x agent
+  replies through MCP only, not on the relay-send socket. The inline
+  configuration names it under OpenCode 1's `plugin` key; OpenCode 2's key is
+  `plugins`. (An OpenCode 2.5.1 TUI does load the global
+  `plugins/agent-relay.js`; see below.)
+- **Questions.** OpenCode 2 asks through forms, which question escalation
+  does not read, so a spawned agent's question tool is denied rather than
+  left waiting on a form nobody sees.
+- A reasoning effort without a model is refused at launch: OpenCode 2 sets
+  the effort only together with the model.
+- Native continuation is always off for a 2.x binding; once the server is
+  gone, no unfinished turn is reported; transcripts are read up to 10,000
+  messages.
+
+**OpenCode 2.x chats you start yourself.** Checked with OpenCode 2.5.1 on
+macOS: a TUI loads Agent Relay's global `plugins/agent-relay.js` (the
+"OpenCode sessions" setting), which records its sessions in
+`<runtime>/<pid>.json` and answers on `<runtime>/<pid>.sock` exactly as for
+OpenCode 1. Discovery lists the chat as `opencode-open`, delivery
+(`prompt_async` with a `msg_relay_` id) is answered and correlated, and
+OpenCode 2 puts the chat's id in every MCP call's
+`_meta["ai.opencode/sessionID"]` itself, so Cloud links Agent Relay's MCP
+tools to the synced chat without the 1.x `opencode-mcp` helper. Gaps:
+
+- OpenCode 2 keeps sessions in new tables (`session_v2`, `session_message`,
+  `session_part`) in `opencode.db`. The reads that use OpenCode 1's
+  `session`, `message` and `part` tables find nothing for 2.x: a TUI started
+  before the plugin was installed is not listed as needing a restart, and a
+  chat archived in OpenCode is not hidden (agent-relay-node `opencode.rs`);
+  session history does not import 2.x transcripts (ai-hist's OpenCode
+  reader).
 
 ## Harness adapters
 
