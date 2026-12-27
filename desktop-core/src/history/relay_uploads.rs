@@ -552,7 +552,8 @@ impl agent_relay_node::relay::daemon::SessionPolicy for UploaderPolicy {
         core: &'a Core,
         targets: Vec<SessionTarget>,
     ) -> futures_util::future::BoxFuture<'a, Admission> {
-        Box::pin(admitted(core, &self.uploader, &self.uploads, targets))
+        // A Codex thread taken off the relay while running stays off it.
+        Box::pin(retired_threads::admitted(core, self, targets))
     }
 
     fn may_ask_to_join(&self) -> Option<bool> {
@@ -620,8 +621,13 @@ pub async fn refresh_snapshots(core: Arc<Core>, uploader: Arc<Uploader>) {
     }
 }
 
+mod retired_threads;
+
 #[cfg(test)]
 mod auto_connect_tests;
+
+#[cfg(test)]
+mod retired_threads_tests;
 
 #[cfg(test)]
 mod tests {

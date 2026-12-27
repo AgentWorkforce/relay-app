@@ -4,7 +4,7 @@ use agent_relay_node::relay::{
     cloud_session::{AgentOwner, CloudAccount},
     spawn::node::NODE_FILE,
     state::{SpawnClaimState, SpawnState, SpawnStatus, Verification},
-    store::{CloudWorkspace, Registration, SpawnOrigin, Target},
+    store::{CloudWorkspace, Registration, SpawnOrigin, Store, Target},
     workspace::{Secret, Workspace},
 };
 use serde::Deserialize;
@@ -94,6 +94,19 @@ fn registration_matches_workspace(
             .map(|workspace| &workspace.key)
     });
     key == Some(&cloud.key) || (verified && key == active.map(|workspace| &workspace.key))
+}
+
+/// Apply Core's claim ordering to the registrations eligible for sync.
+/// This projection leaves Core's store and every primary identity intact.
+pub(super) fn resolve_aliases<'a>(
+    eligible: impl IntoIterator<Item = &'a Registration>,
+) -> Vec<Registration> {
+    let mut projection = Store::default();
+    projection
+        .registrations
+        .extend(eligible.into_iter().cloned());
+    projection.yield_contested_automatic_aliases();
+    projection.registrations
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.
@@ -290,19 +303,14 @@ impl Identities {
             if unresolved_active_key {
                 return None;
             }
-            // An absent registration's token stays on this computer: Cloud
-            // acts as the identities it holds, and an ended session's agent
-            // must not look present anywhere until the session runs again.
-            let mut claude_senders = Vec::new();
-            let identities: Vec<Value> = store
+            // Resolve aliases across the complete eligible set, including
+            // when a caller requests the payload for just one target.
+            let eligible: Vec<_> = store
                 .registrations
                 .iter()
                 .filter(|registration| registration.missing_since.is_none())
-                .filter(|registration| target.is_none_or(|target| registration.target == *target))
-                // A token on this computer is not permission to transfer the
-                // agent when a different person signs in: an agent recorded
-                // for someone else (or another workspace) stays here. Cloud
-                // also verifies each agent's ownership.
+                // A saved token does not transfer a registration to the next
+                // signed-in person or account workspace. Cloud also verifies ownership.
                 .filter(|registration| {
                     store
                         .agent_owners
@@ -319,8 +327,8 @@ impl Identities {
                     ) {
                         return None;
                     }
-                    if let Some(spawn) = &registration.spawn {
-                        let rows = self.worker_rows(
+                    let worker_rows = match &registration.spawn {
+                        Some(spawn) => Some(self.worker_rows(
                             registration,
                             spawn,
                             token,
@@ -332,31 +340,30 @@ impl Identities {
                                 claimed_node: claimed_spawn_node_id,
                                 support,
                             },
-                        )?;
-                        if let Some(sender) = claude::Sender::from_rows(
-                            registration,
-                            &self.machine_prefix,
-                            support,
-                            &rows,
-                        ) {
-                            claude_senders.push(sender);
-                        }
-                        return Some(rows);
-                    }
-                    let rows =
-                        native::identities(registration, token, &self.machine_prefix, support);
-                    if let Some(sender) = claude::Sender::from_rows(
-                        registration,
-                        &self.machine_prefix,
-                        support,
-                        &rows,
-                    ) {
-                        claude_senders.push(sender);
-                    }
-                    Some(rows)
+                        )?),
+                        None => None,
+                    };
+                    Some((registration, token, worker_rows))
                 })
-                .flatten()
                 .collect();
+            let registrations =
+                resolve_aliases(eligible.iter().map(|(registration, _, _)| *registration));
+            let mut claude_senders = Vec::new();
+            let mut identities = Vec::new();
+            for (registration, (_, token, worker_rows)) in registrations.into_iter().zip(eligible) {
+                if target.is_some_and(|target| registration.target != *target) {
+                    continue;
+                }
+                let rows = worker_rows.unwrap_or_else(|| {
+                    native::identities(&registration, token, &self.machine_prefix, support)
+                });
+                if let Some(sender) =
+                    claude::Sender::from_rows(&registration, &self.machine_prefix, support, &rows)
+                {
+                    claude_senders.push(sender);
+                }
+                identities.extend(rows);
+            }
             let mut body = json!({"source_id": source_id, "identities": identities});
             if support.claude_active_alias {
                 body["claude_attestation_version"] =

@@ -727,6 +727,13 @@ mod tests {
     }
 
     fn core_with(account: bool) -> (tempfile::TempDir, Identities, Arc<FakeCloud>) {
+        core_prepared(account, |_| {})
+    }
+
+    fn core_prepared(
+        account: bool,
+        prepare: impl FnOnce(&Config),
+    ) -> (tempfile::TempDir, Identities, Arc<FakeCloud>) {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().to_path_buf();
         let config = Config {
@@ -740,6 +747,7 @@ mod tests {
             push_timing: PushTiming::default(),
             delivery_timing: DeliveryTiming::default(),
         };
+        prepare(&config);
         let cloud = Arc::new(FakeCloud::default());
         let account = account.then(|| {
             let runner = crate::history::uploader::ProcessRunner::new(home.join("no-probe"));
@@ -1097,6 +1105,393 @@ mod tests {
                 ])
             );
         }
+    }
+
+    /// A rotated-away lead's thread that joined again by itself must not
+    /// speak as the lead: an automatic registration's rows that name a name
+    /// another registration answers to are left out. Its own row stays, and
+    /// a registration made by hand keeps its alias row.
+    #[tokio::test]
+    async fn an_automatic_registration_never_syncs_another_registrations_name() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let lead_alias = |agent_id: &str| AgentAlias {
+            name: "layered-repo".into(),
+            agent_id: agent_id.into(),
+            token: Secret::new(format!("{agent_id}-fixture")),
+            registered_at: iso8601_from_seconds(1.0),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let lead = registration("codex-repo-lead", "agent-1", KEY);
+        let mut old = registration("codex-repo-delegated-task", "agent-2", KEY);
+        old.auto_activated = Some(true);
+        old.alias = Some(lead_alias("agent-3"));
+        let mut by_hand = old.clone();
+        by_hand.auto_activated = None;
+        let mut fresh = lead.clone();
+        fresh.alias = Some(lead_alias("agent-4"));
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(fresh.clone(), Secret::new("lead-fixture")));
+                assert!(store.add(old.clone(), Secret::new("old-fixture")));
+            })
+            .unwrap();
+        // The sync records Cloud's native capability, which the rows follow.
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes()[0].2.as_ref().unwrap()["identities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let snapshot = || {
+            let account = cloud.account().unwrap();
+            let generation = cloud.identity_sync_generation();
+            core.sync_payload(&account, generation, None).unwrap().body["identities"].clone()
+        };
+        let names = |identities: Value| -> Vec<(String, String)> {
+            identities
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["name"].as_str().unwrap().to_owned(),
+                        row["native_session"]["kind"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let pair = |name: &str, kind: &str| (name.to_owned(), kind.to_owned());
+        assert_eq!(
+            names(snapshot()),
+            [
+                pair("codex-repo-lead", "codex"),
+                pair("layered-repo", "codex_sender"),
+                pair("codex-repo-delegated-task", "codex"),
+            ]
+        );
+
+        // Core drops the contested alias when it saves the store. Reapply
+        // the automatic rename after the lead releases it.
+        assert!(core.store.read(|store| {
+            store.registration_for(&old.target).unwrap().alias.is_none()
+        }));
+        core.store
+            .update(|store| {
+                store.update(lead.clone());
+                store.update(old.clone());
+            })
+            .unwrap();
+        assert_eq!(names(snapshot()).len(), 3);
+        core.store
+            .update(|store| store.update(fresh.clone()))
+            .unwrap();
+
+        // One made by hand is the person's own naming: it keeps both rows.
+        core.store
+            .update(|store| store.update(by_hand.clone()))
+            .unwrap();
+        assert_eq!(
+            names(snapshot()),
+            [
+                pair("codex-repo-lead", "codex"),
+                pair("layered-repo", "codex_sender"),
+                pair("codex-repo-delegated-task", "codex"),
+                pair("layered-repo", "codex_sender"),
+            ]
+        );
+    }
+
+    /// A fresh lead session the Desktop put on the relay by itself, then
+    /// renamed by its kit to the lead's name, syncs that name and address:
+    /// alone, and beside a rotated-away session that came back holding the
+    /// same name from an older rename, which loses its row instead.
+    #[tokio::test]
+    async fn a_fresh_session_renamed_to_the_lead_name_keeps_syncing_it() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let lead_alias = |agent_id: &str, at: f64| AgentAlias {
+            name: "layered-repo".into(),
+            agent_id: agent_id.into(),
+            token: Secret::new(format!("{agent_id}-fixture")),
+            registered_at: iso8601_from_seconds(at),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let mut fresh = registration("codex-repo-session", "agent-1", KEY);
+        fresh.auto_activated = Some(true);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(fresh.clone(), Secret::new("fresh-fixture")));
+            })
+            .unwrap();
+        core.sync_desktop_identities().await;
+        // The kit's rename: the same row, now answering to the lead's name.
+        fresh.alias = Some(lead_alias("agent-2", 20.0));
+        core.store
+            .update(|store| store.update(fresh.clone()))
+            .unwrap();
+        let rows = || {
+            let account = cloud.account().unwrap();
+            let generation = cloud.identity_sync_generation();
+            let body = core.sync_payload(&account, generation, None).unwrap().body;
+            body["identities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["name"].as_str().unwrap().to_owned(),
+                        row["address"].as_str().unwrap().to_owned(),
+                        row["native_session"]["id"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let id = |r: &Registration| r.target.id.to_ascii_lowercase();
+        let renamed = (
+            "layered-repo".to_owned(),
+            "layered-repo@test-desk-agent-2".to_owned(),
+            id(&fresh),
+        );
+        let own = (
+            "codex-repo-session".to_owned(),
+            "codex-repo-session@test-desk-agent-1".to_owned(),
+            id(&fresh),
+        );
+        assert_eq!(rows(), [own.clone(), renamed.clone()]);
+
+        let mut old = registration("codex-repo-delegated-task-2", "agent-3", KEY);
+        old.auto_activated = Some(true);
+        old.alias = Some(lead_alias("agent-4", 10.0));
+        core.store
+            .update(|store| assert!(store.add(old.clone(), Secret::new("old-fixture"))))
+            .unwrap();
+        let old_own = (
+            "codex-repo-delegated-task-2".to_owned(),
+            "codex-repo-delegated-task-2@test-desk-agent-3".to_owned(),
+            id(&old),
+        );
+        assert_eq!(rows(), [own, renamed, old_own]);
+    }
+
+    #[test]
+    fn equal_time_alias_claims_match_core_across_workspace_keys() {
+        let at = "2026-12-20T07:50:05.000Z";
+        let contender = |name, primary_id, alias_id: &str, key, registered_at: &str| {
+            let mut chat = registration(name, primary_id, key);
+            chat.auto_activated = Some(true);
+            chat.alias = Some(AgentAlias {
+                name: "layered-repo".into(),
+                agent_id: alias_id.into(),
+                token: Secret::new(format!("{alias_id}-fixture")),
+                registered_at: registered_at.into(),
+                gate: None,
+                owner_input_generation: None,
+            });
+            chat
+        };
+        for (old_at, fresh_at, expected) in [
+            (at, at, "alias-z"),
+            ("2026-12-20T07:50:05.0009Z", at, "alias-z"),
+            ("invalid", "invalid", "alias-z"),
+            (at, "invalid", "alias-a"),
+            ("invalid", at, "alias-z"),
+            ("2026-12-20T07:50:05.001Z", at, "alias-a"),
+        ] {
+            // The primary id order is the opposite of the alias id order.
+            let old = contender("old", "primary-z", "alias-a", KEY, old_at);
+            let fresh = contender("fresh", "primary-a", "alias-z", LOCAL_KEY, fresh_at);
+            for registrations in [vec![old.clone(), fresh.clone()], vec![fresh, old]] {
+                let resolved = payload::resolve_aliases(&registrations);
+                let winners = resolved
+                    .iter()
+                    .filter_map(|registration| {
+                        registration
+                            .alias
+                            .as_ref()
+                            .map(|alias| alias.agent_id.as_str())
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(resolved.len(), 2);
+                assert_eq!(winners, [expected]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stale_forwarding_address_cannot_hide_or_adopt_the_current_codex_thread() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let alias = |id: &str, at| AgentAlias {
+            name: "layered-repo".into(),
+            agent_id: id.into(),
+            token: Secret::new(format!("{id}-fixture")),
+            registered_at: iso8601_from_seconds(at),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let mut old = registration("old", "old-primary", KEY);
+        old.retired_aliases = Some(vec![RetiredAlias {
+            alias: alias("old-alias", 30.0),
+            retired_at: iso8601_from_seconds(chrono::Utc::now().timestamp() as f64),
+        }]);
+        let mut fresh = registration("fresh", "fresh-primary", KEY);
+        fresh.auto_activated = Some(true);
+        fresh.alias = Some(alias("fresh-alias", 20.0));
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(old.clone(), Secret::new("old-fixture")));
+                assert!(store.add(fresh.clone(), Secret::new("fresh-fixture")));
+            })
+            .unwrap();
+        assert!(core.store.read(|store| {
+            store
+                .registration_named("old")
+                .unwrap()
+                .retired()
+                .any(|alias| alias.agent_id == "old-alias")
+        }));
+        core.sync_desktop_identities().await;
+
+        let account = cloud.account().unwrap();
+        let generation = cloud.identity_sync_generation();
+        let body = core.sync_payload(&account, generation, None).unwrap().body;
+        let rows = body["identities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (&row["address"], &row["native_session"]["id"]))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                (&json!("old@test-desk-old-primary"), &json!(old.target.id)),
+                (
+                    &json!("fresh@test-desk-fresh-primary"),
+                    &json!(fresh.target.id)
+                ),
+                (
+                    &json!("layered-repo@test-desk-fresh-alias"),
+                    &json!(fresh.target.id)
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_manual_alias_does_not_remove_an_automatic_chats_canonical_row() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let mut automatic = registration("canonical", "automatic-id", KEY);
+        automatic.auto_activated = Some(true);
+        let mut manual = registration("manual", "manual-id", KEY);
+        manual.alias = Some(AgentAlias {
+            name: automatic.name.clone(),
+            agent_id: "manual-alias-id".into(),
+            token: Secret::new("manual-alias-fixture"),
+            registered_at: iso8601_from_seconds(20.0),
+            gate: None,
+            owner_input_generation: None,
+        });
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(automatic.clone(), Secret::new("automatic-fixture")));
+                assert!(store.add(manual.clone(), Secret::new("manual-fixture")));
+            })
+            .unwrap();
+        core.sync_desktop_identities().await;
+
+        let account = cloud.account().unwrap();
+        let generation = cloud.identity_sync_generation();
+        let body = core.sync_payload(&account, generation, None).unwrap().body;
+        let rows = body["identities"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["address"], "canonical@test-desk-automatic-id");
+        assert_eq!(
+            rows[0]["native_session"],
+            json!({"kind": "codex", "id": automatic.target.id})
+        );
+        assert_eq!(rows[2]["address"], "canonical@test-desk-manual-alias-id");
+        assert_eq!(rows[2]["native_session"]["id"], manual.target.id);
+    }
+
+    #[tokio::test]
+    async fn ended_and_ineligible_claimants_do_not_displace_a_current_alias() {
+        use agent_relay_node::relay::app_store::STORE_FILE;
+        use agent_relay_node::relay::store::{Store, StoreFile};
+
+        let alias = |id: &str| AgentAlias {
+            name: "shared-name".into(),
+            agent_id: id.into(),
+            token: Secret::new(format!("{id}-fixture")),
+            registered_at: iso8601_from_seconds(20.0),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let mut live = registration("live", "live-id", KEY);
+        live.auto_activated = Some(true);
+        live.alias = Some(alias("live-alias-id"));
+        let mut ended = registration("ended", "ended-id", KEY);
+        ended.alias = Some(alias("ended-alias-id"));
+        ended.missing_since = Some(iso8601_from_seconds(30.0));
+        let mut other_workspace = registration("elsewhere", "other-workspace-id", LOCAL_KEY);
+        other_workspace.alias = Some(alias("other-workspace-alias-id"));
+        let mut foreign = registration("foreign", "foreign-id", KEY);
+        foreign.alias = Some(alias("foreign-alias-id"));
+
+        // Load a synthetic snapshot without a Core merge first resolving the collision.
+        let (_temp, core, cloud) = core_prepared(false, |config| {
+            let mut store = Store::default();
+            store.ensure_desktop_sync_source_id();
+            account_cloud(&mut store);
+            for registration in [live.clone(), ended, other_workspace, foreign] {
+                assert!(store.add(registration, Secret::new("agent-fixture")));
+            }
+            store.agent_owners.insert(
+                "foreign-id".into(),
+                AgentOwner {
+                    user_id: "somebody-else".into(),
+                    workspace_id: Some(WORKSPACE.into()),
+                },
+            );
+            StoreFile::new(config.app_data_dir.join(STORE_FILE), "test-desk")
+                .save(&store)
+                .unwrap();
+        });
+        assert!(core.store.read(|store| {
+            store.registrations.len() == 4
+                && store
+                    .registrations
+                    .iter()
+                    .all(|registration| registration.alias.is_some())
+        }));
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        core.sync_desktop_identities().await;
+
+        let account = cloud.account().unwrap();
+        let generation = cloud.identity_sync_generation();
+        let body = core.sync_payload(&account, generation, None).unwrap().body;
+        let rows = body["identities"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["address"], "live@test-desk-live-id");
+        assert_eq!(rows[1]["address"], "shared-name@test-desk-live-alias-id");
+        assert_eq!(
+            rows[1]["native_session"],
+            json!({"kind": "codex_sender", "id": live.target.id})
+        );
     }
 
     #[tokio::test]
