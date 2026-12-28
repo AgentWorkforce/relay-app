@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 #[path = "direct_s3_presigned.rs"]
 mod presigned;
+#[path = "direct_s3_only.rs"]
+mod direct_only;
 
 const CREDENTIALS: &str = "/api/v1/workspaces/ws-fixture/relayhistory/upload-credentials";
 const PREFIX: &str = "fixture-inbox/ws=ws-fixture/u=u1/";
