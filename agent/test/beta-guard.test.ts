@@ -20,7 +20,7 @@ interface Worker {
   trailerValues(message: string, key: string): string[];
   newChangelogNotes(before: string, after: string): string[];
   undeclaredNoteCommits(commits: Array<{ sha: string; message: string; ruled: boolean; addsNote: boolean }>): Array<{ sha: string; subject: string }>;
-  ruledNoteCommits(commits: Array<{ sha: string; message: string; date: string; parent?: string }>, sourceSha: string, source: { touchesChangelog(sha: string): boolean; changelogAt(sha: string): string }): Array<{ sha: string; message: string; ruled: boolean; addsNote: boolean }>;
+  ruledNoteCommits(commits: Array<{ sha: string; message: string; date: string; parent?: string }>, source: { touchesChangelog(sha: string): boolean; changelogAt(sha: string): string }): Array<{ sha: string; message: string; ruled: boolean; addsNote: boolean }>;
   DECLARE_SINCE: string;
 }
 const worker = await import(new URL("../../flows/lib/release-worker.mjs", import.meta.url).href) as Worker;
@@ -83,7 +83,7 @@ class Repo {
       sha: c, message: this.git("log", "-1", "--format=%B", c), date: this.git("log", "-1", "--format=%cI", c),
       parent: this.git("log", "-1", "--format=%P", c).split(" ")[0] || undefined,
     }));
-    return worker.undeclaredNoteCommits(worker.ruledNoteCommits(commits, sha, {
+    return worker.undeclaredNoteCommits(worker.ruledNoteCommits(commits, {
       touchesChangelog: (c) => this.git("diff", "--name-only", "--no-renames", `${c}^`, c).split("\n").includes("CHANGELOG.md"),
       changelogAt: (c) => { const r = show(`${c}:CHANGELOG.md`); return r.status === 0 ? r.stdout : ""; },
     })).map((v) => v.sha);
@@ -242,23 +242,35 @@ test("an undeclared note counts whatever its bullet mark, and one removal cancel
   assert.deepEqual(both(r), ["Move one, add one"]);
 }));
 
-test("commits from before the rule and moved bullets need no declaration; a note that is gone has nothing to declare", () => withRepo((r) => {
-  r.when = "2026-12-01T00:00:00Z";
+test("commits from before the rule and moved bullets need no declaration", () => withRepo((r) => {
+  r.when = "2026-12-30T23:59:59Z";
   r.commit("Start", { "CHANGELOG.md": log() });
   r.tag("released-v2026.12.1");
   r.commit("Old undeclared note", { "CHANGELOG.md": log("Old way.") });
-  r.when = "2027-01-05T00:00:00Z";
+  r.when = "2026-12-31T00:00:00Z";
   // The promoted changelog: the released bullet moves under its version heading.
   const promoted = "# Changelog\n\n## Unreleased\n\n## v2026.12.2\n\n- Old way.\n\n## v2026.12.1\n\n- Old note.\n";
   r.commit("Promote the changelog", { "CHANGELOG.md": promoted });
   assert.deepEqual(both(r), []);
-  r.commit("New undeclared note", { "CHANGELOG.md": promoted.replace("## Unreleased\n\n", "## Unreleased\n\n- New way.\n\n") });
+  r.commit("New undeclared note", { "CHANGELOG.md": promoted.replace("## Unreleased\n\n", "## Unreleased\n\n- New way.  \n") });
   assert.deepEqual(both(r), ["New undeclared note"]);
-  r.git("revert", "--no-edit", "HEAD");
+}));
+
+test("deleting, rewording or reverting an undeclared note does not clear it; only a declaration does", () => withRepo((r) => {
+  r.commit("Start", { "CHANGELOG.md": log("Ready change.") });
+  r.tag("released-v2026.12.1");
+  const feature = r.commit("Add a feature", { "CHANGELOG.md": log("Ready change.", "New feature."), "feature.txt": "code\n" });
+  r.commit("Drop the note only", { "CHANGELOG.md": log("Ready change.") });
+  assert.deepEqual(both(r), ["Add a feature"]);
+  r.commit(trailer("Reword it", "Stable: yes"), { "CHANGELOG.md": log("Ready change.", "A new feature.") });
+  assert.deepEqual(both(r), ["Add a feature"]);
+  r.commit(trailer("Declare the feature", `Stable: ${feature}`));
   assert.deepEqual(both(r), []);
-  // Reworded: the first wording is gone, and the commit that wrote the new one answers for it.
-  r.commit("First wording", { "CHANGELOG.md": promoted.replace("## Unreleased\n\n", "## Unreleased\n\n- Frist way.\n\n") });
-  r.commit(trailer("Fix the wording", "Stable: yes"), { "CHANGELOG.md": promoted.replace("## Unreleased\n\n", "## Unreleased\n\n- First way.\n\n") });
+  // A second, identical bullet is a new note, and its exact revert still leaves it to declare.
+  const twin = r.commit("Add the same bullet again", { "CHANGELOG.md": log("Ready change.", "Ready change.", "A new feature.") });
+  r.git("revert", "--no-edit", "HEAD");
+  assert.deepEqual(both(r), ["Add the same bullet again"]);
+  r.commit(trailer("It was reverted", `Stable: ${twin}`));
   assert.deepEqual(both(r), []);
 }));
 
@@ -291,7 +303,9 @@ test("a trailer that is not a key declares nothing; both copies start the rule a
   r.commit("Start", { "CHANGELOG.md": log() });
   r.tag("released-v2026.12.1");
   r.commit(trailer("Odd key", "Beta-graduated: !"), { "CHANGELOG.md": log("A thing.") });
-  assert.deepEqual(both(r), ["Odd key"]);
+  r.commit(trailer("Shouted key", "Beta-graduated: MISSING"), { "CHANGELOG.md": log("A thing.", "More.") });
+  r.commit(trailer("Shouted name", "BETA-GRADUATED: fine-key"), { "CHANGELOG.md": log("A thing.", "More.", "Most.") });
+  assert.deepEqual(both(r), ["Odd key", "Shouted key"]);
   const since = /since=([0-9]+)/.exec(guardFn)?.[1];
   assert.equal(Number(since) * 1000, Date.parse(worker.DECLARE_SINCE));
 }));

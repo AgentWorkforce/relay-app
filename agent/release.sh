@@ -88,11 +88,12 @@ write_state() {
 # `Stable: <sha>` naming it. Commits committed before DECLARE_SINCE
 # (2026-12-31 UTC, the same constant in release-worker.mjs) are not held to
 # it. A commit's new bullets are the bullets of its CHANGELOG.md that its
-# parent's did not have, counted by occurrence, so a moved bullet is not new;
-# a commit none of whose new bullets is still in the source's CHANGELOG.md has
-# nothing left to declare. undeclaredNoteCommits is the Cloud flow's copy.
+# parent's did not have, counted by occurrence, so a moved bullet is not new.
+# Deleting or rewording the bullet later, or reverting the commit, does not
+# clear it: what it shipped may still be there, so only a declaration does.
+# undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
-  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1798675200 shipped fresh said off
+  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1798675200 fresh said off
   local -a range
   local -A cancelled=() graduated=() declared=()
   [ "$channel" = stable ] || return 0
@@ -106,10 +107,9 @@ beta_guard() {
   revs=$(git rev-list --topo-order "${range[@]}") || { echo "beta check: cannot list the commits of ${range[*]}; refusing" >&2; return 1; }
   doc=$(git show "$src:docs/beta-features.md" 2>/dev/null || true)
   keys=$(awk '/^\| *Key *\| *Feature *\|/ { t = 1; next } t && !/^\|/ { exit } t' <<<"$doc" | sed -n 's/^| *`\([a-z0-9-]*\)` *|.*/\1/p')
-  shipped=$(git show "$src:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' || true)
   for c in $revs; do
     # A reverted commit's trailers and reverts do not count. Its changelog
-    # note still does while the bullet is in the source.
+    # note still needs a declaration.
     off=${cancelled[$c]:-}
     msg=$(git log -1 --format=%B "$c") || { echo "beta check: cannot read commit $c; refusing" >&2; return 1; }
     trailers=""
@@ -127,7 +127,9 @@ beta_guard() {
       grep -qxF -- "$t" <<<"$keys" || bad+="  ${c:0:12} $(git log -1 --format=%s "$c") (Beta-only: $t)"$'\n'
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Oo][Nn][Ll][Yy]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
     said=${declared[$c]:-}
-    ! grep -qiE '^(beta-only|beta-graduated): *[a-z0-9-]+ *$' <<<"$trailers" || said=1
+    while IFS= read -r t; do
+      ! [[ $t =~ ^[abcdefghijklmnopqrstuvwxyz0123456789-]+$ ]] || said=1
+    done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-([Oo][Nn][Ll][Yy]|[Gg][Rr][Aa][Dd][Uu][Aa][Tt][Ee][Dd]): *(.*[^ ]) *$/\2/p' <<<"$trailers")
     while IFS= read -r t; do
       if [ "${t,,}" = yes ]; then
         said=1
@@ -141,8 +143,7 @@ beta_guard() {
     fresh=$(LC_ALL=C comm -13 \
       <(git show "$c^:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true) \
       <(git show "$c:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true))
-    [ -n "$fresh" ] || continue
-    [ -z "$(grep -xF -f <(printf '%s\n' "$fresh") <<<"$shipped" || true)" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
+    [ -z "$fresh" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
   done
   if [ -n "$bad" ]; then
     printf 'refusing stable: these beta-only commits since %s have no row in docs/beta-features.md at %s (ungated, or graduated without a Beta-graduated trailer):\n%s' "${base:-the last 1000 commits}" "$src" "$bad" >&2
