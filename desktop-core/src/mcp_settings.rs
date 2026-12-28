@@ -156,6 +156,7 @@ pub struct Installer {
     copilot_selection: std::sync::Mutex<Option<Vec<String>>>,
     antigravity_failure: std::sync::Mutex<Option<antigravity::HookFailure>>,
     antigravity_build: agent_relay_node::relay::outbound::Build,
+    legacy_mcp_server: Option<String>,
 }
 
 impl Installer {
@@ -207,6 +208,7 @@ impl Installer {
             copilot_selection: Default::default(),
             antigravity_failure: std::sync::Mutex::new(None),
             antigravity_build: agent_relay_node::relay::outbound::Build::Production,
+            legacy_mcp_server: None,
         }
     }
 
@@ -228,11 +230,11 @@ impl Installer {
         if config.paths.socket != paths::default_socket(&config.home) {
             let env = |key: &str| config.env.get(key).cloned();
             let session = outbound::default_socket(&env, &config.app_data_dir, peer::current_uid());
-            self.helper.set_profile_sockets(
-                &config.paths.socket,
-                &session,
-                crate::claude_attestation::server_for(config),
-            );
+            let server = crate::claude_attestation::server_for(config);
+            let legacy = crate::claude_attestation::legacy_server_for(config);
+            self.legacy_mcp_server = (legacy != server).then_some(legacy);
+            self.helper
+                .set_profile_sockets(&config.paths.socket, &session, server);
             if let Some(executable) = own_copy {
                 self.helper.set_own_copy(executable, &config.app_data_dir);
             }

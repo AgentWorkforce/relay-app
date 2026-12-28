@@ -339,15 +339,15 @@ fn a_profile_build_names_its_own_server_and_only_its_tools() {
     let production = core_on("/home/me/.agentworkforce/desktop/core.sock", "/a/desktop");
     assert_eq!(server_for(&production), SERVER);
     assert_eq!(server_for(&core_on("/s/core.dev.sock", "/a/x.dev")), SERVER);
-    let profile = core_on("/s/core.com.agentrelay.desktop.devaws.sock", "/a/p");
+    let profile = core_on("/s/core.com.agentrelay.desktop.devaws.sock", "/a/com.agentrelay.desktop.devaws");
     assert_eq!(server_for(&profile), "agent-relay-devaws");
     assert_eq!(
-        server_for(&core_on("/s/core.devaws.sock", "/a/p")),
+        server_for(&core_on("/s/core.devaws.sock", "/a/com.agentrelay.desktop.devaws")),
         "agent-relay-devaws"
     );
     let long = server_for(&core_on(
         "/s/core.a-very-long-profile-identifier.sock",
-        "/a/p",
+        "/a/com.agentrelay.desktop.a-very-long-profile-identifier",
     ));
     assert_eq!(long.len(), SERVER.len() + 1 + 12);
     assert!(long.len() + "mcp____join_relay".len() <= 64);
@@ -705,5 +705,29 @@ fn installed_hooks_are_read_with_unix_and_windows_quoting() {
     assert_eq!(redirect_servers(SERVER, &[]), [SERVER]);
     for shape in [json!({}), json!({"hooks": []}), json!({"hooks": {"PreToolUse": {}}}), json!([1])] {
         assert!(installed_servers(&shape).is_empty(), "{shape}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn custom_bundle_entries_and_codex_hints_share_the_core_name() {
+    for bundle in [
+        "com.agentrelay.desktop.alpha",
+        "com.example.desktop",
+        "com.agentrelay.desktop.acme.eu",
+    ] {
+        let config = core_on(&format!("/s/core.{bundle}.sock"), &format!("/a/{bundle}"));
+        assert_eq!(
+            server_for(&config),
+            agent_relay_node::relay::hosted_mcp::server_for(&config)
+        );
+        if bundle == "com.example.desktop" {
+            assert_eq!(
+                legacy_server_for(&config),
+                "agent-relay-com-example-desktop"
+            );
+            assert_ne!(server_for(&config), legacy_server_for(&config));
+            assert_eq!(server_for(&config).len(), SERVER.len() + 1 + 24);
+        }
     }
 }

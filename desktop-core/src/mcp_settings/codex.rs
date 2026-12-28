@@ -7,6 +7,7 @@ pub(super) fn install(
     helper: &str,
     legacy_helper: Option<&str>,
     name: &str,
+    previous_server: Option<&str>,
     logout: &mut dyn FnMut(&CodexConfig, &str) -> bool,
 ) -> bool {
     let Some(endpoint) = binding.endpoint() else {
@@ -14,9 +15,17 @@ pub(super) fn install(
     };
     let path = config.home.join("config.toml");
     let _ = files::update(&path, |text| {
-        render_as_with_legacy(text, &endpoint, helper, legacy_helper, name, &mut |alias| {
-            logout(config, alias)
-        })
+        render_as_with_legacy(
+            text,
+            &endpoint,
+            helper,
+            legacy_helper,
+            name,
+            previous_server
+                .zip(legacy_helper)
+                .map(|(name, command)| (config.home.as_path(), name, command)),
+            &mut |alias| logout(config, alias),
+        )
     });
     fs::read_to_string(path)
         .ok()
@@ -55,7 +64,7 @@ pub(super) fn render_as(
     name: &str,
     logout: &mut dyn FnMut(&str) -> bool,
 ) -> Option<String> {
-    render_as_with_legacy(text, endpoint, helper, Some(helper), name, logout)
+    render_as_with_legacy(text, endpoint, helper, Some(helper), name, None, logout)
 }
 
 fn render_as_with_legacy(
@@ -64,6 +73,7 @@ fn render_as_with_legacy(
     helper: &str,
     legacy_helper: Option<&str>,
     name: &str,
+    previous: Option<(&Path, &str, &str)>,
     logout: &mut dyn FnMut(&str) -> bool,
 ) -> Option<String> {
     let mut document = text.parse::<DocumentMut>().ok()?;
@@ -74,7 +84,26 @@ fn render_as_with_legacy(
     }
     let inline = document.get("mcp_servers")?.is_inline_table();
     let servers = document.get_mut("mcp_servers")?.as_table_like_mut()?;
+    let previous_entry = |server: &Item| {
+        previous.is_some_and(|(home, name, command)| {
+            server.get("url").and_then(Item::as_str) == Some(endpoint)
+                && server
+                    .get("http_headers_helper")
+                    .and_then(Item::as_str)
+                    .is_some_and(|old| {
+                        codex_header_helper::legacy_matches(
+                            home,
+                            name,
+                            old,
+                            &format!("{command} --provider codex"),
+                        )
+                    })
+        })
+    };
     let ours = |server: &Item| {
+        if previous_entry(server) {
+            return true;
+        }
         let old = server.get("http_headers_helper").and_then(Item::as_str);
         if old.and_then(codex_header_helper::scope).is_some() {
             recognized::toml(server, Some(endpoint), Some(helper))
@@ -104,7 +133,7 @@ fn render_as_with_legacy(
             .get("url")
             .and_then(Item::as_str)
             .is_some_and(|url| recognized::endpoint(url, Some(endpoint)));
-        if hosted && !managed && !logout(alias) {
+        if hosted && !managed && !previous_entry(server) && !logout(alias) {
             return None;
         }
     }
@@ -113,19 +142,25 @@ fn render_as_with_legacy(
     let previous = servers
         .get(name)
         .or_else(|| aliases.first().and_then(|alias| servers.get(alias)));
-    let retained: Vec<_> = [
-        "tools",
-        "default_tools_approval_mode",
-        "enabled_tools",
-        "disabled_tools",
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        previous
-            .and_then(|server| server.get(key))
-            .map(|item| (key, item.clone()))
-    })
-    .collect();
+    let retained: Vec<_> = previous
+        .and_then(Item::as_table_like)
+        .map(|entry| {
+            entry
+                .iter()
+                .filter(|(key, _)| {
+                    matches!(
+                        *key,
+                        "tools"
+                            | "default_tools_approval_mode"
+                            | "enabled_tools"
+                            | "disabled_tools"
+                    )
+                })
+                .map(|(key, item)| (key, item.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut server = if inline {
         Item::Value(toml_edit::InlineTable::new().into())
     } else {
@@ -233,4 +268,88 @@ fn approve_unset(tools: &mut dyn toml_edit::TableLike, names: &[&str]) -> Option
         }
     }
     Some(())
+}
+
+#[cfg(all(test, unix))]
+mod previous_name_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_name_migrates_only_a_private_wrapper_for_this_core() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let endpoint = "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions";
+        let old_name = "agent-relay-com-example-desktop";
+        let name = "agent-relay-0123456789abcdef01234567";
+        let raw = "'/a/probe' 'mcp-headers' '--site' 'https://agentrelay.com' '--workspace' 'w' '--account' 'u' '--socket' '/s/core.com.example.desktop.sock'";
+        let command = format!("{raw} --provider codex");
+        let old = codex_header_helper::install(home, old_name, &command).unwrap();
+        let current = codex_header_helper::install(home, name, &command).unwrap();
+        let text = format!("[mcp_servers.{old_name}]\nurl = '{endpoint}'\nhttp_headers_helper = '{old}'\ndisabled_tools = ['spawn_relay_agent']\n[mcp_servers.other]\nurl = 'https://other.invalid/mcp'\n");
+        let changed = render_as_with_legacy(
+            &text,
+            endpoint,
+            &current,
+            Some(raw),
+            name,
+            Some((home, old_name, raw)),
+            &mut |_| panic!("a private wrapper holds no OAuth login"),
+        )
+        .unwrap();
+        let doc = changed.parse::<DocumentMut>().unwrap();
+        assert!(doc["mcp_servers"].get(old_name).is_none());
+        assert_eq!(
+            doc["mcp_servers"][name]["http_headers_helper"].as_str(),
+            Some(current.as_str())
+        );
+        assert_eq!(
+            doc["mcp_servers"][name]["disabled_tools"][0].as_str(),
+            Some("spawn_relay_agent")
+        );
+        assert_eq!(
+            doc["mcp_servers"]["other"]["url"].as_str(),
+            Some("https://other.invalid/mcp")
+        );
+        let again = render_as_with_legacy(
+            &changed,
+            endpoint,
+            &current,
+            Some(raw),
+            name,
+            Some((home, old_name, raw)),
+            &mut |_| panic!("idempotent"),
+        );
+        assert!(
+            again.is_none(),
+            "First:\n{changed}\nSecond:\n{}",
+            again.unwrap_or_default()
+        );
+
+        // The old spelling may collide with another build. Its actual socket
+        // must still match: neither its entry nor its helper is taken over.
+        fs::write(
+            &old,
+            format!(
+                "#!/bin/sh\nexec {}\n",
+                command.replace("core.com.example.desktop.sock", "core.other.sock")
+            ),
+        )
+        .unwrap();
+        assert!(!codex_header_helper::legacy_matches(
+            home, old_name, &old, &command
+        ));
+        let preserved = render_as_with_legacy(
+            &text,
+            endpoint,
+            &current,
+            Some(raw),
+            name,
+            Some((home, old_name, raw)),
+            &mut |_| panic!("another build cannot be logged out"),
+        )
+        .unwrap();
+        let doc = preserved.parse::<DocumentMut>().unwrap();
+        assert!(doc["mcp_servers"].get(old_name).is_some());
+        assert!(doc["mcp_servers"].get(name).is_some());
+    }
 }

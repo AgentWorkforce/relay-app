@@ -232,7 +232,9 @@ impl MethodExtension for AccountMethods {
             }
             if method.starts_with("skip_panel.") {
                 let panel = crate::skip_panel::for_core(core);
-                if let Some(answer) = crate::skip_panel::call(core, &panel, method, raw.clone()).await {
+                if let Some(answer) =
+                    crate::skip_panel::call(core, &panel, method, raw.clone()).await
+                {
                     return Some(answer);
                 }
             }
@@ -443,18 +445,19 @@ impl AccountPlugin for Plugin {
         uid: u32,
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
-        if request.path == "/codex/stop-hook" && request.method == "POST" {
-            if let Ok(fields) = serde_json::from_slice::<Value>(&request.body) {
-                if fields["hook_event_name"] == "PreToolUse"
-                    && matches!(fields["tool_name"].as_str(), Some("mcp__agent_relay__join_relay" | "mcp__agent-relay__join_relay"))
-                {
-                    return Some(Box::pin(crate::codex_join::route(outbound, pid, uid, fields)));
-                }
-            }
+        let server = agent_relay_node::relay::hosted_mcp::server_for(outbound.core.config());
+        if let Some(fields) = codex_join_request(&server, request) {
+            return Some(Box::pin(crate::codex_join::route(
+                outbound, pid, uid, fields,
+            )));
         }
         if crate::antigravity_dispatch::which(request) {
             return Some(Box::pin(crate::antigravity_dispatch::route(
-                self.0.clone(), outbound, pid, uid, request,
+                self.0.clone(),
+                outbound,
+                pid,
+                uid,
+                request,
             )));
         }
         if let Some(cursor) = crate::cursor_dispatch::which(request) {
@@ -695,8 +698,7 @@ mod tests {
             sessions: Arc::new(AgentCaller),
             ..Plugins::default()
         };
-        let (core, _signals) =
-            agent_relay_node::relay::daemon::Core::with_plugins(config, plugins);
+        let (core, _signals) = agent_relay_node::relay::daemon::Core::with_plugins(config, plugins);
         let context = CallContext {
             peer_pid: Some(4105),
             connection_id: Some(1),
@@ -759,9 +761,11 @@ mod tests {
         .expect("accounts.usage is answered")
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
-        assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
-            .await
-            .is_none());
+        assert!(
+            claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
+                .await
+                .is_none()
+        );
         // The same refusals through the dispatch an agent's call takes:
         // nothing ahead of the guard answers these methods first.
         let account = Arc::new(Account::new(
@@ -783,7 +787,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} is answered"))
                 .unwrap_err();
             assert_eq!(refused.data.kind, ErrorKind::Refused, "{name}");
-            assert!(refused.message.contains("inside an agent session"), "{name}");
+            assert!(
+                refused.message.contains("inside an agent session"),
+                "{name}"
+            );
             if let Some(folder) = folder {
                 assert!(!home.join(folder).exists(), "{name}");
             }
@@ -800,5 +807,131 @@ mod tests {
         assert_eq!(own_copy(Some(executable), false), None);
         assert_eq!(own_copy(None, true), None);
         assert_eq!(own_copy(None, false), None);
+    }
+}
+
+/// Select the first-join path for this exact build's MCP entry. The core
+/// owns both the entry name and Codex's hyphen/underscore tool spelling.
+fn codex_join_request(server: &str, request: &Request) -> Option<Value> {
+    if request.path != "/codex/stop-hook" || request.method != "POST" {
+        return None;
+    }
+    let fields: Value = serde_json::from_slice(&request.body).ok()?;
+    (fields["hook_event_name"] == "PreToolUse"
+        && fields["tool_name"].as_str().is_some_and(|tool| {
+            agent_relay_node::relay::codex::stop_hook::is_join_tool(server, tool)
+        }))
+    .then_some(fields)
+}
+
+#[cfg(test)]
+mod join_dispatch_tests {
+    use super::*;
+    #[test]
+    fn dispatches_only_this_builds_first_join_in_both_codex_spellings() {
+        for server in [
+            "agent-relay",
+            "agent-relay-alpha",
+            "agent-relay-0123456789abcdef01234567",
+        ] {
+            for name in [server.to_string(), server.replace('-', "_")] {
+                let mut request = Request {
+                    method: "POST".into(), path: "/codex/stop-hook".into(),
+                    body: serde_json::to_vec(&json!({"hook_event_name":"PreToolUse", "tool_name":format!("mcp__{name}__join_relay")})).unwrap(),
+                    ..Default::default()
+                };
+                assert!(codex_join_request(server, &request).is_some());
+                assert!(codex_join_request("agent-relay-other", &request).is_none());
+                request.method = "GET".into();
+                assert!(codex_join_request(server, &request).is_none());
+            }
+        }
+        for fields in [
+            json!({"hook_event_name":"Stop", "tool_name":"mcp__agent-relay-alpha__join_relay"}),
+            json!({"hook_event_name":"PreToolUse", "tool_name":"mcp__agent-relay-alpha__send_relay_message"}),
+        ] {
+            let request = Request {
+                method: "POST".into(),
+                path: "/codex/stop-hook".into(),
+                body: serde_json::to_vec(&fields).unwrap(),
+                ..Default::default()
+            };
+            assert!(codex_join_request("agent-relay-alpha", &request).is_none());
+        }
+    }
+    struct NoDirect;
+    impl agent_relay_node::relay::setup::DirectDelivery for NoDirect {
+        fn delivers_directly(&self) -> bool {
+            false
+        }
+        fn managed_value(&self) -> Option<String> {
+            None
+        }
+        fn user_choice(&self) -> Option<String> {
+            None
+        }
+        fn set_direct_delivery(&self, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_join_is_dispatched_to_desktop_instead_of_falling_through_to_core() {
+        use crate::history::uploader::{ProcessRunner, Uploader};
+        use agent_relay_node::relay::{
+            daemon::{Config, Core, Plugins},
+            paths::CorePaths,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().to_path_buf();
+        let bundle = "com.agentrelay.desktop.alpha";
+        let config = Config {
+            home: home.clone(),
+            app_data_dir: home.join(bundle),
+            paths: CorePaths::for_socket(home.join(format!("core.{bundle}.sock"))).unwrap(),
+            env: Default::default(),
+            version: "test".into(),
+            host_name: "test".into(),
+            rediscover_every: Duration::from_secs(3600),
+            push_timing: Default::default(),
+            delivery_timing: Default::default(),
+        };
+        let account = Arc::new(Account::new(
+            &config.env,
+            &config.app_data_dir,
+            Arc::new(Uploader::new(Arc::new(ProcessRunner::new(
+                home.join("unused-probe"),
+            )))),
+        ));
+        let plugin = Plugin(account);
+        let (core, _) = Core::with_plugins(config, Plugins::default());
+        let outbound = Outbound::new(core, Arc::new(NoDirect));
+        for tool in [
+            "mcp__agent-relay-alpha__join_relay",
+            "mcp__agent_relay_alpha__join_relay",
+        ] {
+            let request = Request {
+                method: "POST".into(),
+                path: "/codex/stop-hook".into(),
+                body: serde_json::to_vec(
+                    &json!({"hook_event_name":"PreToolUse", "tool_name":tool}),
+                )
+                .unwrap(),
+                ..Default::default()
+            };
+            let answer = plugin
+                .session_route(
+                    &outbound,
+                    0,
+                    agent_relay_node::relay::peer::current_uid(),
+                    &request,
+                )
+                .expect("profile join must reach Desktop")
+                .await
+                .unwrap();
+            // The malformed session is refused by Desktop's first-join proof,
+            // rather than falling through and bypassing native registration.
+            assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        }
     }
 }

@@ -15,6 +15,9 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
+- **macOS, Linux and Windows: profile builds keep Codex joins on the correct Relay installation.** Profile-specific tool names now reach Desktop registration, and existing managed entries move to the same name the core advertises without changing another installation's settings.
+- **macOS, Linux and Windows: more native agent questions and replies reach the owner inbox.** The updated core handles first-turn spawned questions, Codex asynchronous questions, and OpenCode 2 agent replies; approval notices include the redacted command. Historical owner recovery requires independent saved evidence.
+- **Windows: native input journals support long paths.** Cloud-chat delivery can retain its durable input record in a long profile path.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.
 

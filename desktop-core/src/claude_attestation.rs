@@ -308,14 +308,14 @@ impl<'a> Claims<'a> {
     }
 }
 
-/// The hosted MCP server name this core's build writes into Claude Code and
-/// Codex: [`SERVER`] for the core on the default socket and for the
-/// development build, whose clients are private. A site profile build's core
-/// runs on `core.<bundle id>.sock` beside Agent Relay's, so its entry is
-/// `agent-relay-<profile id>`: the bundle id from that socket name, without
-/// Agent Relay's own `com.agentrelay.desktop.` prefix, in letters, digits and
-/// `-`. An id too long for Claude's tool names is a digest of it instead.
+/// Share the exact hosted MCP entry name with the pinned core's Codex hooks.
 pub fn server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
+    agent_relay_node::relay::hosted_mcp::server_for(config)
+}
+
+/// Previous socket-derived name, used only to migrate this build's own
+/// installed header helper. New entries and hooks always use `server_for`.
+pub(crate) fn legacy_server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
     use agent_relay_node::relay::{local::is_development, paths};
     if is_development(config) || config.paths.socket == paths::default_socket(&config.home) {
         return SERVER.into();
@@ -627,8 +627,7 @@ fn is_agent_relay_connector_name(name: &str) -> bool {
     let Some(suffix) = rest.strip_prefix("relay") else {
         return false;
     };
-    suffix.is_empty()
-        || ((suffix.starts_with('_') || suffix.starts_with('-')) && suffix.len() > 1)
+    suffix.is_empty() || ((suffix.starts_with('_') || suffix.starts_with('-')) && suffix.len() > 1)
 }
 
 /// A `tool_use_id` the core signs: bounded, printable ASCII.
