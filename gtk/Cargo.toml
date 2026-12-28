@@ -122,7 +122,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # The T3 Code review pin combines the adapter in relay #2363 and #2582
 # with the previous Desktop ownership fix in #2558.
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9642f73ef112930e6d498c85109c34262a7fb5b2", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "1eec4d48e2bc1c786a9b2db31c29a15d0b03f66c", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
