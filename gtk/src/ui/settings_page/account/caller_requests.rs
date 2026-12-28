@@ -15,6 +15,9 @@ pub(crate) const DESCRIPTION: &str =
 pub(crate) const LOADING: &str = "Checking for requests…";
 pub(crate) const EMPTY: &str = "No caller is waiting for a decision.";
 pub(crate) const SIGNED_OUT: &str = "Sign in to see caller requests.";
+pub(crate) const PEER_UNAVAILABLE: &str =
+    "Caller requests aren't available because this core can't verify the calling process. \
+     Update Agent Relay and try again.";
 pub(crate) const UNATTESTED: &str =
     "This build of Agent Relay can't confirm it is the signed app, \
      so caller requests can't be listed or decided here.";
@@ -42,9 +45,21 @@ pub(crate) fn caller_request_detail(caller: &CallerSummary) -> String {
 /// A core error, in the person's words.
 pub(crate) fn caller_request_error(message: &str) -> String {
     match message {
+        "peer_check_unavailable" => PEER_UNAVAILABLE.to_string(),
         "app_attestation_unavailable" => UNATTESTED.to_string(),
         "not_signed_in" => SIGNED_OUT.to_string(),
         other => format!("Agent Relay couldn't complete that ({other})."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unavailable_peer_check_has_actionable_copy() {
+        assert_eq!(caller_request_error("peer_check_unavailable"), PEER_UNAVAILABLE);
+        assert_eq!(caller_request_error("app_attestation_unavailable"), UNATTESTED);
     }
 }
 

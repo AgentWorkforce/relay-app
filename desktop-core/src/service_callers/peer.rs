@@ -3,7 +3,6 @@
 //! calling process and keep management away from session and spawned
 //! process trees.
 
-#[cfg(not(windows))]
 use super::host::Attestation;
 use super::host::Host;
 use super::Class;
@@ -23,19 +22,13 @@ pub(crate) enum Initiator {
     Probe,
 }
 
-/// Whether the calling process can be checked on this platform at all.
-/// On Windows the core cannot read the calling process yet, so every
-/// service-caller method, `challenge` and `authenticate` included, and every
-/// bound `spawn.*` call reports `peer_check_unavailable` rather than admit an
-/// unchecked peer or hand out a binding no call could use
-/// (`docs/service-callers-auth.md` section 9.1). The one policy, checked
-/// first wherever a service caller is answered.
+/// Whether peer verification is available. On Windows the transport's
+/// owner-only, local named pipe and kernel-reported client PID establish
+/// the peer; process-table checks below are additional evidence, not a
+/// replacement for the pipe DACL and connection-bound challenge.
 pub(crate) fn available() -> Result<(), Class> {
     #[cfg(test)]
     if UNAVAILABLE.with(std::cell::Cell::get) {
-        return Err(Class::PeerCheckUnavailable);
-    }
-    if cfg!(windows) {
         return Err(Class::PeerCheckUnavailable);
     }
     Ok(())
@@ -43,34 +36,29 @@ pub(crate) fn available() -> Result<(), Class> {
 
 #[cfg(test)]
 thread_local! {
-    /// A failpoint: [`available`] answers as on Windows on this thread, so
-    /// the Windows policy is tested on every platform.
+    /// A failpoint for loss of the peer-verification capability on this thread.
     pub(crate) static UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A caller's process: this user, read from the process table.
-#[cfg(not(windows))]
+/// A caller's transport-attested PID, with a process-owner recheck where
+/// readable. Windows already admits only the pipe owner's user; a process
+/// that has exited or cannot be queried does not invalidate that admission
+/// (`docs/service-callers-auth.md` section 9.1).
 pub(crate) fn caller(host: &dyn Host, peer_pid: Option<i32>) -> Result<(), Class> {
     available()?;
-    let pid = peer_pid.ok_or(Class::PeerUnreadable)?;
-    let process = host.process(pid).ok_or(Class::PeerUnreadable)?;
-    if process.uid != host.current_uid() {
-        return Err(Class::PeerUidMismatch);
+    let pid = peer_pid
+        .filter(|pid| *pid > 0)
+        .ok_or(Class::PeerUnreadable)?;
+    match host.process(pid) {
+        Some(process) if process.uid != host.current_uid() => Err(Class::PeerUidMismatch),
+        Some(_) => Ok(()),
+        None if cfg!(windows) => Ok(()),
+        None => Err(Class::PeerUnreadable),
     }
-    Ok(())
-}
-
-/// On Windows the core cannot read the calling process, so service callers
-/// report themselves unavailable rather than admit an unchecked peer
-/// ([`available`]).
-#[cfg(windows)]
-pub(crate) fn caller(_host: &dyn Host, _peer_pid: Option<i32>) -> Result<(), Class> {
-    available()
 }
 
 /// A management call: no secret, this user, outside every session and
 /// spawned process tree.
-#[cfg(not(windows))]
 pub(crate) fn management(
     host: &dyn Host,
     peer_pid: Option<i32>,
@@ -116,37 +104,34 @@ pub(crate) fn management(
     })
 }
 
-#[cfg(windows)]
-pub(crate) fn management(
-    host: &dyn Host,
-    peer_pid: Option<i32>,
-    secret_given: bool,
-) -> Result<Initiator, Class> {
-    available()?;
-    if secret_given {
-        return Err(Class::SecretOnManagement);
-    }
-    caller(host, peer_pid).map(|()| Initiator::Probe)
-}
-
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
     use crate::service_callers::host::CoreHost;
 
-    #[test]
-    fn the_windows_peer_check_reports_itself_unavailable() {
+    #[tokio::test]
+    async fn a_windows_pipe_peer_is_checked_without_a_process_table() {
+        use agent_relay_node::relay::transport::CoreStream;
+        let (server, _client) = CoreStream::pair().await.unwrap();
+        let credentials = server.peer_credentials().unwrap();
+        assert_eq!(credentials.pid, Some(std::process::id() as i32));
+        assert_eq!(
+            credentials.uid,
+            agent_relay_node::relay::peer::current_uid()
+        );
         let host = CoreHost::default();
-        assert_eq!(caller(&host, Some(42)), Err(Class::PeerCheckUnavailable));
-        assert_eq!(caller(&host, None), Err(Class::PeerCheckUnavailable));
+        assert_eq!(caller(&host, credentials.pid), Ok(()));
+        assert_eq!(caller(&host, None), Err(Class::PeerUnreadable));
+        assert_eq!(caller(&host, Some(0)), Err(Class::PeerUnreadable));
+        assert_eq!(caller(&host, Some(-1)), Err(Class::PeerUnreadable));
         assert_eq!(
-            management(&host, Some(42), false),
-            Err(Class::PeerCheckUnavailable)
+            management(&host, credentials.pid, false),
+            Err(Class::PeerInSessionTree),
         );
         assert_eq!(
-            management(&host, Some(42), true),
-            Err(Class::PeerCheckUnavailable)
+            management(&host, credentials.pid, true),
+            Err(Class::SecretOnManagement),
         );
-        assert_eq!(available(), Err(Class::PeerCheckUnavailable));
+        assert_eq!(available(), Ok(()));
     }
 }

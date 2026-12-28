@@ -173,18 +173,18 @@ trusted-proxy model of Amendment C:
     [relay-core.md](relay-core.md)), so the OS refuses other users.
   - A PID, uid or token check on the peer is defence in depth. On macOS
     and Linux the existing process check runs as today.
-  - Windows at this head: the core cannot read the calling process and
-    the peer check has no `cfg(windows)` counterpart yet, so service
-    callers report themselves unavailable there. Every service-caller
-    method, `challenge` and `authenticate` included, answers
-    `peer_check_unavailable` (reason `management_peer`), and
-    `SpawnCallers::connection` refuses with it. The feature is reported,
-    not hidden. The policy is one function, `peer::available`; tests set
-    its `peer::UNAVAILABLE` failpoint to run it on every platform.
-  - The ruling of section 9 (Windows supported, the pipe DACL plus the
-    challenge as the boundary, any PID or token check defence in depth
-    and never a platform gate) is the target once that counterpart
-    exists. It is not what this head does.
+  - Windows: the transport reads the accepted pipe client's PID with
+    `GetNamedPipeClientProcessId`. `peer::caller` requires that positive
+    transport-attested PID and rejects a readable process owned by another
+    user. If the process has exited or its table entry cannot be read, the
+    owner-only pipe admission still stands; the connection-bound challenge
+    remains mandatory. A missing or invalid PID is `peer_unreadable`.
+  - `peer::available` retains a fail-closed capability check and a test-only
+    `peer::UNAVAILABLE` failpoint. Windows itself is no longer unavailable.
+  - Management still excludes session/spawned process trees and requires
+    OS app attestation for app-only decisions. Enabling the Windows peer
+    counterpart does not grant app attestation; an unattested app still
+    reports `app_attestation_unavailable` separately.
 - The core assigns `connection_id` per accepted bridge connection.
   - The first id is 1, and ids are not reused within a core process.
   - It is server-only `CallContext` provenance. The client never
@@ -274,10 +274,10 @@ Server rules:
 - It runs the peer check once, as defence in depth (`peer::caller`).
   On macOS and Linux this is the existing check: `peer_pid` is `Some` and
   the process has this user's uid, else `peer_unreadable` or
-  `peer_uid_mismatch` (reason `management_peer`). On Windows the
-  `cfg(windows)` counterpart answers `peer_check_unavailable` until a
-  Windows peer check exists (section 1); no challenge is issued, so no
-  connection is ever bound there.
+  `peer_uid_mismatch` (reason `management_peer`). On Windows the accepted
+  owner-only pipe supplies the PID; a readable foreign-user process is
+  refused, but an unreadable process table does not invalidate the pipe's
+  same-user admission (section 1).
 - It refuses with:
   - `binding_unavailable` when `connection_id` is `None`;
   - `already_bound` on a bound connection;
@@ -851,11 +851,11 @@ names).
   params. It reveals only the public format.
 - Timing class: every `auth_failed` path does the same work, namely two
   HMAC computations and two constant-time compares, before it answers.
-- `peer_check_unavailable` is the Windows policy at this head and
-  nothing else: every service-caller call there answers it, before any
-  other class (section 1). On macOS and Linux no call reports it; the
-  existing `peer_unreadable` and `peer_uid_mismatch` classes apply as
-  defence in depth.
+- `peer_check_unavailable` reports loss of peer-verification capability,
+  tested through `peer::UNAVAILABLE`; it is no longer a platform policy.
+  `peer_unreadable` still refuses a missing/invalid transport PID and, on
+  Unix, an unreadable process. A known foreign uid remains
+  `peer_uid_mismatch` on every platform.
 
 ## 6. Generated shapes
 
@@ -984,9 +984,10 @@ The file stays a durable, Desktop-owned handoff:
 
 ## 8. Test matrix
 
-Status: this matrix is the target for the gated contract; the Windows
-named-pipe tests and the Node runner land with Relay R1 and the Desktop
-re-pin, and are not present at this head.
+The Windows regressions below use the real owner-only named-pipe transport
+and the Desktop service-caller extension with a fake account and Relaycast.
+They verify the transport/authentication boundary and spawn admission, not
+installed-app attestation or a real provider launch.
 
 Rust tests in `desktop-core/src/service_callers/tests.rs`, unless noted:
 
@@ -1041,28 +1042,21 @@ Rust tests in `desktop-core/src/service_callers/tests.rs`, unless noted:
 | `audit_lines_carry_only_caller_connection_generation_and_class` | Every auth audit line's identifying fields are exactly `caller_id`, the internal `connection_id`, `generation` and the class. |
 | `restart_drops_every_challenge_and_binding` | After a core restart, a pre-restart `challenge_id` on a connection with the same internal id is `auth_failed`. |
 
-The Windows policy at this head (section 1) is tested on every platform
-through the `peer::UNAVAILABLE` failpoint, and on Windows itself by the
-`cfg(windows)` unit test in `peer.rs`:
+The fail-closed capability path remains covered by
+`without_a_peer_check_every_method_and_connection_is_peer_check_unavailable`
+on every platform, including Windows. It verifies challenge, authenticate,
+identity, management and existing bindings fail closed without side effects.
+
+Windows tests in `peer.rs` and `tests/windows_pipe.rs` run in both Windows
+CI lanes through the `service_callers::` selection:
 
 | Test | Assertion |
 | --- | --- |
-| `without_a_peer_check_every_method_and_connection_is_peer_check_unavailable` | With the failpoint set, `challenge`, `authenticate`, a bound and a per-request `identity`, `list` from the app and from the probe, and `connection` on a connection bound before, all answer `peer_check_unavailable` (`management_peer`) and make no Relaycast request. |
-| `the_windows_peer_check_reports_itself_unavailable` (`peer.rs`, `cfg(windows)`) | `peer::caller`, `peer::management` (with and without a secret) and `peer::available` answer `PeerCheckUnavailable`. |
-
-Target, once a Windows peer counterpart exists (section 9): Windows
-named-pipe tests, `cfg(windows)`, over a real
-`\\.\pipe\agent-relay-<hash>` with the owner-only DACL (in
-`desktop-core/src/service_callers/tests.rs`, run in the gate's Windows
-jobs):
-
-| Test | Assertion |
-| --- | --- |
-| `windows_peer_check_is_not_a_gate` | `peer::caller` on Windows admits a pipe client whose process cannot be read; no service-caller call reports `peer_check_unavailable`. |
-| `windows_named_pipe_challenge_and_authenticate_bind` | A pipe client answers the challenge with the fixture's construction and gets `CallerBound`; the next `identity` succeeds, with no `peer_check_unavailable` anywhere. |
-| `windows_named_pipe_replay_is_auth_failed` | Replaying a consumed `challenge_id` and authenticator on the same pipe connection, or on a second pipe connection, returns `auth_failed`. |
-| `windows_named_pipe_revocation_tears_down_the_binding` | Revoke while a pipe connection is bound makes its next `inbox.next`, `ack` and `spawn.invoke` `binding_stale`, closes its iterators and releases its leases at once. |
-| `windows_named_pipe_close_tears_down_the_binding` | Dropping the pipe client wakes a pending `next` with `connection_closed` and releases its lease immediately. |
+| `a_windows_pipe_peer_is_checked_without_a_process_table` | A real pipe reports the kernel client PID and owner uid. An unreadable process table does not block that peer; missing/invalid PIDs are refused, and management remains restricted. |
+| `windows_named_pipe_authentication_and_spawn_admission_work` | Challenge/authenticate and identity work over the real pipe; the bound connection can admit and record a scoped spawn against the fake backend. Attested management can list the fixture's callers. |
+| `windows_named_pipe_replay_and_an_unbound_connection_are_refused` | An unbound pipe cannot read identity. A bound pipe refuses replay as `already_bound`; a different pipe refuses the same authenticator as `auth_failed`. |
+| `windows_named_pipe_close_and_revocation_end_the_binding` | Closing a real pipe reports `connection_closed`; revocation makes identity and spawn resolution refuse a formerly bound connection. |
+| `windows_missing_invalid_and_foreign_peers_are_refused` | Missing/invalid PIDs and known foreign-user processes are refused; management still rejects session peers. |
 
 The cross-language fixture (section 3, no connection field) is checked by
 the Rust test and by the Node runner on all three platforms, so a
@@ -1091,10 +1085,9 @@ CSPRNG nonce, constant-time compare and atomic consume are kept
    policy is user-authored local Flows on macOS, Windows and Linux. The
    owner-restricted named-pipe DACL plus challenge possession is the
    boundary; any PID or token check is defence in depth, not a platform
-   gate (sections 1 and 2, Windows tests in section 8). Not yet
-   implemented: until the core has a Windows peer counterpart, every
-   service-caller method on Windows answers `peer_check_unavailable`
-   (section 1).
+   gate (sections 1 and 2, Windows tests in section 8). The Windows
+   counterpart now uses the transport-attested named-pipe PID and retains
+   known-owner and management checks (section 1).
 2. **Receipt keys are snake_case on the wire**: `item_id`, `message_id`
    and `settled_at_ms`. Generated Swift properties may remain camelCase
    (section 6).
@@ -1157,7 +1150,7 @@ and relay d01c830b (#2111).
 | `desktop-core/src/contract/service_callers.rs` | `RedactedSecret` and its doc line (9); the management doc comment (83); `caller_secret` fields at 89, 103, 125, 144, 157, 167 (`CallerListParams`, `CallerProvisionParams`, `CallerRotateParams`, `CallerEnabledParams`, `CallerIdParams`, `CallerDecideParams`); `CallerAuthParams` (`caller_name`, `caller_secret` at 236); `caller_name`/`caller_secret` in `InboxOpenParams` (259), `InboxIteratorParams` (272), `InboxNextParams` (280) and `InboxSettleParams` (344); the redacting `Debug` (355). |
 | `desktop-core/src/service_callers/methods.rs` | `self.authenticate(peer_pid, &params.caller_name, &params.caller_secret, …)` at 151, 172, 222, 334, 430, 458, and `ServiceCallers::authenticate` itself. |
 | `desktop-core/src/service_callers/manage.rs` | `self.manager(peer_pid, &params.caller_secret, METHOD)` at 107, 122, 320, 451, 481, 518. The `secret_given` presence check moves to the raw-key `legacy_credential_refused` check. |
-| `desktop-core/src/service_callers/peer.rs` | The `secret_given` parameter and its refusal (44 to 52, 95 to 97). The Windows policy is `peer::available`, which every Windows `caller` and `management` answers with `PeerCheckUnavailable` today; once a Windows peer check exists it becomes the defence-in-depth counterpart of section 2. |
+| `desktop-core/src/service_callers/peer.rs` | The `secret_given` parameter and its refusal (44 to 52, 95 to 97). Windows uses the named-pipe peer counterpart described in section 2; `peer::available` retains the capability-failure path for tests. |
 | `desktop-core/src/service_callers/registry.rs` | `RegistryFile::authenticate(name, secret, now)` and `CallerRecord::check_secret` on plaintext. They are replaced by MAC verification against the stored digests. |
 | `desktop-core/src/service_callers/spawn.rs` | `resolve(&self, workspace, name, secret: &Secret)` and `secret.expose()` (187, 202). |
 | `desktop-core/src/service_callers/tests.rs` | `caller_secret` request construction at 424, 518, 538, 607, 617, 896, 965, 2604. The tests at 879 and 1783 are rewritten (section 8). |
