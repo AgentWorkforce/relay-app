@@ -1,5 +1,5 @@
 //! Starting Claude Code's own sign-in (`claude auth login`) for the person,
-//! from Settings, when Claude Code cloud sessions are waiting for it.
+//! from Settings, when Claude cloud sessions are waiting for it.
 //!
 //! The command is Claude Code's, run where the person can see and answer
 //! it, and nothing here reads, copies or logs what it stores. Which
@@ -11,7 +11,9 @@
 //!    (`~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app`):
 //!    the newest one the app marked verified, owned by this user and
 //!    writable by no one else, and only when its code signature is
-//!    Anthropic's (`com.anthropic.claude-code`, team `Q6L2SF6YDW`).
+//!    Anthropic's (`com.anthropic.claude-code`, team `Q6L2SF6YDW`);
+//!    on Windows, the verified `claude-code` payload under Claude Desktop's
+//!    app data, with a valid Authenticode signature from `Anthropic, PBC`.
 //!
 //! On macOS it runs in Terminal through a `.command` file opened with
 //! `open`, which raises no Automation (AppleScript) prompt. When Claude
@@ -25,6 +27,12 @@
 //! [`claude_keychain::ask_access`]: crate::claude_keychain::ask_access
 use std::path::{Path, PathBuf};
 
+mod bundled;
+pub use bundled::desktop_app_copy;
+
+#[cfg(any(windows, test))]
+mod windows;
+
 /// The designated requirement the desktop app's copy must satisfy.
 pub const ANTHROPIC_REQUIREMENT: &str = "anchor apple generic and identifier \"com.anthropic.claude-code\" and certificate leaf[subject.OU] = \"Q6L2SF6YDW\"";
 
@@ -34,7 +42,10 @@ pub const ANTHROPIC_REQUIREMENT: &str = "anchor apple generic and identifier \"c
 pub const NOT_FOUND: &str = "Agent Relay could not find Claude Code on this computer. Install Claude Code, then run claude auth login in Terminal";
 #[cfg(not(target_os = "macos"))]
 pub const NOT_FOUND: &str = "Agent Relay could not find Claude Code on this computer. Install Claude Code, then run claude auth login in a terminal";
+#[cfg(target_os = "macos")]
 pub const NOT_VERIFIED: &str = "The Claude Code that Claude's desktop app includes could not be verified as Anthropic's, so Agent Relay did not run it. Install Claude Code, then run claude auth login in Terminal";
+#[cfg(not(target_os = "macos"))]
+pub const NOT_VERIFIED: &str = "The Claude Code that Claude's desktop app includes could not be verified as Anthropic's, so Agent Relay did not run it. Install Claude Code, then run claude auth login in a terminal";
 pub const UNAVAILABLE: &str = "Starting Claude Code's sign-in from Agent Relay is not available on Linux. Run claude auth login in a terminal";
 #[cfg(target_os = "macos")]
 pub const NOT_STARTED: &str =
@@ -55,7 +66,8 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 pub enum Origin {
     /// One the person installed.
     Installed,
-    /// The copy in Claude's desktop app; `bundle` is its `claude.app`.
+    /// The copy in Claude's desktop app; `bundle` is its macOS `claude.app`
+    /// or its Windows executable, whose publisher is checked before use.
     DesktopApp { bundle: PathBuf },
 }
 
@@ -91,6 +103,16 @@ fn locate_with(
             cfg!(target_os = "macos")
                 .then(|| desktop_app_copy(&crate::claude_desktop::app_dir(home)))
                 .flatten()
+        })
+        .or_else(|| {
+            #[cfg(windows)]
+            {
+                windows::desktop_app_copy(home, env)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
         })
 }
 
@@ -155,79 +177,6 @@ fn version(name: &str) -> Option<Vec<u64>> {
     name.split('.').map(|part| part.parse().ok()).collect()
 }
 
-/// The newest copy of Claude Code that Claude's desktop app under `app_dir`
-/// keeps and marked verified, where `app_dir` and every folder from it down
-/// to the executable (its `claude-code`, version and copy folders, the
-/// bundle, `Contents`, `Contents/MacOS`) and the executable itself are real
-/// files and folders, not links, owned by this user or root and writable by
-/// no one else.
-pub fn desktop_app_copy(app_dir: &Path) -> Option<Command> {
-    let root = app_dir.join("claude-code");
-    let mut versions: Vec<(Vec<u64>, PathBuf)> = std::fs::read_dir(&root)
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            Some((version(name.to_str()?)?, entry.path()))
-        })
-        .collect();
-    versions.sort();
-    versions.into_iter().rev().find_map(|(_, folder)| {
-        let mut copies: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&folder)
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|copy| copy.join(".verified").is_file())
-            .filter_map(|copy| {
-                let bundle = copy.join("claude.app");
-                let executable = bundle.join("Contents/MacOS/claude");
-                (runnable(&executable) && chain_owned_privately(app_dir, &executable))
-                    .then(|| std::fs::metadata(&copy).and_then(|m| m.modified()).ok())
-                    .flatten()
-                    .map(|modified| (modified, bundle))
-            })
-            .collect();
-        copies.sort();
-        copies.pop().map(|(_, bundle)| Command {
-            executable: bundle.join("Contents/MacOS/claude"),
-            origin: Origin::DesktopApp { bundle },
-        })
-    })
-}
-
-/// [`owned_privately`] for `top` and every path from it down to `leaf`,
-/// which must lie under it.
-fn chain_owned_privately(top: &Path, leaf: &Path) -> bool {
-    let Ok(below) = leaf.strip_prefix(top) else {
-        return false;
-    };
-    let mut path = top.to_path_buf();
-    if !owned_privately(&path) {
-        return false;
-    }
-    below.components().all(|part| {
-        path.push(part);
-        owned_privately(&path)
-    })
-}
-
-/// Not a link, owned by this user or root, and writable by no one else.
-fn owned_privately(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let uid = nix::unistd::getuid().as_raw();
-        std::fs::symlink_metadata(path).is_ok_and(|m| {
-            !m.file_type().is_symlink() && (m.uid() == uid || m.uid() == 0) && m.mode() & 0o022 == 0
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        true
-    }
-}
-
 /// Whether the bundle at `bundle` is validly signed by Anthropic as Claude
 /// Code ([`ANTHROPIC_REQUIREMENT`]), its sealed resources and executable
 /// included.
@@ -247,7 +196,12 @@ pub fn signed_by_anthropic(bundle: &Path) -> bool {
         .is_ok()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn signed_by_anthropic(executable: &Path) -> bool {
+    windows::signed_by_anthropic(executable)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn signed_by_anthropic(_bundle: &Path) -> bool {
     false
 }
@@ -266,7 +220,7 @@ pub(crate) fn shell_quote(text: &str) -> String {
 pub fn script(executable: &Path, done: &Path) -> String {
     format!(
         "#!/bin/sh\n\
-         # Opened by Agent Relay: Claude Code's own sign-in, for Claude Code cloud sessions.\n\
+         # Opened by Agent Relay: Claude Code's own sign-in, for Claude cloud sessions.\n\
          rm -f \"$0\"\n\
          unset CLAUDE_CONFIG_DIR\n\
          clear\n\
