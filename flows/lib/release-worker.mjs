@@ -117,28 +117,23 @@ export function newChangelogNotes(before, after) {
  * date, parent the first parent's sha or undefined). source reads the
  * repository: touchesChangelog(sha) and changelogAt(sha), '' when the file
  * is absent. Returns [{ sha, message, ruled, addsNote }] for
- * undeclaredNoteCommits: ruled from DECLARE_SINCE on, addsNote when a bullet
- * the commit added is still in the changelog at sourceSha.
+ * undeclaredNoteCommits: ruled from DECLARE_SINCE on, addsNote when the
+ * commit's changelog has a bullet its parent's did not. A bullet deleted or
+ * reworded later still counts: what the commit shipped may still be there.
  */
-export function ruledNoteCommits(commits, sourceSha, source) {
-  let shipped;
+export function ruledNoteCommits(commits, source) {
   return commits.map(({ sha: commitSha, message, date, parent }) => {
     const ruled = Date.parse(date) >= Date.parse(DECLARE_SINCE);
-    let addsNote = false;
-    if (ruled && source.touchesChangelog(commitSha)) {
-      const fresh = newChangelogNotes(parent ? source.changelogAt(parent) : '', source.changelogAt(commitSha));
-      if (fresh.length) {
-        shipped ??= new Set(bullets(source.changelogAt(sourceSha)));
-        addsNote = fresh.some(line => shipped.has(line));
-      }
-    }
+    const addsNote = ruled && source.touchesChangelog(commitSha)
+      && newChangelogNotes(parent ? source.changelogAt(parent) : '', source.changelogAt(commitSha)).length > 0;
     return { sha: commitSha, message, ruled, addsNote };
   });
 }
 /**
  * commits newest first, [{ sha, message, ruled, addsNote }]. Returns
  * [{ sha, subject }] that refuse stable: release.sh's undeclared list. A
- * reverted commit's trailers and reverts do not count; its note still does.
+ * reverted commit's trailers and reverts do not count; its note still needs
+ * a declaration.
  */
 export function undeclaredNoteCommits(commits) {
   const cancelled = new Set(); const declared = new Set(); const bad = [];
@@ -190,7 +185,7 @@ function betaGuard(sourceSha) {
   const bad = betaGuardViolations(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message })), doc);
   if (bad.length) throw Error(`refusing stable: these beta-only commits since ${base ?? 'the last 1000 commits'} have no row in docs/beta-features.md at ${sourceSha} (ungated, or graduated without a Beta-graduated trailer): ${bad.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject} (Beta-only: ${entry.key})`).join('; ')}`);
   const changelogs = new Map();
-  const checked = ruledNoteCommits(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message, date: entry.commit.committer.date, parent: entry.parents[0]?.sha })), sourceSha, {
+  const checked = ruledNoteCommits(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message, date: entry.commit.committer.date, parent: entry.parents[0]?.sha })), {
     // GitHub pages a commit's files: every page is read, so a large commit is not guessed at.
     touchesChangelog: commitSha => {
       for (let page = 1; ; page++) {
@@ -202,7 +197,8 @@ function betaGuard(sourceSha) {
     // The file itself, not a patch: GitHub leaves large patches out.
     changelogAt: commitSha => {
       if (!changelogs.has(commitSha)) {
-        try { changelogs.set(commitSha, command('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/CHANGELOG.md?ref=${commitSha}`])); }
+        // Untrimmed: a bullet's trailing spaces are part of the line release.sh compares.
+        try { changelogs.set(commitSha, execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/CHANGELOG.md?ref=${commitSha}`], { encoding: 'utf8', env: env(), maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] })); }
         catch (error) { if (!String(error.stderr).includes('404')) throw error; changelogs.set(commitSha, ''); }
       }
       return changelogs.get(commitSha);

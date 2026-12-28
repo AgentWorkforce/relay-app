@@ -136,9 +136,11 @@ same check when it resolves a stable publication. Beta is never checked.
 - A bullet is a line starting `- ` or `* `, as the release notes read them.
   A commit's new bullets are the ones its `CHANGELOG.md` has that its
   parent's did not, counted one for one, so a bullet moved within the file
-  is not new. A commit none of whose new bullets is still in the source's
-  `CHANGELOG.md`, because it was reverted or reworded, has nothing left to
-  declare; the commit that wrote the new wording answers for it.
+  is not new.
+- Deleting or rewording the bullet later does not clear the commit, and
+  neither does reverting it: what the commit shipped may still be there.
+  Only a declaration clears it. After a revert, end the revert's message, or
+  a later one, with `Stable: <sha>` naming the reverted commit.
 - A revert counts only as the line `git revert` writes, alone on its line
   with the full hash. A reverted commit's trailers no longer count, so
   reverting a `Stable: <sha>` commit undoes that declaration.
