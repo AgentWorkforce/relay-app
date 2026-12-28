@@ -125,12 +125,15 @@ fn feed_records_keep_the_journal_record_id_and_payload() {
             record.kind
         );
 
-        // `raw_facts_version` is the store's parser bookkeeping, which the
-        // feed leaves out of every record (ai-hist 0.38).
+        // The feed excludes local parser/provenance bookkeeping, matching
+        // ai-hist's LOCAL_COLUMNS rather than exporting those store columns.
         let columns: Vec<String> = conn
             .prepare(
-                "SELECT name FROM pragma_table_info(?)
-                 WHERE name NOT IN ('revision','raw_facts_version') ORDER BY cid",
+                "SELECT name FROM pragma_table_info(?1)
+                 WHERE name <> 'revision'
+                   AND NOT (?1 = 'session_events' AND name = 'raw_facts_version')
+                   AND NOT (?1 = 'sessions' AND name = 'project_key_origin')
+                 ORDER BY cid",
             )
             .unwrap()
             .query_map([table], |r| r.get(0))

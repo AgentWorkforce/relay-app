@@ -67,6 +67,41 @@ pub(super) fn render_as(
     render_as_with_legacy(text, endpoint, helper, Some(helper), name, None, logout)
 }
 
+fn previous_entry(server: &Item, endpoint: &str, previous: Option<(&Path, &str, &str)>) -> bool {
+    previous.is_some_and(|(home, name, command)| {
+        server.get("url").and_then(Item::as_str) == Some(endpoint)
+            && server
+                .get("http_headers_helper")
+                .and_then(Item::as_str)
+                .is_some_and(|old| {
+                    codex_header_helper::legacy_matches(
+                        home,
+                        name,
+                        old,
+                        &format!("{command} --provider codex"),
+                    )
+                })
+    })
+}
+
+fn owned_entry(
+    server: &Item,
+    endpoint: &str,
+    helper: &str,
+    legacy_helper: Option<&str>,
+    previous: Option<(&Path, &str, &str)>,
+) -> bool {
+    if previous_entry(server, endpoint, previous) {
+        return true;
+    }
+    let old = server.get("http_headers_helper").and_then(Item::as_str);
+    if old.and_then(codex_header_helper::scope).is_some() {
+        recognized::toml(server, Some(endpoint), Some(helper))
+    } else {
+        legacy_helper.is_some_and(|legacy| recognized::toml(server, Some(endpoint), Some(legacy)))
+    }
+}
+
 fn render_as_with_legacy(
     text: &str,
     endpoint: &str,
@@ -84,34 +119,7 @@ fn render_as_with_legacy(
     }
     let inline = document.get("mcp_servers")?.is_inline_table();
     let servers = document.get_mut("mcp_servers")?.as_table_like_mut()?;
-    let previous_entry = |server: &Item| {
-        previous.is_some_and(|(home, name, command)| {
-            server.get("url").and_then(Item::as_str) == Some(endpoint)
-                && server
-                    .get("http_headers_helper")
-                    .and_then(Item::as_str)
-                    .is_some_and(|old| {
-                        codex_header_helper::legacy_matches(
-                            home,
-                            name,
-                            old,
-                            &format!("{command} --provider codex"),
-                        )
-                    })
-        })
-    };
-    let ours = |server: &Item| {
-        if previous_entry(server) {
-            return true;
-        }
-        let old = server.get("http_headers_helper").and_then(Item::as_str);
-        if old.and_then(codex_header_helper::scope).is_some() {
-            recognized::toml(server, Some(endpoint), Some(helper))
-        } else {
-            legacy_helper
-                .is_some_and(|legacy| recognized::toml(server, Some(endpoint), Some(legacy)))
-        }
-    };
+    let ours = |server: &Item| owned_entry(server, endpoint, helper, legacy_helper, previous);
     if servers.get(name).is_some_and(|s| !ours(s)) {
         return None;
     }
@@ -133,7 +141,7 @@ fn render_as_with_legacy(
             .get("url")
             .and_then(Item::as_str)
             .is_some_and(|url| recognized::endpoint(url, Some(endpoint)));
-        if hosted && !managed && !previous_entry(server) && !logout(alias) {
+        if hosted && !managed && !previous_entry(server, endpoint, previous) && !logout(alias) {
             return None;
         }
     }
