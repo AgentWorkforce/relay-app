@@ -52,6 +52,22 @@ class EvidenceTests(unittest.TestCase):
         self.jobs[-1]['steps'][-1]['conclusion'] = 'skipped'
         with self.assertRaises(ValueError): self.check()
 
+    def test_both_windows_gui_suites_must_run_to_completion(self):
+        for arch in ('x64', 'arm64'):
+            name = f'Windows GUI tests ({arch})'
+            job = next(job for job in self.jobs if job['name'] == name)
+            self.jobs.remove(job)
+            with self.assertRaises(ValueError):
+                self.check()
+            self.jobs.append(job)
+            for step in job['steps']:
+                with self.subTest(arch=arch, step=step['name']):
+                    step['conclusion'] = 'skipped'
+                    with self.assertRaises(ValueError):
+                        self.check()
+                    step['conclusion'] = 'success'
+        self.check()
+
     def test_duplicate_or_missing_jobs_are_refused(self):
         self.jobs.append(copy.deepcopy(self.jobs[0]))
         with self.assertRaises(ValueError): self.check()
