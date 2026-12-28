@@ -67,6 +67,40 @@ class MacChecks(unittest.TestCase):
         self.assertNotIn("CI_MACOS_CHECKS_X64_RUNNER", RELEASE)
         self.assertEqual(CI.count("ALLOW_ROSETTA: ${{ matrix.allow_rosetta || false }}"), 3)
 
+    def test_only_embedded_webrtc_may_be_universal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, command in (("file", "echo Mach-O"), ("lipo", 'cat "$2"')):
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + command + "\n")
+                tool.chmod(0o755)
+
+            def check(bundle, target, expected):
+                result = subprocess.run(["bash", "scripts/check-macos-arch.sh", target, str(bundle)],
+                                        cwd=ROOT, env=dict(os.environ, PATH=tmp + ":" + os.environ["PATH"]),
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected, result)
+
+            for suffix, version in (("app", "Versions/A/"), ("xctest", "")):
+                bundle = root / f"Agent Relay.{suffix}"
+                contents = bundle / "Contents"
+                vendor = contents / "Frameworks/WebRTC.framework" / version / "WebRTC"
+                vendor.parent.mkdir(parents=True)
+                for target, thin, wrong in (("arm64", "arm64", "x86_64"), ("x64", "x86_64", "arm64")):
+                    universal = f"{thin} {wrong}"
+                    vendor.write_text(universal)
+                    for path in ("MacOS/Relay", "Helpers/probe", "Frameworks/Other.framework/Other",
+                                 "Frameworks/WebRTC.framework/Resources/extra"):
+                        binary = contents / path
+                        binary.parent.mkdir(parents=True, exist_ok=True)
+                        binary.write_text(thin)
+                        check(bundle, target, 0)
+                        binary.write_text(universal)
+                        check(bundle, target, 1)
+                        binary.unlink()
+                    vendor.write_text(wrong)
+                    check(bundle, target, 1)
+
     def test_cargo_runner_checks_the_launched_test_and_preserves_args(self):
         for triple, arch in (("X86_64", "x64"), ("AARCH64", "arm64")):
             self.assertIn(f"CARGO_TARGET_{triple}_APPLE_DARWIN_RUNNER: ./scripts/run-macos-test.sh {arch}", CI)

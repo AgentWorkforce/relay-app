@@ -118,6 +118,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 self.assertFalse(waived(dict(allowed, **{field: value})))
         script = (native[0]['run'].replace('${{ matrix.arch }}', 'x64')
+                  .replace('${{ matrix.swift_arch }}', 'x86_64')
                   .replace('${{ matrix.rust_target }}', 'x86_64-apple-darwin')
                   .replace('${{ matrix.allow_rosetta }}', 'false'))
         with tempfile.TemporaryDirectory() as temp:
@@ -137,7 +138,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 args = (root / 'args').read_text().splitlines()
-                self.assertEqual(args[:5], ['test', '--package-path', 'macos', '--filter', 'NativeVisibilityTests'])
+                self.assertEqual(args[:7], ['test', '--package-path', 'macos', '--arch', 'x86_64',
+                                            '--filter', 'NativeVisibilityTests'])
                 self.assertEqual('--skip' in args, enabled == 'true')
                 if enabled == 'true':
                     pattern = args[args.index('--skip') + 1]

@@ -862,7 +862,7 @@ jobs:
           WAIVER
             visibility_args+=(--skip 'NativeVisibilityTests/(testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle|testProductionBackfillAndAfterIdleStillRenderBothProviders)$')
           fi
-          swift test --package-path macos "${visibility_args[@]}"
+          swift test --package-path macos --arch '${{ matrix.swift_arch }}' "${visibility_args[@]}"
 
       - name: Upload native visibility evidence
         if: always()
