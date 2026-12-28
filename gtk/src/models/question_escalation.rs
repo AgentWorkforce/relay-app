@@ -320,6 +320,7 @@ mod tests {
                 ("openclaw", "OpenClaw", None),
                 ("hermes", "Hermes", None),
                 ("antigravity", "Antigravity", None),
+                ("t3", "T3 Code", None),
             ]
         );
     }

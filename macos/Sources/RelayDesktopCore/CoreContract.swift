@@ -12711,7 +12711,6 @@ public struct Subscribed: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// `agents.take_over`'s parameters.
 public struct T3ConnectParams: Codable, Equatable, Hashable, Sendable {
     public let serverUrl: String
 
@@ -12845,13 +12844,14 @@ public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.fullAccess, forKey: .fullAccess)
         try c.encode(self.pending, forKey: .pending)
-        try c.encodeIfPresent(self.serverUrl, forKey: .serverUrl)
-        try c.encodeIfPresent(self.signIn, forKey: .signIn)
+        try c.encode(self.serverUrl, forKey: .serverUrl)
+        try c.encode(self.signIn, forKey: .signIn)
         try c.encode(self.state, forKey: .state)
-        try c.encodeIfPresent(self.warning, forKey: .warning)
+        try c.encode(self.warning, forKey: .warning)
     }
 }
 
+/// `agents.take_over`'s parameters.
 public struct TakeOverParams: Codable, Equatable, Hashable, Sendable {
     /// Stop it now, in the middle of a turn if one runs; without it the core
     /// waits for the turn to end first. A second call with `interrupt` while
