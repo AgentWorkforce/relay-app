@@ -23,7 +23,7 @@ import Security
 /// only in a bundle signed by Agent Relay's team under that bundle id
 /// (`System.verifyProduct`), and a LaunchAgent's only for a product one of
 /// whose bundles is. Nothing is acted on or written unless this running app
-/// is itself signed as its product (`System.verifySelf`). A bundle, running
+/// is itself signed as its product (`isSignedAsItself`). A bundle, running
 /// app or property list without a trusted marker is never touched; Agent
 /// Relay Dev (a development build) and a site profile built to coexist
 /// (`build-app.sh --coexist`, the profile's `DESKTOP_COEXIST`) carry none, so they neither take over nor
@@ -555,7 +555,7 @@ struct ProductTakeover {
         // ad hoc, altered) touches nothing, whether it found the other
         // product, was copied over it in place, or resumes what an earlier
         // launch left: the marker and every pending record stay as they are.
-        guard system.verifySelf(bundleIdentifier) else {
+        guard isSignedAsItself() else {
             Self.logger.notice("not taking over\(ids.isEmpty ? "" : " from " + ids.joined(separator: ", "), privacy: .public): this app is not signed as \(bundleIdentifier, privacy: .public); what is pending stays pending")
             return []
         }
@@ -623,6 +623,28 @@ struct ProductTakeover {
         ours[Self.verifiedReplacedKey] = Set(recorded).union(ids).sorted()
         ours[Self.replacedKey] = Set(earlier).union(ids).sorted()
         system.writeDefaults(ours, bundleIdentifier)
+    }
+
+    /// Adds products to the earlier builds' list only (`replacedKey`), never
+    /// to the checked one: a pending product inherited from a source that
+    /// recorded it without a signature check stays unchecked here.
+    private func rememberUnchecked(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        var ours = system.readDefaults(bundleIdentifier) ?? [:]
+        let earlier = ((ours[Self.replacedKey] as? [String]) ?? []).filter(Self.isProductID)
+        guard !Set(ids).isSubset(of: earlier) else { return }
+        ours[Self.replacedKey] = Set(earlier).union(ids).sorted()
+        system.writeDefaults(ours, bundleIdentifier)
+    }
+
+    /// Whether this app is Agent Relay's product with its bundle id, by both
+    /// checks: the code running now (`System.verifySelf`), which no change
+    /// to the files after launch can fake, and the bundle on disk, strictly
+    /// and for every architecture (`System.verifyProduct`), which a damaged
+    /// copy (a helper missing, a resource altered) fails while the running
+    /// code still passes. A copy that fails either replaces nothing.
+    func isSignedAsItself() -> Bool {
+        system.verifySelf(bundleIdentifier) && system.verifyProduct(bundleURL, bundleIdentifier)
     }
 
     /// Whether an earlier launch left anything to finish: settings pending
@@ -933,20 +955,31 @@ struct ProductTakeover {
         // The directory may bring the marker of the source's own carry-over,
         // naming products whose settings it had not merged yet. They stay
         // pending, but only those the source recorded as replaced.
-        let theirReplaced = Set(Self.trustedReplaced(in: system.readDefaults(source.id)))
+        // Those it recorded only in an earlier build's unchecked list, and
+        // that are not trusted from it, stay pending as unchecked here too:
+        // recorded in that list only, never as checked, so they are neither
+        // merged nor dropped until a copy signed as them is found.
+        let theirDefaults = system.readDefaults(source.id)
+        let theirReplaced = Set(Self.trustedReplaced(in: theirDefaults))
+        let theirUnchecked = Set(((theirDefaults?[Self.replacedKey] as? [String]) ?? []).filter(Self.isProductID))
+            .subtracting(theirReplaced)
         var inherited: [String] = []
+        var inheritedUnchecked: [String] = []
         for id in Self.readMarker(at: source.url.appendingPathComponent(Self.dataMarkerName))?.pending ?? [] {
-            guard Self.isProductID(id), isOther(id), id != source.id, theirReplaced.contains(id),
+            guard Self.isProductID(id), isOther(id), id != source.id,
+                  theirReplaced.contains(id) || theirUnchecked.contains(id),
                   !inherited.contains(id) else {
                 Self.logger.error("ignoring the pending settings of \(id, privacy: .public) in the data of \(source.id, privacy: .public): not a product it replaced")
                 continue
             }
             inherited.append(id)
+            if !theirReplaced.contains(id) { inheritedUnchecked.append(id) }
         }
         let pending = inherited + [source.id]
         // Remembered before anything moves, so a pending product is always
         // one this product replaced (`pendingSettingsSources`).
-        remember(pending)
+        remember(pending.filter { !inheritedUnchecked.contains($0) })
+        rememberUnchecked(inheritedUnchecked)
         // The marker is written into the source before it moves, so the
         // directory and its marker arrive together: a carry interrupted
         // after the move still finishes its settings at the next launch.
