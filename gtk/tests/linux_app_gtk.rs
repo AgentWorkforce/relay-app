@@ -55,6 +55,9 @@ mod native_visibility;
 mod pages;
 #[path = "linux_app_gtk/session_queries.rs"]
 mod session_queries;
+#[cfg(target_os = "linux")]
+#[path = "linux_app_gtk/shards.rs"]
+mod shards;
 #[path = "linux_app_gtk/skip_panel.rs"]
 mod skip_panel;
 #[path = "linux_app_gtk/take_over.rs"]
@@ -6642,7 +6645,7 @@ const TESTS: &[(&str, Test)] = &[
     ),
 ];
 
-// GTK must stay on the main thread. Run alternating cases in separate
+// GTK must stay on the main thread. Run selected cases in separate
 // processes with independent X servers, retaining the harness's normal filters.
 #[cfg(target_os = "linux")]
 fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
@@ -6655,11 +6658,11 @@ fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
         "duplicate GTK test names cannot be split by --exact"
     );
     let mut children = Vec::new();
-    for shard in 0..2.min(names.len()) {
-        // An empty filter would run the entire suite.
-        let cases = names.iter().skip(shard).step_by(2);
+    let groups = shards::partition(&names, cfg!(target_arch = "aarch64"));
+    for (shard, cases) in groups.into_iter().enumerate() {
+        let display = (99 + shard * 100).to_string();
         let child = std::process::Command::new("xvfb-run")
-            .args(["-a", "-n", if shard == 0 { "99" } else { "199" }])
+            .args(["-a", "-n", display.as_str()])
             // A headless runner may have no session bus. Without one GTK
             // repeatedly tries to launch a bus during widget updates.
             .args(["dbus-run-session", "--"])
@@ -6670,7 +6673,7 @@ fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
             .spawn();
         children.push(child);
     }
-    // Always reap both processes, even if one failed to start or test.
+    // Always reap all processes, even if one failed to start or test.
     let mut result = ExitCode::SUCCESS;
     for (index, child) in children.into_iter().enumerate() {
         match child.and_then(|mut child| child.wait()) {
