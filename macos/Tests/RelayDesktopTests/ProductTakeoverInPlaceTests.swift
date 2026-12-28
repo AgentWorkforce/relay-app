@@ -104,8 +104,9 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         runInPlace(fixture)
         try fixture.data(for: Self.hosted)
         // Signed while detection runs, not by the time it is acted on.
-        fixture.os.afterVerify = { url in
-            if url == fixture.ownBundle { fixture.os.unsigned.insert(url.lastPathComponent) }
+        let own = fixture.ownBundle
+        fixture.os.afterVerify = { [weak os = fixture.os] url in
+            if url == own { os?.unsigned.insert(url.lastPathComponent) }
         }
 
         XCTAssertEqual(siteTakeover(fixture).run(), [])

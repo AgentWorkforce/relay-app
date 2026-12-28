@@ -6,8 +6,8 @@ import Foundation
 /// the same path, now this build. Such a core is recognised by where it
 /// runs from and by who signed that place: a job under the core label of
 /// another Agent Relay product (`isAgentRelayProduct`) whose program is
-/// inside this app's own bundle, and only while that bundle is signed as
-/// this product (`System.verifyProduct`), checked again right before any
+/// inside this app's own bundle, and only while this running app is signed
+/// as this product (`System.verifySelf`), checked again right before any
 /// product is acted on (`replaceOthers`). Stopping it only stops this
 /// build's own code under the wrong label; this build's own core is never
 /// stopped, and its data is never moved aside (`carryData`). After a product
@@ -33,7 +33,7 @@ extension ProductTakeover {
             // Only this product's own signed code counts as running in that
             // product's place; an unsigned or re-signed copy proves nothing.
             if ownBundleSigned == nil {
-                ownBundleSigned = system.verifyProduct(bundleURL, bundleIdentifier)
+                ownBundleSigned = system.verifySelf(bundleIdentifier)
                 if ownBundleSigned == false {
                     Self.logger.notice("not taking over in place: this app is not signed as \(bundleIdentifier, privacy: .public)")
                 }
