@@ -117,18 +117,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(field=field, value=value):
                 self.assertFalse(waived(dict(allowed, **{field: value})))
-        script = native[0]['run']
+        script = (native[0]['run'].replace('${{ matrix.arch }}', 'x64')
+                  .replace('${{ matrix.rust_target }}', 'x86_64-apple-darwin')
+                  .replace('${{ matrix.allow_rosetta }}', 'false'))
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            (root / 'scripts').mkdir()
+            (root / 'scripts/check-macos-arch.sh').write_text(
+                '[[ "$1" == x64 && "$2" == host && "$3" == probe ]]\n')
             (root / 'cargo').write_text('#!/bin/sh\nexit 0\n')
             (root / 'swift').write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS"\nexit "${SWIFT_EXIT:-0}"\n')
             for command in ('cargo', 'swift'):
                 (root / command).chmod(0o755)
             for enabled in ('true', 'false'):
                 env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                           RELAY_NATIVE_VISIBILITY_HOST='host', RELAY_NATIVE_VISIBILITY_PROBE='probe',
                            ALPHA_X64_VISIBILITY_WAIVER=enabled, ARGS=str(root / 'args'),
                            GITHUB_STEP_SUMMARY=str(root / 'summary'))
-                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True)
+                result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 args = (root / 'args').read_text().splitlines()
                 self.assertEqual(args[:5], ['test', '--package-path', 'macos', '--filter', 'NativeVisibilityTests'])
@@ -142,7 +148,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                                                'testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle'])
                     self.assertIn('waived, not passed', (root / 'summary').read_text())
                 env['SWIFT_EXIT'] = '7'
-                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True)
+                result = subprocess.run(['bash', '-e', '-c', script], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 7, 'Failures in remaining tests must still block release')
 
     def test_cloud_selected_gate_waits_through_a_rerun_and_never_falls_back_on_bad_evidence(self):
@@ -399,19 +405,18 @@ esac
                 context = {f'needs.{job}.result': result for job, result in results.items()}
                 context['needs.ci-status.outputs.tested'] = tested
                 expected = (not cancelled and all(results[job] == 'success' for job in required)
-                            and (results['pre-release'] == 'success'
-                                 or (tested == 'true' and results['pre-release'] == 'skipped')))
+                            and results['pre-release'] == 'success')
                 actual = self.publish_gate(context, cancelled)
                 if actual != expected:
                     self.fail(f'Publication gate mismatch: {results}, tested={tested}, cancelled={cancelled}')
 
-    def test_fallback_checks_run_only_with_ready_core_and_no_main_evidence(self):
+    def test_native_checks_run_even_with_main_evidence(self):
         gate = Gate(condition(block(self.workflow, 'pre-release:', 2), 4))
         for version, ci, core, tested, cancelled in itertools.product(
                 STATES, STATES, STATES, ('true', 'false'), (True, False)):
             context = {'needs.version.result': version, 'needs.ci-status.result': ci,
                        'needs.release-core.result': core, 'needs.ci-status.outputs.tested': tested}
-            expected = (not cancelled and version == ci == core == 'success' and tested != 'true')
+            expected = (not cancelled and version == ci == core == 'success')
             self.assertEqual(gate(context, cancelled), expected, context)
 
     def test_prepare_only_cannot_publish_or_promote_changelog(self):

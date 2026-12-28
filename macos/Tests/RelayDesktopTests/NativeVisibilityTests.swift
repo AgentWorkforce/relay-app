@@ -109,12 +109,17 @@ import XCTest
         window.isReleasedWhenClosed = false
         // CI renders light; pin it so a dark-mode Mac reads the same pixels.
         window.appearance = NSAppearance(named: .aqua)
-        window.contentView = host
         defer { window.close() }
-        if mode != "open-after-create" {
+        // Mount the real window after the fixture has connected. Attaching
+        // the animated sign-in view first can starve bootstrap under Rosetta.
+        func connectAndMount() async {
             await model.bootstrapIfNeeded()
             let connected = await eventually { model.isCoreConnected && model.relay.workspace != nil }
             XCTAssertTrue(connected)
+            window.contentView = host
+        }
+        if mode != "open-after-create" {
+            await connectAndMount()
             window.makeKeyAndOrderFront(nil)
             model.windowVisibilityChanged(true)
             let queried = await eventually(10) { model.queriedLocalSessions != nil && !model.isLoadingSessions }
@@ -163,7 +168,7 @@ import XCTest
         let providerRows = try XCTUnwrap(discovered["sessions"] as? [[String: Any]])
         XCTAssertEqual(providerRows.first(where: { ($0["target"] as? [String: Any])?["id"] as? String == id })?["live"] as? Bool, true,
                        "Fixture must supply actual trusted process evidence before expecting an Agents row")
-        if mode == "open-after-create" { await model.bootstrapIfNeeded() }
+        if mode == "open-after-create" { await connectAndMount() }
         let opened = ProcessInfo.processInfo.systemUptime
         window.makeKeyAndOrderFront(nil)
         model.windowVisibilityChanged(true)
