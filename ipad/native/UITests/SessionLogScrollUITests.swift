@@ -76,6 +76,53 @@ final class SessionLogScrollUITests: XCTestCase {
     func testNativeReadingStaysPutOnAppendAndOlderPrepend() throws { try checkReading(unshared: false) }
     func testRelayReadingStaysPutOnAppendAndOlderPrepend() throws { try checkReading(unshared: true) }
 
+    func testScrollToBottomButtonReturnsToNewestEntryAndFollowsAgain() throws {
+        let app = try open(unshared: false)
+        let thread = app.scrollViews["Conversation thread"].firstMatch
+        let jump = app.buttons["Scroll to bottom"]
+        let composer = app.descendants(matching: .any)["Message composer"].firstMatch
+        visible(entry(app, 140))
+        XCTAssertFalse(jump.exists, "Hidden at the bottom")
+        thread.swipeDown(); thread.swipeDown()
+        visible(jump)
+        XCTAssertLessThanOrEqual(jump.frame.maxY, composer.frame.minY, "Above the composer")
+        attach(app, "Scroll to bottom button")
+        command(app, "Append test entry")
+        count(thread, "events=41")
+        XCTAssertTrue(jump.exists)
+        jump.tap()
+        visible(entry(app, 141))
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        attach(app, "Back at the newest entry")
+        command(app, "Append test entry")
+        count(thread, "events=42")
+        visible(entry(app, 142))
+        XCTAssertFalse(jump.exists)
+    }
+    func testScrollToBottomButtonStaysAboveTheKeyboard() throws {
+        let app = try open(unshared: false)
+        let thread = app.scrollViews["Conversation thread"].firstMatch
+        let jump = app.buttons["Scroll to bottom"]
+        let composer = app.descendants(matching: .any)["Message composer"].firstMatch
+        visible(entry(app, 140))
+        thread.swipeDown(); thread.swipeDown()
+        visible(jump)
+        let resting = jump.frame.maxY
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        visible(jump)
+        XCTAssertLessThan(jump.frame.maxY, resting)
+        XCTAssertLessThanOrEqual(jump.frame.maxY, composer.frame.minY)
+        attach(app, "Scroll to bottom button above the keyboard")
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        visible(entry(app, 140))
+        app.buttons["Hide keyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        visible(entry(app, 140))
+        XCTAssertFalse(jump.exists)
+    }
+
     func testDiagnosticReadoutHasOnlyTheFourAllowedValues() throws {
         let app = try open(unshared: false)
         visible(entry(app, 140))
