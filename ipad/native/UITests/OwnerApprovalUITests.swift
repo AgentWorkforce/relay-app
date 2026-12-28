@@ -295,6 +295,32 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.navigationBars["Why planner is asking"].exists)
     }
+    func testTheNameOnACardOpensTheSessionThatAsked() throws {
+        let app = try openSwipes()
+        let name = app.buttons["Owner request session huq_fixtureyesno"]
+        scroll(app, to: name)
+        XCTAssertEqual(name.label, "planner. Open session")
+        attach(app, "card-session-link")
+        name.tap()
+        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Request details"].exists)
+    }
+    func testTheNameOnACardOpensTheAgentWhenNoSessionWasRecorded() throws {
+        let app = try openSwipes()
+        let name = app.buttons["Owner request session huq_fixturechoice"]
+        scroll(app, to: name)
+        XCTAssertEqual(name.label, "planner. Open planner's current session")
+        name.tap()
+        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
+    }
+    func testTheNameOnACardShowsDetailsWhenTheAgentCannotBeReached() throws {
+        let app = try openSwipes()
+        let name = element(app, "Owner request requester huq_fixtureunsure")
+        scroll(app, to: name)
+        XCTAssertFalse(app.buttons["Owner request session huq_fixtureunsure"].exists)
+        name.tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+    }
     func testWhyKeepsAFailedReplyAndSendsTheSameMessageAgain() throws {
         let app = try open(["-RelayUITestOwnerSwipe", "-RelayUITestWhyReplyFails"], first: Self.yesNo)
         openWhy(app, "huq_fixtureyesno")

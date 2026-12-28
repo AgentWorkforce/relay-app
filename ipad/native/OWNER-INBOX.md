@@ -149,6 +149,13 @@ question is the only explanation.
   after an unclear failure reuses the same idempotency key.
 - If neither ID matches a listed agent, the sheet says so and offers neither.
 
+The agent's name at the top of a card opens the same place directly, without a
+sheet: it is a button with a small chevron when either ID matches, and VoiceOver
+reads the name followed by "Open session" or "Open …'s current session". When neither matches,
+the name is plain text and a tap on it shows Request details like the rest of the
+card. The name's button lies over the card's own button rather than inside it,
+because a button inside another button's label doesn't take taps. Tapping anywhere else on the card still shows Request details.
+
 `origin_session_id`, `origin_session_kind`, `origin_thread_id` and `origin_run_id`
 come from relay-control #481, which was not merged when this was written. All four
 are optional: absent, null or malformed values never hide a request. Only the
