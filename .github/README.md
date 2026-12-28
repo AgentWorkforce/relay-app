@@ -219,9 +219,11 @@ reuses that validated artifact too. Core artifacts are retained for seven
 days. `probe-version` also flows to the Linux unsigned CI packages so the
 package version matches its downloaded core.
 
-Linux runs the GTK window suite in two processes with separate Xvfb displays
+Linux runs the GTK window suite in parallel processes with separate Xvfb displays
 and D-Bus sessions. This avoids repeated bus startup attempts on headless hosts.
-Each executes alternating cases on its own main thread. Both must pass. To
+Two processes alternate cases on their own main threads. On ARM64 the slow
+session pagination case runs alongside them in its own process. Every selected
+case runs once and every process must pass. To
 reproduce this locally, set `RELAY_GTK_PARALLEL=1` when running the GTK window
 test without an outer `xvfb-run`. The default local and Windows runs stay serial.
 Linux dev and test builds omit debug symbols but retain debug assertions.
