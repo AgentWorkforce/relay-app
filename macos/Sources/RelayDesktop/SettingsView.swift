@@ -1928,6 +1928,7 @@ enum CallerRequestsCopy {
     static let loading = "Checking for requests…"
     static let empty = "No caller is waiting for a decision."
     static let signedOut = "Sign in to see caller requests."
+    static let peerUnavailable = "Caller requests aren't available because this core can't verify the calling process. Update Agent Relay and try again."
     static let unattested = "This build of Agent Relay can't confirm it is the signed app, so caller requests can't be listed or decided here."
 
     /// What a caller asks for, in the person's words.
@@ -1944,6 +1945,7 @@ enum CallerRequestsCopy {
     /// the message.
     static func error(_ error: CoreError) -> String {
         switch error.message {
+        case "peer_check_unavailable": return peerUnavailable
         case "app_attestation_unavailable": return unattested
         case "not_signed_in": return signedOut
         default: return "Agent Relay couldn't complete that (\(error.message))."

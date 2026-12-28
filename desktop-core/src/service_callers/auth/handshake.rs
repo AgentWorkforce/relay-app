@@ -32,8 +32,7 @@ impl ServiceCallers {
         if !is_caller_id(&params.caller_id) {
             return Err(refuse(Class::InvalidInput));
         }
-        // On Windows this is `peer_check_unavailable` (`peer::available`):
-        // no challenge is issued for a binding no call could use.
+        // Require a transport-attested peer before issuing a challenge.
         crate::service_callers::peer::caller(&*self.host, peer_pid).map_err(refuse)?;
         let binding = binding.map_err(|class| self.refused(None, None, METHOD, class))?;
         let caller_id = params.caller_id.as_str();
