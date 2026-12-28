@@ -167,9 +167,11 @@ the candidate's source, stable is refused. See
 Every other user-visible change says it is ready for stable: a commit that
 adds a changelog note ends its message, and the squashed message that lands,
 with `Stable: yes` (or `Beta-only: <key>`, or `Beta-graduated: <key>`). The
-author writes it; the lead does not add it when squashing. The review treats
-a missing trailer as a blocker, and a stable promote is refused while such a
-commit is undeclared. See
+author writes it; the lead does not add it when squashing, and checks the
+squashed message still ends with it. The review treats a missing trailer as
+a blocker, and a stable promote is refused while such a commit, committed on
+or after 2026-12-31 UTC, is undeclared. The promoted changelog ends with
+`Stable: yes` when it adds or rewords a bullet. See
 [declaring every change](beta-features.md#declaring-every-change).
 
 ## Releases

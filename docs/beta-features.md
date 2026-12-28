@@ -98,7 +98,8 @@ so does the squashed message that lands:
 - `Beta-only: <key>`: it is behind the gate, with a row above.
 - `Beta-graduated: <key>`: stable now has the feature.
 
-Nobody adds the trailer for the author. Writing `Stable: yes` is the author
+The trailer has to be in the squashed message on `main`: one that is dropped
+in the squash leaves the commit undeclared. Nobody adds the trailer for the author. Writing `Stable: yes` is the author
 saying the change is ready for stable, and the review checks that claim.
 
 A commit already on `main` without its trailer is declared by a later commit
@@ -126,7 +127,29 @@ same check when it resolves a stable publication. Beta is never checked.
   commits before it.
 - A commit that adds a bullet to `CHANGELOG.md` with none of the trailers in
   [declaring every change](#declaring-every-change), and that no later
-  `Stable: <sha>` names, refuses stable the same way. Only commits whose own
-  copy of this file has that section are checked, so commits from before the
-  rule pass. A bullet the same commit removes elsewhere in the file was
-  moved, as the promoted changelog does, and needs no trailer.
+  `Stable: <sha>` names, refuses stable the same way. A `Stable: <sha>`
+  prefix that names more than one commit declares none, and a
+  `Beta-only:` or `Beta-graduated:` value that is not a key declares nothing.
+- That check holds commits committed on or after 2026-12-31 UTC (the
+  committer date). It does not depend on this file, so a hotfix on an older
+  release is held to it for its new commits.
+- A bullet is a line starting `- ` or `* `, as the release notes read them.
+  A commit's new bullets are the ones its `CHANGELOG.md` has that its
+  parent's did not, counted one for one, so a bullet moved within the file
+  is not new. A commit none of whose new bullets is still in the source's
+  `CHANGELOG.md`, because it was reverted or reworded, has nothing left to
+  declare; the commit that wrote the new wording answers for it.
+- A revert counts only as the line `git revert` writes, alone on its line
+  with the full hash. A reverted commit's trailers no longer count, so
+  reverting a `Stable: <sha>` commit undoes that declaration.
+- The promoted changelog after a stable release moves bullets, which needs
+  no trailer. It can also restore a released wording or bring a hotfix's
+  note to `main`, which adds a bullet: the lead ends that commit with
+  `Stable: yes` after checking the notes against the released changelog.
+
+The check reads commit messages and the changelog. It does not see a
+user-visible change that has no note, a `Stable: yes` that is wrong, or a
+`Beta-only` feature whose row exists but whose gate is missing: the review
+checks those. It runs when a stable is promoted through `agent/release.sh` or
+the Cloud release flow, not in the Desktop Release workflow itself. The Cloud
+flow asks GitHub once or more for each commit in the range.
