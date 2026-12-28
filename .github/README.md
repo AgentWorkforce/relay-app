@@ -229,6 +229,13 @@ retaining debug assertions and overflow checks. Release builds use the same
 Windows cache setup with their own release profile; test settings do not
 change release builds.
 
+Desktop CI runs the Windows GTK window suite on a separate native runner for
+each selected architecture, in parallel with the platform and hosting tests.
+Each GUI job prepares and restores its own display. The two suites use distinct
+compiled dependency cache keys. Both must pass for the Windows completion
+gate and for release evidence. This costs one additional toolchain setup per
+selected architecture.
+
 Windows platform, wording/state, GTK and hosting tests use targeted
 `cargo test --no-default-features --features gtk` commands with `--lib` or
 `--test`. The default `production-binaries` feature gates the app, core and

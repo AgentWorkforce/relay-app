@@ -19,8 +19,13 @@ REQUIRED = {
     **{f'macOS Swift tests ({arch})': ('Test the Swift package', 'Test the shared session overview package',
                                       'Test newly started threads in the native app') for arch in ('x64', 'arm64')},
     **{f'Windows tests ({arch})': ("Test the desktop core's platform paths and session discovery",
-                                  "Test the app's wording and state", "Test the app's window",
+                                  "Test the public offline storage refusal (Windows)",
+                                  "Test the app's wording and state",
                                   "Test the app's hosting of the core")
+       for arch in ('x64', 'arm64')},
+    **{f'Windows GUI tests ({arch})': ('Prepare the Windows GUI test display',
+                                      "Test the app's window",
+                                      'Restore the Windows GUI test display')
        for arch in ('x64', 'arm64')},
     **{f'Linux tests ({arch})': ('Build and test the native visibility host', "Test the app's wording and state",
                                 "Test the app's window", 'Test the app against the real core',

@@ -1091,17 +1091,20 @@ jobs:
   windows-tests:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    name: Windows tests (${{ matrix.arch }})
+    name: Windows ${{ matrix.suite }} (${{ matrix.target.arch }})
     # The Linux GTK app, built natively with MSYS2's clang toolchain and GTK 4
     # for each architecture. Windows runners have a desktop session, so the
     # GTK harness runs without a virtual display.
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.target.runner }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.windows-matrix) }}
+        # Give each GUI suite its own native desktop. Both suites must pass
+        # on every selected architecture before the compatibility gate passes.
+        target: ${{ fromJSON(needs.changes.outputs.windows-matrix) }}
+        suite: [tests, GUI tests]
     defaults:
       run:
         shell: msys2 {0}
@@ -1142,47 +1145,54 @@ jobs:
         id: toolchain
         uses: ./.github/actions/windows-toolchain
         with:
-          msystem: ${{ matrix.msystem }}
+          msystem: ${{ matrix.target.msystem }}
 
       - name: Cache the Cargo test dependencies
         id: build-cache
         uses: ./.github/actions/windows-build-cache
         with:
-          arch: ${{ matrix.arch }}
+          arch: ${{ matrix.target.arch }}
           profile: debug
+          lane: ${{ matrix.suite == 'GUI tests' && 'gui' || 'shared' }}
           toolchain: ${{ steps.toolchain.outputs.identity }}
 
       - name: Test the desktop core's platform paths and session discovery
+        if: matrix.suite == 'tests'
         run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in::'
 
       - name: Test the public offline storage refusal (Windows)
+        if: matrix.suite == 'tests'
         run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli_windows -- --test-threads=1
 
       - name: Test the app's wording and state
+        if: matrix.suite == 'tests'
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --lib
 
       # Native desktop sessions can still start at 1024x768. Configure a
       # supported temporary mode without weakening the GUI allocations.
       - name: Prepare the Windows GUI test display
+        if: matrix.suite == 'GUI tests'
         shell: pwsh
         run: python scripts/windows_test_display.py prepare --state "$env:RUNNER_TEMP/relay-gtk-display.json"
 
       - name: Test the app's window
+        if: matrix.suite == 'GUI tests'
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --test linux_app_gtk
 
       - name: Restore the Windows GUI test display
-        if: always()
+        if: always() && matrix.suite == 'GUI tests'
         shell: pwsh
         run: python scripts/windows_test_display.py restore --state "$env:RUNNER_TEMP/relay-gtk-display.json"
 
       - name: Test the app's hosting of the core
+        if: matrix.suite == 'tests'
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --test linux_app_hosting
 
       # Packaging already compiles and links the entrypoint when selected.
       # Otherwise keep all Windows entrypoints checked, without
       # making integration tests link production binaries they never execute.
       - name: Check the Windows entrypoints
-        if: needs.changes.outputs.windows_package != 'true' || inputs.skip-packages
+        if: matrix.suite == 'tests' && (needs.changes.outputs.windows_package != 'true' || inputs.skip-packages)
         run: |
           cargo check --manifest-path gtk/Cargo.toml --locked --features gtk --bins
           cargo check --manifest-path desktop-core/Cargo.toml --locked --bins
