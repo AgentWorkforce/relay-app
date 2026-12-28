@@ -85,12 +85,14 @@ write_state() {
 # bullet without saying which channel the change is for
 # (docs/beta-features.md#declaring-every-change): `Stable: yes`,
 # `Beta-only: <key>` or `Beta-graduated: <key>` on the commit, or a later
-# `Stable: <sha>` naming it. Only commits whose own docs/beta-features.md has
-# the "Declaring every change" section are held to it, so commits from before
-# the rule pass. A bullet the same commit removes elsewhere was moved, not
-# added. undeclaredNoteCommits is the Cloud flow's copy.
+# `Stable: <sha>` naming it. Commits committed before DECLARE_SINCE
+# (2026-12-31 UTC, the same constant in release-worker.mjs) are not held to
+# it. A commit's new bullets are the bullets of its CHANGELOG.md that its
+# parent's did not have, counted by occurrence, so a moved bullet is not new;
+# a commit none of whose new bullets is still in the source's CHANGELOG.md has
+# nothing left to declare. undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
-  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" ruled=0 own d added removed said
+  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1798675200 shipped fresh said off
   local -a range
   local -A cancelled=() graduated=() declared=()
   [ "$channel" = stable ] || return 0
@@ -104,14 +106,19 @@ beta_guard() {
   revs=$(git rev-list --topo-order "${range[@]}") || { echo "beta check: cannot list the commits of ${range[*]}; refusing" >&2; return 1; }
   doc=$(git show "$src:docs/beta-features.md" 2>/dev/null || true)
   keys=$(awk '/^\| *Key *\| *Feature *\|/ { t = 1; next } t && !/^\|/ { exit } t' <<<"$doc" | sed -n 's/^| *`\([a-z0-9-]*\)` *|.*/\1/p')
-  ! grep -qxF '## Declaring every change' <<<"$doc" || ruled=1
+  shipped=$(git show "$src:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' || true)
   for c in $revs; do
-    [ -z "${cancelled[$c]:-}" ] || continue
+    # A reverted commit's trailers and reverts do not count. Its changelog
+    # note still does while the bullet is in the source.
+    off=${cancelled[$c]:-}
     msg=$(git log -1 --format=%B "$c") || { echo "beta check: cannot read commit $c; refusing" >&2; return 1; }
-    while read -r x; do
-      x=$(git rev-parse -q --verify "$x^{commit}" 2>/dev/null) && cancelled[$x]=1
-    done < <(grep -oE 'This reverts commit [0-9a-f]{7,40}' <<<"$msg" | cut -c21- || true)
-    trailers=$(git interpret-trailers --parse <<<"$msg")
+    trailers=""
+    [ -n "$off" ] || trailers=$(git interpret-trailers --parse --no-divider <<<"$msg")
+    if [ -z "$off" ]; then
+      while read -r x; do
+        x=$(git rev-parse -q --verify "$x^{commit}" 2>/dev/null) && cancelled[$x]=1
+      done < <(grep -xE 'This reverts commit [0-9a-f]{40}\.?' <<<"$msg" | cut -c21-60 || true)
+    fi
     while IFS= read -r t; do
       [ -z "$t" ] || graduated[$t]=1
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Gg][Rr][Aa][Dd][Uu][Aa][Tt][Ee][Dd]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
@@ -120,7 +127,7 @@ beta_guard() {
       grep -qxF -- "$t" <<<"$keys" || bad+="  ${c:0:12} $(git log -1 --format=%s "$c") (Beta-only: $t)"$'\n'
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Oo][Nn][Ll][Yy]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
     said=${declared[$c]:-}
-    ! grep -qiE '^(beta-only|beta-graduated): *[^ ]' <<<"$trailers" || said=1
+    ! grep -qiE '^(beta-only|beta-graduated): *[a-z0-9-]+ *$' <<<"$trailers" || said=1
     while IFS= read -r t; do
       if [ "${t,,}" = yes ]; then
         said=1
@@ -128,17 +135,14 @@ beta_guard() {
         x=$(git rev-parse -q --verify "$t^{commit}" 2>/dev/null) && declared[$x]=1
       fi
     done < <(sed -n -E 's/^[Ss][Tt][Aa][Bb][Ll][Ee]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
-    [ "$ruled" = 1 ] || continue
-    # Newest first: the first commit without the section ends the rule for
-    # every commit before it.
-    own=$(git cat-file -p "$c:docs/beta-features.md" 2>/dev/null || true)
-    grep -qxF '## Declaring every change' <<<"$own" || { ruled=0; continue; }
     [ -z "$said" ] || continue
-    x=$(git rev-parse -q --verify "$c^" 2>/dev/null) || continue
-    d=$(git diff -U0 --no-renames "$x" "$c" -- CHANGELOG.md) || { echo "beta check: cannot read the changelog change of $c; refusing" >&2; return 1; }
-    added=$(grep -E '^\+- ' <<<"$d" | cut -c2- || true)
-    removed=$(grep -E '^-- ' <<<"$d" | cut -c2- || true)
-    [ -z "$added" ] || [ -z "$(grep -vxF -f <(printf '%s\n' "$removed") <<<"$added" || true)" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
+    [ "$(git log -1 --format=%ct "$c")" -ge "$since" ] || continue
+    git diff --quiet "$c^" "$c" -- CHANGELOG.md 2>/dev/null && continue
+    fresh=$(LC_ALL=C comm -13 \
+      <(git show "$c^:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true) \
+      <(git show "$c:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true))
+    [ -n "$fresh" ] || continue
+    [ -z "$(grep -xF -f <(printf '%s\n' "$fresh") <<<"$shipped" || true)" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
   done
   if [ -n "$bad" ]; then
     printf 'refusing stable: these beta-only commits since %s have no row in docs/beta-features.md at %s (ungated, or graduated without a Beta-graduated trailer):\n%s' "${base:-the last 1000 commits}" "$src" "$bad" >&2
