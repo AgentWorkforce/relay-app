@@ -1,4 +1,5 @@
 //! Synthetic tool-selection and management flows, shared by Linux and Windows.
+use super::pages::named;
 use super::*;
 
 fn report(complete: bool, configured: bool) -> Value {
