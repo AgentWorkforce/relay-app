@@ -117,7 +117,9 @@ final class SessionLogScrollUITests: XCTestCase {
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
         visible(entry(app, 140))
-        app.buttons["Hide keyboard"].firstMatch.tap() // The composer and the keyboard toolbar each have one.
+        // The composer's own button: the navigation bar's is behind Alpha's header.
+        app.buttons.matching(NSPredicate(format: "label == 'Hide keyboard' AND identifier != 'Hide keyboard navigation'"))
+            .firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
         visible(entry(app, 140))
         XCTAssertFalse(jump.exists)
