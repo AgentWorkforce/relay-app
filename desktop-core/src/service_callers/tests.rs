@@ -3,7 +3,8 @@
 //! Every Relaycast request the plugin makes is counted, so "before any
 //! Relaycast request" is checked, not assumed.
 
-#![cfg(not(windows))]
+#[cfg(windows)]
+mod windows_pipe;
 
 use super::host::{Attestation, Host, Incoming, Registered, Spawned};
 use super::{Class, ServiceCallers};
@@ -1134,6 +1135,7 @@ async fn a_harness_outside_the_caller_scope_is_refused_before_relaycast() {
     assert!(fx.world.spawned.lock().unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_directory_escaping_its_root_by_symlink_or_dotdot_is_refused() {
     let fx = Fx::new();
@@ -1255,8 +1257,11 @@ async fn a_peer_whose_uid_is_not_this_user_is_refused() {
     };
     let error = fx.callers.identity(None, &params).unwrap_err();
     assert_refused(&error, RefusalReason::ManagementPeer, "peer_unreadable");
-    let error = fx.identity(9999, &caller).await.unwrap_err();
-    assert_refused(&error, RefusalReason::ManagementPeer, "peer_unreadable");
+    #[cfg(not(windows))]
+    {
+        let error = fx.identity(9999, &caller).await.unwrap_err();
+        assert_refused(&error, RefusalReason::ManagementPeer, "peer_unreadable");
+    }
 }
 
 #[tokio::test]
@@ -2427,11 +2432,14 @@ async fn approving_a_pending_provision_writes_caller_json_and_enables_it() {
         file["publisher"]["id"],
         decided["caller"]["publisher"]["id"]
     );
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(
-        std::fs::metadata(&handoff).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&handoff).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     let caller = Caller {
         id: caller_id,
         name: "flows".into(),
@@ -3122,7 +3130,7 @@ async fn without_dev_attest_the_core_attests_nothing_and_refuses_a_handoff_provi
 }
 
 /// The preview feature's rule, without real processes.
-#[cfg(feature = "service-callers-dev-attest")]
+#[cfg(all(feature = "service-callers-dev-attest", not(windows)))]
 #[test]
 fn dev_attest_takes_only_the_same_uid_for_the_app() {
     use super::host::same_uid;
@@ -3167,7 +3175,7 @@ fn dev_attest_the_core_host_attests_a_same_uid_process() {
     }
 }
 
-#[cfg(feature = "service-callers-dev-attest")]
+#[cfg(all(feature = "service-callers-dev-attest", not(windows)))]
 #[tokio::test]
 async fn dev_attest_a_same_uid_probe_provisions_into_a_0600_handoff_file() {
     use std::os::unix::fs::PermissionsExt;
@@ -3214,7 +3222,7 @@ async fn dev_attest_a_same_uid_probe_provisions_into_a_0600_handoff_file() {
     assert_refused(&error, RefusalReason::ManagementPeer, "peer_uid_mismatch");
 }
 
-#[cfg(feature = "service-callers-dev-attest")]
+#[cfg(all(feature = "service-callers-dev-attest", not(windows)))]
 #[tokio::test]
 async fn dev_attest_a_same_uid_peer_approves_a_pending_provision() {
     let fx = Fx::new();
@@ -4659,7 +4667,7 @@ async fn legacy_caller_secret_is_refused_on_an_external_connection() {
 
 /// Decision: a connection that never challenged keeps the phase-1
 /// per-request credential.
-#[cfg(feature = "service-callers-dev-attest")]
+#[cfg(all(feature = "service-callers-dev-attest", not(windows)))]
 #[tokio::test]
 async fn legacy_caller_secret_still_works_on_a_connection_that_never_challenged() {
     let fx = Fx::new();
@@ -6271,7 +6279,7 @@ fn binding_of(fx: &Fx) -> super::registry::Binding {
     super::registry::Binding::current(&host).unwrap()
 }
 
-/// Where the peer check is unavailable (Windows), every service-caller
+/// Where peer verification is unavailable, every service-caller
 /// method refuses `peer_check_unavailable` before anything else, the
 /// challenge and authentication included, and a connection bound before
 /// resolves to nothing.
@@ -6308,7 +6316,7 @@ async fn without_a_peer_check_every_method_and_connection_is_peer_check_unavaila
         );
     }
     assert_eq!(fx.requests(), before);
-    // The policy is the platform's, not a state: once a peer check exists
+    // Capability failure is not binding state: once verification recovers
     // the same connection resolves again.
     assert!(connection_of(&fx, RUNTIME, connection).is_ok());
 }

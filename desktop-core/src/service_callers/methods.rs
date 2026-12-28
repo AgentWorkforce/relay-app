@@ -43,7 +43,7 @@ impl ServiceCallers {
         raw: Value,
     ) -> Option<Result<Value, RpcError>> {
         let kind = auth::kind(method)?;
-        // One policy where the calling process cannot be checked (Windows):
+        // One policy where the calling process cannot be checked:
         // every service-caller method, `challenge` and `authenticate`
         // included, is `peer_check_unavailable` before anything else, so no
         // client is handed a binding it could not use (`peer::available`).
