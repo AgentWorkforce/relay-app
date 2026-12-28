@@ -1895,6 +1895,11 @@ struct RelayWorkspaceView: View {
                     }
                 }
             }
+            // Inside the composer's inset, so it rises with a taller draft
+            // and with the keyboard.
+            .overlay(alignment: .bottomTrailing) {
+                if isSessionLog { SessionLogJumpButton(position: sessionLogScroll) }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 messageComposer(for: agent)
                     .background(isSessionLog ? AlphaTheme.background : RelaySurface.background)
