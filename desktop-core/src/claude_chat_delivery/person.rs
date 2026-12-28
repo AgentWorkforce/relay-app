@@ -202,15 +202,13 @@ pub(crate) async fn call(
     {
         return Some(Err(error));
     }
-    let (account, generation) = match account(core) {
-        Ok(a) => a,
-        Err(error) => return Some(Err(error)),
-    };
     Some(match name {
         method::ClaudeInboxOptionsRead::NAME => answer::<method::ClaudeInboxOptionsRead, _>(raw, |_| async {
+            let (account, generation) = account(core)?;
             options(core, &account, generation).await
         }).await,
         method::ClaudeInboxBind::NAME => answer::<method::ClaudeInboxBind, _>(raw, |params| async move {
+            let (account, generation) = account(core)?;
             if !params.confirmed || !is_uuid(&params.identity_id) || !params.session_id.starts_with("cse_")
                 || !agent_relay_node::relay::store::is_claude_session_id(&params.session_id) {
                 return Err(refused("Choose a Relay inbox and a Claude chat, then confirm the link."));
@@ -230,6 +228,7 @@ pub(crate) async fn call(
             Ok(Done {})
         }).await,
         _ => answer::<method::ClaudeInboxUnlink, _>(raw, |params| async move {
+            let (account, generation) = account(core)?;
             if !is_uuid(&params.binding_id) { return Err(refused("Choose an existing inbox link.")); }
             request(core, &account, generation, "DELETE", format!("{}/{}", base(&account), segment(&params.binding_id)), Value::Null).await?;
             core.hub().invalidated(agent_relay_node::relay::state::Listing::Settings);

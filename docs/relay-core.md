@@ -455,6 +455,9 @@ this document describes the finished system.
 | `account.sign_in.cancel` | — | `{}`; a sign-in that has not finished leaves nothing behind: the Cloud session and workspace key it kept go back to what they were (a reused kept session stays), and a connection its `cloud install` made is disconnected (as `account.sign_out` does), with nothing attaching it meanwhile | 2c |
 | `account.sign_out` | — | `{}`; forgets and revokes the Cloud session, stops every uploader command, disconnects this computer's install; `refused` when the disconnect did not finish (the next sign-in retries it first) | 2c |
 | `account.connect_workspace` | `{"workspace_id":"<uuid>"}` | `status.workspace`; Cloud `/workspaces/{id}/resolve` with the kept session, else after a browser sign-in (instant in a signed-in browser) | 2c |
+| `claude_inbox.options` | — | `ClaudeInboxOptions` (`available`, optional message, hosted targets, eligible native sessions and current bindings); person-only, under the signed-in account and connected workspace | 2c |
+| `claude_inbox.bind` | `{"identity_id","session_id","confirmed":true}` | `{}`; person-only association of one hosted Relay inbox with an eligible local Claude Chat destination. Revalidates the current account, native organization and local delivery consent before the confirmed link | 2c |
+| `claude_inbox.unlink` | `{"binding_id"}` | `{}`; person-only removal of an existing inbox association under the same signed-in account and workspace; does not erase history | 2c |
 
 Sign-in (`relay::account`):
 
