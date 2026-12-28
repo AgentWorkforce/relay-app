@@ -467,4 +467,4 @@ fn failure_detail<'a>(state: &str, failure: Option<&'a str>, fallback: &'a str) 
 
 /// Aside reads its MCP settings when it starts and gives a task only tools it
 /// has already listed for a server.
-const ASIDE_READY: &str = "Agent Relay's MCP server is set up in every signed-in Aside account. Quit and reopen Aside to load it, then start a new task and ask it to go on the relay. If the task has no Agent Relay tools, open Aside Settings › Capabilities › MCPs and connect agent-relay. Aside tasks get messages when they check their Relay inbox; Agent Relay does not wake an idle Aside task yet.";
+const ASIDE_READY: &str = "Agent Relay's MCP server is set up in every signed-in Aside account. Quit and reopen Aside to load it, then start a new task and ask it to go on the relay. If the task has no Agent Relay tools, open Aside Settings › Capabilities › MCPs and connect agent-relay. A task that joins with these tools gets messages when it checks its Relay inbox. To have a message start a turn in a chat instead, turn on Receive messages for that chat in the session list.";

@@ -16,7 +16,10 @@ core's; `docs/harnesses/aside.md` in AgentWorkforce/relay is the contract. This
 repository has the session list and the bridge's MCP side.
 
 The hosted MCP server that Settings › Providers › Aside adds to Aside is
-separate. It neither lists nor wakes a chat, and nothing below depends on it.
+separate. It neither lists nor wakes a chat, and nothing below depends on it. A
+task that joins Relay with those tools is a hosted participant with its own
+name and inbox, not the chat listed here: a chat with Receive messages on needs
+no tool to answer, so it should not also join that way.
 
 ## Platforms
 
