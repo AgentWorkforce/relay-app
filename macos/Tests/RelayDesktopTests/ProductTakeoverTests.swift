@@ -785,6 +785,58 @@ final class ProductTakeoverTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\n")
     }
 
+    func testAPendingProductTheSourceRecordedUncheckedStaysPendingUnchecked() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let third = "com.example.third"
+        try fixture.app(named: "Example", id: Self.other)
+        // The other product, an earlier build, recorded the third only in its
+        // unchecked list, then stopped before the third's settings followed.
+        let source = try fixture.data(for: Self.other)
+        try Data("\(third)\npending \(third)\n".utf8).write(to: source.appendingPathComponent(ProductTakeover.dataMarkerName))
+        fixture.os.domains[Self.other] = ["AppAppearance": "light", ProductTakeover.replacedKey: [third]]
+        fixture.os.domains[third] = ["AppAppearance": "dark"]
+
+        fixture.takeover.run()
+
+        let destination = fixture.support.appendingPathComponent(Self.own)
+        let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\npending \(third)\npending \(Self.other)\n",
+                       "the third stays pending, not dropped")
+        XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.replacedKey] as? [String], [Self.other, third])
+        XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.verifiedReplacedKey] as? [String], [Self.other],
+                       "and never recorded as checked")
+
+        // The next launch merges the other's settings; the third's stay
+        // pending and its settings where they are.
+        fixture.takeover.run()
+
+        XCTAssertEqual(fixture.os.domains[Self.own]?["AppAppearance"] as? String, "light")
+        XCTAssertNil(fixture.os.domains[Self.other])
+        XCTAssertEqual(fixture.os.domains[third]?["AppAppearance"] as? String, "dark")
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\npending \(third)\n")
+    }
+
+    func testACopyWhoseRunningCodeOrBundleFailsItsCheckReplacesNothing() throws {
+        // The running code passing is not enough: a damaged copy (a helper
+        // missing, a resource altered) fails only the check on its bundle.
+        for failing in ["Agent Relay (running)", "Agent Relay.app"] {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let bundle = try fixture.app(named: "Example", id: Self.other)
+            let source = try fixture.data(for: Self.other)
+            fixture.os.loaded = ["\(Self.other).core"]
+            fixture.os.unsigned.insert(failing)
+
+            XCTAssertEqual(fixture.takeover.run(), [], failing)
+            XCTAssertEqual(fixture.os.events, [], failing)
+            XCTAssertTrue(fixture.os.verified.contains("\(failing) \(Self.own)"), failing)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: bundle.path), failing)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("store.json").path), failing)
+            XCTAssertNil(fixture.os.domains[Self.own]?[ProductTakeover.verifiedReplacedKey], failing)
+        }
+    }
+
     func testAPendingProductThisOneNeverReplacedIsIgnored() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -910,7 +962,8 @@ final class ProductTakeoverTests: XCTestCase {
             XCTAssertEqual(fixture.takeover.run(), [])
 
             XCTAssertEqual(fixture.os.events, [])
-            XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.own)"], "what is pending needs this app's signature")
+            XCTAssertEqual(fixture.os.verified, ["Agent Relay (running) \(Self.own)", "Agent Relay.app \(Self.own)"],
+                           "what is pending needs this app's signature")
             if signed {
                 XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\n")
                 XCTAssertNil(fixture.os.domains[Self.own]?[ProductTakeover.inPlacePendingKey])
@@ -1138,7 +1191,9 @@ final class ProductTakeoverTests: XCTestCase {
             sessionServices = support.appendingPathComponent("AgentRelay/SessionServices")
             self.ownBundle = ownBundle
             self.os = os
-            os.selfURL = ownBundle
+            // The running code has its own name, so each check can be
+            // told apart from the one on the bundle at its path.
+            os.selfURL = root.appendingPathComponent("running").appendingPathComponent("Agent Relay (running)")
             takeover = ProductTakeover(bundleIdentifier: ProductTakeoverTests.own, bundleURL: ownBundle, homeDirectory: home,
                                        applicationDirectories: [applications], supportDirectory: support, system: os.system)
             for directory in [applications, elsewhere, trash, support, launchAgents, sessionServices] {

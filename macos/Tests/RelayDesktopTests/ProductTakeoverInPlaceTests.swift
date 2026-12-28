@@ -49,7 +49,8 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
 
         XCTAssertEqual(siteTakeover(fixture).inPlaceProducts(), [Self.hosted: ["\(Self.hosted).core"]],
                        "another product's core elsewhere, this build's own core, a label outside Agent Relay's products and a development build's are not in place")
-        XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.site)"], "this app's own signature is checked once")
+        XCTAssertEqual(fixture.os.verified, ["Agent Relay (running) \(Self.site)", "Agent Relay.app \(Self.site)"],
+                       "this app's own signature is checked once, on its running code and on its bundle")
     }
 
     func testNothingIsInPlaceWhenThisAppIsNotSignedAsItself() throws {
@@ -110,7 +111,8 @@ final class ProductTakeoverInPlaceTests: XCTestCase {
         }
 
         XCTAssertEqual(siteTakeover(fixture).run(), [])
-        XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.site)", "Agent Relay.app \(Self.site)"])
+        XCTAssertEqual(fixture.os.verified, ["Agent Relay (running) \(Self.site)", "Agent Relay.app \(Self.site)",
+                                             "Agent Relay (running) \(Self.site)", "Agent Relay.app \(Self.site)"])
         XCTAssertEqual(fixture.os.events, [], "nothing is stopped, moved or retired")
         XCTAssertTrue(fixture.os.loaded.contains("\(Self.hosted).core"))
     }

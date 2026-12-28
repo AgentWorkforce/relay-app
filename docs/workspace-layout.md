@@ -1309,7 +1309,10 @@ cannot make a launch import and delete an unrelated defaults domain. If the move
 interrupted carry-over, its pending ids that the product recorded as
 replaced stay pending ahead of its own and are remembered too (product C
 taking over B, which had A pending, writes `B\npending A\npending B\n`);
-the settings then follow at the next launch. Every launch first boots out
+the settings then follow at the next launch. One that the product recorded
+only in the earlier builds' list, and that is not trusted from it, stays
+pending too, recorded in that list only, never as checked: it is neither
+merged nor dropped until a copy signed as it is found. Every launch first boots out
 the core of each pending product, as for any replaced one, and merges their
 defaults newest first, keeping one pending while it survives or its core is
 still loaded and completing the others. A merge only adds keys this product
@@ -1330,12 +1333,15 @@ development build) whose program is inside this app's own bundle
 (`ProductTakeoverInPlace.swift`), and only while this app is signed as
 itself. That product is then replaced like a found one: its labels booted
 out, it is remembered, its data carried over. Whatever it found, the takeover acts only
-after this app's own signature is checked again, on the code running now
-rather than the files at its path, right before anything is stopped, moved,
-retired or recorded: a copy not signed as this product leaves every other
-product, a carry an earlier launch left pending and pending settings alone,
-and does not rewrite the marker or clear a pending record either. A launch
-with nothing to replace and nothing pending checks and writes nothing.
+after this app's own signature is checked again, right before anything is
+stopped, moved, retired or recorded, twice: on the code running now, which
+no change to the files after launch can fake, and strictly on its bundle on
+disk, which a damaged copy (a helper missing, a resource altered) fails
+(`ProductTakeover.isSignedAsItself`). A copy that fails either leaves every
+other product, a carry an earlier launch left pending and pending settings
+alone, and does not rewrite the marker or clear a pending record either. A
+launch with nothing to replace and nothing pending does not check this app's
+own signature and writes nothing.
 This build's own core is never stopped and its data is never moved aside:
 the replaced product's data is carried over only into an absent or empty
 data directory of this build's, and a directory that already has data is
