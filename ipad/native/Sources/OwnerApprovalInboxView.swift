@@ -415,23 +415,14 @@ private struct OwnerApprovalRow: View {
 
     private func card(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            tap {
-                // A card that's slid open closes on tap; otherwise the tap opens every detail.
-                if abs(x) > 4 { withAnimation(Self.spring) { x = 0 } } else { showingDetails = true }
-            } label: {
+            let origin = OwnerRequestOrigin.target(of: item, in: routes.agents)
+            tap(showDetails) {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
-                        OwnerApprovalAgentIcon(artwork: artwork)
-                        Text(verbatim: OwnerApprovalText.visible(item.requester.name))
-                            .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+                        // With a session to open, the name's own button lies over this place.
+                        if origin == nil { requester(linked: false) } else { requester(linked: true).hidden() }
                         Spacer(minLength: 4)
-                        if item.severity != "normal" {
-                            Text(item.severity == "blocking" ? "Blocking" : "Urgent").font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AlphaTheme.orange).padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(AlphaTheme.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
-                        }
-                        Text(timing(now: now)).font(.system(size: 13, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary).lineLimit(1)
+                        status(now: now)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         OwnerApprovalPromptView(text: item.title, requestID: item.id)
@@ -453,6 +444,25 @@ private struct OwnerApprovalRow: View {
                     if let swipe, !blocked {
                         if swipe.right.permitted(item, now: now) { Button(swipe.right.title) { choose(swipe.right, toward: 1) } }
                         if swipe.left.permitted(item, now: now) { Button(swipe.left.title) { choose(swipe.left, toward: -1) } }
+                    }
+                }
+                // Laid out as the header under it is, so the name sits where it would anyway.
+                // It is a button of its own, over the card's: the name opens the session,
+                // and everything else on the card still opens the details.
+                .overlay(alignment: .top) {
+                    if let origin {
+                        HStack(spacing: 8) {
+                            tap { if !closeIfSlid() { routes.open(origin) } } label: {
+                                requester(linked: true).frame(minHeight: 44).contentShape(Rectangle())
+                            }.padding(.vertical, -10)
+                                // Still says who asked: the name under it is hidden.
+                                .accessibilityLabel(OwnerApprovalText.visible(item.requester.name) + ". "
+                                    + OwnerRequestOrigin.openLabel(for: item, agent: OwnerApprovalText.visible(routes.name(origin)), in: routes.agents))
+                                .accessibilityHint("Leaves the Inbox; the request stays waiting")
+                                .accessibilityIdentifier("Owner request session " + item.id)
+                            Spacer(minLength: 4)
+                            status(now: now).hidden()
+                        }
                     }
                 }
             Spacer(minLength: 0)
@@ -497,6 +507,37 @@ private struct OwnerApprovalRow: View {
             }
         }
         .padding(20).frame(minHeight: 236)
+    }
+    /// Who asked. A small chevron and stronger text mark a name that opens the session.
+    private func requester(linked: Bool) -> some View {
+        HStack(spacing: 8) {
+            OwnerApprovalAgentIcon(artwork: artwork)
+            Text(verbatim: OwnerApprovalText.visible(item.requester.name))
+                .font(.system(size: 15, weight: linked ? .medium : .regular)).foregroundStyle(linked ? .primary : .secondary).lineLimit(1)
+                .accessibilityIdentifier("Owner request requester " + item.id)
+            if linked {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+        }
+    }
+    private func status(now: Date) -> some View {
+        HStack(spacing: 8) {
+            if item.severity != "normal" {
+                Text(item.severity == "blocking" ? "Blocking" : "Urgent").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AlphaTheme.orange).padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(AlphaTheme.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
+            }
+            Text(timing(now: now)).font(.system(size: 13, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+    /// A card that's slid open closes on tap; otherwise the tap opens every detail.
+    private func showDetails() { if !closeIfSlid() { showingDetails = true } }
+    private func closeIfSlid() -> Bool {
+        guard abs(x) > 4 else { return false }
+        withAnimation(Self.spring) { x = 0 }
+        return true
     }
     private func answerButton(_ title: String) -> some View {
         tap { answering = true } label: {
