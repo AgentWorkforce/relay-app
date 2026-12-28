@@ -126,7 +126,13 @@ pub(super) fn legacy_matches(home: &Path, server: &str, existing: &str, command:
     else {
         return false;
     };
-    managed_helper(old, command)
+    // The generic matcher also recognizes an unchanged executable prefix.
+    // A private wrapper still needs a known, equal socket before that path.
+    desktop_helper(old)
+        && desktop_helper(command)
+        && helper_socket(command).is_some()
+        && helper_socket(old) == helper_socket(command)
+        && managed_helper(old, command)
 }
 
 #[cfg(windows)]

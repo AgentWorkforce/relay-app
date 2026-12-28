@@ -281,7 +281,17 @@ mod previous_name_tests {
         let endpoint = "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions";
         let old_name = "agent-relay-com-example-desktop";
         let name = "agent-relay-0123456789abcdef01234567";
-        let raw = "'/a/probe' 'mcp-headers' '--site' 'https://agentrelay.com' '--workspace' 'w' '--account' 'u' '--socket' '/s/core.com.example.desktop.sock'";
+        let raw_command = Binding {
+            site_url: "https://agentrelay.com".into(),
+            workspace_id: "w".into(),
+            account_id: "u".into(),
+        }
+        .helper_at(
+            Path::new("/a/probe"),
+            Some(Path::new("/s/core.com.example.desktop.sock")),
+        )
+        .unwrap();
+        let raw = raw_command.as_str();
         let command = format!("{raw} --provider codex");
         let old = codex_header_helper::install(home, old_name, &command).unwrap();
         let current = codex_header_helper::install(home, name, &command).unwrap();
