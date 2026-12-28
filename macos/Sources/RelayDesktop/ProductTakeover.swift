@@ -22,10 +22,11 @@ import Security
 /// copies it into the fallback LaunchAgent it writes. A marker is trusted
 /// only in a bundle signed by Agent Relay's team under that bundle id
 /// (`System.verifyProduct`), and a LaunchAgent's only for a product one of
-/// whose bundles is. A bundle, running app or property list without a
-/// trusted marker is never touched; Agent Relay Dev (a development build)
-/// and a site profile built to coexist (`build-app.sh --coexist`, the
-/// profile's `DESKTOP_COEXIST`) carry none, so they neither take over nor
+/// whose bundles is. Nothing is acted on or written unless this running app
+/// is itself signed as its product (`System.verifySelf`). A bundle, running
+/// app or property list without a trusted marker is never touched; Agent
+/// Relay Dev (a development build) and a site profile built to coexist
+/// (`build-app.sh --coexist`, the profile's `DESKTOP_COEXIST`) carry none, so they neither take over nor
 /// are taken over, and an Agent Relay installed before this marker existed
 /// is not found until it has updated to a marked build. A product this one
 /// replaced earlier whose bundle id an unmarked build now has is left alone
@@ -45,9 +46,17 @@ struct ProductTakeover {
     /// first; once none remain only the first line is left.
     static let dataMarkerName = ".carried-over-from"
     static let settingsPending = "pending"
-    /// The products this one replaced, kept in its own defaults. A replaced
-    /// product's core that comes back (launchd keeps its registration until
-    /// its bundle leaves the Trash) is stopped again at the next launch.
+    /// The products this one replaced, kept in its own defaults, each
+    /// recorded only after its signature (or, replaced in place, this app's)
+    /// was checked. A replaced product's core that comes back (launchd keeps
+    /// its registration until its bundle leaves the Trash) is stopped again
+    /// at the next launch.
+    static let verifiedReplacedKey = "AgentRelayProduct.replacedVerified"
+    /// Where earlier builds recorded the products they replaced, some
+    /// without a signature check (an in-place replace under any core label).
+    /// Only Agent Relay's own products there (`isAgentRelayProduct`) are
+    /// still trusted (`trustedReplaced`). Still written beside
+    /// `verifiedReplacedKey`, for an earlier build that takes this one over.
     static let replacedKey = "AgentRelayProduct.replaced"
     /// Set in this product's defaults when a product whose core started at
     /// login was replaced: the app turns its own login item on once at its
@@ -63,7 +72,7 @@ struct ProductTakeover {
     /// Defaults a replaced product kept that describe that build, not the
     /// person: its registered core, its update cache from its own releases.
     static let uncarriedDefaults: Set<String> = [
-        AppModel.registeredCoreKey, replacedKey, inPlacePendingKey,
+        AppModel.registeredCoreKey, replacedKey, verifiedReplacedKey, inPlacePendingKey,
         "cachedAppUpdateRelease", "cachedAppUpdateWriter", "cachedAppUpdateIncludesBeta", "lastAppUpdateCheck"
     ]
 
@@ -106,6 +115,11 @@ struct ProductTakeover {
         /// under that identifier, which seals the Info.plist carrying the
         /// marker. Ad-hoc, development and other teams' signatures fail.
         var verifyProduct: (URL, String) -> Bool
+        /// Whether this running app is the Agent Relay product with this
+        /// bundle id, by the same requirement, checked on the code running
+        /// now (`SecCodeCopySelf`) rather than on the files at its path, which
+        /// another process could change after the check.
+        var verifySelf: (String) -> Bool
 
         static func live() -> Self {
             let defaults = UserDefaults.standard
@@ -151,18 +165,28 @@ struct ProductTakeover {
                     }
                 },
                 verifyProduct: { url, id in
-                    guard ProductTakeover.isProductID(id) else { return false }
+                    guard let requirement = ProductTakeover.System.productRequirement(id) else { return false }
                     var staticCode: SecStaticCode?
                     guard SecStaticCodeCreateWithPath(url as CFURL, SecCSFlags(), &staticCode) == errSecSuccess,
                           let code = staticCode else { return false }
-                    var parsed: SecRequirement?
-                    let text = "\(AppUpdateInstaller.signingRequirement) and identifier \"\(id)\""
-                    guard SecRequirementCreateWithString(text as CFString, SecCSFlags(), &parsed) == errSecSuccess,
-                          let requirement = parsed else { return false }
                     let flags = SecCSFlags(rawValue: SecCSFlags.RawValue(kSecCSCheckAllArchitectures)
                                                     | SecCSFlags.RawValue(kSecCSStrictValidate))
                     return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+                },
+                verifySelf: { id in
+                    guard let requirement = ProductTakeover.System.productRequirement(id) else { return false }
+                    var running: SecCode?
+                    guard SecCodeCopySelf(SecCSFlags(), &running) == errSecSuccess, let code = running else { return false }
+                    return SecCodeCheckValidity(code, SecCSFlags(), requirement) == errSecSuccess
                 })
+        }
+
+        static func productRequirement(_ id: String) -> SecRequirement? {
+            guard ProductTakeover.isProductID(id) else { return nil }
+            var parsed: SecRequirement?
+            let text = "\(AppUpdateInstaller.signingRequirement) and identifier \"\(id)\""
+            guard SecRequirementCreateWithString(text as CFString, SecCSFlags(), &parsed) == errSecSuccess else { return nil }
+            return parsed
         }
     }
 
@@ -336,8 +360,10 @@ struct ProductTakeover {
     func detect() -> [String: Found] {
         var found: [String: Found] = [:]
         var verdicts: [String: Bool] = [:]
+        // Keyed by path and claimed id: a bundle that claims another id the
+        // next time it is read is checked again under that id.
         func isSigned(_ url: URL, as id: String) -> Bool {
-            let path = canonicalPath(url)
+            let path = canonicalPath(url) + "\n" + id
             if let verdict = verdicts[path] { return verdict }
             let verdict = system.verifyProduct(url, id)
             if !verdict {
@@ -372,7 +398,7 @@ struct ProductTakeover {
             for url in contents(of: directory) { addBundle(url) }
         }
         for app in found.values.flatMap(\.running) { if let url = app.bundleURL { addBundle(url) } }
-        for id in Set(found.keys).union(agents.keys).union(rememberedIDs()).sorted() {
+        for id in Set(found.keys).union(agents.keys).union(rememberedIDs()).union(unverifiedRememberedIDs()).sorted() {
             for url in system.applicationURLs(id) { addBundle(url, expecting: id) }
         }
         for (id, urls) in agents {
@@ -385,9 +411,31 @@ struct ProductTakeover {
         return found
     }
 
+    /// The products this one replaced that it acts on again and whose
+    /// pending settings it merges (`trustedReplaced`).
     private func rememberedIDs() -> [String] {
-        ((system.readDefaults(bundleIdentifier)?[Self.replacedKey] as? [String]) ?? [])
-            .filter { Self.isProductID($0) && isOther($0) }
+        Self.trustedReplaced(in: system.readDefaults(bundleIdentifier)).filter(isOther)
+    }
+
+    /// The products a product recorded as replaced that are trusted: every
+    /// one it recorded after a signature check (`verifiedReplacedKey`), and
+    /// of an earlier build's record (`replacedKey`) only Agent Relay's own
+    /// products, never another id or a development build. A site product
+    /// with its own bundle id recorded there counts again once a copy signed
+    /// as it is found.
+    static func trustedReplaced(in defaults: [String: Any]?) -> [String] {
+        let verified = (defaults?[verifiedReplacedKey] as? [String]) ?? []
+        let earlier = ((defaults?[replacedKey] as? [String]) ?? []).filter(isAgentRelayProduct)
+        var seen: Set<String> = []
+        return (verified + earlier).filter { isProductID($0) && seen.insert($0).inserted }
+    }
+
+    /// Products an earlier build recorded as replaced that are not trusted
+    /// (`trustedReplaced`): never acted on and never merged, but looked for,
+    /// and their pending settings stay pending.
+    private func unverifiedRememberedIDs() -> Set<String> {
+        let earlier = (system.readDefaults(bundleIdentifier)?[Self.replacedKey] as? [String]) ?? []
+        return Set(earlier.filter { Self.isProductID($0) && isOther($0) }).subtracting(rememberedIDs())
     }
 
     /// Whether the bundle at the URL is a build with this bundle id that
@@ -497,15 +545,18 @@ struct ProductTakeover {
         // other, so its core is booted out and whether it survives is known
         // before its defaults are merged.
         let ids = Set(found.keys).union(remembered).union(pendingSettingsSources()).subtracting(unmarked).sorted()
-        // Only this product's own signed code replaces others: this app's
-        // signature is checked here, right before anything is stopped,
-        // moved or retired, and never trusted from detection. A copy that
-        // is not signed as this product (re-signed, ad hoc, altered) touches
-        // nothing, whether it found the other product, was copied over it
-        // in place, or resumes what an earlier launch left; settings that
-        // are pending stay pending.
-        guard ids.isEmpty || system.verifyProduct(bundleURL, bundleIdentifier) else {
-            Self.logger.notice("not replacing \(ids.joined(separator: ", "), privacy: .public): this app is not signed as \(bundleIdentifier, privacy: .public)")
+        // A launch with nothing to replace and nothing an earlier launch
+        // left pending writes nothing.
+        guard !ids.isEmpty || hasPendingCarry() else { return [] }
+        // Only this product's own signed code replaces others or writes:
+        // the running app's signature is checked here, right before anything
+        // is stopped, moved, retired or recorded, and never trusted from
+        // detection. A copy that is not signed as this product (re-signed,
+        // ad hoc, altered) touches nothing, whether it found the other
+        // product, was copied over it in place, or resumes what an earlier
+        // launch left: the marker and every pending record stay as they are.
+        guard system.verifySelf(bundleIdentifier) else {
+            Self.logger.notice("not taking over\(ids.isEmpty ? "" : " from " + ids.joined(separator: ", "), privacy: .public): this app is not signed as \(bundleIdentifier, privacy: .public); what is pending stays pending")
             return []
         }
         var acted: [String] = []
@@ -560,14 +611,26 @@ struct ProductTakeover {
         return acted
     }
 
-    /// Adds products to the ones this product replaced (`replacedKey`),
-    /// keeping those already there.
+    /// Adds products to the ones this product replaced after a signature
+    /// check (`verifiedReplacedKey`), keeping those already there. Only
+    /// called once this app is verified as itself, for products found
+    /// signed, replaced in place, or trusted already.
     private func remember(_ ids: [String]) {
-        let remembered = rememberedIDs()
-        guard !Set(ids).isSubset(of: remembered) else { return }
         var ours = system.readDefaults(bundleIdentifier) ?? [:]
-        ours[Self.replacedKey] = Set(remembered).union(ids).sorted()
+        let recorded = ((ours[Self.verifiedReplacedKey] as? [String]) ?? []).filter(Self.isProductID)
+        let earlier = ((ours[Self.replacedKey] as? [String]) ?? []).filter(Self.isProductID)
+        guard !Set(ids).isSubset(of: recorded) || !Set(ids).isSubset(of: earlier) else { return }
+        ours[Self.verifiedReplacedKey] = Set(recorded).union(ids).sorted()
+        ours[Self.replacedKey] = Set(earlier).union(ids).sorted()
         system.writeDefaults(ours, bundleIdentifier)
+    }
+
+    /// Whether an earlier launch left anything to finish: settings pending
+    /// in the marker, or a carry after an in-place replace, whatever ids
+    /// they name.
+    private func hasPendingCarry() -> Bool {
+        if Self.readMarker(at: dataMarkerURL)?.pending.isEmpty == false { return true }
+        return system.readDefaults(bundleIdentifier)?[Self.inPlacePendingKey] != nil
     }
 
     /// Stops the core, trashes the bundles, quits the app and removes the
@@ -738,7 +801,7 @@ struct ProductTakeover {
     /// The products whose data was moved here but whose settings have not
     /// followed yet (the launch that moved it was interrupted, or a product
     /// was unsettled), oldest first. Only products this one remembers
-    /// replacing (`replacedKey`) count: a marker naming any other domain
+    /// replacing (`rememberedIDs`) count: a marker naming any other domain
     /// is never honoured.
     func pendingSettingsSources() -> [String] {
         guard let marker = Self.readMarker(at: dataMarkerURL) else { return [] }
@@ -753,14 +816,21 @@ struct ProductTakeover {
     /// this product's own values always win, and among the pending products
     /// the newest, merged first, wins a key both carry: it replaced the
     /// older ones and would have kept its own values. A pending product this
-    /// one does not remember replacing is ignored and dropped.
+    /// one does not remember replacing is ignored and dropped; one only an
+    /// earlier build's unchecked record names stays pending, unmerged.
     private func finishCarryingSettings(deferring unsettled: Set<String>) {
         guard let marker = Self.readMarker(at: dataMarkerURL), !marker.pending.isEmpty else { return }
         let remembered = Set(rememberedIDs())
+        let unverified = unverifiedRememberedIDs()
         var deferred: Set<String> = []
         for source in marker.pending.reversed() {
             guard remembered.contains(source) else {
-                Self.logger.error("ignoring the pending settings of \(source, privacy: .public): not a product this one replaced")
+                if unverified.contains(source) {
+                    Self.logger.notice("the pending settings of \(source, privacy: .public) stay pending: it was recorded as replaced without a signature check")
+                    deferred.insert(source)
+                } else {
+                    Self.logger.error("ignoring the pending settings of \(source, privacy: .public): not a product this one replaced")
+                }
                 continue
             }
             guard !unsettled.contains(source), !isAnyLoaded(source) else {
@@ -863,7 +933,7 @@ struct ProductTakeover {
         // The directory may bring the marker of the source's own carry-over,
         // naming products whose settings it had not merged yet. They stay
         // pending, but only those the source recorded as replaced.
-        let theirReplaced = Set((system.readDefaults(source.id)?[Self.replacedKey] as? [String]) ?? [])
+        let theirReplaced = Set(Self.trustedReplaced(in: system.readDefaults(source.id)))
         var inherited: [String] = []
         for id in Self.readMarker(at: source.url.appendingPathComponent(Self.dataMarkerName))?.pending ?? [] {
             guard Self.isProductID(id), isOther(id), id != source.id, theirReplaced.contains(id),

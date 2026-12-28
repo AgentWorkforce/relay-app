@@ -1281,7 +1281,11 @@ seconds) when a core was booted out in that run; a remembered product whose
 core is not loaded costs no wait. Its login item cannot be removed by another
 app; it stays listed until its bundle leaves the Trash, and a replaced
 product's core that comes back is booted out again at the next launch (the
-replaced ids are kept in this product's defaults). Once, and only when this
+replaced ids are kept in this product's defaults,
+`AgentRelayProduct.replacedVerified`, each recorded only after a signature
+check; of the `AgentRelayProduct.replaced` list earlier builds kept, still
+written for them, only Agent Relay's own products count, never another id or
+a development build, until a copy signed as that product is found). Once, and only when this
 product has no data yet (a directory holding only `.DS_Store` counts as
 none), the most recently modified data directory of the replaced products is
 moved to this product's (the core migrates it on open, as after an update),
@@ -1299,9 +1303,9 @@ the move it reads `<id>\npending <id>\n`; once the defaults are merged only
 the first line remains, so a launch interrupted between the two merges the
 defaults at the next launch without moving anything again. The product is
 added to the remembered replaced ids before its data moves, and a pending
-line is honoured only for a remembered id (any other is ignored and dropped),
-so the file cannot make a launch import and delete an unrelated defaults
-domain. If the moved directory brings the marker of that product's own
+line is honoured only for a remembered id (any other is ignored and dropped;
+one only the earlier builds' list names stays pending, unmerged), so the file
+cannot make a launch import and delete an unrelated defaults domain. If the moved directory brings the marker of that product's own
 interrupted carry-over, its pending ids that the product recorded as
 replaced stay pending ahead of its own and are remembered too (product C
 taking over B, which had A pending, writes `B\npending A\npending B\n`);
@@ -1326,10 +1330,12 @@ development build) whose program is inside this app's own bundle
 (`ProductTakeoverInPlace.swift`), and only while this app is signed as
 itself. That product is then replaced like a found one: its labels booted
 out, it is remembered, its data carried over. Whatever it found, the takeover acts only
-after this app's own signature is checked again, right before anything is
-stopped, moved or retired: a copy not signed as this product leaves every
-other product, a carry an earlier launch left pending and pending settings
-alone.
+after this app's own signature is checked again, on the code running now
+rather than the files at its path, right before anything is stopped, moved,
+retired or recorded: a copy not signed as this product leaves every other
+product, a carry an earlier launch left pending and pending settings alone,
+and does not rewrite the marker or clear a pending record either. A launch
+with nothing to replace and nothing pending checks and writes nothing.
 This build's own core is never stopped and its data is never moved aside:
 the replaced product's data is carried over only into an absent or empty
 data directory of this build's, and a directory that already has data is

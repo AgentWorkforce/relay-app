@@ -34,6 +34,7 @@ final class ProductTakeoverTests: XCTestCase {
         defer { fixture.remove() }
         XCTAssertEqual(fixture.takeover.run(), [])
         XCTAssertEqual(fixture.os.events, [])
+        XCTAssertEqual(fixture.os.verified, [], "with nothing to replace or finish, no signature is checked")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.support.appendingPathComponent(Self.own).path))
     }
 
@@ -134,8 +135,9 @@ final class ProductTakeoverTests: XCTestCase {
             if flipsAfterDetection {
                 // Signed when detection checks the other product, no longer
                 // by the time anything is acted on.
-                fixture.os.afterVerify = { url in
-                    if url == bundle { fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent) }
+                let own = fixture.ownBundle.lastPathComponent
+                fixture.os.afterVerify = { [weak os = fixture.os] url in
+                    if url == bundle { os?.unsigned.insert(own) }
                 }
             } else {
                 fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent)
@@ -418,7 +420,7 @@ final class ProductTakeoverTests: XCTestCase {
     func testAReplacedProductsCoreThatCameBackIsStoppedAgain() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: [Self.other]]
+        fixture.os.domains[Self.own] = [ProductTakeover.verifiedReplacedKey: [Self.other]]
         fixture.os.loaded = ["\(Self.other).core", "\(Self.unmarked).core"] as Set
 
         fixture.takeover.run()
@@ -474,7 +476,8 @@ final class ProductTakeoverTests: XCTestCase {
         try fixture.agent(id: "relay", suffix: ".local", in: fixture.launchAgents, file: "relay.plist")
         try fixture.app(named: "Evil", id: traversal)
         try fixture.app(named: "Plain", id: "relay")
-        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: ["../../Library", traversal, "relay"]]
+        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: ["../../Library", traversal, "relay"],
+                                        ProductTakeover.verifiedReplacedKey: ["../../Library", traversal, "relay"]]
         fixture.os.loaded = ["../../Library.core", "relay.core"]
 
         XCTAssertTrue(fixture.takeover.detect().isEmpty)
@@ -684,7 +687,7 @@ final class ProductTakeoverTests: XCTestCase {
         let destination = try fixture.data(for: Self.own)
         let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
         try Data("\(Self.other)\npending \(Self.other)\n".utf8).write(to: marker)
-        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: [Self.other]]
+        fixture.os.domains[Self.own] = [ProductTakeover.verifiedReplacedKey: [Self.other]]
         fixture.os.domains[Self.other] = ["hiddenSessions.v1": ["a"], "\(Self.other).core.startsAtLogin": false]
         XCTAssertEqual(fixture.takeover.pendingSettingsSources(), [Self.other])
         // While the product is still installed, its settings stay its own.
@@ -723,7 +726,7 @@ final class ProductTakeoverTests: XCTestCase {
         let destination = try fixture.data(for: Self.own)
         let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
         try Data("\(Self.other)\npending \(Self.other)\n".utf8).write(to: marker)
-        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: [Self.other]]
+        fixture.os.domains[Self.own] = [ProductTakeover.verifiedReplacedKey: [Self.other]]
         fixture.os.domains[Self.other] = ["hiddenSessions.v1": ["a"]]
         fixture.os.loaded = ["\(Self.other).core"]
         fixture.os.stuck = ["\(Self.other).core"]
@@ -755,7 +758,7 @@ final class ProductTakeoverTests: XCTestCase {
         // before the third's settings followed.
         let source = try fixture.data(for: Self.other)
         try Data("\(third)\npending \(third)\n".utf8).write(to: source.appendingPathComponent(ProductTakeover.dataMarkerName))
-        fixture.os.domains[Self.other] = ["hiddenSessions.v1": ["b"], "AppAppearance": "light", ProductTakeover.replacedKey: [third]]
+        fixture.os.domains[Self.other] = ["hiddenSessions.v1": ["b"], "AppAppearance": "light", ProductTakeover.verifiedReplacedKey: [third]]
         fixture.os.domains[third] = ["AppAppearance": "dark"]
 
         fixture.takeover.run()
@@ -852,6 +855,121 @@ final class ProductTakeoverTests: XCTestCase {
         init(id: String, url: URL) { self.id = id; self.url = url }
     }
 
+    func testAnEarlierBuildsUncheckedRecordTrustsOnlyAgentRelaysOwnProducts() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let worker = "com.example.worker"
+        let dev = "com.agentrelay.desktop.dev"
+        let alpha = "com.agentrelay.desktop.alpha"
+        // An earlier build recorded these without checking a signature.
+        fixture.os.domains[Self.own] = [ProductTakeover.replacedKey: [worker, dev, alpha]]
+        fixture.os.loaded = ["\(worker).core", "\(dev).core", "\(alpha).core"]
+        let destination = try fixture.data(for: Self.own)
+        let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
+        try Data("\(worker)\npending \(worker)\n".utf8).write(to: marker)
+        fixture.os.domains[worker] = ["AppAppearance": "dark"]
+        XCTAssertEqual(ProductTakeover.trustedReplaced(in: fixture.os.domains[Self.own]), [alpha])
+        XCTAssertEqual(fixture.takeover.pendingSettingsSources(), [])
+
+        fixture.takeover.run()
+
+        XCTAssertEqual(fixture.os.events, ["bootout \(alpha).core"], "only Agent Relay's own product is stopped")
+        XCTAssertTrue(fixture.os.loaded.isSuperset(of: ["\(worker).core", "\(dev).core"]))
+        XCTAssertEqual(fixture.os.domains[worker]?["AppAppearance"] as? String, "dark")
+        XCTAssertNil(fixture.os.domains[Self.own]?["AppAppearance"])
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(worker)\npending \(worker)\n",
+                       "its settings stay pending, neither merged nor dropped")
+
+        // A copy signed as that product makes it one this product replaces.
+        try fixture.app(named: "Worker", id: worker)
+        fixture.os.events = []
+        fixture.takeover.run()
+
+        XCTAssertEqual(fixture.os.events, ["bootout \(worker).core", "trash Worker.app"])
+        XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.verifiedReplacedKey] as? [String], [worker])
+        // Remembered at the end of that launch, its settings follow at the next.
+        fixture.takeover.run()
+        XCTAssertEqual(fixture.os.domains[Self.own]?["AppAppearance"] as? String, "dark")
+        XCTAssertNil(fixture.os.domains[worker])
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(worker)\n")
+        XCTAssertTrue(fixture.os.loaded.contains("\(dev).core"), "a development build is never stopped")
+    }
+
+    func testAnUnsignedCopyWithNothingToReplaceLeavesWhatIsPendingAsItIs() throws {
+        for signed in [false, true] {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let destination = try fixture.data(for: Self.own)
+            let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
+            // A pending line this product never replaced, and a pending
+            // in-place carry no fresh detection would resume.
+            try Data("\(Self.other)\npending com.apple.finder\n".utf8).write(to: marker)
+            fixture.os.domains[Self.own] = [ProductTakeover.inPlacePendingKey: ["com.example.worker"]]
+            if !signed { fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent) }
+
+            XCTAssertEqual(fixture.takeover.run(), [])
+
+            XCTAssertEqual(fixture.os.events, [])
+            XCTAssertEqual(fixture.os.verified, ["Agent Relay.app \(Self.own)"], "what is pending needs this app's signature")
+            if signed {
+                XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\n")
+                XCTAssertNil(fixture.os.domains[Self.own]?[ProductTakeover.inPlacePendingKey])
+            } else {
+                XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\npending com.apple.finder\n",
+                               "an unsigned copy does not even tidy the marker")
+                XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.inPlacePendingKey] as? [String], ["com.example.worker"])
+            }
+        }
+    }
+
+    func testPendingSettingsAFailedCheckRefusedFollowOnceTheCheckPasses() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let destination = try fixture.data(for: Self.own)
+        let marker = destination.appendingPathComponent(ProductTakeover.dataMarkerName)
+        try Data("\(Self.other)\npending \(Self.other)\n".utf8).write(to: marker)
+        fixture.os.domains[Self.own] = [ProductTakeover.verifiedReplacedKey: [Self.other]]
+        fixture.os.domains[Self.other] = ["hiddenSessions.v1": ["a"]]
+        fixture.os.unsigned.insert(fixture.ownBundle.lastPathComponent)
+
+        XCTAssertEqual(fixture.takeover.run(), [])
+
+        XCTAssertEqual(fixture.os.events, [])
+        XCTAssertEqual(fixture.os.domains[Self.other]?["hiddenSessions.v1"] as? [String], ["a"])
+        XCTAssertNil(fixture.os.domains[Self.own]?["hiddenSessions.v1"])
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\npending \(Self.other)\n")
+
+        // The next launch, signed as itself, finishes them.
+        fixture.os.unsigned = []
+        fixture.takeover.run()
+
+        XCTAssertEqual(fixture.os.domains[Self.own]?["hiddenSessions.v1"] as? [String], ["a"])
+        XCTAssertNil(fixture.os.domains[Self.other])
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "\(Self.other)\n")
+    }
+
+    func testABundleThatClaimsAnotherProductWhenReadAgainIsCheckedAsThatProduct() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let third = "com.example.third"
+        let bundle = try fixture.app(named: "Example", id: Self.other)
+        fixture.os.running = [FakeApp(id: Self.other, url: bundle)]
+        // Checked as the other product, then rewritten to claim a third one,
+        // whose signature it does not have.
+        var rewritten = false
+        fixture.os.afterVerify = { [weak fixture] url in
+            guard url == bundle, !rewritten, let fixture else { return }
+            rewritten = true
+            _ = try? fixture.app(named: "Example", id: third)
+            fixture.os.unsignedAs.insert("Example.app \(third)")
+        }
+
+        let found = fixture.takeover.detect()
+
+        XCTAssertEqual(Set(found.keys), [Self.other])
+        XCTAssertTrue(fixture.os.verified.contains("Example.app \(third)"), "the new claim is checked, not taken from the cache")
+    }
+
     final class FakeOS {
         var events: [String] = []
         var loaded: Set<String> = []
@@ -887,10 +1005,14 @@ final class ProductTakeoverTests: XCTestCase {
         var programs: [String: String] = [:]
         /// Bundle names whose signature is not Agent Relay's.
         var unsigned: Set<String> = []
+        /// "<bundle name> <claimed id>": a bundle that is signed, but not as that id.
+        var unsignedAs: Set<String> = []
         /// Every signature check: "<bundle name> <claimed id>".
         var verified: [String] = []
         /// Runs after each signature check, to change what the next one sees.
         var afterVerify: ((URL) -> Void)?
+        /// The bundle this running app was opened from (`verifySelf`).
+        var selfURL = URL(fileURLWithPath: "/Applications/Agent Relay.app")
         let trash: URL
 
         init(trash: URL) { self.trash = trash }
@@ -954,11 +1076,14 @@ final class ProductTakeoverTests: XCTestCase {
                     self.lockedPaths.append(url)
                     return { self.lockReleases += 1 }
                 },
-                verifyProduct: { url, id in
-                    self.verified.append("\(url.lastPathComponent) \(id)")
-                    defer { self.afterVerify?(url) }
-                    return !self.unsigned.contains(url.lastPathComponent)
-                })
+                verifyProduct: { url, id in self.verify(url, id) },
+                verifySelf: { id in self.verify(self.selfURL, id) })
+        }
+
+        func verify(_ url: URL, _ id: String) -> Bool {
+            verified.append("\(url.lastPathComponent) \(id)")
+            defer { afterVerify?(url) }
+            return !unsigned.contains(url.lastPathComponent) && !unsignedAs.contains("\(url.lastPathComponent) \(id)")
         }
 
         func launchctl(_ arguments: [String]) -> (success: Bool, output: String) {
@@ -1013,6 +1138,7 @@ final class ProductTakeoverTests: XCTestCase {
             sessionServices = support.appendingPathComponent("AgentRelay/SessionServices")
             self.ownBundle = ownBundle
             self.os = os
+            os.selfURL = ownBundle
             takeover = ProductTakeover(bundleIdentifier: ProductTakeoverTests.own, bundleURL: ownBundle, homeDirectory: home,
                                        applicationDirectories: [applications], supportDirectory: support, system: os.system)
             for directory in [applications, elsewhere, trash, support, launchAgents, sessionServices] {
