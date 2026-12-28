@@ -101,7 +101,7 @@ struct SessionLogFollowPolicy {
     }
     @objc private func panChanged() { offsetChanged() }
     /// Scrolls to the newest row and follows it again.
-    func scrollToBottom(animated: Bool = !UIAccessibility.isReduceMotionEnabled) {
+    func scrollToBottom(animated: Bool) {
         guard let scroll else { return }
         endJump()
         policy.jumpToBottom()
@@ -242,7 +242,7 @@ struct SessionLogJumpButton: View {
     var body: some View {
         ZStack {
             if position.showsJump {
-                Button { position.scrollToBottom() } label: {
+                Button { position.scrollToBottom(animated: !reduceMotion) } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(AlphaTheme.ink)
