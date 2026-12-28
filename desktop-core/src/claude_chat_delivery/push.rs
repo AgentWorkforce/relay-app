@@ -81,6 +81,98 @@ impl Parser {
         Ok(None)
     }
 }
+struct Stream {
+    cloud: Arc<dyn CloudAccess>,
+    account: CloudAccount,
+    generation: u64,
+    route_id: String,
+    events: mpsc::Sender<Event>,
+    stop: Arc<AtomicBool>,
+    bearer: Secret,
+    url: String,
+}
+
+impl Stream {
+    fn bound(&self) -> bool {
+        !self.stop.load(Ordering::SeqCst)
+            && same_account(self.cloud.as_ref(), &self.account)
+            && self.cloud.identity_sync_generation() == self.generation
+    }
+
+    fn response(&self) -> Result<ureq::Response, Option<u16>> {
+        let agent = ureq::AgentBuilder::new()
+            .tls_config(client_config())
+            .redirects(0)
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .build();
+        let request = agent
+            .get(&self.url)
+            .set("Authorization", &format!("Bearer {}", self.bearer.expose()))
+            .set("Accept", "text/event-stream")
+            .set("User-Agent", &crate::client_telemetry::user_agent());
+        let request = cf_access::hops::with_headers(request, cf_access::config(), &self.url);
+        let response = match request.call() {
+            Ok(value) => value,
+            Err(ureq::Error::Status(status, _)) => return Err(Some(status)),
+            Err(_) => return Err(None),
+        };
+        if response.status() != 200
+            || !response.header("Content-Type").is_some_and(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .is_some_and(|kind| kind.trim() == "text/event-stream")
+            })
+        {
+            return Err(Some(response.status()));
+        }
+        Ok(response)
+    }
+
+    fn read(&self) -> Result<(), Option<u16>> {
+        if !self.bound() {
+            return Ok(());
+        }
+        let mut reader = BufReader::new(self.response()?.into_reader());
+        let mut parser = Parser::default();
+        while self.bound() {
+            let mut line = Vec::new();
+            let count = Read::take(&mut reader, 4097)
+                .read_until(b'\n', &mut line)
+                .map_err(|_| None)?;
+            if count == 0 {
+                return Err(None);
+            }
+            if !self.bound() {
+                return Ok(());
+            }
+            if let Some(ready) = parser.line(&line, &self.route_id).map_err(|_| None)? {
+                let event = if ready {
+                    Event::Ready(self.route_id.clone(), self.generation)
+                } else {
+                    Event::Changed(self.route_id.clone(), self.generation)
+                };
+                if self.events.blocking_send(event).is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn run(self) {
+        let result = self.read();
+        if self.bound() {
+            let _ = self.events.blocking_send(Event::Closed(
+                self.route_id,
+                self.generation,
+                result.err().flatten(),
+            ));
+        }
+    }
+}
+
 pub(super) async fn connect(
     cloud: Arc<dyn CloudAccess>,
     account: CloudAccount,
@@ -105,77 +197,17 @@ pub(super) async fn connect(
         return Err(CloudError::Unreachable);
     }
     let stop = Arc::new(AtomicBool::new(false));
-    let stopping = stop.clone();
-    let credential = bearer.clone();
-    tokio::task::spawn_blocking(move || {
-        let bound = || {
-            !stopping.load(Ordering::SeqCst)
-                && same_account(cloud.as_ref(), &account)
-                && cloud.identity_sync_generation() == generation
-        };
-        let read = || -> Result<(), Option<u16>> {
-            if !bound() {
-                return Ok(());
-            }
-            let agent = ureq::AgentBuilder::new()
-                .tls_config(client_config())
-                .redirects(0)
-                .timeout_connect(Duration::from_secs(10))
-                .timeout_read(Duration::from_secs(30))
-                .build();
-            let request = agent
-                .get(&url)
-                .set("Authorization", &format!("Bearer {}", credential.expose()))
-                .set("Accept", "text/event-stream")
-                .set("User-Agent", &crate::client_telemetry::user_agent());
-            let request = cf_access::hops::with_headers(request, cf_access::config(), &url);
-            let response = match request.call() {
-                Ok(value) => value,
-                Err(ureq::Error::Status(status, _)) => return Err(Some(status)),
-                Err(_) => return Err(None),
-            };
-            if response.status() != 200
-                || !response.header("Content-Type").is_some_and(|value| {
-                    value
-                        .split(';')
-                        .next()
-                        .is_some_and(|kind| kind.trim() == "text/event-stream")
-                })
-            {
-                return Err(Some(response.status()));
-            }
-            let mut reader = BufReader::new(response.into_reader());
-            let mut parser = Parser::default();
-            while bound() {
-                let mut line = Vec::new();
-                let count = Read::take(&mut reader, 4097)
-                    .read_until(b'\n', &mut line)
-                    .map_err(|_| None)?;
-                if count == 0 {
-                    return Err(None);
-                }
-                if !bound() {
-                    return Ok(());
-                }
-                if let Some(ready) = parser.line(&line, &route.id).map_err(|_| None)? {
-                    let event = if ready {
-                        Event::Ready(route.id.clone(), generation)
-                    } else {
-                        Event::Changed(route.id.clone(), generation)
-                    };
-                    if events.blocking_send(event).is_err() {
-                        return Ok(());
-                    }
-                }
-            }
-            Ok(())
-        };
-        let result = read();
-        if bound() {
-            let _ =
-                events.blocking_send(Event::Closed(route.id, generation, result.err().flatten()));
-        }
-    });
+    let stream = Stream {
+        cloud,
+        account,
+        generation,
+        route_id: route.id,
+        events,
+        stop: stop.clone(),
+        bearer: bearer.clone(),
+        url,
+    };
+    tokio::task::spawn_blocking(move || stream.run());
     Ok(Connection { stop, bearer })
 }
 #[cfg(test)]
