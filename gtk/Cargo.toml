@@ -119,8 +119,26 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # owner's fresh DM to a person-opened Antigravity chat through its hook inbox
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
+# 6c500d5 includes merged Claude Chat delivery support (#2554/#2562).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f0db014c8bee1c9aeb239c048c1e01d3eaf85d67", default-features = false }
+# Core pin adaptation, f0db014..6c500d5 (35 commits, including changelogs):
+# #2564/#2565: first-turn questions use existing Desktop question contracts.
+# #2563: native owner approvals/replies keep the existing platform adapters.
+# #2568: OpenCode launcher proof stays in core; no Desktop process fallback.
+# #2569: Codex proxy-close diagnostics use the existing redacted log path.
+# #2570: async Codex questions stay on the core's question route.
+# #2424: Desktop now shares canonical MCP names and scoped join dispatch;
+# its previous private helpers migrate only after same-core verification.
+# #2561: npm/publish hardening changes no Desktop runtime surface.
+# #2573: historical owner recovery; Registration fixtures set registered_target.
+# #2552/#2553: routine delegated work remains core-verified, not Desktop-authored.
+# #2574/#2578/#2583: OpenCode 2 spawn/plugin/reply adapters remain in core;
+# the Desktop installer retains its settings schema. Live OpenCode 2 untested.
+# #2548: redacted approval command uses existing native prompt fields.
+# #2579: coverage documentation only; no additional live proof inferred.
+# #2554: source-backed Chat admission/delivery uses Desktop plugin authority.
+# #2562: Windows long-path journals remain the core's durable input path.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "6c500d5f3b5f1407c476ad84a647087d1840c73a", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
