@@ -221,22 +221,26 @@ class WindowsPackageTests(unittest.TestCase):
         post = iss.split('procedure CurStepChanged(CurStep: TSetupStep);', 1)[1]
         self.assertIn('RemoveReplacedProduct;', post.split('\nend;', 1)[0])
 
-    def test_setup_replaces_a_running_core_of_another_version(self):
-        # Upgrading over a running app: the window, its gdbus.exe and the
-        # core and probe of other versions are ended, so the new window
-        # cannot attach to the old core; the logon task restarts on the new
-        # version only if it was running before.
+    def test_setup_replaces_a_running_core_of_any_version(self):
+        # Upgrading over a running app: the window, its gdbus.exe, the core
+        # and the probe are ended, so the new window cannot attach to the old
+        # core; the logon task restarts on the new version only if it was
+        # running before. This Setup's own version folder is not spared: an
+        # in-app update may already run this version there, and Restart
+        # Manager cannot close a windowless core, so Setup would roll back.
         iss = (packaging.REPO / 'windows/installer/AgentRelay.iss').read_text()
         prepare = iss.split('function PrepareToInstall(var NeedsRestart: Boolean): String;', 1)[1]
         prepare = prepare.split('\nend;', 1)[0]
         self.assertLess(prepare.index('TaskWasRunning := TaskRunning;'),
                         prepare.index('StopForUpgrade;'))
         stop = iss.split('procedure StopForUpgrade;', 1)[1].split('\nend;', 1)[0]
-        self.assertIn("ExpandConstant('{app}')", stop)
+        self.assertIn("$_.Name -ieq ''agent-relay.exe''", stop)
         self.assertIn("$_.Name -ieq ''gdbus.exe''", stop)
-        self.assertIn("-not $_.ExecutablePath.ToLower().StartsWith($own)", stop)
         self.assertIn("$_.Name -ieq ''agent-relay-probe.exe''", stop)
-        self.assertIn("$_.CommandLine -match ''--headless''", stop)
+        self.assertNotIn('$own', stop)
+        self.assertNotIn('--headless', stop)
+        where = iss.split('procedure StopWhere(', 1)[1].split('\nend;', 1)[0]
+        self.assertIn('Wait-Process -Id $ended -Timeout 15', where)
         repoint = iss.split('function RepointTask: Boolean;', 1)[1].split('\nend;', 1)[0]
         self.assertIn('if TaskWasRunning then', repoint)
         self.assertNotIn('$running', repoint)
