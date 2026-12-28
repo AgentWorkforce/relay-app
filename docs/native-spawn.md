@@ -794,6 +794,12 @@ steps, with these differences (agent-relay-node `harness/opencode.rs`,
   reads and answers it through the form reply route, so a spawned 2.x
   agent's question goes to the owner's Needs your input with its header,
   options and multi-select, and the answer is passed back.
+- **Replies over Relay.** OpenCode 2 sets `OPENCODE_SESSION_ID` in a tool's
+  shell only after the plugin's shell hook runs, so the plugin's Relay tag is
+  missing there; agent-relay-node (#2583) attributes such a shell to its
+  session through the native id under the managed server, so a spawned 2.x
+  agent can reply over Relay. Inherited, conflicting and ambiguous ids, and
+  a host that exits mid-check, are refused.
 - A reasoning effort without a model is refused at launch: OpenCode 2 sets
   the effort only together with the model.
 - Native continuation is always off for a 2.x binding; once the server is
