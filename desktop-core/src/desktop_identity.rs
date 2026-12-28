@@ -783,6 +783,7 @@ mod tests {
             auto_activated: None,
             missing_since: None,
             archived_at: None,
+            registered_target: None,
             webhook: None,
             reply_with_final_answer: None,
             integration_channel_id: None,

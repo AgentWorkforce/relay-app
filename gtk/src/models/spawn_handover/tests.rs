@@ -19,6 +19,7 @@ fn session(kind: SessionKind, spawn: Option<SessionSpawn>) -> LocalSession {
         holder: None,
         updated_at_ms: None,
         host: None,
+        work_status: None,
         registration: Some(SessionRegistration {
             name: "c1".into(),
             address: "c1@desk-desktop".into(),

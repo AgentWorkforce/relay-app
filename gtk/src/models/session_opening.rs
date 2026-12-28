@@ -254,6 +254,7 @@ mod tests {
             holder,
             updated_at_ms: None,
             host: None,
+            work_status: None,
             registration: None,
             delivery_wait: None,
             suggested_name: "repo".into(),

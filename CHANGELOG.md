@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: Agent Relay's messaging connections offer a post-quantum key exchange.** The connections that carry messages and workspace calls now offer the hybrid X25519MLKEM768 key exchange first, and use the earlier one when the server does not support it. Session uploads and usage reports connect as before.
+
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.

@@ -122,8 +122,13 @@ service-callers-dev-attest = []
 # owner's fresh DM to a person-opened Antigravity chat through its hook inbox
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
+# 759b16d (#2406) moves the core to reqwest 0.13, tokio-tungstenite 0.30
+# and relaycast 13, and builds every TLS configuration on aws-lc-rs, which
+# offers the post-quantum X25519MLKEM768 key exchange first.
+# It also carries #2585 (a session's work status and `sessions.navigation`,
+# with the `external` session kind) and the OpenCode 2.x work under it.
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f0db014c8bee1c9aeb239c048c1e01d3eaf85d67", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "759b16dceb207463be5ad677f5cb04e20fc1229d", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
@@ -145,14 +150,15 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1.1"
 fs2 = "0.4"
 futures-util = "0.3"
-getrandom = "0.2"
+# `std` for its error's `std::error::Error`, which nothing else here turns on.
+getrandom = { version = "0.2", features = ["std"] }
 hostname = "0.4"
 libc = "0.2"
 # Gravatar addresses avatars by the MD5 of an email; nothing else uses it.
 md-5 = "0.10"
 same-file = "1"
 rusqlite = { version = "0.41", features = ["backup", "bundled", "fallible_uint", "functions"] }
-relaycast = "10.0.0"
+relaycast = "13.0.0"
 # The session-body scrub engine behind history::scrub. An exact version:
 # move it in desktop-core and gtk together (scripts/apply-crate-overrides.sh).
 relayscrubber = "=0.5.0-alpha.11"
@@ -168,16 +174,16 @@ toml_edit = "0.25"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "process"] }
 # The version and TLS stack the relaycast SDK already links, for the node
 # socket it does not expose (see src/relay/sdk_gaps.rs).
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 # The TLS configuration every WebSocket connect shares, with the platform's
-# roots read once (src/relay/websocket_tls.rs); the versions and features
-# tokio-tungstenite already links.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# roots read once (src/relay/websocket_tls.rs). Default features: aws-lc-rs,
+# the provider agent-relay-node and the relaycast SDK link.
+rustls = "0.23"
 rustls-native-certs = "0.8"
 # The local OpenClaw Gateway (src/relay/openclaw.rs): a blocking WebSocket
 # client on the version tokio-tungstenite already links, Ed25519 device
-# signatures from the TLS stack's ring, and its JSON5 config file.
-tungstenite = "0.24"
+# signatures from ring, and its JSON5 config file.
+tungstenite = "0.30"
 ring = "0.17"
 json5 = "0.4"
 unicode-normalization = "0.1"

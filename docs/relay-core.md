@@ -589,6 +589,7 @@ and auto-activation waits.
 | `sessions.location` | `{"source","session_id"}` | Current app/process/pane evidence, original/latest observations, owner state and an optional mapped Claude desktop link. Observations are available across platforms; exact native capabilities are reported per host and remain local. | native session navigation |
 | `sessions.open_plan` | `{"source","session_id","directory"?,"selected"?,"prefer_terminal"?,"use_default_terminal"?}` | Revalidates local ownership and returns a shared focus, show-application, link, resume, choice or unavailable plan. Resume commands carry structured arguments and captured provider storage paths. This method plans an action; the native UI executes it. | native session navigation |
 | `sessions.list` | — | `{"sessions":[{"target":{"kind":"codex"\|"claude-terminal"\|"claude-cloud"\|"grok"\|"grok-open"\|"opencode","id"},"title","project","directory","live","updated_at_ms","registration":{"name","address","added_by_session","push","spawn"?:{"harness","can_take_over","taken_over"}}\|null,"suggested_name"}]}`; `spawn` is set on an agent Agent Relay spawned here (see `agents.take_over`); a registered session discovery no longer finds is listed with `live:false`; Grok/OpenCode rows come only from the verified probe-owned registry, plus `grok-open` rows from the already-open registry when `AGENT_RELAY_ENABLE_EXISTING_GROK=1`; a Grok session both registries claim is not listed under either kind | 2b |
+| `sessions.navigation` | `{"target":{"kind","id"}}` | `{"action":"unavailable"\|"focus_terminal"\|"open_link","pid"?,"process_start"?,"runtime"?,"tty"?,"url"?}`: a point-in-time hint for bringing the session's window forward, never a launch instruction. The app rechecks the process and pane before focusing; no client-supplied path, pid or URL is accepted. No app calls it yet. | 2b |
 | `sessions.title.capability` | `{"source","session_id"}` | `{"supported","reason"}` (`reason` is null when supported); native title-edit support for the exact catalog identity, including history-only rows; unsupported providers or unavailable sessions include an explanation. Available without an account. | native session titles |
 | `sessions.title.set` | `{"source","session_id","title"}` | `{"title"}` after the native provider acknowledges the metadata change; trims outer whitespace, accepts 1–200 characters without control characters, and applies provider-specific limits. Uses trusted discovery to resolve the catalog identity; accepts no client paths or endpoints. Publishes sessions/uploader invalidations on success. Available without an account. See [native title support](session-title-editing.md). | native session titles |
 | `sessions.managed.launch` | `{"kind":"grok"\|"opencode","executable","directory","session_id"}` | `{"target","title","directory"}` after the default-off probe has launched/supervised the endpoint and verified OS identity plus provider readback; endpoint, pid, socket and credentials are never accepted | managed provider bridge |
@@ -1217,7 +1218,7 @@ cannot double the `/cloud` prefix.
 
 ## Relaycast
 
-Every Relaycast call goes through the published `relaycast` crate (10.0.0). Its API errors keep the full error body, so the request log records Relaycast's `plan`, `upgrade_available` and `upgrade_url` on a busy answer.
+Every Relaycast call goes through the published `relaycast` crate (13.0.0). Its API errors keep the full error body, so the request log records Relaycast's `plan`, `upgrade_available` and `upgrade_url` on a busy answer.
 The one exception is `relay::sdk_gaps`, a minimal typed client for surface
 the SDK does not cover the way the desktop needs; each item there is an
 upstream request and is deleted once the SDK has it.
@@ -1366,7 +1367,7 @@ socket client), `CoreContract.swift` (the contract's types and typed calls, gene
 `ContractPresentation.swift` (identities, labels and derived values over them),
 `CoreService.swift`, `LegacyMigration.swift`, and the wording and filters:
 `StatusDisplay.swift`, `SessionUploadState.swift`, `UploadStages.swift`,
-`RelayPresence.swift`, `Filters.swift`, `SessionNavigation.swift`,
+`RelayPresence.swift`, `Filters.swift`, `SessionCloudLinks.swift`,
 `RelativeTime.swift`, `AppUpdate.swift`, `SVGPath.swift`.
 
 One-time moves from earlier macOS builds (`LegacyMigration`): a diagnostics
