@@ -31,6 +31,25 @@ final class OwnerWhyTests: XCTestCase {
             XCTAssertTrue(value.permits(.answer, answer: "yes", now: .now))
         }
     }
+    /// The card's header and the Why sheet's Open both lead here.
+    func testOpenLeadsToTheRecordedSessionBeforeTheAgentThatAsked() throws {
+        let asked = try item(["origin_session_id": "s1"])
+        let current = agent("planner", id: "a_planner", session: "s2"), origin = agent("planner-earlier", id: "a_other", session: "s1")
+        XCTAssertEqual(OwnerRequestOrigin.target(of: asked, in: [current, origin])?.name, "planner-earlier")
+        XCTAssertEqual(OwnerRequestOrigin.openLabel(for: asked, agent: "planner", in: [current, origin]), "Open session")
+        // The session isn't listed: fall back to the agent, and don't call it the session that asked.
+        XCTAssertEqual(OwnerRequestOrigin.target(of: asked, in: [current])?.name, "planner")
+        XCTAssertEqual(OwnerRequestOrigin.openLabel(for: asked, agent: "planner", in: [current]), "Open planner's current session")
+        // A request from before sessions were recorded matches on the agent's registration ID.
+        XCTAssertEqual(OwnerRequestOrigin.target(of: try item(), in: [origin, current])?.name, "planner")
+    }
+    func testOpenLeadsNowhereWithoutAMatchingID() throws {
+        let asked = try item(["origin_session_id": "s1"])
+        XCTAssertNil(OwnerRequestOrigin.target(of: asked, in: []))
+        XCTAssertNil(OwnerRequestOrigin.target(of: asked, in: [agent("planner", id: "a_impostor", session: "s2")]))
+        XCTAssertNil(OwnerRequestOrigin.target(of: asked, in: [agent("planner", id: "a_planner", session: "s1", type: "human")]))
+        XCTAssertNil(OwnerRequestOrigin.target(of: try item(["requester": ["agent_id": "", "name": "planner"]]), in: [agent("planner")]))
+    }
     func testSessionIsFoundByItsIDAndPrefersTheAgentThatAsked() throws {
         let asked = try item(["origin_session_id": "s1"])
         let other = agent("other", id: "a_other", session: "s1"), planner = agent("renamed", id: "a_planner", session: "s1")

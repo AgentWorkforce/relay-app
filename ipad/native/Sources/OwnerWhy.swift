@@ -13,6 +13,14 @@ enum OwnerRequestOrigin {
         let matches = agents.filter { isAgent($0) && $0.sessionID == id }
         return requester(of: item, in: matches) ?? matches.first
     }
+    /// Where a request's Open leads: the session it came from or, failing that, the agent that asked.
+    static func target(of item: OwnerApprovalRequest, in agents: [RelayAgent]) -> RelayAgent? {
+        session(of: item, in: agents) ?? requester(of: item, in: agents)
+    }
+    /// What Open says. Only a session matched by its ID is called the one that asked.
+    static func openLabel(for item: OwnerApprovalRequest, agent name: String, in agents: [RelayAgent]) -> String {
+        session(of: item, in: agents) == nil ? "Open " + name + "'s current session" : "Open session"
+    }
     private static func isAgent(_ agent: RelayAgent) -> Bool { !agent.isHuman && agent.source != .channel }
 
     /// An agent's prose with its line breaks kept; every other hidden character stays visible.
@@ -70,7 +78,7 @@ struct OwnerWhySection: View {
     /// The session the server recorded for this request.
     private var session: RelayAgent? { OwnerRequestOrigin.session(of: item, in: routes.agents) }
     /// Where Open and Reply both lead: that session or, failing that, the agent that asked.
-    private var target: RelayAgent? { session ?? OwnerRequestOrigin.requester(of: item, in: routes.agents) }
+    private var target: RelayAgent? { OwnerRequestOrigin.target(of: item, in: routes.agents) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -105,7 +113,7 @@ struct OwnerWhySection: View {
                 Button { open(agent) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "bubble.left.and.text.bubble.right")
-                        Text(verbatim: session == nil ? "Open " + shown(agent) + "'s current session" : "Open session")
+                        Text(verbatim: OwnerRequestOrigin.openLabel(for: item, agent: shown(agent), in: routes.agents))
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     }.font(.callout.weight(.medium)).padding(.horizontal, 16)
