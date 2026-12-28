@@ -40,6 +40,7 @@ struct AgentIconView: View {
         case "omp": return "Oh My Pi"
         case "amp": return "Amp"
         case "antigravity": return "Antigravity"
+        case "t3": return "T3 Code"
         default: return source.capitalized
         }
     }

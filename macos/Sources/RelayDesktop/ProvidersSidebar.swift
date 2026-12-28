@@ -8,7 +8,10 @@ enum ProviderConnectionState: Equatable {
     init(_ provider: ToolIntegration, accountHealth: String?) {
         // Cloud-connected providers, Amp included, are on once Agent Relay Cloud
         // reports them configured and the account is ready, selected or not.
-        if ["capy", "grok-bot", "dot", "amp", "factory"].contains(provider.id), provider.state == "configured", accountHealth == "ready" { self = .on }
+        if provider.id == "t3" {
+            self = provider.state == "connected" ? .on : provider.state == "reconnect" ? .attention : .off
+        }
+        else if ["capy", "grok-bot", "dot", "amp", "factory"].contains(provider.id), provider.state == "configured", accountHealth == "ready" { self = .on }
         else if provider.state == "external_setup" || provider.state == "checking" || (provider.selected && provider.state == "unavailable") { self = .unverified }
         else if !provider.selected { self = .off }
         else if provider.state == "installed" { self = .unverified }
@@ -95,6 +98,7 @@ struct ProvidersSidebar: View {
     private func providerRow(_ provider: ToolIntegration) -> some View {
         let state = ProviderConnectionState(provider, accountHealth: tools.report?.accountHealth)
         let selected = isSelected && tools.displayedProviderID == provider.id
+        let status = provider.id == "t3" ? provider.statusLabel : state.explanation
         return Button {
             tools.showProvider(provider.id)
             openProviders()
@@ -115,9 +119,9 @@ struct ProvidersSidebar: View {
         }
         .buttonStyle(NavButtonStyle(kind: .sidebar, isSelected: selected))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(provider.name). \(state.explanation)")
+        .accessibilityLabel("\(provider.name). \(status)")
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("\(provider.statusLabel). \(provider.detail) \(state.explanation)")
+        .help(provider.id == "t3" ? status : "\(provider.statusLabel). \(provider.detail) \(status)")
     }
 }

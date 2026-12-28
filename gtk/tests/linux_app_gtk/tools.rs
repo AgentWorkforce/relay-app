@@ -922,6 +922,50 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
     );
 }
 
+pub(super) fn t3_pairing_keeps_full_access_separate_and_refreshes_sessions(runtime: &tokio::runtime::Runtime) {
+    let server = "http://127.0.0.1:4400";
+    let authorize = format!("{server}/oauth/mcp/authorize?state=test");
+    let case = Case::with(runtime, |core| {
+        answers(core, true);
+        core.answer("t3.status", json!({"state":"off","pending":false,"full_access":false}));
+        core.answer("t3.connect", json!({"authorization_url":authorize}));
+        core.answer("t3.complete", json!({"state":"connected","pending":false,"full_access":false,"server_url":server}));
+        core.answer("t3.full_access", json!({"state":"connected","pending":false,"full_access":true,"server_url":server}));
+        core.answer("t3.disconnect", json!({"state":"off","pending":false,"full_access":false,"warning":"Revocation could not be confirmed."}));
+    });
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Tools));
+    case.app.show_window();
+    let shell = case.app.shell().unwrap();
+    let sidebar = shell.sidebar_rows.clone();
+    let settings = shell.settings.column.clone();
+    case.pump(|_| !named::<gtk::Button>(&sidebar, "provider-row-t3").is_empty());
+    named::<gtk::Button>(&sidebar, "provider-row-t3")[0].emit_clicked();
+    case.pump(|_| named::<gtk::Button>(&settings, "t3-connect").first().is_some_and(|button| button.is_sensitive()));
+    assert!(case.settings_labels().contains(&"Off".to_string()));
+    assert!(!case.settings_labels().contains(&"Full access".to_string()));
+    assert_eq!(case.called("t3.status"), vec![json!({})]);
+    named::<gtk::Entry>(&settings, "t3-server-url")[0].set_text(server);
+    let previous_reads = case.called("sessions.list").len();
+    named::<gtk::Button>(&settings, "t3-connect")[0].emit_clicked();
+    case.pump(|_| case.settings_labels().contains(&"Connected".to_string()));
+    assert_eq!(case.called("t3.connect"), vec![json!({"server_url":server})]);
+    assert_eq!(*case.desktop.opened.borrow(), vec![authorize]);
+    assert!(case.called("t3.full_access").is_empty());
+    case.pump(|_| case.called("sessions.list").len() > previous_reads);
+    let (full_access, _) = super::pages::settings_switch(&case, "Full access");
+    assert!(!full_access.is_active());
+    full_access.emit_by_name::<bool>("state-set", &[&true]);
+    case.pump(|_| !case.called("t3.full_access").is_empty() && super::pages::settings_switch(&case, "Full access").0.is_active());
+    assert_eq!(case.called("t3.full_access"), vec![json!({"enabled":true})]);
+    let previous_reads = case.called("sessions.list").len();
+    named::<gtk::Button>(&settings, "t3-disconnect")[0].emit_clicked();
+    case.pump(|_| case.settings_labels().contains(&"Off".to_string()) && case.called("sessions.list").len() > previous_reads);
+    assert!(case.settings_labels().contains(&"Revocation could not be confirmed.".to_string()));
+    assert!(!case.settings_labels().contains(&"Full access".to_string()));
+    assert!(case.called("tools.manage").is_empty());
+}
+
 /// A provider catalogue for session-control tests without changing the smaller
 /// setup/onboarding fixtures used elsewhere.
 pub(super) fn open_session_provider(case: &Case, id: &str) {

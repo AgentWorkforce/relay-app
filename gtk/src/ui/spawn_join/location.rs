@@ -21,7 +21,10 @@ impl App {
         // including a chooser response after the holder may have changed.
         let session = self.joined_session(&row);
         let spawned_plan = SessionOpening::spawned_live_plan(&row, session.as_ref());
-        if !SessionOpening::may_request_plan(&row, session.as_ref()) && spawned_plan.is_none() {
+        let t3_plan = SessionOpening::t3_live_plan(&row, self.listed_session(&row).as_ref())
+            .filter(|_| self.t3_open_unavailable().is_none());
+        let live_plan = t3_plan.or(spawned_plan);
+        if !SessionOpening::may_request_plan(&row, session.as_ref()) && live_plan.is_none() {
             return;
         }
         let key = row.key();
@@ -31,7 +34,7 @@ impl App {
         page.join.opening.borrow_mut().insert(key.clone());
         page.open.set_sensitive(false);
         page.show_opening_error("");
-        if let Some(plan) = spawned_plan {
+        if let Some(plan) = live_plan {
             self.dispatch_session_plan(key, plan);
             return;
         }

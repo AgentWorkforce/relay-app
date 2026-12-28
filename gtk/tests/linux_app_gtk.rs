@@ -6120,6 +6120,10 @@ const TESTS: &[(&str, Test)] = &[
         tools::providers_sidebar_tracks_verified_state_and_keeps_navigation,
     ),
     (
+        "t3_pairing_keeps_full_access_separate_and_refreshes_sessions",
+        tools::t3_pairing_keeps_full_access_separate_and_refreshes_sessions,
+    ),
+    (
         "tools_unsupported_legacy_configuration_can_be_uninstalled",
         tools::unsupported_legacy_configuration_can_be_uninstalled,
     ),

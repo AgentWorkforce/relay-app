@@ -323,7 +323,7 @@ public final class CoreClient: @unchecked Sendable {
         CoreMethod.capyProjectsList, CoreMethod.capyThreadsGet,
         CoreMethod.messagesConversations, CoreMethod.messagesHistory,
         CoreMethod.sessionsOverviewGet, CoreMethod.sessionsOverviewEvents,
-        CoreMethod.peopleList, CoreMethod.linksParse, CoreMethod.loginItemStatus,
+        CoreMethod.peopleList, CoreMethod.linksParse, CoreMethod.loginItemStatus, CoreMethod.t3Status,
         CoreMethod.chatConversation, CoreMethod.chatHistory,
         CoreMethod.chatProjects, CoreMethod.contractorsStatus,
     ]

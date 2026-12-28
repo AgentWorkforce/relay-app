@@ -48,10 +48,47 @@ public enum ChatStatusFilter: String, CaseIterable, Hashable {
     }
 }
 
+/// The workspace identity of a T3 thread. The roster's address can be
+/// reassigned, so a selection also carries the thread and owner it showed.
+public struct T3ChatPeer: Hashable, Sendable {
+    public let address: String
+    public let sessionID: String
+    public let ownerHash: String
+    public static let unavailable = "This T3 Code thread is offline or no longer available."
+    public static let composerNote = "Sent from your Agent Relay account to this T3 Code thread."
+
+    public init?(_ agent: RosterAgent) {
+        guard agent.kind == "agent", agent.where == .otherDesktop, agent.provider == "t3",
+              let address = agent.address, address == address.trimmingCharacters(in: .whitespacesAndNewlines),
+              let at = address.lastIndex(of: "@"), at != address.startIndex, address.index(after: at) != address.endIndex,
+              let sessionID = agent.sessionId, Self.isThreadID(sessionID),
+              let ownerHash = agent.ownerHash, !ownerHash.isEmpty else { return nil }
+        self.address = address
+        self.sessionID = sessionID
+        self.ownerHash = ownerHash
+    }
+
+    public func isAvailable(in recipient: Recipient) -> Bool {
+        guard recipient.known, let agent = recipient.agent, agent.liveness != .offline else { return false }
+        return Self(agent) == self
+    }
+
+    private static func isThreadID(_ id: String) -> Bool {
+        let parts = id.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && parts.allSatisfy { part in
+            (1...128).contains(part.utf8.count) && part.utf8.allSatisfy { byte in
+                (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+                    || [45, 46, 58, 95].contains(byte)
+            }
+        }
+    }
+}
+
 public struct ChatAgent: Identifiable {
     public enum ID: Hashable {
         case local(String)
         case elsewhere(String)
+        case t3Peer(T3ChatPeer)
     }
 
     public enum Destination {
@@ -67,7 +104,7 @@ public struct ChatAgent: Identifiable {
     public var id: ID {
         switch destination {
         case .local(let row): return .local(row.id)
-        case .elsewhere(_, let address): return .elsewhere(address)
+        case .elsewhere(_, let address): return t3Peer.map(ID.t3Peer) ?? .elsewhere(address)
         }
     }
 
@@ -109,6 +146,20 @@ public struct ChatAgent: Identifiable {
         return true
     }
 
+    public var t3Peer: T3ChatPeer? {
+        guard case .elsewhere(let agent, _) = destination else { return nil }
+        return T3ChatPeer(agent)
+    }
+
+    public var visibleByDefault: Bool {
+        isYours || (t3Peer != nil && activity != .offline)
+    }
+
+    public var threadTitle: String? {
+        guard t3Peer != nil, case .elsewhere(let agent, _) = destination else { return nil }
+        return agent.description.isEmpty || agent.description == agent.name ? nil : agent.description
+    }
+
     public var relayNames: [String] {
         switch destination {
         case .local(let row):
@@ -144,6 +195,7 @@ public struct ChatAgent: Identifiable {
         var addresses = Set<String>()
         let elsewhere = roster.compactMap { agent -> Self? in
             guard agent.kind == "agent", agent.where != .thisComputer,
+                  agent.provider != "t3" || T3ChatPeer(agent) != nil,
                   !(agent.isSelf && agent.sessionId.map { localUploads.contains($0) } == true),
                   let address = agent.address, !address.isEmpty, !localAddresses.contains(address),
                   addresses.insert(address).inserted else { return nil }

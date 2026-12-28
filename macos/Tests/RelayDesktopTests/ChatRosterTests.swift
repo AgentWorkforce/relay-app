@@ -77,4 +77,38 @@ final class ChatRosterTests: XCTestCase {
         XCTAssertNil(ChatRelayMessage("an ordinary local turn", throughRelay: false))
         XCTAssertEqual(ChatRelayMessage("continue the task", throughRelay: true)?.body, "continue the task")
     }
+
+    func testTeammatesT3ThreadsAreDiscoverableAndKeepTheirRecipientIdentity() throws {
+        let roster = [
+            t3Agent(),
+            t3Agent(address: "idle-thread@laptop", liveness: .idle),
+            t3Agent(address: "offline-thread@laptop", liveness: .offline),
+            t3Agent(address: "bad-thread@laptop", sessionID: "missing-environment"),
+            t3Agent(address: "unknown-owner@laptop", owner: nil),
+            t3Agent(address: "short-name"),
+        ]
+        let agents = ChatAgent.list(rows: [], roster: roster, localAgents: [], summaries: [:], now: 1_000_000)
+        XCTAssertEqual(Set(agents.map(\.name)), ["live-thread", "idle-thread", "offline-thread"])
+        XCTAssertEqual(Set(agents.filter(\.visibleByDefault).map(\.name)), ["live-thread", "idle-thread"])
+        let agent = try XCTUnwrap(agents.first { $0.name == "live-thread" })
+        let peer = try XCTUnwrap(agent.t3Peer)
+        XCTAssertEqual(agent.id, .t3Peer(peer))
+        XCTAssertEqual(peer.address, "live-thread@laptop")
+        XCTAssertEqual(agent.threadTitle, "Review the migration")
+        XCTAssertTrue(agent.matches("review the migration"))
+        XCTAssertTrue(peer.isAvailable(in: Recipient(agent: t3Agent(liveness: .idle), known: true)))
+        XCTAssertFalse(peer.isAvailable(in: Recipient(agent: t3Agent(liveness: .offline), known: true)))
+        XCTAssertFalse(peer.isAvailable(in: Recipient(agent: t3Agent(owner: "another-owner"), known: true)))
+        XCTAssertFalse(peer.isAvailable(in: Recipient(agent: t3Agent(sessionID: "env/replacement"), known: true)))
+        XCTAssertFalse(peer.isAvailable(in: Recipient(agent: nil, known: true)))
+        XCTAssertFalse(peer.isAvailable(in: Recipient(agent: t3Agent(), known: false)))
+    }
+
+    private func t3Agent(address: String = "live-thread@laptop", sessionID: String = "env/thread",
+                         owner: String? = "teammate-owner", liveness: Liveness = .live) -> RosterAgent {
+        RosterAgent(address: address, description: "Review the migration", host: "Laptop",
+                    isSelf: false, kind: "agent", liveness: liveness,
+                    name: String(address.prefix { $0 != "@" }), ownerHash: owner, provider: "t3",
+                    sessionId: sessionID, status: "active", where: .otherDesktop)
+    }
 }

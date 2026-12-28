@@ -12,7 +12,7 @@ use super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use crate::models::{
     chat_agents, chat_elsewhere_agents, chat_filter_choices, merge_local_sessions, ChatAgent,
     CHAT_DETAILS, CHAT_EMPTY_DETAIL, CHAT_EMPTY_TITLE, CHAT_HIDE_LIST, CHAT_SEARCH, CHAT_SHOW_LIST,
-    CHAT_TITLE,
+    CHAT_T3_UNAVAILABLE, CHAT_TITLE,
 };
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
@@ -48,6 +48,7 @@ pub struct ChatPage {
     filters: FilterBar,
     list: gtk::Box,
     stack: gtk::Stack,
+    empty_detail: gtk::Label,
     pub toggle_list: gtk::Button,
     /// Back to the sessions list, which every conversation opens from: at
     /// the head of the list, and in the header while the list is hidden.
@@ -72,6 +73,8 @@ pub struct ChatPage {
     pub sending: Cell<bool>,
     /// The last send dropped its files (see `send.rs`).
     pub unsent_files: Cell<bool>,
+    /// The T3 receipt this composer still shows.
+    t3_message_id: RefCell<Option<String>>,
     /// Your agents elsewhere as drawn at the head of the sessions list.
     elsewhere_rows: RefCell<Vec<gtk::ListBoxRow>>,
     elsewhere_drawn: RefCell<Vec<String>>,
@@ -193,6 +196,7 @@ impl ChatPage {
             filters,
             list,
             stack,
+            empty_detail: detail,
             toggle_list,
             back,
             back_header,
@@ -209,6 +213,7 @@ impl ChatPage {
             drawn: RefCell::default(),
             sending: Cell::new(false),
             unsent_files: Cell::new(false),
+            t3_message_id: RefCell::default(),
             elsewhere_rows: RefCell::default(),
             elsewhere_drawn: RefCell::default(),
             inbox: RefCell::default(),
@@ -246,16 +251,13 @@ impl App {
     /// Every agent on this computer, then your agents elsewhere, as the
     /// page lists them now.
     pub(super) fn chat_agents(&self) -> Vec<ChatAgent> {
-        // Someone else's agent is listed when the search finds it, while
-        // it is the one shown, and whenever it sent you a message you have
-        // not opened.
         let (query, shown) = self
             .with_chat(|page| (page.filters.read().query, page.selected.borrow().clone()))
             .unwrap_or_default();
-        // So is the cloud Skip lead, which Chat always lists first; the
-        // sessions list shows it only as it shows any other agent.
+        // Live T3 threads and the cloud Skip lead are visible by default.
         let others = |agent: &ChatAgent| {
             agent.is_skip_lead()
+                || agent.live_t3_peer()
                 || (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0
@@ -395,12 +397,25 @@ impl App {
                 self.load_session_title_overview(row);
             }
         }
-        match selected.and_then(|key| agents.iter().find(|agent| agent.key() == key).cloned()) {
+        match selected
+            .as_ref()
+            .and_then(|key| agents.iter().find(|agent| agent.key() == key.as_str()))
+        {
             Some(agent) => {
                 page.stack.set_visible_child_name(THREAD);
-                self.render_chat_header(page, &agent);
+                self.render_chat_header(page, agent);
             }
             None => {
+                page.empty_detail.set_text(
+                    if selected
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("t3-peer:"))
+                    {
+                        CHAT_T3_UNAVAILABLE
+                    } else {
+                        CHAT_EMPTY_DETAIL
+                    },
+                );
                 page.stack.set_visible_child_name(EMPTY);
                 self.render_chat_controls(&page.controls, None);
             }
@@ -411,13 +426,18 @@ impl App {
         clear(&page.header_badge);
         page.header_badge.append(&agent_badge(agent, 32));
         self.render_chat_controls(&page.controls, Some(agent));
-        page.header_name.set_text(&agent.name());
+        let title = agent.title();
+        if agent.t3_peer().is_some() && !title.is_empty() {
+            page.header_name.set_text(&title);
+        } else {
+            page.header_name.set_text(&agent.name());
+        }
         let mut meta = agent.meta();
         if let Some(address) = agent.address() {
             meta = format!("{meta} · {address}");
         }
         page.header_meta.set_text(&meta);
-        page.header_meta.set_tooltip_text(Some(&agent.title()));
+        page.header_meta.set_tooltip_text(Some(&title));
         let glance = agent.glance();
         page.header_summary.set_text(&glance);
         page.header_summary.set_visible(!glance.is_empty());
@@ -448,6 +468,7 @@ impl App {
         if changed {
             page.composer.input.set_text("");
             page.thread.set_status(None);
+            page.t3_message_id.borrow_mut().take();
             if let Some(agent) = self.chat_agent(key) {
                 page.composer.note.set_text(&agent.composer_note());
             }

@@ -37,6 +37,9 @@ struct ChatPage: View {
                 Divider().overlay(CloudTheme.border)
                 if let selected {
                     conversation(selected, address: address).id(selected.id)
+                } else if case .t3Peer? = model.selectedChatAgent {
+                    ContentUnavailableView("T3 Code thread unavailable", systemImage: "bubble.left",
+                                           description: Text(T3ChatPeer.unavailable))
                 } else {
                     ContentUnavailableView {
                         Label("Chat with any agent on this computer", systemImage: "bubble.left.and.bubble.right")
@@ -82,7 +85,7 @@ struct ChatPage: View {
             && (project.isEmpty || agent.project == project)
             && (machine.isEmpty || agent.machine == machine)
             && agent.matches(query)
-            && (agent.isYours || !query.isEmpty || unread(agent) > 0 || agent.id == model.selectedChatAgent)
+            && (agent.visibleByDefault || !query.isEmpty || unread(agent) > 0 || agent.id == model.selectedChatAgent)
     }
 
     private func sidebar(_ agents: [ChatAgent]) -> some View {
@@ -151,10 +154,11 @@ struct ChatPage: View {
                 AgentIconView(source: agent.source, size: 18)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(agent.name).zoomFont(size: 13, weight: .semibold).lineLimit(1)
-                    Text(agent.isLocal ? agent.activity.title : "\(agent.activity.title) · \(agent.machine)")
+                    Text(agent.t3Peer != nil ? "T3 Code · \(agent.activity.title) · \(agent.machine)"
+                         : agent.isLocal ? agent.activity.title : "\(agent.activity.title) · \(agent.machine)")
                         .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).lineLimit(1)
-                    if !agent.summary.isEmpty {
-                        Text(agent.summary).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).lineLimit(2)
+                    if let glimpse = agent.threadTitle ?? (agent.summary.isEmpty ? nil : agent.summary) {
+                        Text(glimpse).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
@@ -188,6 +192,12 @@ struct ChatPage: View {
                                        preload: { relay.preloadTitle(row) },
                                        save: { title in Task { await relay.setSessionTitle(title, for: row) } })
                         .id(row.id)
+                } else if let peer = selected.t3Peer {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selected.threadTitle ?? selected.name).zoomFont(.headline).lineLimit(1)
+                        Text("T3 Code · \(peer.address)").zoomFont(.caption)
+                            .foregroundStyle(CloudTheme.secondary).lineLimit(1)
+                    }
                 } else {
                     Text(selected.name).zoomFont(.headline).lineLimit(1)
                 }
@@ -224,7 +234,8 @@ struct ChatPage: View {
 
     @ViewBuilder private func conversation(_ agent: ChatAgent, address: String?) -> some View {
         if let address {
-            ChatDirectConversation(relay: relay, name: agent.name, address: address).id(address)
+            ChatDirectConversation(relay: relay, name: agent.name, address: address,
+                                   t3Peer: agent.t3Peer, offline: agent.activity == .offline).id(address)
         } else if case .local(let row) = agent.destination {
             LocalTranscriptView(row: row, client: model.client, relay: relay, chatActivity: agent.activity)
         }
@@ -235,6 +246,8 @@ private struct ChatDirectConversation: View {
     var relay: RelayModel
     let name: String
     let address: String
+    var t3Peer: T3ChatPeer?
+    var offline = false
     @State private var position = TranscriptScrollState()
     @State private var userScrolling = false
 
@@ -284,7 +297,10 @@ private struct ChatDirectConversation: View {
             }
             Divider().overlay(CloudTheme.border)
             SpawnComposer(relay: relay, name: name, address: address,
-                          chatNote: "Sent as a direct message through Agent Relay. Its replies to you show here.", isChat: true)
+                          chatNote: t3Peer == nil
+                              ? "Sent as a direct message through Agent Relay. Its replies to you show here."
+                              : offline ? T3ChatPeer.unavailable : T3ChatPeer.composerNote,
+                          isChat: true, t3Peer: t3Peer, sendDisabled: t3Peer != nil && offline)
         }
     }
 }

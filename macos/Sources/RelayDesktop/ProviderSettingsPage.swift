@@ -20,6 +20,14 @@ struct ProviderSettingsPage: View {
     }
 
     var body: some View {
+        if tools.displayedProviderID == "t3" {
+            T3PairingSettings(pairing: tools.t3Pairing)
+        } else {
+            ordinaryProviderSettings
+        }
+    }
+
+    @ViewBuilder private var ordinaryProviderSettings: some View {
         ToolsSettingsView(tools: tools)
         if let provider = tools.displayedProvider {
             VStack(alignment: .leading, spacing: 24) {

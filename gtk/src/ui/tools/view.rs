@@ -231,6 +231,10 @@ impl App {
     pub(in crate::ui) fn tools_pane(&self, column: &gtk::Box) {
         self.start_tools_poll();
         let ui = self.with_state(|state| state.tools.clone());
+        if ui.provider_id.as_deref() == Some("t3") && self.t3_offered() {
+            self.t3_settings(column);
+            return;
+        }
         let chosen = ui.report.as_ref().and_then(|report| {
             if ui.provider_overview {
                 return None;

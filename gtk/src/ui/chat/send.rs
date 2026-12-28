@@ -6,14 +6,17 @@
 use super::super::app::App;
 use crate::bridge::CoreError;
 use crate::models::{
-    chat_attachment_lines, delivery_note, recipient_params, CHAT_FILES_NEED_CORE, CHAT_JOINING,
-    CHAT_NO_ROUTE, CHAT_SENDING, CHAT_SEND_UNCONFIRMED,
+    chat_attachment_lines, delivery_note, recipient_params, T3ChatPeer, CHAT_FILES_NEED_CORE,
+    CHAT_JOINING, CHAT_NO_ROUTE, CHAT_SENDING, CHAT_SEND_UNCONFIRMED, CHAT_T3_UNAVAILABLE,
 };
 use agent_relay_node::relay::contract::agents::RegisterParams;
-use agent_relay_node::relay::contract::directory::{SendParams, SentMessage};
+use agent_relay_node::relay::contract::directory::{
+    MessagingOwner, RecipientParams, SendParams, SentMessage,
+};
 use agent_relay_node::relay::contract::method;
+use agent_relay_node::relay::state::SignInState;
 use agent_relay_node::relay::store::Target;
-use gtk::prelude::*;
+use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 
 impl App {
@@ -34,13 +37,17 @@ impl App {
         let Some(agent) = self.chat_agent(&key) else {
             return;
         };
+        if agent.t3_peer().is_some() && !agent.can_send() {
+            return;
+        }
         // How the message reaches the agent is settled before the box
         // changes: with no way to it, what is typed stays and the box
         // stays usable.
-        let route = match (agent.address(), agent.local()) {
-            (Some(address), _) => Route::Address(address),
-            (None, Some((_, session))) => Route::Join(session.target.clone()),
-            (None, None) => {
+        let route = match (agent.t3_peer(), agent.address(), agent.local()) {
+            (Some(peer), _, _) => Route::T3(peer),
+            (None, Some(address), _) => Route::Address(address),
+            (None, None, Some((_, session))) => Route::Join(session.target.clone()),
+            (None, None, None) => {
                 self.with_chat(|page| page.composer.note.set_text(CHAT_NO_ROUTE));
                 return;
             }
@@ -64,19 +71,21 @@ impl App {
         };
         self.with_chat(|page| {
             page.unsent_files.set(unsent);
+            page.t3_message_id.borrow_mut().take();
             page.sending.set(true);
             page.composer.send.set_sensitive(false);
             page.composer.input.set_text("");
             page.thread.add_pending(&body);
             page.thread.set_status(None);
             clear_error(&page.composer.note);
-            page.composer.note.set_text(match route {
-                Route::Address(_) => CHAT_SENDING,
+            page.composer.note.set_text(match &route {
+                Route::Address(_) | Route::T3(_) => CHAT_SENDING,
                 Route::Join(_) => CHAT_JOINING,
             });
         });
         match route {
-            Route::Address(address) => self.deliver_chat(&key, address, body),
+            Route::Address(address) => self.deliver_chat(&key, address, body, None),
+            Route::T3(peer) => self.send_to_t3_peer(key, peer, body),
             Route::Join(target) => self.join_then_send(agent.key(), target, body),
         }
     }
@@ -101,7 +110,7 @@ impl App {
                     let address = registered.address.clone();
                     app.remember_receive_registration(&key, Some(registered));
                     app.refresh_local();
-                    app.deliver_chat(&key, address, body);
+                    app.deliver_chat(&key, address, body, None);
                 }
                 Err(error) => {
                     app.update_state(|state| {
@@ -113,17 +122,70 @@ impl App {
         );
     }
 
-    fn deliver_chat(&self, key: &str, address: String, body: String) {
+    fn send_to_t3_peer(&self, key: String, peer: T3ChatPeer, body: String) {
+        let Some(owner) = self.with_state(|state| {
+            let account = state.account();
+            if account.state != SignInState::SignedIn || account.needs_sign_in {
+                return None;
+            }
+            Some(MessagingOwner {
+                site_url: account.site_url?,
+                workspace_id: account.workspace_id?,
+                user_id: account.person?.id?,
+            })
+        }) else {
+            self.chat_send_failed(
+                &key,
+                &body,
+                &CoreError::unavailable_because("Sign in to Agent Relay to send a message."),
+            );
+            return;
+        };
+        let generation = self.with_state(|state| state.generation);
+        self.call::<method::RosterGet>(
+            RecipientParams {
+                address: Some(peer.address.clone()),
+                to: None,
+                message_id: None,
+            },
+            move |app, result| {
+                if app.with_state(|state| state.generation) != generation {
+                    app.chat_send_interrupted(&key, &body);
+                } else if result
+                    .as_ref()
+                    .is_ok_and(|recipient| peer.is_available_in(recipient))
+                {
+                    app.deliver_chat(&key, peer.address, body, Some(owner));
+                } else {
+                    app.chat_send_failed(
+                        &key,
+                        &body,
+                        &CoreError::unavailable_because(CHAT_T3_UNAVAILABLE),
+                    );
+                    app.refresh_roster();
+                }
+            },
+        );
+    }
+
+    fn deliver_chat(
+        &self,
+        key: &str,
+        address: String,
+        body: String,
+        expect: Option<MessagingOwner>,
+    ) {
         let recipient = recipient_params(&address);
         let key = key.to_string();
         let generation = self.with_state(|state| state.generation);
+        let t3 = expect.is_some();
         self.call::<method::MessagesSend>(
             SendParams {
                 to: recipient.to,
                 address: recipient.address,
                 text: body.clone(),
                 reply_to: None,
-                expect: None,
+                expect,
             },
             move |app, result: Result<SentMessage, CoreError>| match result {
                 // An answer from before a reconnect still frees the box.
@@ -131,6 +193,7 @@ impl App {
                     app.chat_send_interrupted(&key, &body);
                 }
                 Ok(sent) => {
+                    let t3_message = if t3 { sent.message_id.clone() } else { None };
                     let (note, _) = delivery_note(sent.recipient.message, Some(&sent.recipient));
                     let note = if app
                         .with_chat(|page| page.unsent_files.replace(false))
@@ -144,15 +207,69 @@ impl App {
                         page.sending.set(false);
                         page.composer.send.set_sensitive(true);
                         if page.selected.borrow().as_deref() == Some(key.as_str()) {
+                            *page.t3_message_id.borrow_mut() = t3_message.clone();
                             page.thread.set_status(Some(note.to_string()));
                             page.composer.note.set_text(note);
                         }
                     });
+                    if let Some(message_id) = t3_message {
+                        app.recheck_t3_delivery(key, address, message_id, generation);
+                    }
                     app.render_chat();
                 }
                 Err(error) => app.chat_send_failed(&key, &body, &error),
             },
         );
+    }
+
+    fn recheck_t3_delivery(
+        &self,
+        key: String,
+        address: String,
+        message_id: String,
+        generation: u64,
+    ) {
+        glib::timeout_add_local_once(
+            std::time::Duration::from_secs(2),
+            self.on(move |app| {
+                if !app.shows_t3_delivery(&key, &message_id, generation) {
+                    return;
+                }
+                let key = key.clone();
+                let id = message_id.clone();
+                app.call::<method::RosterGet>(
+                    RecipientParams {
+                        address: Some(address.clone()),
+                        to: None,
+                        message_id: Some(id.clone()),
+                    },
+                    move |app, result| {
+                        if !app.shows_t3_delivery(&key, &id, generation) {
+                            return;
+                        }
+                        let Ok(recipient) = result else {
+                            return;
+                        };
+                        let Some(state) = recipient.message else {
+                            return;
+                        };
+                        let (note, _) = delivery_note(Some(state), Some(&recipient));
+                        app.with_chat(|page| {
+                            page.thread.set_status(Some(note.to_string()));
+                            page.composer.note.set_text(note);
+                        });
+                    },
+                );
+            }),
+        );
+    }
+
+    fn shows_t3_delivery(&self, key: &str, message_id: &str, generation: u64) -> bool {
+        self.with_state(|state| state.generation) == generation
+            && self.with_chat(|page| {
+                page.selected.borrow().as_deref() == Some(key)
+                    && page.t3_message_id.borrow().as_deref() == Some(message_id)
+            }) == Some(true)
     }
 
     /// The connection changed before the send was answered: the box is
@@ -200,6 +317,7 @@ impl App {
 enum Route {
     /// Its exact address on the relay.
     Address(String),
+    T3(T3ChatPeer),
     /// A session on this computer that joins the relay first.
     Join(Target),
 }

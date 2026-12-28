@@ -175,12 +175,14 @@ impl App {
         let listed = self.listed_session(&row);
         let opening = SessionOpening::for_session(&row, session.as_ref(), listed.as_ref());
         let spawned_plan = SessionOpening::spawned_live_plan(&row, session.as_ref());
-        let can_open = SessionOpening::may_request_plan(&row, session.as_ref()) || spawned_plan.is_some();
+        let t3_plan = SessionOpening::t3_live_plan(&row, listed.as_ref());
+        let t3_unavailable = t3_plan.as_ref().and_then(|_| self.t3_open_unavailable());
+        let can_open = SessionOpening::may_request_plan(&row, session.as_ref()) || spawned_plan.is_some() || t3_plan.is_some();
         page.open.set_visible(can_open);
         page.open
-            .set_sensitive(!page.join.opening.borrow().contains(&row.key()));
+            .set_sensitive(t3_unavailable.is_none() && !page.join.opening.borrow().contains(&row.key()));
         if can_open {
-            let title = super::session_open::title_for(&row.key(), spawned_plan.as_ref(), &page.join.open_plan.borrow());
+            let title = super::session_open::title_for(&row.key(), t3_plan.as_ref().or(spawned_plan.as_ref()), &page.join.open_plan.borrow());
             page.open.set_child(Some(&super::session_open::open_session_label(&row.icon_source(), &title)));
             page.open.set_tooltip_text(Some(&title));
             widgets::name(&page.open, &title);
@@ -223,7 +225,7 @@ impl App {
         } else {
             join.show_note(&match handover {
                 Some(SpawnHandover::TakenOver) => spawn_taken_over(&registration_name(&session)),
-                _ => SpawnHandover::hosted_note(session.as_ref(), opening.as_ref())
+                _ => t3_unavailable.or_else(|| SpawnHandover::hosted_note(session.as_ref(), opening.as_ref()))
                     .or_else(|| SessionOpening::held_note(listed.as_ref()))
                     .unwrap_or_default()
                     .to_string(),
@@ -237,6 +239,18 @@ impl App {
             .cloned();
         if let Some(error) = error {
             page.show_opening_error(&error);
+        }
+    }
+
+    fn t3_open_unavailable(&self) -> Option<&'static str> {
+        #[cfg(windows)]
+        {
+            Some("T3 Code thread links aren’t available on Windows.")
+        }
+        #[cfg(not(windows))]
+        {
+            (!self.inner.desktop.has_uri_handler("t3code"))
+                .then_some("Install T3 Code to open this thread.")
         }
     }
 }

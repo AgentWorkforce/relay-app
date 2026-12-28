@@ -53,14 +53,10 @@ fn title(plan: &SessionOpenPlan) -> String {
             format!("Show {}", application.unwrap_or("application"))
         }
         SessionOpenAction::OpenLink => {
-            if plan
-                .url
-                .as_deref()
-                .is_some_and(|url| url.starts_with("codex:"))
-            {
-                "Open in Codex".into()
-            } else {
-                "Open in Claude".into()
+            match plan.url.as_deref().and_then(|url| url.split_once(':')) {
+                Some(("codex", _)) => "Open in Codex".into(),
+                Some(("t3code", _)) => "Open in T3 Code".into(),
+                _ => "Open in Claude".into(),
             }
         }
         SessionOpenAction::Resume => {

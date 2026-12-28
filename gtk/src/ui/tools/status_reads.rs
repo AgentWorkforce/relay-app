@@ -10,6 +10,7 @@ impl App {
         if !self.bridge().offers(agent_relay_desktop_core::contract::method::ToolsStatus::NAME) {
             return;
         }
+        self.load_t3();
         let start = self.update_state(|state| {
             if state.tools.loading || state.tools.busy {
                 return false;

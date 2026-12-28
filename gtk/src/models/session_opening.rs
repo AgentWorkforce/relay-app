@@ -2,6 +2,30 @@ use super::{LocalSessionRow, SpawnHandover};
 use agent_relay_node::relay::contract::agents::{LocalSession, SessionHolder};
 use agent_relay_node::relay::store::SessionKind;
 
+pub(crate) fn t3_thread_link(target: &str) -> Option<String> {
+    let valid = |part: &str| {
+        (1..=128).contains(&part.len())
+            && !matches!(part, "." | "..")
+            && part.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
+            })
+    };
+    let (environment, thread) = target.split_once('/')?;
+    (valid(environment) && valid(thread)).then(|| format!("t3code://threads/{environment}/{thread}"))
+}
+
+#[cfg(test)]
+#[test]
+fn t3_thread_links_are_exact_and_reject_url_syntax() {
+    assert_eq!(
+        t3_thread_link("env:local/thread-1").as_deref(),
+        Some("t3code://threads/env:local/thread-1")
+    );
+    for target in ["unknown", "env/..", "../thread", "env/thread?prompt=no", "env/thread%2Fother", "env/thread/extra", "/thread", "env/"] {
+        assert!(t3_thread_link(target).is_none(), "{target}");
+    }
+}
+
 /// Command/link descriptions used by explicit spawned-agent handover and
 /// hosted-session notes. Ordinary Open is planned by `sessions.open_plan`.
 /// Only local CLI identities are resumed. A session Agent Relay spawned is
@@ -23,6 +47,31 @@ pub struct SessionOpening {
 }
 
 impl SessionOpening {
+    /// T3 Code links open only a currently listed local thread. No terminal
+    /// command is available for a thread owned by the T3 server.
+    pub fn t3_live_plan(
+        row: &LocalSessionRow,
+        listed: Option<&LocalSession>,
+    ) -> Option<agent_relay_desktop_core::session_locations::SessionOpenPlan> {
+        use agent_relay_desktop_core::session_locations::{SessionOpenAction, SessionOpenPlan};
+        let target = &row.relay.as_ref()?.target;
+        let listed = listed?;
+        if target.kind != SessionKind::T3 || &listed.target != target
+            || !listed.live || listed.running == Some(false)
+        {
+            return None;
+        }
+        Some(SessionOpenPlan {
+            action: SessionOpenAction::OpenLink,
+            location: None,
+            url: Some(t3_thread_link(&target.id)?),
+            command: None,
+            choices: Vec::new(),
+            reason: None,
+            can_resume_default: false,
+        })
+    }
+
     /// The UI may ask the shared planner for any local provider session,
     /// including a desktop conversation without a terminal cwd. Only the
     /// spawned-agent handover and nonlocal scope are decided before that read.

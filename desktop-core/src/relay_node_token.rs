@@ -184,16 +184,21 @@ pub fn store(keychain: &dyn Keychain, account: &str, held: &Entry) -> Result<(),
     }
 }
 
-/// This platform's keychain: Keychain on macOS, Credential Manager on
-/// Windows, the Secret Service elsewhere.
-pub struct Os;
+/// An app-owned service in the platform's keychain.
+pub struct OsKeychain(&'static str);
+
+impl OsKeychain {
+    pub const fn new(service: &'static str) -> Self {
+        Self(service)
+    }
+}
 
 #[cfg(target_os = "macos")]
-impl Keychain for Os {
+impl Keychain for OsKeychain {
     fn read(&self, account: &str) -> Result<Option<Secret>, String> {
         use security_framework::passwords::get_generic_password;
         // errSecItemNotFound
-        match get_generic_password(SERVICE, account) {
+        match get_generic_password(self.0, account) {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(|value| Some(Secret::new(value)))
                 .map_err(|_| "The keychain entry is not text.".to_string()),
@@ -207,7 +212,7 @@ impl Keychain for Os {
 
     fn write(&self, account: &str, value: &Secret) -> Result<(), String> {
         security_framework::passwords::set_generic_password(
-            SERVICE,
+            self.0,
             account,
             value.expose().as_bytes(),
         )
@@ -220,7 +225,7 @@ impl Keychain for Os {
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        match security_framework::passwords::delete_generic_password(SERVICE, account) {
+        match security_framework::passwords::delete_generic_password(self.0, account) {
             Ok(()) => Ok(()),
             Err(error) if error.code() == -25300 => Ok(()),
             Err(error) => Err(format!(
@@ -233,21 +238,21 @@ impl Keychain for Os {
 
 #[cfg(windows)]
 mod windows_credentials {
-    use super::{Secret, SERVICE};
+    use super::Secret;
     use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;
     use windows_sys::Win32::Security::Credentials::{
         CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
 
-    fn target(account: &str) -> Vec<u16> {
-        format!("{SERVICE}:{account}")
+    fn target(service: &str, account: &str) -> Vec<u16> {
+        format!("{service}:{account}")
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect()
     }
 
-    pub fn read(account: &str) -> Result<Option<Secret>, String> {
-        match ffi::read(&target(account)) {
+    pub fn read(service: &str, account: &str) -> Result<Option<Secret>, String> {
+        match ffi::read(&target(service, account)) {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(|value| Some(Secret::new(value)))
                 .map_err(|_| "The Credential Manager entry is not text.".to_string()),
@@ -258,8 +263,8 @@ mod windows_credentials {
         }
     }
 
-    pub fn write(account: &str, value: &Secret) -> Result<(), String> {
-        let mut target = target(account);
+    pub fn write(service: &str, account: &str, value: &Secret) -> Result<(), String> {
+        let mut target = target(service, account);
         let mut blob = value.expose().as_bytes().to_vec();
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -273,8 +278,8 @@ mod windows_credentials {
             .map_err(|error| format!("Credential Manager could not be written (error {error})."))
     }
 
-    pub fn delete(account: &str) -> Result<(), String> {
-        match ffi::delete(&target(account)) {
+    pub fn delete(service: &str, account: &str) -> Result<(), String> {
+        match ffi::delete(&target(service, account)) {
             Ok(()) | Err(ERROR_NOT_FOUND) => Ok(()),
             Err(error) => Err(format!(
                 "The Credential Manager entry could not be removed (error {error})."
@@ -344,22 +349,22 @@ mod windows_credentials {
 }
 
 #[cfg(windows)]
-impl Keychain for Os {
+impl Keychain for OsKeychain {
     fn read(&self, account: &str) -> Result<Option<Secret>, String> {
-        windows_credentials::read(account)
+        windows_credentials::read(self.0, account)
     }
     fn write(&self, account: &str, value: &Secret) -> Result<(), String> {
-        windows_credentials::write(account, value)
+        windows_credentials::write(self.0, account, value)
     }
     fn delete(&self, account: &str) -> Result<(), String> {
-        windows_credentials::delete(account)
+        windows_credentials::delete(self.0, account)
     }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-impl Keychain for Os {
+impl Keychain for OsKeychain {
     fn read(&self, account: &str) -> Result<Option<Secret>, String> {
-        let output = secret_tool(&["lookup", "service", SERVICE, "account", account], None)?;
+        let output = secret_tool(&["lookup", "service", self.0, "account", account], None)?;
         if output.status.success() {
             let value = String::from_utf8(output.stdout)
                 .map_err(|_| "The Secret Service entry is not text.".to_string())?;
@@ -376,7 +381,7 @@ impl Keychain for Os {
     fn write(&self, account: &str, value: &Secret) -> Result<(), String> {
         let output = secret_tool(
             &[
-                "store", "--label", SERVICE, "service", SERVICE, "account", account,
+                "store", "--label", self.0, "service", self.0, "account", account,
             ],
             Some(value),
         )?;
@@ -388,7 +393,7 @@ impl Keychain for Os {
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        let output = secret_tool(&["clear", "service", SERVICE, "account", account], None)?;
+        let output = secret_tool(&["clear", "service", self.0, "account", account], None)?;
         if output.status.success() || output.stderr.iter().all(u8::is_ascii_whitespace) {
             Ok(())
         } else {

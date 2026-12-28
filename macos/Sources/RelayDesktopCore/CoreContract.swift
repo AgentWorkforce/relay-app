@@ -68,6 +68,12 @@ public enum CoreMethod {
     public static let messagesMarkRead = "messages.mark_read"
     public static let peopleList = "people.list"
     public static let linksParse = "links.parse"
+    public static let t3Status = "t3.status"
+    public static let t3Connect = "t3.connect"
+    public static let t3Complete = "t3.complete"
+    public static let t3Cancel = "t3.cancel"
+    public static let t3Disconnect = "t3.disconnect"
+    public static let t3FullAccess = "t3.full_access"
     public static let accountStatus = "account.status"
     public static let accountMcpHeaders = "account.mcp_headers"
     public static let shareCall = "share.call"
@@ -9315,10 +9321,14 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
     /// `language_server`, reached through lifecycle hooks in
     /// `~/.gemini/config/hooks.json` (`relay::antigravity`).
     case antigravity
+    /// A T3 Code thread Agent Relay launched through T3 Code's own `/mcp`
+    /// server (`harness::t3`), named `<environmentId>/<threadId>`. Opt-in:
+    /// only a core built with a T3 Code access plugin starts one.
+    case t3
     /// A value this build does not know, as the core sent it.
     case unknown(String)
 
-    public static let allCases: [SessionKind] = [.droid, .pi, .omp, .codex, .claudeTerminal, .claudeCloud, .grok, .grokOpen, .opencode, .museOpen, .opencodeOpen, .devin, .cursorCli, .copilot, .openclaw, .hermes, .antigravity]
+    public static let allCases: [SessionKind] = [.droid, .pi, .omp, .codex, .claudeTerminal, .claudeCloud, .grok, .grokOpen, .opencode, .museOpen, .opencodeOpen, .devin, .cursorCli, .copilot, .openclaw, .hermes, .antigravity, .t3]
 
     public init(rawValue: String) {
         switch rawValue {
@@ -9339,6 +9349,7 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
         case "openclaw": self = .openclaw
         case "hermes": self = .hermes
         case "antigravity": self = .antigravity
+        case "t3": self = .t3
         default: self = .unknown(rawValue)
         }
     }
@@ -9362,6 +9373,7 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
         case .openclaw: return "openclaw"
         case .hermes: return "hermes"
         case .antigravity: return "antigravity"
+        case .t3: return "t3"
         case .unknown(let value): return value
         }
     }
@@ -12700,6 +12712,114 @@ public struct Subscribed: Codable, Equatable, Hashable, Sendable {
 }
 
 /// `agents.take_over`'s parameters.
+public struct T3ConnectParams: Codable, Equatable, Hashable, Sendable {
+    public let serverUrl: String
+
+    public init(serverUrl: String) {
+        self.serverUrl = serverUrl
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case serverUrl = "server_url"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.serverUrl = try c.decode(String.self, forKey: .serverUrl)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.serverUrl, forKey: .serverUrl)
+    }
+}
+
+public struct T3ConnectResult: Codable, Equatable, Hashable, Sendable {
+    public let authorizationUrl: String
+
+    public init(authorizationUrl: String) {
+        self.authorizationUrl = authorizationUrl
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case authorizationUrl = "authorization_url"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.authorizationUrl = try c.decode(String.self, forKey: .authorizationUrl)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.authorizationUrl, forKey: .authorizationUrl)
+    }
+}
+
+public struct T3FullAccessParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
+    }
+}
+
+public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
+    public let fullAccess: Bool
+    public let pending: Bool
+    public let serverUrl: String?
+    public let state: String
+    public let warning: String?
+
+    public init(fullAccess: Bool, pending: Bool, serverUrl: String? = nil, state: String, warning: String? = nil) {
+        self.fullAccess = fullAccess
+        self.pending = pending
+        self.serverUrl = serverUrl
+        self.state = state
+        self.warning = warning
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case fullAccess = "full_access"
+        case pending
+        case serverUrl = "server_url"
+        case state
+        case warning
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.fullAccess = try c.decode(Bool.self, forKey: .fullAccess)
+        self.pending = try c.decode(Bool.self, forKey: .pending)
+        self.serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl)
+        self.state = try c.decode(String.self, forKey: .state)
+        self.warning = try c.decodeIfPresent(String.self, forKey: .warning)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.fullAccess, forKey: .fullAccess)
+        try c.encode(self.pending, forKey: .pending)
+        try c.encodeIfPresent(self.serverUrl, forKey: .serverUrl)
+        try c.encode(self.state, forKey: .state)
+        try c.encodeIfPresent(self.warning, forKey: .warning)
+    }
+}
+
 public struct TakeOverParams: Codable, Equatable, Hashable, Sendable {
     /// Stop it now, in the middle of a turn if one runs; without it the core
     /// waits for the turn to end first. A second call with `interrupt` while
@@ -15136,6 +15256,42 @@ extension CoreClient {
     @discardableResult
     public func linksParse(_ params: LinkParams) async throws -> DeepLink {
         try await call(CoreMethod.linksParse, params)
+    }
+
+    /// `t3.status`; only a core built with an account answers it.
+    @discardableResult
+    public func t3Status() async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3Status, NoParams())
+    }
+
+    /// `t3.connect`; only a core built with an account answers it.
+    @discardableResult
+    public func t3Connect(_ params: T3ConnectParams) async throws -> T3ConnectResult {
+        try await call(CoreMethod.t3Connect, params)
+    }
+
+    /// `t3.complete`; only a core built with an account answers it.
+    @discardableResult
+    public func t3Complete() async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3Complete, NoParams())
+    }
+
+    /// `t3.cancel`; only a core built with an account answers it.
+    @discardableResult
+    public func t3Cancel() async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3Cancel, NoParams())
+    }
+
+    /// `t3.disconnect`; only a core built with an account answers it.
+    @discardableResult
+    public func t3Disconnect() async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3Disconnect, NoParams())
+    }
+
+    /// `t3.full_access`; only a core built with an account answers it.
+    @discardableResult
+    public func t3FullAccess(_ params: T3FullAccessParams) async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3FullAccess, params)
     }
 
     /// `account.status`; only a core built with an account answers it.

@@ -9,6 +9,8 @@ struct SpawnComposer: View {
     var localSessionID: String? = nil
     var chatNote: String? = nil
     var isChat = false
+    var t3Peer: T3ChatPeer? = nil
+    var sendDisabled = false
     @State private var draft = ComposerDraftFlow()
     @State private var localReceipt: MessageState?
     @FocusState private var focused: Bool
@@ -29,7 +31,7 @@ struct SpawnComposer: View {
                     .onSubmit { if draft.canSubmitWithReturn { send() } }
                 Button(sendLabel, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!draft.canSend)
+                    .disabled(!draft.canSend || sendDisabled)
             }
             .zoomPadding(.leading, 14).zoomPadding(.trailing, 6).zoomPadding(.vertical, 6)
             .background(CloudTheme.card, in: AgentRelayButtonShape(radius: 20))
@@ -68,7 +70,7 @@ struct SpawnComposer: View {
 
     private var sendLabel: String {
         if draft.sending { return localSessionID != nil && address == nil ? "Joining…" : "Sending…" }
-        if isChat, localSessionID == nil, let address, MessageDelivery.queues(relay.recipient(at: address)) {
+        if isChat, t3Peer == nil, localSessionID == nil, let address, MessageDelivery.queues(relay.recipient(at: address)) {
             return "Queue Anyway"
         }
         return SpawnHandover.send
@@ -91,7 +93,7 @@ struct SpawnComposer: View {
     }
 
     private func send() {
-        guard let attempt = draft.begin(to: draftEndpoint, relay: relay) else { return }
+        guard !sendDisabled, let attempt = draft.begin(to: draftEndpoint, relay: relay) else { return }
         localReceipt = nil
         Task {
             let result: RelayModel.SendMessageResult
@@ -108,7 +110,8 @@ struct SpawnComposer: View {
                 result = await relay.sendMessage(to: address, text: attempt.body,
                                                  expectedAccount: attempt.account,
                                                  draftScope: attempt.scope,
-                                                 draftEndpoint: attempt.endpoint)
+                                                 draftEndpoint: attempt.endpoint,
+                                                 t3Peer: t3Peer)
             } else {
                 result = .notSubmitted("This session has no relay address.")
             }

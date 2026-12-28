@@ -183,6 +183,7 @@ pub struct Account {
     pub identity_sync: Arc<crate::desktop_identity::DesktopIdentitySync>,
     /// Contractor access, made on first use.
     contractors: OnceLock<Arc<crate::contractor_access::ContractorAccess>>,
+    t3: OnceLock<Arc<crate::t3::Pairing>>,
     /// Turn-end coordination advisories, where this build hands them out.
     pub(crate) coordination_advisories:
         OnceLock<Arc<crate::coordination_advisories::Advisories>>,
@@ -287,9 +288,12 @@ impl Account {
             upload_auth_retry: Mutex::default(),
             workspace_name_retry: Mutex::default(),
             workspace_unavailable: Mutex::default(),
-            relay_node_keychain: Arc::new(crate::relay_node_token::Os),
+            relay_node_keychain: Arc::new(crate::relay_node_token::OsKeychain::new(
+                crate::relay_node_token::SERVICE,
+            )),
             relay_node_mint: Default::default(),
             relay_node_held: Mutex::default(),
+            t3: OnceLock::new(),
         }
     }
 
@@ -323,6 +327,28 @@ impl Account {
         self.core()
             .map(|core| core.status().account)
             .unwrap_or_default()
+    }
+
+    /// The local signed-in profile and the generation that may complete an
+    /// authorization begun as that profile.
+    pub(crate) fn t3_profile(&self) -> Option<(Target, u64)> {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let status = self.status();
+        if status.state != SignInState::SignedIn || status.needs_sign_in {
+            return None;
+        }
+        let target = self.uploader.target()?;
+        let session = self.load_session()?;
+        if status.site_url.as_ref() != Some(&target.site_url)
+            || session.site_url != target.site_url
+            || status.workspace_id != target.workspace_id
+            || status.person.and_then(|person| person.id) != target.account_id
+            || self.environment_conflicts_with(&session.access_token)
+            || epoch != self.epoch.load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        Some((target, epoch))
     }
 
     fn update(&self, change: impl FnOnce(&mut AccountStatus)) -> AccountStatus {
@@ -1825,6 +1851,9 @@ pub fn with_account(
     let telemetry = Telemetry::production(telemetry_config);
     account.telemetry = Some(telemetry.clone());
     let account = account.shared();
+    if !headless {
+        let _ = account.t3.set(crate::t3::attach(&account, &config.app_data_dir));
+    }
     plugin::cloud_access(&mut plugins, &account);
     account.register_coordination_advisories(config, &mut plugins);
     plugins.settings.push(telemetry);

@@ -1943,6 +1943,86 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
     );
 }
 
+fn chat_discovers_and_messages_a_teammates_t3_thread(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    let mut thread = roster_agent(
+        "migration-review",
+        "migration-review@bo-mac",
+        "other_desktop",
+        "live",
+        json!("Bo’s Mac"),
+        "h-bo",
+        false,
+    );
+    thread["description"] = json!("Review the migration");
+    thread["provider"] = json!("t3");
+    thread["session_id"] = json!("environment/thread");
+    let mut agents = roster();
+    agents["agents"]
+        .as_array_mut()
+        .unwrap()
+        .push(thread.clone());
+    case.answer("roster.list", agents);
+    case.answer(
+        "messages.history",
+        json!({"identity":"ada", "messages":[{
+            "id":"p1", "sender":"migration-review", "sender_address":"migration-review@bo-mac",
+            "text":"Migration facts", "created_at":"2026-11-27T10:00:00Z", "mine":false
+        }]}),
+    );
+    case.sign_in();
+    let shell = case.app.shell().unwrap();
+    case.app.show_chat_page(None);
+    let page = &shell.pages.chat;
+    case.pump(|_| !buttons(&page.root, "migration-review").is_empty());
+    buttons(&page.root, "migration-review")[0].emit_clicked();
+    case.pump(|_| labels(&page.thread.messages).contains(&"Migration facts".to_string()));
+    assert_eq!(page.header_name.text(), "Review the migration");
+    assert!(labels(&page.thread.messages).contains(&"@migration-review".to_string()));
+
+    // A reused address cannot receive the draft shown for the previous thread.
+    let mut replacement = thread.clone();
+    replacement["session_id"] = json!("environment/new-thread");
+    case.answer(
+        "roster.get",
+        json!({"known":true, "agent":replacement, "message":null}),
+    );
+    page.composer.input.set_text("Check the schema");
+    page.composer.send.emit_clicked();
+    case.pump(|_| page.composer.note.text().contains("no longer available"));
+    assert!(case.called("messages.send").is_empty());
+    assert_eq!(page.composer.input.text(), "Check the schema");
+
+    let live = json!({"known":true, "agent":thread, "message":null});
+    let mut queued = live.clone();
+    queued["message"] = json!("queued");
+    case.answer("messages.send", sent(queued, "m2"));
+    case.answer("roster.get", live.clone());
+    page.composer.send.emit_clicked();
+    case.pump(|_| page.composer.note.text().contains("Queued"));
+    let calls = case.called("messages.send");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["address"], "migration-review@bo-mac");
+    assert_eq!(calls[0]["text"], "Check the schema");
+    assert_eq!(calls[0]["expect"]["user_id"], "user_1");
+    assert_eq!(calls[0]["expect"]["site_url"], "https://agentrelay.com");
+    assert_eq!(
+        calls[0]["expect"]["workspace_id"],
+        "0f8fad5b-d9cb-469f-a165-70867728950e"
+    );
+
+    let mut delivered = live;
+    delivered["message"] = json!("delivered");
+    case.answer("roster.get", delivered);
+    case.pump(|_| page.composer.note.text() == "Delivered");
+
+    case.answer("roster.list", roster());
+    case.app.refresh_roster();
+    case.pump(|_| buttons(&page.root, "migration-review").is_empty());
+    assert!(labels(&page.root)
+        .contains(&"This T3 Code thread is offline or no longer available.".to_string()));
+}
+
 /// A screenshot posted over Agent Relay reaches a local agent as a line
 /// naming the file the core saved, and so does one another agent sends it.
 /// Chat draws each picture under its message, not the line, and the
@@ -3605,6 +3685,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "chat_lists_the_skip_lead_and_draws_its_task_card",
         chat_lists_the_skip_lead_and_draws_its_task_card,
+    ),
+    (
+        "chat_discovers_and_messages_a_teammates_t3_thread",
+        chat_discovers_and_messages_a_teammates_t3_thread,
     ),
     (
         "conversations_follow_latest_and_leave_scrollback_in_place",

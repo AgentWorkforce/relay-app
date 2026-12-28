@@ -44,6 +44,7 @@ pub mod provider_accounts;
 pub mod share;
 pub mod storage_format;
 pub mod subscription_usage;
+pub mod t3;
 mod provider_methods;
 mod relay_build;
 pub mod relay_node_token;

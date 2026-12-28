@@ -52,7 +52,7 @@ mod relaycast_upgrade;
 mod saved_session_views;
 mod session_activity;
 mod session_columns;
-mod session_opening;
+pub(crate) mod session_opening;
 mod session_search_cache;
 mod session_titles;
 mod question_escalation;

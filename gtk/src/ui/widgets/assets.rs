@@ -274,6 +274,7 @@ pub fn mark_brand(source: &str) -> Option<MarkBrand> {
 pub(super) fn mark_label(mark: &str) -> &'static str {
     match mark {
         "antigravity" => "Antigravity",
+        "t3" => "T3 Code",
         "capy" => "Capy",
         "muse-assistant" => "Muse",
         "conductor" => "Conductor",

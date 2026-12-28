@@ -166,6 +166,70 @@ pub struct ChatAgent {
     pub last_activity_ms: Option<i64>,
 }
 
+/// A Relay address can be reassigned, so keep the displayed T3 thread and
+/// owner with the selection and require the same identity before a send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct T3ChatPeer {
+    pub address: String,
+    session_id: String,
+    owner_hash: String,
+}
+
+impl T3ChatPeer {
+    fn from_roster(agent: &RosterAgent) -> Option<Self> {
+        if agent.kind != "agent"
+            || agent.where_runs != RosterWhere::OtherDesktop
+            || agent.provider.as_deref() != Some("t3")
+        {
+            return None;
+        }
+        let address = agent.address.as_ref().filter(|address| {
+            address.trim() == address.as_str()
+                && address
+                    .rsplit_once('@')
+                    .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty())
+        })?;
+        let session_id = agent.session_id.as_ref().filter(|id| {
+            id.split_once('/').is_some_and(|(environment, thread)| {
+                [environment, thread].into_iter().all(|part| {
+                    (1..=128).contains(&part.len())
+                        && part.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric()
+                                || matches!(byte, b'-' | b'_' | b'.' | b':')
+                        })
+                })
+            })
+        })?;
+        let owner_hash = agent.owner_hash.as_ref().filter(|hash| !hash.is_empty())?;
+        Some(Self {
+            address: address.clone(),
+            session_id: session_id.clone(),
+            owner_hash: owner_hash.clone(),
+        })
+    }
+
+    pub fn key(&self) -> String {
+        format!(
+            "t3-peer:{}:{}:{}:{}:{}",
+            self.address.len(),
+            self.address,
+            self.owner_hash.len(),
+            self.owner_hash,
+            self.session_id
+        )
+    }
+
+    pub fn is_available_in(
+        &self,
+        recipient: &agent_relay_node::relay::contract::directory::Recipient,
+    ) -> bool {
+        recipient.known
+            && recipient.agent.as_ref().is_some_and(|agent| {
+                agent.liveness.is_running() && Self::from_roster(agent).as_ref() == Some(self)
+            })
+    }
+}
+
 pub const CHAT_TITLE: &str = "Chat";
 pub const CHAT_AGENT: &str = "Agent";
 pub const CHAT_RELAY_MARK: &str = "⇄ Agent Relay";
@@ -212,6 +276,8 @@ pub const CHAT_UNREAD_SECTION: &str = "New messages";
 pub const CHAT_ALL_SECTION: &str = "All agents";
 pub const CHAT_ELSEWHERE_NOTE: &str =
     "Sent as a direct message through Agent Relay. Its replies to you show here.";
+pub const CHAT_T3_NOTE: &str = "Sent from your Agent Relay account to this T3 Code thread.";
+pub const CHAT_T3_UNAVAILABLE: &str = "This T3 Code thread is offline or no longer available.";
 pub const CHAT_SUBTITLE: &str = "Every agent on this computer.";
 pub const CHAT_SEARCH: &str = "Search agents and summaries";
 pub const CHAT_ANY_HARNESS: &str = "Any harness";
@@ -380,7 +446,9 @@ fn chat_app_link_for(source: &str, id: &str) -> Option<String> {
     // Grok Bot's agent ids: letters, digits, `_` and `-`, at most 128.
     let agent = !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     Some(if agent {
         format!("grokbot://app/v1/agent?id={id}")
     } else {
@@ -491,6 +559,8 @@ pub fn chat_elsewhere_agents(
             agent.kind == "agent"
                 && agent.where_runs != RosterWhere::ThisComputer
                 && agent.address.is_some()
+                && (agent.provider.as_deref() != Some("t3")
+                    || T3ChatPeer::from_roster(agent).is_some())
         })
         .map(|agent| ChatAgent {
             summary: agent

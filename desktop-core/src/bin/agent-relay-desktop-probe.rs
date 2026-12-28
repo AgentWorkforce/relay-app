@@ -16,6 +16,7 @@ fn main() {
     // Before any startup work, so the core and the collector notice an
     // installer replacing this executable while they are still starting.
     agent_relay_desktop_core::executable_identity::capture_at_start();
+    agent_relay_desktop_core::t3::install();
     daemon::set_plugin_builder(PluginBuilder {
         profile: account::client_profile,
         session_sources: history::sources::session_sources,

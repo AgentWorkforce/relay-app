@@ -14,6 +14,7 @@ pub mod replicas;
 pub mod service_callers;
 pub mod share;
 pub mod skip_panel;
+pub mod t3;
 pub mod task_tree;
 pub mod tool_integrations;
 pub mod work_groups;
@@ -34,6 +35,7 @@ use platform::*;
 use replicas::*;
 use service_callers::*;
 use skip_panel::*;
+use t3::*;
 use tool_integrations::*;
 
 macro_rules! methods {
@@ -62,6 +64,14 @@ macro_rules! methods {
 }
 
 methods! {
+    // Local T3 Code pairing.
+    T3Status = "t3.status", NoParams => T3PairingStatus;
+    T3Connect = "t3.connect", T3ConnectParams => T3ConnectResult;
+    T3Complete = "t3.complete", NoParams => T3PairingStatus;
+    T3Cancel = "t3.cancel", NoParams => T3PairingStatus;
+    T3Disconnect = "t3.disconnect", NoParams => T3PairingStatus;
+    T3FullAccess = "t3.full_access", T3FullAccessParams => T3PairingStatus;
+
     // Workspace and account.
     AccountStatus = "account.status", NoParams => agent_relay_node::relay::contract::account::SignInReport;
     AccountMcpHeaders = "account.mcp_headers", McpHeadersParams => McpHeaders;

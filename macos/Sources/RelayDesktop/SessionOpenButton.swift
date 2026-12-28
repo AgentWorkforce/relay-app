@@ -56,7 +56,9 @@ struct SessionOpenButton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if tracksLocation {
+            if row.relay?.target.kind == .t3 {
+                t3Open
+            } else if tracksLocation {
                 if let plan {
                     if plan.action == .choose {
                         Menu {
@@ -161,6 +163,24 @@ struct SessionOpenButton: View {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             } while !Task.isCancelled
         }
+    }
+
+    @ViewBuilder private var t3Open: some View {
+        if let target = row.relay?.target,
+           let url = T3ThreadLink.url(for: model.relay.sessions.first(where: { $0.target.key == target.key })) {
+            Button {
+                error = NSWorkspace.shared.open(url) ? nil : "Couldn’t open this thread in T3 Code."
+            } label: {
+                SessionOpenActionLabel(title: "Open in T3 Code", source: "t3")
+            }
+            .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
+            .disabled(NSWorkspace.shared.urlForApplication(toOpen: url) == nil)
+            if NSWorkspace.shared.urlForApplication(toOpen: url) == nil {
+                Text("Install T3 Code to open this thread.")
+                    .zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+            }
+        }
+        if let error { Text(error).zoomFont(.caption).foregroundStyle(CloudTheme.secondary) }
     }
 
     private func readPlan(selected: SessionLocation? = nil, useDefaultTerminal: Bool = false) async throws -> SessionOpenPlan {

@@ -173,7 +173,11 @@ pub fn execute_with(plan: &SessionOpenPlan, host: &dyn Host) -> Result<Outcome, 
             }
             let link = plan.url.as_deref().ok_or("The session link is missing.")?;
             let url = url::Url::parse(link).map_err(|_| "The session link is invalid.")?;
-            if !matches!(url.scheme(), "codex" | "claude") {
+            let valid_t3 = !cfg!(windows)
+                && link.strip_prefix("t3code://threads/")
+                    .and_then(crate::models::session_opening::t3_thread_link)
+                    .as_deref() == Some(link);
+            if !valid_t3 && !matches!(url.scheme(), "codex" | "claude") {
                 return Err("The session link is unsupported.".into());
             }
             #[cfg(windows)]

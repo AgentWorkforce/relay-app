@@ -163,9 +163,12 @@ impl Thread {
 
     fn reset(&self, agent: &ChatAgent) -> u64 {
         self.relay_only.set(agent.relay_only());
-        // Direct messages are the conversation only without a Cloud copy.
+        // T3 conversations use Relay DMs; other remote agents may also
+        // have a Cloud copy of their transcript.
         self.direct.set(match &agent.place {
-            ChatPlace::Elsewhere(remote) => remote.session_id.is_none(),
+            ChatPlace::Elsewhere(remote) => {
+                remote.session_id.is_none() || agent.t3_peer().is_some()
+            }
             _ => false,
         });
         clear(&self.messages);

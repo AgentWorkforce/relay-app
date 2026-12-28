@@ -52,13 +52,14 @@ impl App {
             .report
             .as_ref()
             .and_then(|report| report.account_health.as_deref());
+        let t3 = self.t3_offered().then(|| ui.t3.provider());
         let count = ui.report.as_ref().map_or(0, |report| {
             report
                 .tools
                 .iter()
                 .filter(|tool| ProviderStatus::for_tool(tool, health) == ProviderStatus::On)
                 .count()
-        });
+        }) + usize::from(t3.as_ref().is_some_and(|tool| ProviderStatus::for_tool(tool, health) == ProviderStatus::On));
         let heading = hbox(8, &[]);
         heading.set_margin_top(14);
         let title = section_title("Providers");
@@ -92,6 +93,11 @@ impl App {
                 RowExtras::default(),
                 self.on(App::open_providers),
             ));
+        }
+        if let Some(t3) = t3 {
+            let selected = self.page() == Page::Settings(Pane::Tools)
+                && ui.provider_id.as_deref() == Some("t3");
+            rows.append(&self.provider_sidebar_row(&t3, health, selected));
         }
         rows.append(&sidebar_row(
             "Add provider",
@@ -141,14 +147,15 @@ impl App {
         dot.set_widget_name(&format!("provider-status-{}-{}", tool.id, state.key()));
         content.append(&dot);
         row.set_child(Some(&content));
-        let detail = format!("{}: {}", tool.name, state.detail());
+        let status = if tool.id == "t3" { tool.status_label.as_str() } else { state.detail() };
+        let detail = format!("{}: {}", tool.name, status);
         widgets::name(&row, &detail);
-        row.set_tooltip_text(Some(&format!(
+        row.set_tooltip_text(Some(&if tool.id == "t3" { detail } else { format!(
             "{}\n{}\n{}",
             tool.status_label,
             tool.detail,
             state.detail()
-        )));
+        ) }));
         let id = tool.id.clone();
         let open = self.on(move |app| app.open_provider(&id));
         row.connect_clicked(move |_| open());

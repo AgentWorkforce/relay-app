@@ -35,6 +35,7 @@ final class ToolsModel {
 
     private let client: CoreClient
     private let operations: CoreClient
+    let t3Pairing: T3PairingModel
     private var identity: String?
     private var generation = UUID()
     private var operationRevision = 0
@@ -46,11 +47,12 @@ final class ToolsModel {
     init(socketPath: String, requestTimeout: TimeInterval = 30) {
         client = CoreClient(socketPath: socketPath, requestTimeout: requestTimeout)
         operations = CoreClient(socketPath: socketPath)
+        t3Pairing = T3PairingModel(client: CoreClient(socketPath: socketPath, requestTimeout: requestTimeout))
     }
 
     var shouldChooseTools: Bool { (report?.onboardingComplete == false || onboardingRequested) && !onboardingDeferred }
-    var displayedProvider: ToolIntegration? { report?.tools.first { $0.id == displayedProviderID } }
-    var providersOnCount: Int { report?.tools.filter { ProviderConnectionState($0, accountHealth: report?.accountHealth) == .on }.count ?? 0 }
+    var displayedProvider: ToolIntegration? { orderedProviders.first { $0.id == displayedProviderID } }
+    var providersOnCount: Int { orderedProviders.filter { ProviderConnectionState($0, accountHealth: report?.accountHealth) == .on }.count }
     var sidebarProviders: [ToolIntegration] { orderedProviders.filter { Self.isVisible($0) } }
     var availableProviders: [ToolIntegration] { orderedProviders.filter { !Self.isVisible($0) } }
     /// Providers that are added explicitly and never auto-shown. Detection on
@@ -71,18 +73,23 @@ final class ToolsModel {
     /// Cloud reports a Cloud provider's connection configured, or when it is
     /// detected here and is not one of the providers that are added explicitly.
     private static func isVisible(_ tool: ToolIntegration) -> Bool {
-        (tool.detected && !addedExplicitly.contains(tool.id)) || tool.selected
+        tool.id == "t3" || (tool.detected && !addedExplicitly.contains(tool.id)) || tool.selected
             || (cloudConfigured.contains(tool.id) && tool.state == "configured")
     }
     private var orderedProviders: [ToolIntegration] {
-        (report?.tools ?? []).sorted {
+        var providers = report?.tools ?? []
+        if report != nil && offersT3 {
+            providers.append(t3Pairing.provider)
+        }
+        return providers.sorted {
             let left = $0.name.lowercased(), right = $1.name.lowercased()
             return left == right ? $0.id < $1.id : left < right
         }
     }
+    private var offersT3: Bool { client.offers(CoreMethod.t3Status) || operations.offers(CoreMethod.t3Status) }
 
     func showProvider(_ id: String) {
-        if report?.tools.contains(where: { $0.id == id }) == true {
+        if orderedProviders.contains(where: { $0.id == id }) {
             guard sidebarProviders.contains(where: { $0.id == id }) else {
                 showProvidersOverview()
                 return
@@ -103,7 +110,7 @@ final class ToolsModel {
             // Initial onboarding needs the core's local-install witness, not
             // a saved choice, Cloud connection or retained provider data.
             if ["amp", "capy"].contains($0.id) { return $0.onboardingAvailable == true }
-            return $0.detected || Self.onboardingAction(for: $0) != .noChoice
+            return $0.id != "t3" && ($0.detected || Self.onboardingAction(for: $0) != .noChoice)
         }
     }
     /// What a provider's onboarding chooser row offers: a checkbox for a local
@@ -134,6 +141,7 @@ final class ToolsModel {
         isReadingStatus = false
         client.reset()
         operations.reset()
+        t3Pairing.reset()
         identity = nil
         preservesActionError = false
         providerOverviewChosen = false
@@ -184,6 +192,7 @@ final class ToolsModel {
             apply(result)
             if check { lastCheckedAt = Date() }
             if !preservesActionError && error != nil { error = nil }
+            if offersT3 { await t3Pairing.load() }
         } catch {
             guard generation == request, operationRevision == revision, !Task.isCancelled else { return }
             if !preservesActionError { self.error = "Couldn’t load provider status. Try again." }

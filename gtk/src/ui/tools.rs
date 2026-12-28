@@ -5,6 +5,7 @@ mod external;
 mod presentation;
 pub(super) mod provider_status;
 mod status_reads;
+pub(super) mod t3;
 mod view;
 
 use gtk4::prelude::WidgetExt;
@@ -154,6 +155,7 @@ pub struct ToolsUi {
     /// Why an add left a provider unchosen (Antigravity whose hooks could
     /// not go on), shown on its Available providers row.
     pub add_failures: std::collections::BTreeMap<String, String>,
+    pub(super) t3: t3::T3Ui,
     sidebar_report: Option<serde_json::Value>,
     polling: bool,
     identity: Option<Identity>,
@@ -212,7 +214,7 @@ impl ToolsUi {
             && !self
                 .provider_id
                 .as_ref()
-                .is_some_and(|id| visible_providers(&report).iter().any(|tool| &tool.id == id))
+                .is_some_and(|id| id == "t3" || visible_providers(&report).iter().any(|tool| &tool.id == id))
         {
             self.provider_id = visible_providers(&report)
                 .first()
@@ -388,9 +390,10 @@ impl App {
     }
 
     pub fn open_provider(&self, id: &str) {
+        let is_t3 = id == "t3" && self.t3_offered();
         let known = self.update_state(|state| {
             let known =
-                state.tools.report.as_ref().is_some_and(|report| {
+                is_t3 || state.tools.report.as_ref().is_some_and(|report| {
                     visible_providers(report).iter().any(|tool| tool.id == id)
                 });
             if known {

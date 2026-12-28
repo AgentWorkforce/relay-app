@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: pair a local T3 Code server in Settings.** T3 Code 0.1.14 or later can receive Relay messages in chats you share. Each teammate keeps using their own T3 Code account. Connect through T3 Code's browser approval, then use the usual session sharing or **Receive messages** control. Starting new T3 Code threads from Relay requires separate Full access consent. On macOS and Linux, a local T3 Code thread can open directly in T3 Code.
+
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.
 
 - **macOS, Linux and Windows: a Codex chat taken off the relay while it runs stays off.** Agent Relay no longer puts it back on by itself at its next check, or after a restart, so another session can take its name. You can add it back by hand. Otherwise it can rejoin after new activity at least five minutes after removal, or when the retirement mark expires after 30 days. When two chats claim the same name, Desktop keeps their original identities and uses Core’s ordering to decide which automatic alias to sync.

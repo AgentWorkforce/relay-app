@@ -3459,6 +3459,53 @@ final class AppModelTests: XCTestCase {
         return ["known": true, "agent": rosterAgent(liveness), "message": message ?? NSNull()]
     }
 
+    func testTeammatesT3ThreadSendUsesTheExactAddressAndTheSignedInPerson() async throws {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        var agent = Self.rosterAgent("live")
+        agent["description"] = "Review the migration"
+        agent["owner_hash"] = "teammate-owner"
+        agent["provider"] = "t3"
+        agent["session_id"] = "environment/thread"
+        let thread = agent
+        let roster = try JSONDecoder().decode(RosterAgent.self, from: JSONSerialization.data(withJSONObject: thread))
+        let peer = try XCTUnwrap(T3ChatPeer(roster))
+        let boundSession = Locked<String?>("environment/replacement")
+        core.on("roster.get") { _ in
+            var recipient = thread
+            recipient["session_id"] = boundSession.value as Any? ?? NSNull()
+            return ["known": true, "agent": recipient]
+        }
+        core.on("messages.send") { _ in
+            ["message_id": "m1", "conversation_id": "c1",
+             "recipient": ["known": true, "agent": thread, "message": "queued"]]
+        }
+        core.on("messages.history") { _ in ["identity": "ada", "messages": []] }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.accountID == "user_1" }
+        XCTAssertTrue(ready)
+        let relay = model.relay
+        relay.showChatConversation(peer.address)
+
+        let replaced = await relay.sendMessage(to: peer.address, text: "Check the schema", t3Peer: peer)
+        XCTAssertEqual(replaced, .notSubmitted(T3ChatPeer.unavailable))
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+
+        boundSession.value = peer.sessionID
+        let sent = await relay.sendMessage(to: peer.address, text: "Check the schema", t3Peer: peer)
+        XCTAssertEqual(sent, .sent)
+        let request = try XCTUnwrap(core.lastParams("messages.send"))
+        XCTAssertEqual(request["address"] as? String, peer.address)
+        XCTAssertNil(request["to"])
+        XCTAssertEqual(request["expect"] as? [String: String], [
+            "site_url": "https://agentrelay.com",
+            "user_id": "user_1",
+            "workspace_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        ])
+        XCTAssertEqual(relay.deliveryNote(at: peer.address)?.text, "Queued — not yet handed to the agent")
+    }
+
     func testTheComposerShowsWhatRelaycastHoldsForTheMessage() async {
         let message = Locked<String?>("queued")
         core.on("roster.get") { params in

@@ -37,6 +37,9 @@ impl ChatAgent {
     }
 
     pub fn key(&self) -> String {
+        if let Some(peer) = self.t3_peer() {
+            return peer.key();
+        }
         match &self.place {
             ChatPlace::Local { session, .. } => session.target.key(),
             ChatPlace::History(row) => format!("history:{}", row.key()),
@@ -45,6 +48,17 @@ impl ChatAgent {
                 agent.address.clone().unwrap_or_else(|| agent.name.clone())
             ),
         }
+    }
+
+    pub fn t3_peer(&self) -> Option<T3ChatPeer> {
+        match &self.place {
+            ChatPlace::Elsewhere(agent) => T3ChatPeer::from_roster(agent),
+            _ => None,
+        }
+    }
+
+    pub fn live_t3_peer(&self) -> bool {
+        self.activity != ChatActivity::Offline && self.t3_peer().is_some()
     }
 
     /// Its relay name, else the session's title.
@@ -177,6 +191,14 @@ impl ChatAgent {
 
     /// The note under the composer before anything is sent.
     pub fn composer_note(&self) -> String {
+        if self.t3_peer().is_some() {
+            return if self.live_t3_peer() {
+                CHAT_T3_NOTE
+            } else {
+                CHAT_T3_UNAVAILABLE
+            }
+            .into();
+        }
         // The core's reason a message would wait (a question the session
         // is asking, a busy turn) comes first: it is why a queue stalls.
         if let Some(wait) = self
@@ -214,6 +236,9 @@ impl ChatAgent {
 
     /// Whether the composer can send to it.
     pub fn can_send(&self) -> bool {
+        if self.t3_peer().is_some() {
+            return self.live_t3_peer();
+        }
         self.activity != ChatActivity::Ended && (self.local().is_some() || self.address().is_some())
     }
 

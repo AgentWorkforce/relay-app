@@ -18,6 +18,7 @@ pub fn kind_label(kind: SessionKind) -> &'static str {
         SessionKind::Pi => "Pi",
         SessionKind::Omp => "Oh My Pi",
         SessionKind::Antigravity => "Antigravity",
+        SessionKind::T3 => "T3 Code",
     }
 }
 
@@ -42,6 +43,7 @@ pub fn source_name(source: &str) -> String {
         "droid" | "factory" => "Factory Droid",
         "pi" => "Pi",
         "omp" => "Oh My Pi",
+        "t3" => "T3 Code",
         _ => return super::capitalized(source),
     }
     .to_string()

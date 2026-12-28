@@ -1228,7 +1228,7 @@ final class RelayModel {
     /// distinct from success so its old send cannot clear the new composer.
     func sendMessage(to raw: String, text: String, showsEcho: Bool = true,
                      expectedAccount: UUID? = nil, draftScope: SendAccountScope? = nil,
-                     draftEndpoint: String? = nil,
+                     draftEndpoint: String? = nil, t3Peer: T3ChatPeer? = nil,
                      received: (MessageState?) -> Void = { _ in }) async -> SendMessageResult {
         let endpoint = Self.endpoint(raw)
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1242,7 +1242,24 @@ final class RelayModel {
         let current = account
         let sendScope = draftScope ?? sendAccountScope
         let (address, to) = Self.recipientParams(endpoint)
-        let params = SendParams(address: address, text: body, to: to)
+        var owner: MessagingOwner?
+        if let t3Peer {
+            guard address == t3Peer.address, let sendScope, let workspace = sendScope.workspace else {
+                return .notSubmitted(T3ChatPeer.unavailable)
+            }
+            let recipient = try? await client.rosterGet(RecipientParams(address: t3Peer.address))
+            guard current == account else {
+                saveInterruptedDraft(body, account: sendScope, endpoint: interruptedEndpoint,
+                                     failure: "Account changed before sending")
+                return .accountChanged
+            }
+            guard let recipient, t3Peer.isAvailable(in: recipient) else {
+                Task { await refresh(.roster) }
+                return .notSubmitted(T3ChatPeer.unavailable)
+            }
+            owner = MessagingOwner(siteUrl: sendScope.site, userId: sendScope.person, workspaceId: workspace)
+        }
+        let params = SendParams(address: address, expect: owner, text: body, to: to)
         let echo = PendingMessages.echo(body)
         if showsEcho { pendingMessages[endpoint, default: []].append(PendingMessage(echo: echo)) }
         // The echo goes at once when the send fails, and once a history
