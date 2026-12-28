@@ -103,11 +103,12 @@ final class ProductTakeoverTests: XCTestCase {
 
         XCTAssertEqual(fixture.takeover.run(), [Self.other])
 
-        // Its core is stopped first, so its app is forced at once: a graceful
-        // quit could only ask about keeping agents connected.
+        // Its core is stopped once its bundle is in the Trash, before its app
+        // quits, so the app is forced at once: a graceful quit could only ask
+        // about keeping agents connected.
         XCTAssertEqual(fixture.os.events, [
-            "bootout \(Self.other).core.local",
             "trash Example.app",
+            "bootout \(Self.other).core.local",
             "forceTerminate \(Self.other)",
             "remove \(plist.lastPathComponent)",
             "move \(Self.other) \(Self.own)"
@@ -167,7 +168,7 @@ final class ProductTakeoverTests: XCTestCase {
         fixture.takeover.run()
 
         XCTAssertEqual(fixture.os.events, [
-            "bootout \(Self.other).core", "trash Example.app",
+            "trash Example.app", "bootout \(Self.other).core",
             "terminate \(Self.other)", "forceTerminate \(Self.other)",
             "bootout \(Self.other).core"
         ])
@@ -233,7 +234,7 @@ final class ProductTakeoverTests: XCTestCase {
 
         XCTAssertEqual(fixture.takeover.takeOver(), ProductTakeover.Outcome(acted: [Self.other], replaced: false))
 
-        XCTAssertEqual(fixture.os.events, ["bootout \(Self.other).core", "trash Example.app", "forceTerminate \(Self.other)"])
+        XCTAssertEqual(fixture.os.events, ["trash Example.app", "bootout \(Self.other).core", "forceTerminate \(Self.other)"])
         XCTAssertEqual(fixture.os.lockReleases, 1)
         XCTAssertEqual(fixture.os.loaded, [])
         XCTAssertFalse(fixture.os.running[0].running)
@@ -252,7 +253,7 @@ final class ProductTakeoverTests: XCTestCase {
 
         XCTAssertEqual(fixture.takeover.takeOver(), ProductTakeover.Outcome(acted: [Self.other], replaced: false))
 
-        XCTAssertEqual(fixture.os.events, ["bootout \(Self.other).core", "trash Example.app", "forceTerminate \(Self.other)"])
+        XCTAssertEqual(fixture.os.events, ["trash Example.app", "bootout \(Self.other).core", "forceTerminate \(Self.other)"])
         XCTAssertEqual(fixture.os.lockedPaths.count, 1)
         XCTAssertEqual(fixture.os.lockReleases, 1, "the lock it waited for is held for the run, then released")
         XCTAssertEqual(fixture.os.loaded, ["\(Self.own).core"])
@@ -270,8 +271,9 @@ final class ProductTakeoverTests: XCTestCase {
 
         fixture.takeover.run()
 
-        XCTAssertEqual(fixture.os.events, ["bootout \(Self.other).core", "trash Example.app"])
+        XCTAssertEqual(fixture.os.events, ["trash Example.app"])
         XCTAssertTrue(fixture.os.running[0].running, "a product that stays installed is never quit")
+        XCTAssertEqual(fixture.os.loaded, ["\(Self.other).core"], "nor is its core stopped under its running app")
         XCTAssertTrue(FileManager.default.fileExists(atPath: bundle.path))
         // It keeps its data and settings, and nothing is decided yet.
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("store.json").path))
@@ -286,7 +288,7 @@ final class ProductTakeoverTests: XCTestCase {
         fixture.os.events = []
         fixture.takeover.run()
 
-        XCTAssertEqual(fixture.os.events, ["trash Example.app", "move \(Self.other) \(Self.own)"])
+        XCTAssertEqual(fixture.os.events, ["trash Example.app", "bootout \(Self.other).core", "move \(Self.other) \(Self.own)"])
         XCTAssertEqual(fixture.os.domains[Self.own]?["hiddenSessions.v1"] as? [String], ["a"])
     }
 
@@ -308,6 +310,43 @@ final class ProductTakeoverTests: XCTestCase {
         XCTAssertFalse(earlierApp.running)
     }
 
+    func testAProductLeftRunningKeepsItsCoreAndLaunchAgents() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let plist = try fixture.agent(id: Self.other, suffix: "", in: fixture.launchAgents)
+        let bundle = try fixture.app(named: "Example", id: Self.other)
+        let app = FakeApp(id: Self.other, url: bundle)
+        app.launchDate = fixture.takeover.launchedAt.addingTimeInterval(30)
+        fixture.os.running = [app]
+        fixture.os.loaded = ["\(Self.other).core"]
+
+        fixture.takeover.run()
+
+        // Its bundle went to the Trash, but the app that started later stays,
+        // and so do the core and LaunchAgent it runs on.
+        XCTAssertEqual(fixture.os.events, ["trash Example.app"])
+        XCTAssertTrue(app.running)
+        XCTAssertEqual(fixture.os.loaded, ["\(Self.other).core"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: plist.path))
+    }
+
+    func testDataOnAnotherVolumeIsNotCarriedOver() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.app(named: "Example", id: Self.other)
+        let source = try fixture.data(for: Self.other)
+        fixture.os.otherVolumes = [Self.other]
+
+        fixture.takeover.run()
+
+        // A move between volumes is a copy an interruption can leave
+        // partial, its marker included: the data stays where it is.
+        XCTAssertEqual(fixture.os.events, ["trash Example.app"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("store.json").path))
+        let destination = fixture.support.appendingPathComponent(Self.own)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent(ProductTakeover.dataMarkerName).path))
+    }
+
     func testAnAppThatRefusesToQuitSurvivesAndKeepsItsData() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -323,7 +362,7 @@ final class ProductTakeoverTests: XCTestCase {
         fixture.takeover.run()
 
         // Moved to the Trash and its core stopped, but still running.
-        XCTAssertEqual(fixture.os.events, ["bootout \(Self.other).core", "trash Example.app", "forceTerminate \(Self.other)"])
+        XCTAssertEqual(fixture.os.events, ["trash Example.app", "bootout \(Self.other).core", "forceTerminate \(Self.other)"])
         XCTAssertTrue(app.running)
         XCTAssertEqual(fixture.os.pausedFor, ProductTakeover.quitStep * Double(ProductTakeover.exitSteps),
                        "it is given a while to exit")
@@ -937,7 +976,7 @@ final class ProductTakeoverTests: XCTestCase {
         fixture.os.events = []
         fixture.takeover.run()
 
-        XCTAssertEqual(fixture.os.events, ["bootout \(worker).core", "trash Worker.app"])
+        XCTAssertEqual(fixture.os.events, ["trash Worker.app", "bootout \(worker).core"])
         XCTAssertEqual(fixture.os.domains[Self.own]?[ProductTakeover.verifiedReplacedKey] as? [String], [worker])
         // Remembered at the end of that launch, its settings follow at the next.
         fixture.takeover.run()
@@ -1035,6 +1074,8 @@ final class ProductTakeoverTests: XCTestCase {
         var stuck: Set<String> = []
         /// Bundle names the Trash refuses.
         var trashFailures: Set<String> = []
+        /// Directories on another volume than Application Support, by name.
+        var otherVolumes: Set<String> = []
         /// Moves refused, by the name they move from.
         var moveFailures: Set<String> = []
         /// Runs before and after each move, as another process might.
@@ -1115,6 +1156,7 @@ final class ProductTakeoverTests: XCTestCase {
                     try FileManager.default.moveItem(at: from, to: to)
                     self.afterMove?(from, to)
                 },
+                sameVolume: { first, _ in !self.otherVolumes.contains(first.lastPathComponent) },
                 pause: { self.pausedFor += $0 },
                 readDefaults: { self.domains[$0] },
                 writeDefaults: { domain, name in self.domains[name] = domain },

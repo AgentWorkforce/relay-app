@@ -1260,19 +1260,20 @@ The takeover holds an exclusive lock on
 `~/Library/Application Support/AgentRelay/takeover.lock` while it runs; a
 product that finds it held waits for it (up to 30 seconds), then quits before
 its core registers if that takeover replaced it (its bundle went to the
-Trash; one whose bundle stayed survived it, even if its core was booted out,
-and does not quit); if it was not replaced it takes over once it has the
+Trash; one whose bundle stayed survived it and does not quit); if it was not replaced it takes over once it has the
 lock, and skips the takeover for that launch if the lock is still held. It finds the
 other product's LaunchAgents (`~/Library/LaunchAgents` and
 `AgentRelay/SessionServices`), its running app
 and its bundles (the Applications folders, the running app's location and
 every copy LaunchServices knows, never one in `.Trash` or `.Trashes`), then,
-in this order: boots out its core's labels only (never this product's core),
-moves its bundles to the Trash, quits its app, deletes its LaunchAgent plists.
-An app whose bundle could not be moved to the Trash (an admin's install in
-`/Applications` opened by a standard user), or that started after this one,
-is not quit, so two products that both stay installed cannot quit each other
-at every login. With its core stopped the other app is force-quit at once: a
+in this order: moves its bundles to the Trash, boots out its core's labels
+only (never this product's core), quits its app, deletes its LaunchAgent
+plists. An app whose bundle could not be moved to the Trash (an admin's
+install in `/Applications` opened by a standard user), or that started after
+this one, is not quit, so two products that both stay installed cannot quit
+each other at every login; that is known before its core is touched, and
+while a bundle of it stays or an app of it is left running its core and
+LaunchAgent plists are left as they are, never an app without its core. With its core stopped the other app is force-quit at once: a
 graceful quit could only show its "keep agents connected" confirmation about
 a core that is gone. If its core could not be stopped it is asked to quit and
 forced after five seconds. An app made to quit that is still running two
@@ -1290,7 +1291,9 @@ product has no data yet (a directory holding only `.DS_Store` counts as
 none), the most recently modified data directory of the replaced products is
 moved to this product's (the core migrates it on open, as after an update),
 only when it is a directory in Application Support itself, not a link to
-elsewhere. While a product that has a data directory survives (a bundle of it
+elsewhere, and on the same volume: the marker is written into it before it
+moves, which is safe for a rename but not for a copy between volumes that an
+interruption could leave partial. While a product that has a data directory survives (a bundle of it
 could not be moved to the Trash, its app was left running, or it did not
 exit when made to quit) or its core is still loaded, nothing is moved, its
 defaults stay and no marker is written, so a later launch decides. Its
