@@ -35,9 +35,13 @@ final class T3PairingTests: XCTestCase {
         core.on("t3.complete") { _ in Self.status("connected", server: server) }
         core.on("t3.full_access") { params in
             XCTAssertEqual(params["enabled"] as? Bool, true)
+            XCTAssertEqual(params["sign_in"] as? String, "pairing-one")
             return Self.status("connected", server: server, fullAccess: true)
         }
-        core.on("t3.disconnect") { _ in Self.status("off", warning: "Revocation could not be confirmed.") }
+        core.on("t3.disconnect") { params in
+            XCTAssertEqual(params["sign_in"] as? String, "pairing-one")
+            return Self.status("off", warning: "Revocation could not be confirmed.")
+        }
         let client = CoreClient(socketPath: path, requestTimeout: 3)
         let pairing = T3PairingModel(client: client)
         await pairing.load()
@@ -68,7 +72,10 @@ final class T3PairingTests: XCTestCase {
 
     private static func status(_ state: String, server: String? = nil, fullAccess: Bool = false, warning: String? = nil) -> [String: Any] {
         var result: [String: Any] = ["state": state, "full_access": fullAccess, "pending": false]
-        if let server { result["server_url"] = server }
+        if let server {
+            result["server_url"] = server
+            result["sign_in"] = "pairing-one"
+        }
         if let warning { result["warning"] = warning }
         return result
     }

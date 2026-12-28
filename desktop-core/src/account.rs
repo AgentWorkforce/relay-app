@@ -62,6 +62,7 @@ mod watchers;
 mod validation;
 mod workspace_recovery;
 pub(crate) use cloud_binding::report as cloud_identity_sync;
+pub use profile::client_profile;
 use progress::capture_progress;
 pub use upload_failure::{upload_health, upload_legacy_schedule_jobs};
 
@@ -327,28 +328,6 @@ impl Account {
         self.core()
             .map(|core| core.status().account)
             .unwrap_or_default()
-    }
-
-    /// The local signed-in profile and the generation that may complete an
-    /// authorization begun as that profile.
-    pub(crate) fn t3_profile(&self) -> Option<(Target, u64)> {
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        let status = self.status();
-        if status.state != SignInState::SignedIn || status.needs_sign_in {
-            return None;
-        }
-        let target = self.uploader.target()?;
-        let session = self.load_session()?;
-        if status.site_url.as_ref() != Some(&target.site_url)
-            || session.site_url != target.site_url
-            || status.workspace_id != target.workspace_id
-            || status.person.and_then(|person| person.id) != target.account_id
-            || self.environment_conflicts_with(&session.access_token)
-            || epoch != self.epoch.load(Ordering::SeqCst)
-        {
-            return None;
-        }
-        Some((target, epoch))
     }
 
     fn update(&self, change: impl FnOnce(&mut AccountStatus)) -> AccountStatus {
@@ -1869,20 +1848,6 @@ pub fn with_account(
     plugins.extensions.push(Arc::new(plugin::AccountMethods(account.clone())));
     plugins.account = Some(account.into_plugin());
     plugins
-}
-
-/// A development build's private client profiles; `None` in production.
-pub fn client_profile(
-    config: &agent_relay_node::relay::daemon::Config,
-) -> Option<agent_relay_node::relay::local::ClientProfile> {
-    let clients = agent_relay_node::relay::local::is_development(config)
-        .then(|| crate::mcp_settings::development::Clients::new(config))?;
-    Some(agent_relay_node::relay::local::ClientProfile {
-        home: clients.home.clone(),
-        env: clients.env.clone(),
-        agent_environment: clients.agent_environment(None),
-        safe: clients.safe(),
-    })
 }
 
 #[cfg(test)]

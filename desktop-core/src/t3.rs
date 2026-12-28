@@ -30,7 +30,7 @@ struct Access(Mutex<Weak<Pairing>>);
 
 impl T3CodeAccess for Access {
     fn credential(&self) -> Option<T3Credential> {
-        let pairing = self.0.lock().unwrap().upgrade()?;
+        let pairing = self.0.lock().ok()?.upgrade()?;
         let profile = pairing.profile()?;
         let credential = pairing.current(&profile).ok()??.credential(now())?;
         (pairing.profile().as_ref() == Some(&profile)).then_some(credential)
@@ -55,7 +55,10 @@ pub(crate) fn attach(account: &Arc<Account>, app_data: &Path) -> Arc<Pairing> {
         pending: Mutex::default(),
         changes: Arc::new(tokio::sync::Mutex::new(())),
     });
-    *ACCESS.0.lock().unwrap() = Arc::downgrade(&pairing);
+    *ACCESS
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(&pairing);
     pairing
 }
 
@@ -140,6 +143,7 @@ impl Saved {
             mcp_url: self.mcp_url.clone(),
             token: self.token.clone(),
             sign_in: self.sign_in.clone(),
+            expected_environment: Some(self.environment_id.clone()),
             full_access: self.full_access,
         })
     }
@@ -160,6 +164,7 @@ fn off() -> T3PairingStatus {
     T3PairingStatus {
         state: "off".into(),
         server_url: None,
+        sign_in: None,
         full_access: false,
         pending: false,
         warning: None,
@@ -177,7 +182,20 @@ fn keychain_error() -> RpcError {
     )
 }
 
+fn profile_changed() -> RpcError {
+    RpcError::new(
+        ErrorKind::Conflict,
+        "The Agent Relay profile changed during pairing.",
+    )
+}
+
 impl Pairing {
+    fn pending(&self) -> Result<std::sync::MutexGuard<'_, Option<Pending>>, RpcError> {
+        self.pending
+            .lock()
+            .map_err(|_| RpcError::new(ErrorKind::Internal, "T3 Code pairing was interrupted."))
+    }
+
     fn profile(&self) -> Option<Profile> {
         let (target, epoch) = self.account.upgrade()?.t3_profile()?;
         Some(Profile::new(
@@ -189,17 +207,8 @@ impl Pairing {
         ))
     }
 
-    fn require_profile(&self) -> Result<Profile, RpcError> {
-        self.profile().ok_or_else(|| {
-            RpcError::new(
-                ErrorKind::NotSignedIn,
-                "Sign in to Agent Relay to connect T3 Code.",
-            )
-        })
-    }
-
     fn current(&self, profile: &Profile) -> Result<Option<Saved>, RpcError> {
-        let mut cached = self.cached.lock().unwrap();
+        let mut cached = self.cached.lock().map_err(|_| keychain_error())?;
         if let Some((key, saved)) = cached.as_ref() {
             if key == &profile.key {
                 return Ok(saved.clone());
@@ -218,7 +227,7 @@ impl Pairing {
     }
 
     fn save(&self, profile: &Profile, saved: Option<Saved>) -> Result<(), RpcError> {
-        let mut cached = self.cached.lock().unwrap();
+        let mut cached = self.cached.lock().map_err(|_| keychain_error())?;
         if let Some(record) = saved.as_ref() {
             let encoded = serde_json::to_string(record).map_err(|_| keychain_error())?;
             self.keychain.write(&profile.key, &Secret::new(encoded))
@@ -230,15 +239,31 @@ impl Pairing {
         Ok(())
     }
 
+    fn save_current(&self, profile: &Profile, saved: Option<Saved>) -> Result<(), RpcError> {
+        if self.profile().as_ref() != Some(profile) {
+            return Err(profile_changed());
+        }
+        self.save(profile, saved)
+    }
+
+    fn selected(&self, profile: &Profile, sign_in: &str) -> Result<Saved, RpcError> {
+        self.current(profile)?
+            .filter(|saved| saved.sign_in == sign_in)
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorKind::Conflict,
+                    "The T3 Code pairing changed. Refresh the provider settings.",
+                )
+            })
+    }
+
     fn status(&self) -> Result<T3PairingStatus, RpcError> {
         let Some(profile) = self.profile() else {
             return Ok(off());
         };
         let mut status = off();
         status.pending = self
-            .pending
-            .lock()
-            .unwrap()
+            .pending()?
             .as_ref()
             .is_some_and(|pending| pending.profile == profile);
         if let Some(saved) = self.current(&profile)? {
@@ -252,57 +277,47 @@ impl Pairing {
             .into();
             status.full_access = status.state == "connected" && saved.full_access;
             status.server_url = saved.mcp_url.strip_suffix("/mcp").map(str::to_owned);
+            status.sign_in = Some(saved.sign_in);
         }
         Ok(status)
     }
 
-    fn begin(&self, request: T3ConnectParams) -> Result<T3ConnectResult, RpcError> {
-        let profile = self.require_profile()?;
+    fn begin(
+        &self,
+        profile: Profile,
+        request: T3ConnectParams,
+    ) -> Result<T3ConnectResult, RpcError> {
         // Don't start a browser approval until this profile can read its
         // existing pairing. Writing the replacement can still fail.
         self.current(&profile)?;
-        self.pending.lock().unwrap().take();
+        self.pending()?.take();
         let authorization = oauth::start(&request.server_url).map_err(refused)?;
         if self.profile().as_ref() != Some(&profile) {
-            return Err(RpcError::new(
-                ErrorKind::Conflict,
-                "The Agent Relay profile changed during pairing.",
-            ));
+            return Err(profile_changed());
         }
         let result = T3ConnectResult {
             authorization_url: authorization.authorization_url().to_owned(),
         };
-        *self.pending.lock().unwrap() = Some(Pending {
+        *self.pending()? = Some(Pending {
             profile,
             authorization,
         });
         Ok(result)
     }
 
-    fn complete(&self) -> Result<T3PairingStatus, RpcError> {
-        let pending = self.pending.lock().unwrap().take();
+    fn complete(&self, profile: Profile) -> Result<T3PairingStatus, RpcError> {
+        let pending = self.pending()?.take();
         let Some(mut pending) = pending else {
             return self.status();
         };
-        let profile = self.require_profile()?;
         if pending.profile != profile {
-            return Err(RpcError::new(
-                ErrorKind::Conflict,
-                "The Agent Relay profile changed during pairing.",
-            ));
+            return Err(profile_changed());
         }
         let Some(authorized) = pending.authorization.complete().map_err(refused)? else {
-            *self.pending.lock().unwrap() = Some(pending);
+            *self.pending()? = Some(pending);
             return self.status();
         };
         let resource = pending.authorization.resource();
-        if self.profile().as_ref() != Some(&profile) {
-            let _ = oauth::revoke(resource, &authorized.client_id, &authorized.token);
-            return Err(RpcError::new(
-                ErrorKind::Conflict,
-                "The Agent Relay profile changed during pairing.",
-            ));
-        }
         let previous = match self.current(&profile) {
             Ok(previous) => previous,
             Err(error) => {
@@ -311,7 +326,7 @@ impl Pairing {
             }
         };
         let saved = Saved::authorize(resource.to_owned(), authorized, previous.as_ref());
-        if let Err(error) = self.save(&profile, Some(saved.clone())) {
+        if let Err(error) = self.save_current(&profile, Some(saved.clone())) {
             let _ = saved.revoke();
             return Err(error);
         }
@@ -326,54 +341,83 @@ impl Pairing {
         Ok(status)
     }
 
-    fn cancel(&self) -> Result<T3PairingStatus, RpcError> {
-        self.pending.lock().unwrap().take();
+    fn cancel(&self, profile: Profile) -> Result<T3PairingStatus, RpcError> {
+        let mut pending = self.pending()?;
+        if pending
+            .as_ref()
+            .is_some_and(|attempt| attempt.profile == profile)
+        {
+            pending.take();
+        }
+        drop(pending);
         self.status()
     }
 
-    fn disconnect(&self) -> Result<T3PairingStatus, RpcError> {
-        let profile = self.require_profile()?;
-        self.pending.lock().unwrap().take();
-        let record = self.current(&profile)?;
-        self.save(&profile, None)?;
+    fn disconnect(
+        &self,
+        profile: Profile,
+        request: T3DisconnectParams,
+    ) -> Result<T3PairingStatus, RpcError> {
+        let record = self.selected(&profile, &request.sign_in)?;
+        self.pending()?.take();
+        self.save_current(&profile, None)?;
         let mut status = off();
-        if record.is_some_and(|record| record.revoke().is_err()) {
+        if record.revoke().is_err() {
             status.warning = Some(REVOKE_WARNING.into());
         }
         Ok(status)
     }
 
-    fn full_access(&self, request: T3FullAccessParams) -> Result<T3PairingStatus, RpcError> {
-        let profile = self.require_profile()?;
-        let Some(mut record) = self.current(&profile)? else {
-            return Err(refused(
-                "Connect T3 Code before changing Full access.".into(),
-            ));
-        };
+    fn full_access(
+        &self,
+        profile: Profile,
+        request: T3FullAccessParams,
+    ) -> Result<T3PairingStatus, RpcError> {
+        let mut record = self.selected(&profile, &request.sign_in)?;
         if request.enabled && record.credential(now()).is_none() {
             return Err(refused(
                 "Reconnect T3 Code before allowing Full access.".into(),
             ));
         }
         record.full_access = request.enabled;
-        self.save(&profile, Some(record))?;
+        self.save_current(&profile, Some(record))?;
         self.status()
     }
 }
 
 async fn operation<T: Send + 'static>(
     pairing: Option<Arc<Pairing>>,
-    run: impl FnOnce(&Pairing) -> Result<T, RpcError> + Send + 'static,
+    run: impl FnOnce(&Pairing, Option<Profile>) -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
     let pairing = pairing
         .ok_or_else(|| refused("T3 Code pairing is available in Agent Relay Desktop.".into()))?;
+    let profile = pairing.profile();
     let serial = pairing.changes.clone().lock_owned().await;
     tokio::task::spawn_blocking(move || {
         let _serial = serial;
-        run(&pairing)
+        if pairing.profile() != profile {
+            return Err(profile_changed());
+        }
+        run(&pairing, profile)
     })
     .await
     .map_err(|_| RpcError::new(ErrorKind::Internal, "T3 Code pairing was interrupted."))?
+}
+
+async fn command<T: Send + 'static>(
+    pairing: Option<Arc<Pairing>>,
+    run: impl FnOnce(&Pairing, Profile) -> Result<T, RpcError> + Send + 'static,
+) -> Result<T, RpcError> {
+    operation(pairing, |pairing, profile| {
+        let profile = profile.ok_or_else(|| {
+            RpcError::new(
+                ErrorKind::NotSignedIn,
+                "Sign in to Agent Relay to connect T3 Code.",
+            )
+        })?;
+        run(pairing, profile)
+    })
+    .await
 }
 
 pub(crate) async fn call(
@@ -386,7 +430,7 @@ pub(crate) async fn call(
         method::T3Status::NAME => {
             answer::<method::T3Status, _>(raw, |_: NoParams| async {
                 match pairing {
-                    Some(pairing) => operation(Some(pairing), Pairing::status).await,
+                    Some(pairing) => operation(Some(pairing), |pairing, _| pairing.status()).await,
                     None => Ok(off()),
                 }
             })
@@ -394,13 +438,13 @@ pub(crate) async fn call(
         }
         method::T3Connect::NAME => {
             answer::<method::T3Connect, _>(raw, |request| {
-                operation(pairing, |pairing| pairing.begin(request))
+                command(pairing, |pairing, profile| pairing.begin(profile, request))
             })
             .await
         }
         method::T3Complete::NAME => {
             answer::<method::T3Complete, _>(raw, |_| async {
-                let status = operation(pairing, Pairing::complete).await?;
+                let status = command(pairing, Pairing::complete).await?;
                 if !status.pending {
                     core.hub.invalidated(Listing::Sessions);
                 }
@@ -409,11 +453,14 @@ pub(crate) async fn call(
             .await
         }
         method::T3Cancel::NAME => {
-            answer::<method::T3Cancel, _>(raw, |_| operation(pairing, Pairing::cancel)).await
+            answer::<method::T3Cancel, _>(raw, |_| command(pairing, Pairing::cancel)).await
         }
         method::T3Disconnect::NAME => {
-            answer::<method::T3Disconnect, _>(raw, |_| async {
-                let status = operation(pairing, Pairing::disconnect).await?;
+            answer::<method::T3Disconnect, _>(raw, |request| async {
+                let status = command(pairing, |pairing, profile| {
+                    pairing.disconnect(profile, request)
+                })
+                .await?;
                 core.hub.invalidated(Listing::Sessions);
                 Ok(status)
             })
@@ -421,7 +468,9 @@ pub(crate) async fn call(
         }
         method::T3FullAccess::NAME => {
             answer::<method::T3FullAccess, _>(raw, |request| {
-                operation(pairing, |pairing| pairing.full_access(request))
+                command(pairing, |pairing, profile| {
+                    pairing.full_access(profile, request)
+                })
             })
             .await
         }

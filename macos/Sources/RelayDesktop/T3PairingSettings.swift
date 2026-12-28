@@ -150,7 +150,7 @@ final class T3PairingModel {
         fullAccess: Bool? = nil,
         refresh: @escaping @MainActor () async -> Void = {}
     ) async {
-        guard !busy else { return }
+        guard !busy, let signIn = status?.signIn else { return }
         revision += 1
         let current = generation
         busy = true
@@ -160,9 +160,9 @@ final class T3PairingModel {
         do {
             let result: T3PairingStatus
             if let fullAccess {
-                result = try await client.t3FullAccess(T3FullAccessParams(enabled: fullAccess))
+                result = try await client.t3FullAccess(T3FullAccessParams(enabled: fullAccess, signIn: signIn))
             } else {
-                result = try await client.t3Disconnect()
+                result = try await client.t3Disconnect(T3DisconnectParams(signIn: signIn))
             }
             guard generation == current else { return }
             status = result

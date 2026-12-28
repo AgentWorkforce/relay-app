@@ -167,34 +167,7 @@ pub fn execute_with(plan: &SessionOpenPlan, host: &dyn Host) -> Result<Outcome, 
             verify(host, location)?;
             host.window(location)
         }
-        SessionOpenAction::OpenLink => {
-            if let Some(location) = &plan.location {
-                verify(host, location)?;
-            }
-            let link = plan.url.as_deref().ok_or("The session link is missing.")?;
-            let url = url::Url::parse(link).map_err(|_| "The session link is invalid.")?;
-            let valid_t3 = !cfg!(windows)
-                && link.strip_prefix("t3code://threads/")
-                    .and_then(crate::models::session_opening::t3_thread_link)
-                    .as_deref() == Some(link);
-            if !valid_t3 && !matches!(url.scheme(), "codex" | "claude") {
-                return Err("The session link is unsupported.".into());
-            }
-            #[cfg(windows)]
-            return windows::open_link(link);
-            #[cfg(not(windows))]
-            {
-                host.dispatch(&Invocation::new(
-                    if cfg!(target_os = "macos") {
-                        "open"
-                    } else {
-                        "xdg-open"
-                    },
-                    [link.into()],
-                ))?;
-                Ok(Outcome::Dispatched)
-            }
-        }
+        SessionOpenAction::OpenLink => open_link(plan, host),
         SessionOpenAction::Resume => {
             if cfg!(all(windows, not(target_arch = "x86_64")))
                 && plan.command.as_ref().is_some_and(|command| {
@@ -230,6 +203,37 @@ pub fn execute_with(plan: &SessionOpenPlan, host: &dyn Host) -> Result<Outcome, 
             .reason
             .clone()
             .unwrap_or_else(|| "Choose a session location before opening it.".into())),
+    }
+}
+
+fn open_link(plan: &SessionOpenPlan, host: &dyn Host) -> Result<Outcome, String> {
+    if let Some(location) = &plan.location {
+        verify(host, location)?;
+    }
+    let link = plan.url.as_deref().ok_or("The session link is missing.")?;
+    let url = url::Url::parse(link).map_err(|_| "The session link is invalid.")?;
+    let valid_t3 = !cfg!(windows)
+        && link
+            .strip_prefix("t3code://threads/")
+            .and_then(crate::models::session_opening::t3_thread_link)
+            .as_deref()
+            == Some(link);
+    if !valid_t3 && !matches!(url.scheme(), "codex" | "claude") {
+        return Err("The session link is unsupported.".into());
+    }
+    #[cfg(windows)]
+    return windows::open_link(link);
+    #[cfg(not(windows))]
+    {
+        host.dispatch(&Invocation::new(
+            if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            },
+            [link.into()],
+        ))?;
+        Ok(Outcome::Dispatched)
     }
 }
 

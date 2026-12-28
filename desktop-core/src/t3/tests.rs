@@ -80,7 +80,12 @@ fn pairing_persists_only_in_its_desktop_profiles_keychain_slot() {
     let reopened = pairings(&keychain);
     let recovered = reopened.current(&profile).unwrap().unwrap();
     assert_eq!(recovered.environment_id, "env-alpha");
-    assert_eq!(recovered.credential(109).unwrap().sign_in, sign_in);
+    let credential = recovered.credential(109).unwrap();
+    assert_eq!(credential.sign_in, sign_in);
+    assert_eq!(
+        credential.expected_environment.as_deref(),
+        Some("env-alpha")
+    );
     assert!(recovered.credential(110).is_none());
     reopened.save(&profile, None).unwrap();
     assert!(pairings(&keychain).current(&profile).unwrap().is_none());
@@ -104,4 +109,22 @@ fn reauthorization_has_a_fresh_id_and_full_access_is_environment_specific() {
     assert!(!other_server.credential(100).unwrap().full_access);
     first.enabled = false;
     assert!(first.credential(100).is_none());
+}
+
+#[test]
+fn a_stale_pairing_selection_cannot_target_a_replacement() {
+    let config = pairings(&Arc::new(MemoryKeychain::default()));
+    let profile = Profile::new(
+        &config.app_data,
+        "https://relay.test",
+        "workspace",
+        "alice",
+        1,
+    );
+    let first = Saved::authorize(MCP.into(), authorized("env-one"), None);
+    let replacement = Saved::authorize(MCP.into(), authorized("env-one"), Some(&first));
+    let sign_in = replacement.sign_in.clone();
+    config.save(&profile, Some(replacement)).unwrap();
+    assert!(config.selected(&profile, &first.sign_in).is_err());
+    assert!(config.selected(&profile, &sign_in).is_ok());
 }

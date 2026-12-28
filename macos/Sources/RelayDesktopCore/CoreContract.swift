@@ -12756,25 +12756,52 @@ public struct T3ConnectResult: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct T3DisconnectParams: Codable, Equatable, Hashable, Sendable {
+    public let signIn: String
+
+    public init(signIn: String) {
+        self.signIn = signIn
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case signIn = "sign_in"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.signIn = try c.decode(String.self, forKey: .signIn)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.signIn, forKey: .signIn)
+    }
+}
+
 public struct T3FullAccessParams: Codable, Equatable, Hashable, Sendable {
     public let enabled: Bool
+    public let signIn: String
 
-    public init(enabled: Bool) {
+    public init(enabled: Bool, signIn: String) {
         self.enabled = enabled
+        self.signIn = signIn
     }
 
     enum CodingKeys: String, CodingKey {
         case enabled
+        case signIn = "sign_in"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.signIn = try c.decode(String.self, forKey: .signIn)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.enabled, forKey: .enabled)
+        try c.encode(self.signIn, forKey: .signIn)
     }
 }
 
@@ -12782,13 +12809,15 @@ public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
     public let fullAccess: Bool
     public let pending: Bool
     public let serverUrl: String?
+    public let signIn: String?
     public let state: String
     public let warning: String?
 
-    public init(fullAccess: Bool, pending: Bool, serverUrl: String? = nil, state: String, warning: String? = nil) {
+    public init(fullAccess: Bool, pending: Bool, serverUrl: String? = nil, signIn: String? = nil, state: String, warning: String? = nil) {
         self.fullAccess = fullAccess
         self.pending = pending
         self.serverUrl = serverUrl
+        self.signIn = signIn
         self.state = state
         self.warning = warning
     }
@@ -12797,6 +12826,7 @@ public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
         case fullAccess = "full_access"
         case pending
         case serverUrl = "server_url"
+        case signIn = "sign_in"
         case state
         case warning
     }
@@ -12806,6 +12836,7 @@ public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
         self.fullAccess = try c.decode(Bool.self, forKey: .fullAccess)
         self.pending = try c.decode(Bool.self, forKey: .pending)
         self.serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl)
+        self.signIn = try c.decodeIfPresent(String.self, forKey: .signIn)
         self.state = try c.decode(String.self, forKey: .state)
         self.warning = try c.decodeIfPresent(String.self, forKey: .warning)
     }
@@ -12815,6 +12846,7 @@ public struct T3PairingStatus: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.fullAccess, forKey: .fullAccess)
         try c.encode(self.pending, forKey: .pending)
         try c.encodeIfPresent(self.serverUrl, forKey: .serverUrl)
+        try c.encodeIfPresent(self.signIn, forKey: .signIn)
         try c.encode(self.state, forKey: .state)
         try c.encodeIfPresent(self.warning, forKey: .warning)
     }
@@ -15284,8 +15316,8 @@ extension CoreClient {
 
     /// `t3.disconnect`; only a core built with an account answers it.
     @discardableResult
-    public func t3Disconnect() async throws -> T3PairingStatus {
-        try await call(CoreMethod.t3Disconnect, NoParams())
+    public func t3Disconnect(_ params: T3DisconnectParams) async throws -> T3PairingStatus {
+        try await call(CoreMethod.t3Disconnect, params)
     }
 
     /// `t3.full_access`; only a core built with an account answers it.

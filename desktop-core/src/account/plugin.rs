@@ -211,7 +211,7 @@ impl MethodExtension for AccountMethods {
     ) -> BoxFuture<'a, Option<Result<Value, RpcError>>> {
         Box::pin(async move {
             if method.starts_with("t3.") {
-                return crate::t3::call(self.0.t3.as_ref().cloned(), core, method, raw).await;
+                return crate::t3::call(self.0.t3.get().cloned(), core, method, raw).await;
             }
             if method.starts_with("spawn_callers.") {
                 return self

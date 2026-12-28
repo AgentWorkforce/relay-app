@@ -69,7 +69,7 @@ methods! {
     T3Connect = "t3.connect", T3ConnectParams => T3ConnectResult;
     T3Complete = "t3.complete", NoParams => T3PairingStatus;
     T3Cancel = "t3.cancel", NoParams => T3PairingStatus;
-    T3Disconnect = "t3.disconnect", NoParams => T3PairingStatus;
+    T3Disconnect = "t3.disconnect", T3DisconnectParams => T3PairingStatus;
     T3FullAccess = "t3.full_access", T3FullAccessParams => T3PairingStatus;
 
     // Workspace and account.

@@ -125,7 +125,7 @@ service-callers-dev-attest = []
 # The T3 Code review pin combines the adapter in relay #2363 and #2582
 # with the previous Desktop ownership fix in #2558.
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "c1660975d0f91ec13c634bfecac0893d9e79988b", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9642f73ef112930e6d498c85109c34262a7fb5b2", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

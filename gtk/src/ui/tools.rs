@@ -163,6 +163,12 @@ pub struct ToolsUi {
 }
 
 impl ToolsUi {
+    fn has_current_provider(&self, report: &ToolsReport) -> bool {
+        self.provider_id.as_ref().is_some_and(|id| {
+            id == "t3" || visible_providers(report).iter().any(|tool| &tool.id == id)
+        })
+    }
+
     /// Notes how an add of `tool` ended: chosen clears an earlier failure,
     /// still unchosen keeps the reason its row gives.
     fn note_add(&mut self, tool: &agent_relay_desktop_core::contract::tool_integrations::ToolIntegration) {
@@ -211,10 +217,7 @@ impl ToolsUi {
                 .any(|tool| &tool.id == id && chooser_eligible(tool))
         });
         if !self.provider_overview
-            && !self
-                .provider_id
-                .as_ref()
-                .is_some_and(|id| id == "t3" || visible_providers(&report).iter().any(|tool| &tool.id == id))
+            && !self.has_current_provider(&report)
         {
             self.provider_id = visible_providers(&report)
                 .first()

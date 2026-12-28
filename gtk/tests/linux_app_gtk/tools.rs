@@ -929,8 +929,8 @@ pub(super) fn t3_pairing_keeps_full_access_separate_and_refreshes_sessions(runti
         answers(core, true);
         core.answer("t3.status", json!({"state":"off","pending":false,"full_access":false}));
         core.answer("t3.connect", json!({"authorization_url":authorize}));
-        core.answer("t3.complete", json!({"state":"connected","pending":false,"full_access":false,"server_url":server}));
-        core.answer("t3.full_access", json!({"state":"connected","pending":false,"full_access":true,"server_url":server}));
+        core.answer("t3.complete", json!({"state":"connected","pending":false,"full_access":false,"server_url":server,"sign_in":"pairing-one"}));
+        core.answer("t3.full_access", json!({"state":"connected","pending":false,"full_access":true,"server_url":server,"sign_in":"pairing-one"}));
         core.answer("t3.disconnect", json!({"state":"off","pending":false,"full_access":false,"warning":"Revocation could not be confirmed."}));
     });
     case.sign_in();
@@ -957,7 +957,7 @@ pub(super) fn t3_pairing_keeps_full_access_separate_and_refreshes_sessions(runti
     assert!(!full_access.is_active());
     full_access.emit_by_name::<bool>("state-set", &[&true]);
     case.pump(|_| !case.called("t3.full_access").is_empty() && super::pages::settings_switch(&case, "Full access").0.is_active());
-    assert_eq!(case.called("t3.full_access"), vec![json!({"enabled":true})]);
+    assert_eq!(case.called("t3.full_access"), vec![json!({"enabled":true,"sign_in":"pairing-one"})]);
     let previous_reads = case.called("sessions.list").len();
     named::<gtk::Button>(&settings, "t3-disconnect")[0].emit_clicked();
     case.pump(|_| case.settings_labels().contains(&"Off".to_string()) && case.called("sessions.list").len() > previous_reads);

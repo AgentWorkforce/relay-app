@@ -3,7 +3,7 @@ use super::*;
 use crate::ui::widgets::{self, button, hbox, text, LabelStyle};
 use agent_relay_desktop_core::contract::{
     method,
-    t3::{T3ConnectParams, T3FullAccessParams, T3PairingStatus},
+    t3::{T3ConnectParams, T3DisconnectParams, T3FullAccessParams, T3PairingStatus},
     tool_integrations::ToolIntegration,
 };
 use agent_relay_node::relay::contract::Method;
@@ -144,11 +144,18 @@ impl App {
             connect.set_sensitive(!ui.busy);
             connect.set_widget_name("t3-connect");
             actions.append(&connect);
-            if ui.state() != "off" {
+            if let Some(sign_in) = ui.status.as_ref().and_then(|status| status.sign_in.clone()) {
                 let disconnect = button(
                     "Disconnect",
                     &[],
-                    self.on(|app| app.change_t3::<method::T3Disconnect>(NoParams {}, true)),
+                    self.on(move |app| {
+                        app.change_t3::<method::T3Disconnect>(
+                            T3DisconnectParams {
+                                sign_in: sign_in.clone(),
+                            },
+                            true,
+                        )
+                    }),
                 );
                 disconnect.set_widget_name("t3-disconnect");
                 disconnect.set_sensitive(!ui.busy);
@@ -162,24 +169,7 @@ impl App {
         }
         column.append(&actions);
         if connected {
-            let (section, group) = widgets::settings_section("Spawned agents", None);
-            let weak = self.downgrade();
-            group.append(&crate::ui::settings_page::toggle_row(
-                "Full access",
-                "Allow threads launched by Relay to run in T3 Code’s Full access mode.",
-                "changes-allow-symbolic",
-                ui.status.as_ref().is_some_and(|status| status.full_access),
-                !ui.busy,
-                move |enabled| {
-                    if let Some(app) = weak.upgrade() {
-                        app.change_t3::<method::T3FullAccess>(
-                            T3FullAccessParams { enabled },
-                            false,
-                        );
-                    }
-                },
-            ));
-            column.append(&section);
+            self.t3_full_access_row(column, &ui);
         }
         if let Some(error) = ui
             .error
@@ -188,6 +178,36 @@ impl App {
         {
             column.append(&text(error, &["warn"]).wrapped());
         }
+    }
+
+    fn t3_full_access_row(&self, column: &gtk::Box, ui: &T3Ui) {
+        let Some(status) = ui.status.as_ref() else {
+            return;
+        };
+        let Some(sign_in) = status.sign_in.clone() else {
+            return;
+        };
+        let (section, group) = widgets::settings_section("Spawned agents", None);
+        let weak = self.downgrade();
+        group.append(&crate::ui::settings_page::toggle_row(
+            "Full access",
+            "Allow threads launched by Relay to run in T3 Code’s Full access mode.",
+            "changes-allow-symbolic",
+            status.full_access,
+            !ui.busy,
+            move |enabled| {
+                if let Some(app) = weak.upgrade() {
+                    app.change_t3::<method::T3FullAccess>(
+                        T3FullAccessParams {
+                            enabled,
+                            sign_in: sign_in.clone(),
+                        },
+                        false,
+                    );
+                }
+            },
+        ));
+        column.append(&section);
     }
 
     fn redraw_t3(&self) {

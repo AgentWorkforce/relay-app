@@ -470,6 +470,7 @@ fn verify_environment(resource: &str, token: &str) -> Result<String, String> {
         mcp_url: resource.into(),
         token: Secret::new(token),
         sign_in: String::new(),
+        expected_environment: None,
         full_access: false,
     };
     let mut connection = Connection::open(&SystemMcpHttp, &credential, HTTP_TIMEOUT)
