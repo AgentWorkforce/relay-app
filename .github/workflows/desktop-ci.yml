@@ -1199,7 +1199,7 @@ jobs:
 
       - name: Test the desktop core's platform paths and session discovery
         if: matrix.suite == 'tests'
-        run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in::'
+        run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in:: service_callers::'
 
       - name: Test the public offline storage refusal (Windows)
         if: matrix.suite == 'tests'
