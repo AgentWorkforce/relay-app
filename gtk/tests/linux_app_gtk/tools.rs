@@ -956,7 +956,7 @@ pub(super) fn t3_pairing_keeps_full_access_separate_and_refreshes_sessions(runti
     case.pump(|_| case.called("sessions.list").len() > previous_reads);
     let (full_access, _) = super::pages::settings_switch(&case, "Full access");
     assert!(!full_access.is_active());
-    full_access.emit_by_name::<bool>("state-set", &[&true]);
+    full_access.set_active(true);
     case.pump(|_| !case.called("t3.full_access").is_empty() && super::pages::settings_switch(&case, "Full access").0.is_active());
     assert_eq!(case.called("t3.full_access"), vec![json!({"enabled":true,"sign_in":"pairing-one"})]);
     let previous_reads = case.called("sessions.list").len();

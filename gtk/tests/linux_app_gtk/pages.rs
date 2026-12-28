@@ -1978,7 +1978,9 @@ fn chat_discovers_and_messages_a_teammates_t3_thread(runtime: &tokio::runtime::R
     buttons(&page.root, "migration-review")[0].emit_clicked();
     case.pump(|_| labels(&page.thread.messages).contains(&"Migration facts".to_string()));
     assert_eq!(page.header_name.text(), "Review the migration");
-    assert!(labels(&page.thread.messages).contains(&"@migration-review".to_string()));
+    assert!(labels(&page.thread.messages)
+        .iter()
+        .any(|label| label.ends_with("from @migration-review")));
 
     // A reused address cannot receive the draft shown for the previous thread.
     let mut replacement = thread.clone();
