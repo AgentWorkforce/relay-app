@@ -2357,7 +2357,26 @@ pub(crate) mod tests {
                     assert!(len > 0);
                     request.extend_from_slice(&buffer[..len]);
                 }
-                let headers = String::from_utf8_lossy(&request);
+                // Read the JSON body too before answering. Closing a socket
+                // with unread bytes sends a reset instead of a FIN, and on
+                // macOS a reset that lands before the client sets its read
+                // timeout fails that call with EINVAL (os error 22).
+                let header_end = request.windows(4).position(|v| v == b"\r\n\r\n").unwrap() + 4;
+                let body_len = String::from_utf8_lossy(&request[..header_end])
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while request.len() < header_end + body_len {
+                    let len = stream.read(&mut buffer).unwrap();
+                    assert!(len > 0);
+                    request.extend_from_slice(&buffer[..len]);
+                }
+                let headers = String::from_utf8_lossy(&request[..header_end]);
                 assert!(headers.starts_with(if index == 0 {
                     "POST /cloud/api/v1/auth/device/start "
                 } else {
