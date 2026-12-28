@@ -20,6 +20,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS: a site build copied over Agent Relay keeps its own data, and takes over only when it is signed by Agent Relay.** When a site build replaces Agent Relay's app in place, it now carries Agent Relay's data over only while the site build has no data of its own; if it has, both stay as they are and nothing is moved, where before the site build's data was moved aside. The site build never stops its own background service. It replaces Agent Relay, or finishes a takeover an earlier launch left unfinished, only when the site build itself is signed by Agent Relay; an unsigned or altered copy changes nothing.
 
+- **macOS: a product that stays installed keeps its background service.** When Agent Relay replaces another Agent Relay product but cannot move that product's app to the Trash, or leaves its app running because the app started later, Agent Relay no longer stops that product's background service or removes its LaunchAgent, so the remaining app keeps working. Data stored on a separate volume is no longer carried over, because an interrupted copy between volumes could leave it half-moved.
+
 ## v2026.12.26
 
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.

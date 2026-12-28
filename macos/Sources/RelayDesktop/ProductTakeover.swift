@@ -100,6 +100,9 @@ struct ProductTakeover {
         var removeEmptyDirectory: (URL) throws -> Void
         var trashItem: (URL) throws -> Void
         var moveItem: (URL, URL) throws -> Void
+        /// Whether both items are on one volume, so a move between them is a
+        /// rename that arrives whole or not at all. Unknown counts as not.
+        var sameVolume: (URL, URL) -> Bool
         var pause: (TimeInterval) -> Void
         /// A defaults domain by name: read, replace, remove.
         var readDefaults: (String) -> [String: Any]?
@@ -142,6 +145,14 @@ struct ProductTakeover {
                 removeEmptyDirectory: { try ProductTakeover.removeEmptyDirectory($0) },
                 trashItem: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
                 moveItem: { try FileManager.default.moveItem(at: $0, to: $1) },
+                sameVolume: { first, second in
+                    func volume(_ url: URL) -> AnyObject? {
+                        (try? url.resolvingSymlinksInPath()
+                            .resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as AnyObject?
+                    }
+                    guard let one = volume(first), let other = volume(second) else { return false }
+                    return one.isEqual(other)
+                },
                 pause: { Thread.sleep(forTimeInterval: $0) },
                 readDefaults: { defaults.persistentDomain(forName: $0) },
                 writeDefaults: { defaults.setPersistentDomain($0, forName: $1) },
@@ -633,15 +644,18 @@ struct ProductTakeover {
         return system.readDefaults(bundleIdentifier)?[Self.inPlacePendingKey] != nil
     }
 
-    /// Stops the core, trashes the bundles, quits the app and removes the
-    /// LaunchAgents of one other product, in that order. `acted` is true
-    /// when anything was there to act on; `coreUnloaded` when none of its
-    /// core's labels is loaded afterwards; `survived` when a bundle of it
-    /// could not be moved to the Trash, an app of it was left running, or
-    /// an app of it made to quit had not exited `exitSteps` pauses later.
+    /// Trashes the bundles, stops the core, quits the app and removes the
+    /// LaunchAgents of one other product, in that order. A bundle that
+    /// cannot be moved to the Trash, or an app left running (its bundle
+    /// stays, or it started after this app), is known before the core is
+    /// touched: the product stays, with its core and LaunchAgents as they
+    /// are, never a running app whose core was stopped. `acted` is true when
+    /// anything was there to act on; `coreUnloaded` when none of its core's
+    /// labels is loaded afterwards; `survived` when a bundle of it could not
+    /// be moved to the Trash, an app of it was left running, or an app of it
+    /// made to quit had not exited `exitSteps` pauses later.
     private func replace(_ id: String, _ found: Found) -> (acted: Bool, coreUnloaded: Bool, survived: Bool) {
-        let first = bootOut(id)
-        var acted = first.attempted
+        var acted = false
         // Where the running apps are, taken before their bundles move.
         let runningPaths = found.running.map { $0.bundleURL.map(canonicalPath) }
         var trashed: Set<String> = []
@@ -659,7 +673,8 @@ struct ProductTakeover {
                 Self.logger.error("could not move \(bundle.path, privacy: .public) to the Trash: \(error.localizedDescription, privacy: .public)")
             }
         }
-        let coreStopped = !isAnyLoaded(id)
+        // Which apps are made to quit is settled before anything is stopped.
+        var toQuit: [RunningApp] = []
         for (app, path) in zip(found.running, runningPaths) where app.isRunning() {
             // An app whose bundle stays where it was is a product that
             // survives this takeover: quitting it would only start it and
@@ -675,6 +690,19 @@ struct ProductTakeover {
                 Self.logger.notice("leaving \(id, privacy: .public) running: it started after this app")
                 continue
             }
+            toQuit.append(app)
+        }
+        // A product that stays installed or running keeps its core and
+        // LaunchAgents: stopping them would leave its app without a core.
+        // Its apps whose bundles went to the Trash are still made to quit.
+        let staying = survived
+        if staying {
+            Self.logger.notice("leaving the core and LaunchAgents of \(id, privacy: .public) as they are: it stays installed or running")
+        }
+        let first = staying ? (attempted: false, unloaded: false) : bootOut(id)
+        if first.attempted { acted = true }
+        let coreStopped = !isAnyLoaded(id)
+        for app in toQuit {
             acted = true
             quit(app, id, coreStopped: coreStopped)
             quitting.append(app)
@@ -682,10 +710,10 @@ struct ProductTakeover {
         // Quitting can register its core again; stop that one too, and wait
         // for launchd to let it go (it gives a job five seconds), but only
         // when a core was stopped in this run: nothing loaded costs no wait.
-        let second = bootOut(id)
+        let second = staying ? (attempted: false, unloaded: false) : bootOut(id)
         if second.attempted { acted = true }
         let coreUnloaded = (first.unloaded || second.unloaded) ? waitForCore(id) : !isAnyLoaded(id)
-        for plist in found.plists {
+        for plist in found.plists where !staying {
             acted = true
             do {
                 try system.removeItem(plist)
@@ -893,6 +921,14 @@ struct ProductTakeover {
             guard resolved.lastPathComponent == id,
                   canonicalPath(resolved.deletingLastPathComponent()) == canonicalPath(supportDirectory) else {
                 Self.logger.error("not carrying the data of \(id, privacy: .public) over: it is not in Application Support")
+                return nil
+            }
+            // The marker goes into the directory before it moves, which is
+            // safe only for a rename: a move to another volume is a copy that
+            // an interruption could leave partial, marker included, and a
+            // partial directory would then pass for a finished carry.
+            guard system.sameVolume(url, supportDirectory) else {
+                Self.logger.error("not carrying the data of \(id, privacy: .public) over: it is on another volume")
                 return nil
             }
             let modified = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
