@@ -578,7 +578,11 @@ jobs:
           # keeps CI, PR and fork builds free of analytics configuration.
           AGENT_RELAY_POSTHOG_API_KEY: ${{ inputs.release-analytics && secrets.POSTHOG_API_KEY || '' }}
         run: |
-          scripts/build-probe.sh \
+          set -euo pipefail
+          bash scripts/fetch-cargo-deps.sh desktop-core/Cargo.toml '${{ matrix.rust_target }}'
+          # Fetches are bounded above; compilation has no fetch deadline and
+          # must use the locked content Cargo has just checked.
+          CARGO_NET_OFFLINE=true scripts/build-probe.sh \
             --target '${{ matrix.rust_target }}' \
             --version "$CI_PROBE_VERSION" \
             --glibc "$GLIBC_FLOOR" \
