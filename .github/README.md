@@ -1,6 +1,6 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
+CI and release builds default to GitHub-hosted runners. Each job picks its runner
 from a repository Actions variable and falls back to the GitHub-hosted label
 below when the variable is unset, so moving a lane is a settings change.
 Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
@@ -23,7 +23,54 @@ repository variable.
 | `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
-The macOS variables also choose the runners that sign and notarize release
+Direct Desktop CI runs can override these defaults for trusted checks.
+Change detection, compatibility gates and snapshot evidence run on GitHub-hosted
+Ubuntu so they can start while build workers are busy. Shell scripts and Probe use
+`CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
+`CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
+matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
+`CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
+`CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
+and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests.
+`CI_MACOS_CHECKS_X64_RUNNER` selects a pool for all three x64 jobs on
+direct pushes to main and trusted manual runs. Use a shared label so the
+next available disposable guest can take the job. A busy runner is still
+registered, and a label with no online guests will queue. Unset overrides
+fall back to the table above. Fork checks and public source checks stay
+GitHub-hosted. Desktop Release ignores these check overrides.
+
+For translated x64 checks, provision Rosetta in each disposable Apple
+silicon guest before adding it to the pool. CI compiles for x86_64, runs
+the Intel XCTest executable explicitly, and verifies the test binaries
+and unsigned app with `lipo`. The two Swift packages currently use XCTest.
+Adding Swift Testing requires an Intel Swift Testing host for those lanes.
+To revert, unset only `CI_MACOS_CHECKS_X64_RUNNER` and start a new run.
+The general x64 runner must be native Intel.
+
+For automatic overflow, set both `CI_MACOS_CHECKS_ARM64_RUNNER` and
+`CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. Obtain owner
+approval for hosted spending on the intended refs, including unmerged CI
+snapshots and review branches, before the provider trial. After it passes,
+set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
+`blacksmith-6vcpu-macos-15`. The controller reports idle capacity through
+`CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old lets one
+selected job use the pool, preferring x64 packaging. CI checks other active
+Desktop CI runs for queued or running pool jobs. An earlier run still
+choosing its runners, a busy pool or an incomplete queue check sends the
+jobs to overflow. The check cannot reserve a runner.
+Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
+all selected macOS checks use overflow on the first attempt.
+
+Automatic overflow is limited to six Blacksmith macOS jobs per workflow
+run. Reruns use the configured mini pool, including retries of individual
+jobs. A new dispatch has its own limit. There is no combined budget across
+runs. No running job moves.
+
+Unset the overflow variable to resume static routing. This only applies to
+direct Desktop CI runs on main pushes or manually dispatched trusted refs.
+The separate fast-path review gate, nightly checks and signing are unchanged.
+
+The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
 toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
@@ -34,8 +81,8 @@ Desktop Release's own Windows jobs, which build and sign the installers, keep
 `CI_WINDOWS_RUNNER`.
 
 Keep GTK app builds on Ubuntu 22.04: its GTK 4.6 is the supported minimum.
-Each architecture builds and tests natively. Standalone probe CI uses Ubuntu
-24.04 with Zig targeting glibc 2.34. Do not point an ARM variable at an x64
+Each architecture builds and tests natively. Standalone probe CI uses the general Linux
+runners with Zig targeting glibc 2.34. Do not point an ARM variable at an x64
 runner or use the general Ubuntu 24.04 variable for GTK builds.
 
 Set a variable under repository Settings → Secrets and variables → Actions →
@@ -82,7 +129,9 @@ GitHub's run metadata and the run's `desktop-ci-evidence-<attempt>` artifact.
 The producer records proof only after every selected native lane and completion
 gate succeeds, on both architectures with the ordinary CI inputs. Main requires
 that proof to cover every lane its own last-green comparison selects, including
-Linux integration and packaging, with identical runner matrices. It checks the
+Linux integration and packaging, with identical runner matrices. Evidence
+includes the shared Shell and Probe label and both macOS runner labels per
+architecture. Missing or changed labels force a fresh run. It checks the
 same repository, workflow, snapshot SHA, successful run and latest run attempt
 independently through the Actions API. Deleted snapshot branches are irrelevant.
 
@@ -111,18 +160,15 @@ lightweight compatibility status jobs run. CI uses [job conditions](https://docs
 to skip build/test jobs rather than the entire workflow, while retaining the
 compatibility runners so expanded required-check names still report.
 
-Release first looks for a passing Desktop CI push run of its exact commit on
-`main` (waiting for one still in progress). With one, it skips the test matrix,
-which `main` already ran on both architectures, builds only the versioned
-Linux cores its packages need, and starts the macOS and Windows builds at
-once. Without one (a tag on a commit `main` never passed, or a failed run), or
-when dispatched with `full-checks`, it runs reusable CI tests for every
-platform and both arm64 and x64 before release packaging begins, regardless of
-changed-path selection, as before. Either way the release's own build jobs then
-package both architectures, and duplicate unsigned CI packages are omitted.
-There is no nightly workflow. The tradeoff is deliberate: macOS x64, Linux
-arm64 and Windows arm64 regressions can pass pull request checks and are caught
-on `main` or by the release's full matrix. The existing completion gate names remain usable by
+Release can reuse positive Desktop CI evidence for the matching source.
+It still runs the macOS Swift and core suites on native Intel hardware.
+Without reusable evidence, or with `full-checks`, it runs the full test
+matrix including native Intel. Packaging overlaps verification. Publication
+requires a successful verification job in either case.
+
+Native Intel compatibility also runs nightly at 02:23 UTC and can be
+dispatched separately. It runs both macOS test suites and the unsigned
+package on Intel. It has no publishing permissions. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
 ordinary source edits may likewise be caught during release packaging. Every
@@ -183,6 +229,11 @@ When Linux integration is selected, it shares one default-feature debug build
 with GTK checks in the same native test job. Ordinary production builds,
 real-core integration and release packaging retain default features.
 `scripts/test_cargo_target_selection.py` guards that target selection.
+
+For Swift tests on the configured heavy runner and shared mini pool,
+rebuild the collector and test host locally. Restoring their combined
+debug and release cache took longer than compiling them on a fresh guest.
+The Swift build cache stays enabled.
 
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
