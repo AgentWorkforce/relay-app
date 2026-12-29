@@ -3088,7 +3088,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(loaded, "Explicit pagination reads and shows the older matching session")
         XCTAssertEqual(model.sessions.count, 503)
         XCTAssertEqual(model.sessionLimit, 1000)
-        XCTAssertEqual(core.allParams("uploader.sessions.list").filter { ($0["limit"] as? Int) == 1000 }.count, 1)
+        // The explicit Next read the 1000-row page. An ordinary refresh after
+        // the limit rose may read that page again (slow runners see it), but
+        // nothing pages further on its own; coalescing has its own test.
+        XCTAssertGreaterThanOrEqual(core.allParams("uploader.sessions.list").filter { ($0["limit"] as? Int) == 1000 }.count, 1)
+        XCTAssertFalse(core.allParams("uploader.sessions.list").contains { ($0["limit"] as? Int ?? 500) > 1000 })
         XCTAssertFalse(model.canLoadMoreSessions, "A short core page ends pagination")
     }
 

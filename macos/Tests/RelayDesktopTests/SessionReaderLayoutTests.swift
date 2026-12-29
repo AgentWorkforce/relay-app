@@ -72,6 +72,16 @@ final class SessionReaderLayoutTests: XCTestCase {
     /// Vision may include part of the neighboring chevron in the label range.
     /// Measure the complete back button's ink (icon and text) consistently,
     /// instead of letting page-dependent OCR segmentation choose the left edge.
+    /// The text Vision reads in `region` (normalized, origin bottom left).
+    private func recognizedText(in bitmap: NSBitmapImageRep, region: CGRect) throws -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        request.regionOfInterest = region
+        try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+    }
+
     private func renderedBackButtonFrame(_ bitmap: NSBitmapImageRep, region: CGRect, viewSize: CGSize) throws -> CGRect {
         let width = CGFloat(bitmap.pixelsWide), height = CGFloat(bitmap.pixelsHigh)
         let scaleX = width / viewSize.width, scaleY = height / viewSize.height
@@ -150,9 +160,22 @@ final class SessionReaderLayoutTests: XCTestCase {
             window.contentView = host
             defer { window.close() }
             host.frame = NSRect(x: 0, y: 0, width: 980, height: 650)
+            // The transcript loads asynchronously; a slower runner can still
+            // be "Reading local transcript..." after a fixed pause. Render
+            // until it shows (bounded), then read the settled frame.
+            let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
+            var bitmap = try SessionRenderFixture.bitmap(for: host)
+            for _ in 0..<40 {
+                try await Task.sleep(nanoseconds: 150_000_000)
+                host.layoutSubtreeIfNeeded()
+                bitmap = try SessionRenderFixture.bitmap(for: host)
+                let shown = try recognizedText(in: bitmap, region: CGRect(x: detailsEnd, y: 0.15, width: 1 - detailsEnd, height: 0.74))
+                if shown.contains("The session is ready to read.") { break }
+            }
+            // One more frame so the details pane finishes drawing too.
             try await Task.sleep(nanoseconds: 150_000_000)
             host.layoutSubtreeIfNeeded()
-            let bitmap = try SessionRenderFixture.bitmap(for: host)
+            bitmap = try SessionRenderFixture.bitmap(for: host)
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.recognitionLanguages = ["en-US"]
@@ -182,7 +205,6 @@ final class SessionReaderLayoutTests: XCTestCase {
             // only the row's vertical position is used.
             let messages = try XCTUnwrap(words.first { $0.0 == "Messages" || $0.0.hasPrefix("Messages ") })
             let upload = try XCTUnwrap(words.first { $0.0 == "Upload" })
-            let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
             XCTAssertLessThan(sharing.1.maxX, detailsEnd, "Sharing belongs in the left details pane")
             // Recognize the button separately when Vision joins neighboring columns.
             let button = VNRecognizeTextRequest()
