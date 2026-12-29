@@ -160,6 +160,33 @@ jobs are named `Linux core (arch)`. Their
 gate summaries identify which architectures were checked and which are
 deferred; producer failure or an unexpected skip fails both gates.
 
+Linux has explicit `linux-core-x64` and `linux-core-arm64` jobs. Each
+architecture's `linux-tests-<arch>` and `linux-package-<arch>` depend only on
+its own core producer and change detection. They can start after that producer
+finishes validation and artifact upload, without waiting for the other
+architecture. There is no artifact polling or cross-run lookup. A failed or
+cancelled producer blocks its own consumers; the other architecture can finish,
+but the overall Linux gates still fail. Available runner capacity determines
+when a ready job actually starts.
+
+The original `linux-core`, `linux-tests` and `linux-package` job IDs now check
+the architecture results for their respective lanes. A selected architecture
+must succeed and a deferred architecture must be skipped. These checks run only
+when their lane is selected, preserving skipped-lane results for the existing
+completion gates and snapshot evidence schema. Native job names, required
+check names and release evidence step names are unchanged. Singleton native
+matrices derive from the same selected rows recorded in snapshot evidence;
+YAML aliases share each lane's steps and environment between architectures.
+
+Harness-only tests still run after an intentionally skipped core, without
+downloading it. `skip-packages`, `core-only`, `uncached-linux-core`, Intel-only
+calls and snapshot reuse retain their lane selection. Release caller core
+reuse still validates the matching artifact before that architecture's
+consumers run; artifact names, revision/target/version/checksum checks and
+release-only analytics gates are unchanged. Release packaging and publication
+retain their existing prerequisites. Run `python3 scripts/test_linux_ci.py`
+for local topology, gate and artifact-contract regression tests.
+
 Changelog/prose-only diffs skip all tests and builds; only change detection and
 lightweight compatibility status jobs run. CI uses [job conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)
 to skip build/test jobs rather than the entire workflow, while retaining the

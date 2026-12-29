@@ -165,7 +165,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_workflow_prepares_and_always_restores_around_existing_native_suite(self):
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/desktop-ci.yml").read_text()
-        windows = workflow.split("  windows-tests:", 1)[1].split("  linux-package:", 1)[0]
+        windows = workflow.split("  windows-tests:", 1)[1].split("  linux-package-x64:", 1)[0]
         prepare = windows.index("name: Prepare the Windows GUI test display")
         suite = windows.index("name: Test the app's window")
         restore = windows.index("name: Restore the Windows GUI test display")
