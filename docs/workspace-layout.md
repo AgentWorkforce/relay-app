@@ -598,11 +598,23 @@ receiving session to continue within the harness's permissions. A peer message
 does not grant new approval or authorize permission/configuration changes. This wording
 is shared by hidden Codex messages and terminal `read` on all platforms;
 Claude's native peer-message restrictions remain in force.
-Claude Code cloud sessions on claude.ai are listed and uploaded the same way
+The **Claude Chat inboxes…** control under *Claude Code → Sharing* lets the
+person link one owned hosted Claude inbox to one shared, live cloud chat on
+this computer. Ask Claude to *Go on Agent Relay*, then choose its inbox name
+and the destination chat. The current signed-in Claude organization is checked
+before linking and again before delivery. The control is person-only, and an
+organization-wide incoming-message hold makes this route unavailable. Sharing
+and direct-delivery opt-ins remain required; unlink stays available when they
+are off. A site without the private routing API reports the feature unavailable.
+The association grants delivery only, preserving native sender and approval
+authority. Durable server receipts fence competing Desktops and uncertain
+sends across restarts and unlink/relink.
+
+Claude cloud sessions on claude.ai are listed and uploaded the same way
 (and, when active in the last seven days, listed as `claude-cloud` agents
 hosted by `claude-web`, delivered with `claude --print --cloud` and answering
 through the hosted MCP; see `integrations/claude-code-web`)
-once the person turns on **Claude Code cloud sessions** in *Claude Code
+once the person turns on **Claude cloud sessions** in *Claude Code
 folders* (`claude_cloud_sessions`, off by default; an agent may turn it off
 but not on), through relayhistory's `claude-web` connector, with the
 claude.ai login of Claude Code in `~/.claude`: `~/.claude/.credentials.json`
@@ -644,6 +656,22 @@ while the disk has less than 2 GB free or once they have grown the database
 by 2 GB; `remote-diagnostic.json` says so under `pacing`, with how many
 sessions are still waiting. The state is `history.remote-pacing` beside the
 database.
+On macOS and Windows, that same opt-in also includes native Claude Desktop
+Chat sessions. The source reads only the Claude-origin conversation cache,
+without locking or changing it; provider credentials still come from Claude
+Code. Chats must belong to the organization authenticated by that sign-in.
+Cached conversation-to-native-session mappings are validated by the provider
+API before publication. Open a chat in Claude Desktop to make its mapping
+available. The cache supplies discovery metadata and timestamps; history comes
+from verified native provider session events. History before that native
+session, branches and attachment bodies are never reconstructed, and partial
+history windows report incomplete evidence. Recent reachable chats may join
+automatically without a local working directory. Windows can use Claude
+Desktop's verified bundled Claude Code runtime for sign-in and cloud delivery
+when no separate CLI is installed; Authenticode must validate Anthropic's
+publisher before it runs. Linux continues to support Code cloud sessions;
+Claude has no native Linux Desktop cache adapter.
+
 Account settings retain identity and sign-out. Under **Workspace**, when Cloud
 reports the workspace's Agent Relay plan, a plan row names it (**Intro plan**)
 with its caps against what the workspace uses as far as the core has counted
@@ -2544,7 +2572,7 @@ unsupported provider. The top bar shows Providers without a subtitle. Settings
 follow as aligned rows: **Local sessions › Open with**, and for Claude Code a
 **Sharing** group whose **Claude Code folders** row summarizes how many folders
 are shared and expands to the folder switches with their upload explanation,
-beside **Claude Code cloud sessions** and its consent detail. **Connection
+beside **Claude cloud sessions** and its consent detail. **Connection
 details** (diagnostics and the manual Check again action for local
 integrations) and **Opening requirements** (CLI requirements, **Check installed
 apps** and setup links) close the page collapsed; disclosures stay open or

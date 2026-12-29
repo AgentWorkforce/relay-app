@@ -209,7 +209,7 @@ mod tests {
         );
         assert_eq!(
             account_usage_line(&account(AccountUsageState::NeedsKeychainAccess), NOW),
-            "Turn on Claude Code cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain"
+            "Turn on Claude cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain"
         );
         assert_eq!(
             account_usage_line(&account(AccountUsageState::Unavailable), NOW),
