@@ -25,11 +25,21 @@ repository variable.
 
 Direct Desktop CI runs can override these defaults for trusted checks.
 Change detection, compatibility gates and snapshot evidence run on GitHub-hosted
-Ubuntu so they can start while build workers are busy. Shell scripts and Probe use
-`CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK packages and tests use
-`CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04). The standalone Linux core
-matrix uses `CI_LINUX_RUNNER` (default `ubuntu-latest`) for x64 and
-`CI_LINUX_ARM64_RUNNER` (default `ubuntu-24.04-arm`) for ARM64. For macOS arm64,
+Ubuntu so they can start while build workers are busy. Shell scripts run on
+GitHub-hosted Ubuntu. Probe uses `CI_LINUX_CHECKS_RUNNER`. Linux x64 GTK
+packages and tests use `CI_LINUX_CHECKS_2204_RUNNER` (Ubuntu 22.04).
+
+For the runner label configured in `CI_LINUX_POOL`, the trusted host's `relay-ci-linux-idle.timer` publishes
+`CI_LINUX_IDLE` every 45 seconds as `unix_seconds:idle_slots` (0–3 online,
+idle runners). Keep runner administration credentials on the host.
+At selection time, a missing or stale (120 seconds) reading, incomplete
+queue data or a competing assignment sends selected checks to GitHub-hosted
+Ubuntu. GTK jobs share one label and need enough slots for the whole group.
+They take priority, then core and Probe. Overflow uses `ubuntu-22.04` for
+GTK and `ubuntu-latest` otherwise. This is a scheduling hint. Jobs already
+queued cannot move. ARM64 and release calls retain their own runners.
+
+For macOS arm64,
 `CI_MACOS_CHECKS_HEAVY_RUNNER` selects unsigned packages and Swift tests,
 and `CI_MACOS_CHECKS_SECONDARY_RUNNER` selects core tests.
 `CI_MACOS_CHECKS_X64_RUNNER` selects a pool for all three x64 jobs on
