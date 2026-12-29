@@ -183,6 +183,7 @@ test('the real retry effect reruns only first-attempt allowlisted failures', () 
 test('tick and inventory use candidate Source identity from real worker API data', () => {
   const producer = { id: 20, repository: { full_name: REPO }, head_repository: { full_name: REPO }, path: '.github/workflows/desktop-release.yml', event: 'workflow_run', head_sha: 'd'.repeat(40), status: 'completed', conclusion: 'success' };
   const fx = effectsFixture({ responses: {
+    [endpoint('contents/agent/candidate-exclusions.json?ref=main')]: ['52558054797'],
     [endpoint('actions/workflows/desktop-release.yml/runs?per_page=100')]: { workflow_runs: [producer] },
     [endpoint('actions/runs/20')]: producer,
     [endpoint('actions/runs/20/jobs?filter=latest&per_page=100&page=1')]: { jobs: [{ id: 90, name: 'Resolve version', conclusion: 'success' }] },
@@ -199,5 +200,43 @@ test('tick and inventory use candidate Source identity from real worker API data
     const otherChannel = fx.call('inventory', { input: { ...input, operation: 'inventory', channel: 'beta' } });
     assert.deepEqual(JSON.parse(otherChannel.stdout), []);
     assert.ok(!fx.state().calls.some(c => c.body));
+  } finally { fx.close(); }
+});
+
+const policyPath = endpoint('contents/agent/candidate-exclusions.json?ref=main');
+test('unknown policy endpoint, malformed lists and explicit exclusions stop before reservation or dispatch', () => {
+  for (const list of [undefined, [456], ['456'], ['123', '123']]) {
+    const fx = effectsFixture({ responses: list ? { [policyPath]: list } : {} });
+    try {
+      const payload = { input: { ...input, operation: 'publish', candidateRunId: plan.candidateRunId }, plan, phase: 'promote' };
+      for (const action of ['resolve', 'check-candidate', 'dispatch']) {
+        const result = fx.call(action, payload);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, list?.[0] === '456' ? /excluded from promotion/ : /invalid candidate exclusions/);
+      }
+      assert.deepEqual(fx.state().calls.map(c => c.path), Array(3).fill(policyPath));
+    } finally { fx.close(); }
+  }
+});
+
+test('automatic stable selection checks the replacement source against the latest stable tag', () => {
+  const producer = { id: 20, repository: { full_name: REPO }, head_repository: { full_name: REPO }, path: '.github/workflows/desktop-release.yml', event: 'workflow_run', status: 'completed', conclusion: 'success' };
+  const fx = effectsFixture({ responses: {
+    [policyPath]: ['52558054797'],
+    [endpoint('actions/workflows/desktop-release.yml/runs?per_page=100')]: { workflow_runs: [{ ...producer, id: 52558054797 }, producer] },
+    [endpoint('actions/runs/20')]: producer,
+    [endpoint('actions/runs/20/jobs?filter=latest&per_page=100&page=1')]: { jobs: [{ id: 90, name: 'Resolve version', conclusion: 'success' }] },
+    [endpoint('actions/jobs/90/logs')]: `Releasing v${plan.version}\nSource ${plan.sourceSha}\nCI run 123\n`,
+    [endpoint('git/matching-refs/tags/released-v?per_page=100&page=1')]: [{ ref: 'refs/tags/released-v2026.11.4' }],
+    [endpoint(`compare/released-v2026.11.4...${plan.sourceSha}?per_page=100&page=1`)]: {
+      status: 'ahead', total_commits: 1, commits: [{ sha: plan.sourceSha, commit: { message: 'Change\n\nBeta-only: hidden' } }],
+    },
+  } });
+  try {
+    const readiness = { sourceTree: plan.sourceTree, reviewRunId: 'review-1', reviewReported: true, openBlockers: 0, blockerFixesReviewed: true, localCiPassed: true };
+    const result = fx.call('resolve', { input: { ...input, operation: 'publish', readiness } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /refusing stable.*released-v2026.11.4.*hidden/);
+    assert.ok(!fx.state().calls.some(c => c.body || c.path.includes('52558054797')));
   } finally { fx.close(); }
 });

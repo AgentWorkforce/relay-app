@@ -56,6 +56,11 @@ run_source() {  # the commit a run tested and built: "Source <sha>"
   resolve_log "$1" | grep -oE 'Source [0-9a-f]{40}' | head -1 | cut -c8-
 }
 
+# Read reviewed data from freshly fetched main, never the candidate or working tree.
+excluded=$(git show origin/main:agent/candidate-exclusions.json | jq -ces '
+  if length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length)) then .[0]
+  else error("invalid candidate exclusions") end')
+
 # 1a. Adopt automatic stable candidates: workflow_run-triggered Desktop Release runs the tick did not dispatch.
 tmp=$(mktemp)
 # A run that skipped (cancelled CI, or no Unreleased bullet) is no candidate: don't adopt it.
@@ -118,6 +123,12 @@ if tags=$(gh api "repos/AgentWorkforce/relay-desktop-releases/releases?per_page=
 else
   echo "warning: could not list the releases repository's tags; version-taken check skipped" >&2
 fi
+# Keep version-taken marks and in-flight receipts intact.
+jq --argjson excluded "$excluded" '
+  map(if (.status == "pending" or .status == "ready")
+         and ((.run_id | tostring) as $id | $excluded | index($id) != null)
+      then .status = "stale:excluded" else . end)' "$state" > "$tmp"
+mv "$tmp" "$state"
 [ "${1:-}" = --refresh ] && exit 0
 
 # 2. One release run at a time.

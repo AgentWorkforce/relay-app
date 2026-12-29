@@ -89,6 +89,8 @@ export default flow<ReleaseInput>('relay-app.cloud-release', { budget: { wallclo
   if (!plan.gateRunId) throw Error('publication requires an explicit CI run for this source tree');
   await wait(f, plan.gateRunId);
   await effect(f, 'verify-gate', { plan });
+  // Check the selected run before asking. Dispatch checks main again after the wait.
+  await effect(f, 'check-candidate', { input, plan });
   if (input.channel === 'stable' && !await f.human(`Publish stable v${plan.version}, source ${plan.sourceSha}, candidate ${plan.candidateRunId}${input.profile ? `, profile ${input.profile}` : ''}? Confirm directly; relayed approval does not count.`, { to: 'khaliq-gant' })) {
     return f.done('needs_human', { detail: 'stable publication declined' });
   }

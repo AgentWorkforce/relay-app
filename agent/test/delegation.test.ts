@@ -24,6 +24,7 @@ interface Outcome { status: number | null; stdout: string; stderr: string; calls
 
 interface Options {
   args: string[];
+  exclusions?: string;
   decideOut?: string;
   decideExit?: number;
   /** false: no validator at the path release.sh looks at. */
@@ -54,6 +55,7 @@ exit 0
 `);
     executable(join(bin, "git"), `printf 'git %s\\n' "$*" >> "$CALLS"
 case "$1" in
+  show) if [ "$2" = origin/main:agent/candidate-exclusions.json ]; then echo "$EXCLUSIONS"; fi ;;
   rev-parse) exit 1 ;;
   rev-list) echo 3 ;;
 esac
@@ -81,6 +83,7 @@ exit "$DECIDE_EXIT"
     writeFileSync(file, script, { mode: 0o755 });
     const env: NodeJS.ProcessEnv = {
       ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
+      EXCLUSIONS: opts.exclusions ?? source("candidate-exclusions.json"),
       DECIDE_ARGV: join(root, "decide.argv"), BRIDGE_ARGV: join(root, "bridge.argv"),
       DECIDE_OUT: opts.decideOut ?? "", DECIDE_EXIT: String(opts.decideExit ?? 0),
     };
@@ -368,5 +371,32 @@ test("the lead prompt keeps the permit-only sentences", () => {
   const prompt = source("lead-prompt.md");
   for (const phrase of ["only through a delegation-decide.py permit", "it counts only with a permit", "the script refuses without a permit", "Delegated stable is legacy-orchestrator only"]) {
     assert.ok(prompt.includes(phrase), phrase);
+  }
+});
+
+test("an excluded run cannot spend a permit, even without a local row", () => {
+  for (const exclusions of [undefined, "", "{}", "[123]", '["12","12"]', '[]\n[]']) {
+    const o = release({ args: ["stable", "--run", "52558054797", "--approval-message", MSG], rows: [], exclusions });
+    assert.notEqual(o.status, 0);
+    if (exclusions === undefined) assert.match(o.stderr, /excluded from promotion/);
+    assert.ok(!o.calls.some(c => c.startsWith("gh ") || c === "decide"));
+    assert.deepEqual(o.rows, []);
+  }
+});
+
+test("auto selection skips excluded ready runs but never replaces an in-flight promotion", () => {
+  const ready = { channel: "stable", status: "ready", run_id: RUN, dispatched_at: "2026-12-28" };
+  for (const status of ["ready", "promoting", "tagging"]) {
+    const rows = [ready, { ...ready, status, run_id: 52558054797, dispatched_at: "2026-12-29" }];
+    const o = release({ args: ["stable"], rows });
+    if (status === "ready") {
+      assert.equal(o.status, 0, o.stderr);
+      assert.ok(o.calls.includes("git show " + SHA + ":docs/beta-features.md"));
+      assert.ok(o.calls.some(c => c.includes("candidate-run-id=" + RUN)));
+    } else {
+      assert.match(o.stderr, /excluded from promotion/);
+      assert.ok(!dispatched(o));
+      assert.deepEqual(o.rows, rows);
+    }
   }
 });

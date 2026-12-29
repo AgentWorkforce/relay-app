@@ -218,6 +218,16 @@ const api = (path, body) => {
   const out = command('gh', ['api', `repos/${REPO}/${path}`, ...(body === undefined ? [] : ['--method', 'POST', '--input', '-'])], body === undefined ? undefined : JSON.stringify(body));
   return out ? JSON.parse(out) : {};
 };
+// Resolve against reviewed main even when resuming an older flow after a human wait.
+function candidateExclusions() {
+  const data = JSON.parse(command('gh', ['api', `repos/${REPO}/contents/agent/candidate-exclusions.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
+  if (!Array.isArray(data) || !data.every(value => typeof value === 'string' && id.test(value)) || new Set(data).size !== data.length) throw Error('invalid candidate exclusions');
+  return new Set(data);
+}
+function checkCandidate(value, excluded) {
+  if (!['number', 'string'].includes(typeof value) || !id.test(String(value)) || !Number.isSafeInteger(Number(value))) throw Error('invalid candidate run id');
+  if (excluded.has(String(value))) throw Error(`candidate run ${value} is excluded from promotion`);
+}
 const run = runId => api(`actions/runs/${runId}`);
 const jobs = runId => {
   const all = []; let page = 1;
@@ -245,23 +255,32 @@ export function dispatchInputs(phase, input, plan) {
 export function perform(action, payload) {
   const { input, plan = {}, phase, runId } = payload;
   if (input) validate(input);
+  if (action === 'check-candidate' || (action === 'dispatch' && phase === 'promote')) {
+    checkCandidate(plan.candidateRunId, candidateExclusions());
+    if (action === 'check-candidate') return { eligible: true };
+  }
   if (action === 'inventory') {
+    const excluded = candidateExclusions();
     const rows = [];
     for (const producer of list('desktop-release.yml')) {
+      if (excluded.has(String(producer.id))) continue;
       try { const row = identity(producer.id); if (row.channel === input.channel && row.profile === (input.profile ?? '')) rows.push(row); } catch { /* incomplete identity is not a candidate */ }
     }
     return rows;
   }
   if (action === 'resolve') {
     if (input.operation === 'publish') {
+      const excluded = candidateExclusions();
       let candidateRunId = input.candidateRunId;
       if (!candidateRunId) {
-        for (const producer of list('desktop-release.yml').filter(r => r.conclusion === 'success')) {
+        for (const producer of list('desktop-release.yml').filter(r => r.conclusion === 'success' && !excluded.has(String(r.id)))) {
           try { const row = identity(producer.id); if (row.channel === input.channel && row.profile === (input.profile ?? '')) { candidateRunId = row.candidateRunId; break; } } catch { /* skipped producer or unreadable logs is never a candidate */ }
         }
       }
       if (!candidateRunId) throw Error('no ready candidate; prepare one first');
+      checkCandidate(candidateRunId, excluded);
       const row = identity(candidateRunId);
+      if (String(row.candidateRunId) !== String(candidateRunId)) throw Error('candidate run mismatch');
       if (row.status !== 'completed' || row.conclusion !== 'success') throw Error('candidate is not ready; wait for its existing Cloud/Actions run');
       if (row.channel !== input.channel || row.profile !== (input.profile ?? '')) throw Error('candidate channel/profile mismatch');
       const sourceTree = commit(row.sourceSha).commit.tree.sha;
@@ -273,8 +292,10 @@ export function perform(action, payload) {
     if (!sha.test(source.sha)) throw Error('source did not resolve to a commit');
     const plan = { sourceSha: source.sha, sourceTree: source.commit.tree.sha, ref: input.ref ?? 'main', gateRunId: input.gateRunId };
     if (input.operation === 'tick') {
+      const excluded = candidateExclusions();
       // Inventory is reconstructed from immutable producers, not host JSON.
       for (const producer of list('desktop-release.yml')) {
+        if (excluded.has(String(producer.id))) continue;
         if (producer.status === 'completed' && producer.conclusion !== 'success') continue;
         try { const row = identity(producer.id); if (row.channel === input.channel && row.profile === (input.profile ?? '')) {
           if (row.sourceSha === source.sha) return { ...plan, ...row, current: true };

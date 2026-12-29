@@ -204,7 +204,13 @@ if [ -n "$approval" ]; then
   [ -z "$profile" ] || [[ "$profile" =~ ^[a-z0-9]+$ ]] || { echo "--approval-message needs a profile id of lowercase letters and digits, not $profile; $USAGE" >&2; exit 2; }
 fi
 
+# Read reviewed data from freshly fetched main, never the candidate or working tree.
+excluded=$(git show origin/main:agent/candidate-exclusions.json | jq -ces '
+  if length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length)) then .[0]
+  else error("invalid candidate exclusions") end')
+explicit=yes
 if [ -z "$run_id" ]; then
+  explicit=no
   /opt/agent-host/tick.sh --refresh >/dev/null 2>&1 || true   # refresh candidate statuses (never dispatches)
   # A promote this command was killed while watching is resumed first;
   # otherwise the newest ready candidate by dispatch time (the tick adopts
@@ -212,9 +218,15 @@ if [ -z "$run_id" ]; then
   # of the requested profile count (a row without .profile is the default).
   run_id=$(jq -r --arg ch "$channel" --arg pr "$profile" '[.[] | select(.channel == $ch and ((.profile // "") == $pr) and (.status == "promoting" or .status == "tagging"))] | sort_by(.promote_since) | last | .run_id // empty' "$state")
   [ -z "$run_id" ] || echo "resuming the promote of run $run_id${profile:+ (profile $profile)}"
-  [ -n "$run_id" ] || run_id=$(jq -r --arg ch "$channel" --arg pr "$profile" '[.[] | select(.channel == $ch and ((.profile // "") == $pr) and .status == "ready")] | sort_by(.dispatched_at) | last | .run_id // empty' "$state")
+  [ -n "$run_id" ] || run_id=$(jq -r --argjson excluded "$excluded" --arg ch "$channel" --arg pr "$profile" '[.[] | select((.run_id | tostring) as $id | $excluded | index($id) == null) | select(.channel == $ch and ((.profile // "") == $pr) and .status == "ready")] | sort_by(.dispatched_at) | last | .run_id // empty' "$state")
   [ -n "$run_id" ] || { echo "no ready $channel candidate${profile:+ for profile $profile} yet (see ~/state/candidates.json); the tick builds one when main changes" >&2; exit 1; }
-else
+fi
+# An excluded in-flight run requires reconciliation. Never silently replace it.
+[[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "invalid candidate run id" >&2; exit 2; }
+jq -e --arg id "$run_id" 'index($id) == null' <<<"$excluded" >/dev/null || {
+  echo "candidate run $run_id is excluded from promotion" >&2; exit 1;
+}
+if [ "$explicit" = yes ]; then
   # --run: the row's own profile is used when none was given; a row with no recorded
   # profile accepts --profile only while ready or pending; a different
   # non-empty one is refused.

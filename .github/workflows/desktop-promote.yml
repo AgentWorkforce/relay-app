@@ -73,6 +73,16 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Reject excluded candidate runs
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          jq -es --arg id "$CANDIDATE_RUN_ID" '
+            length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length))
+            and (.[0] | index($id) == null)' agent/candidate-exclusions.json >/dev/null || {
+            echo "::error::Excluded candidate or invalid candidate exclusions"; exit 1;
+          }
+
       - name: Resolve the site profile
         uses: ./.github/actions/site-profile
         with:
@@ -484,6 +494,16 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+
+      - name: Reject excluded candidate runs
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          jq -es --arg id "$CANDIDATE_RUN_ID" '
+            length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length))
+            and (.[0] | index($id) == null)' agent/candidate-exclusions.json >/dev/null || {
+            echo "::error::Excluded candidate or invalid candidate exclusions"; exit 1;
+          }
 
       - name: Check the bridge repository
         id: releases-app
