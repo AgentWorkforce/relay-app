@@ -246,7 +246,7 @@ debug and release cache took longer than compiling them on a fresh guest.
 The Swift build cache stays enabled.
 
 Linux GTK window tests run on separate Xvfb displays and D-Bus sessions,
-with three groups on x64 and two on ARM64. Set `RELAY_GTK_PARALLEL=1` to
+with two groups on both x64 and ARM64. Set `RELAY_GTK_PARALLEL=1` to
 reproduce this locally without an outer `xvfb-run`. Linux test jobs omit
 debug symbols in dev and test builds and retain debug assertions.
 

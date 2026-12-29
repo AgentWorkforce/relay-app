@@ -6413,18 +6413,11 @@ fn closed_popover_retains_parent_only_until_idle(_: &tokio::runtime::Runtime) {
 fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
     #[cfg(target_os = "linux")]
     {
-        let slow = "sessions_paginate_on_scroll_without_controls";
-        let names = ["a", slow, "b", "c", "d"];
         assert_eq!(
-            shards::partition(&names, false),
-            [vec!["a", "c"], vec!["d"], vec!["b"], vec![slow]]
+            shards::partition(&["a", "b", "c", "d", "e"]),
+            [vec!["a", "c", "e"], vec!["b", "d"]]
         );
-        assert_eq!(
-            shards::partition(&names, true),
-            [vec!["a", "b", "d"], vec!["c"], vec![slow]]
-        );
-        assert_eq!(shards::partition(&[slow], false), [vec![slow]]);
-        assert_eq!(shards::partition(&["a"], true), [vec!["a"]]);
+        assert_eq!(shards::partition(&["a"]), [vec!["a"]]);
     }
     let parse = |line: &str| Arguments::parse(line.split_whitespace().map(String::from));
     let threads = parse("--test-threads 1 --nocapture sign_in");
@@ -7058,7 +7051,7 @@ fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
         "duplicate GTK test names cannot be split by --exact"
     );
     let mut children = Vec::new();
-    let groups = shards::partition(&names, cfg!(target_arch = "aarch64"));
+    let groups = shards::partition(&names);
     for (shard, cases) in groups.into_iter().enumerate() {
         let display = (99 + shard * 100).to_string();
         let child = std::process::Command::new("xvfb-run")
