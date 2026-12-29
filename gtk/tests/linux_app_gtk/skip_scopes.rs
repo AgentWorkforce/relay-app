@@ -62,9 +62,19 @@ fn time_scope_carries_visible_metadata_without_reading_more_history(
         }) && case.app.skip_enabled()
     });
     case.settle();
+    // Opening Sessions and the debounced search each refresh the legacy list.
+    // Finish both before measuring whether the Time picker causes another read.
+    let list_idle = |case: &Case| {
+        case.app
+            .with_state(|state| !state.refreshing_sessions && !state.stale_sessions)
+    };
     case.app.go(Page::Sessions);
+    case.pump(list_idle);
+    let before_search = case.called("uploader.sessions.list").len();
     case.app.set_session_search("title:Fix");
-    case.settle();
+    case.pump(|case| {
+        case.called("uploader.sessions.list").len() > before_search && list_idle(case)
+    });
     case.app.go(Page::Home);
     let reads = case.called("uploader.sessions.list").len();
     let popover = picker(&case);

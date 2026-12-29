@@ -70,6 +70,9 @@ mod tools;
 mod work_group_topics;
 #[path = "linux_app_gtk/owner_inbox.rs"]
 mod owner_inbox;
+#[cfg(target_os = "linux")]
+#[path = "linux_app_gtk/shards.rs"]
+mod shards;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
 #[path = "linux_app_gtk/session_details.rs"]
@@ -6408,6 +6411,14 @@ fn closed_popover_retains_parent_only_until_idle(_: &tokio::runtime::Runtime) {
 }
 
 fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(
+            shards::partition(&["a", "b", "c", "d", "e"]),
+            [vec!["a", "c", "e"], vec!["b", "d"]]
+        );
+        assert_eq!(shards::partition(&["a"]), [vec!["a"]]);
+    }
     let parse = |line: &str| Arguments::parse(line.split_whitespace().map(String::from));
     let threads = parse("--test-threads 1 --nocapture sign_in");
     assert_eq!(threads.filters, ["sign_in"]);
@@ -7027,6 +7038,47 @@ const TESTS: &[(&str, Test)] = &[
     ),
 ];
 
+// GTK must stay on the main thread. Run selected cases in separate
+// processes with independent X servers, retaining the harness's normal filters.
+#[cfg(target_os = "linux")]
+fn parallel_windows(selected: &[&(&str, Test)]) -> ExitCode {
+    let binary = std::env::current_exe().expect("resolve the GTK test executable");
+    let names: Vec<_> = selected.iter().map(|(name, _)| *name).collect();
+    assert!(!names.is_empty(), "no GTK tests selected");
+    assert_eq!(
+        names.iter().collect::<std::collections::HashSet<_>>().len(),
+        names.len(),
+        "duplicate GTK test names cannot be split by --exact"
+    );
+    let mut children = Vec::new();
+    let groups = shards::partition(&names);
+    for (shard, cases) in groups.into_iter().enumerate() {
+        let display = (99 + shard * 100).to_string();
+        let child = std::process::Command::new("xvfb-run")
+            .args(["-a", "-n", display.as_str()])
+            // A headless runner may have no session bus. Without one GTK
+            // repeatedly tries to launch a bus during widget updates.
+            .args(["dbus-run-session", "--"])
+            .arg(&binary)
+            .arg("--exact")
+            .args(cases)
+            .env_remove("RELAY_GTK_PARALLEL")
+            .spawn();
+        children.push(child);
+    }
+    // Always reap all processes, even if one failed to start or test.
+    let mut result = ExitCode::SUCCESS;
+    for (index, child) in children.into_iter().enumerate() {
+        match child.and_then(|mut child| child.wait()) {
+            Ok(status) if status.success() => continue,
+            Ok(status) => eprintln!("GTK shard {index} exited with {status}"),
+            Err(error) => eprintln!("GTK shard {index} failed: {error}"),
+        }
+        result = ExitCode::FAILURE;
+    }
+    result
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::parse(std::env::args().skip(1));
     #[cfg(unix)]
@@ -7052,6 +7104,10 @@ fn main() -> ExitCode {
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))
         .collect();
+    #[cfg(target_os = "linux")]
+    if std::env::var("RELAY_GTK_PARALLEL").as_deref() == Ok("1") {
+        return parallel_windows(&selected);
+    }
     // GTK's Win32 IME context leaves its window-message filter behind when
     // it is freed ("gtk_im_context_ime_message_filter: assertion failed"),
     // and after a few dozen cases a message reaches it and the harness dies
