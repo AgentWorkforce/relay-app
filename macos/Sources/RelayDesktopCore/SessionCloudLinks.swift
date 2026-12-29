@@ -1,6 +1,6 @@
 import Foundation
 
-public enum SessionNavigation {
+public enum SessionCloudLinks {
     /// The Cloud detail URL for an uploaded session. Session identifiers are
     /// encoded as one path component because providers may use `/` in an id.
     /// The session's history `source` and the Cloud `workspaceID` it was

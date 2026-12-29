@@ -138,7 +138,13 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # #2579: coverage documentation only; no additional live proof inferred.
 # #2554: source-backed Chat admission/delivery uses Desktop plugin authority.
 # #2562: Windows long-path journals remain the core's durable input path.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "6c500d5f3b5f1407c476ad84a647087d1840c73a", default-features = false }
+# 759b16d adds three commits to that range: #2585, a changelog commit and #2406.
+# #2406 moves the core to reqwest 0.13, tokio-tungstenite 0.30 and relaycast 13,
+# and builds every TLS configuration on aws-lc-rs, which offers the
+# post-quantum X25519MLKEM768 key exchange first.
+# #2585 adds a session's work status, `sessions.navigation` and the `external`
+# session kind to the contract; Desktop does not display or act on them yet.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "759b16dceb207463be5ad677f5cb04e20fc1229d", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
@@ -169,7 +175,7 @@ ksni = { version = "0.3", optional = true }
 # Signs the cloud feed test envelopes (updates/cloud/tests.rs); the verifier
 # itself is desktop-core's (desktop-core/src/feed).
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
 
 # The Windows app's platform modules (src: service, install,

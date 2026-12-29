@@ -22,6 +22,7 @@ fn row(id: &str, live: bool) -> LocalSessionRow {
             holder: None,
             updated_at_ms: Some(NOW - 5 * 60_000),
             host: None,
+            work_status: None,
             registration: None,
             delivery_wait: None,
             suggested_name: format!("claude-{id}"),
