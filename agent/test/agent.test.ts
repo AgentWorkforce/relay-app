@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
@@ -136,6 +137,17 @@ test("disk cleanup: an hourly timer runs the hashed disk-cleanup.sh as the agent
 // Workflow text with CRLF line endings normalised, so the anchored patterns
 // below hold on any checkout.
 const workflow = (name: string) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+test("the installed lead supervisor and deploy checkout match the reviewed handoff kit", () => {
+  // Update both pins together when changing the kit. Check the installed
+  // package because the deploy action comes from a separate Git checkout.
+  const entry = import.meta.resolve("@agentworkforce/layered-agent");
+  const supervisor = readFileSync(new URL("../kit/headless.py", entry));
+  assert.equal(createHash("sha256").update(supervisor).digest("hex"),
+    "2c7c45c9e548a8f05a63ff9149abbc5f65d7bd0cc7d8f0cfa4fa16da9a42a8e2");
+  assert.match(workflow("agent-deploy.yml"),
+    /repository: AgentWorkforce\/layered-agents\n +ref: 698dedb8e10d82552e47b6835138883f8e2ec8aa /);
+});
 
 test("an automatic deploy follows only a green Agent CI run on main for main's current head", () => {
   // The kit checks out github.sha; a stale CI completion must not deploy a
