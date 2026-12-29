@@ -3,6 +3,7 @@ use agent_relay_node::relay::store::SessionKind;
 /// A session kind as rows and details name it.
 pub fn kind_label(kind: SessionKind) -> &'static str {
     match kind {
+        SessionKind::External => "External session",
         SessionKind::Codex => "Codex",
         SessionKind::ClaudeTerminal => "Claude Code",
         SessionKind::ClaudeCloud => "Claude app",
@@ -93,6 +94,11 @@ mod kind_label_tests {
     #[test]
     fn kind_label_names_copilot() {
         assert_eq!(kind_label(SessionKind::Copilot), "Copilot");
+    }
+
+    #[test]
+    fn kind_label_names_external() {
+        assert_eq!(kind_label(SessionKind::External), "External session");
     }
 
     #[test]
