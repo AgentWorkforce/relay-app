@@ -15,6 +15,7 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
+- **macOS, Linux and Windows: Agent Relay's messaging connections offer a post-quantum key exchange.** The connections that carry messages and workspace calls now offer the hybrid X25519MLKEM768 key exchange first, and use the earlier one when the server does not support it. Session uploads and usage reports connect as before.
 
 ## v2026.12.27
 

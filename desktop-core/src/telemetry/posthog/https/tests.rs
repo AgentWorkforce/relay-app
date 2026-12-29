@@ -5,6 +5,12 @@ use std::net::{SocketAddr, TcpListener};
 use std::thread;
 use std::time::Duration;
 
+/// aws-lc-rs, named because the build also links ring's provider (through
+/// ureq), so rustls cannot pick a default by itself.
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 fn trusted() -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots
@@ -17,7 +23,9 @@ fn trusted() -> Arc<rustls::ClientConfig> {
 
 fn tls(roots: rustls::RootCertStore) -> Arc<rustls::ClientConfig> {
     Arc::new(
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
@@ -51,7 +59,9 @@ fn read_request(stream: &mut impl Read) -> Option<String> {
 
 fn server(response: String) -> (SocketAddr, thread::JoinHandle<bool>) {
     let config = Arc::new(
-        rustls::ServerConfig::builder()
+        rustls::ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![rustls::pki_types::CertificateDer::from(

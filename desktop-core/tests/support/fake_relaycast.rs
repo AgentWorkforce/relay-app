@@ -1545,7 +1545,7 @@ async fn socket(stream: TcpStream, target: String, shared: Arc<Mutex<Shared>>) {
         tokio::select! {
             command = command_rx.recv() => match command {
                 Some(SocketCommand::Send(frame)) => {
-                    if socket.send(Message::Text(frame.to_string())).await.is_err() {
+                    if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                         return;
                     }
                 }
@@ -1572,7 +1572,7 @@ async fn socket(stream: TcpStream, target: String, shared: Arc<Mutex<Shared>>) {
                         )
                     };
                     if let Some(reply) = reply {
-                        if socket.send(Message::Text(reply.to_string())).await.is_err() {
+                        if socket.send(Message::Text(reply.to_string().into())).await.is_err() {
                             return;
                         }
                     }
