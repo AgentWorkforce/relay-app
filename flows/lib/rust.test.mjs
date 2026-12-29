@@ -19,13 +19,22 @@ for (const [os, linux] of [["linux", true], ["macos", false]]) {
     const vouched = rustSteps(everyLane, linux, ".relayflow/ci").filter((step) => step.vouched);
     assert.ok(vouched.length > 0);
     for (const step of vouched) {
-      assert.ok(runs.includes(words(step.command).join(" ")), `${step.name}: \`${step.command}\` is not run by ${VOUCHING_JOB[os]}`);
+      // Local Cargo defaults to the host. CI must select the matrix target
+      // explicitly because an x64 lane can run on Apple silicon.
+      const expected = linux
+        ? step.command
+        : step.command.replace(/ --lib$/, " --target '${{ matrix.rust_target }}' --lib");
+      assert.ok(runs.includes(words(expected).join(" ")), `${step.name}: \`${expected}\` is not run by ${VOUCHING_JOB[os]}`);
     }
   });
 }
 
 test(`${VOUCHING_JOB.linux} runs on Linux and ${VOUCHING_JOB.macos} on macOS`, () => {
-  assert.match(workflow.jobs[VOUCHING_JOB.linux]["runs-on"], /ubuntu|LINUX/);
+  const { changes } = workflow.jobs;
+  assert.equal(workflow.jobs[VOUCHING_JOB.linux]["runs-on"], "${{ needs.changes.outputs.linux-checks-runner }}");
+  assert.equal(changes.outputs["linux-checks-runner"], "${{ steps.matrices.outputs.linux_checks }}");
+  const matrices = changes.steps.find((step) => step.id === "matrices");
+  assert.match(matrices.env.LINUX_CHECKS_RUNNER, /ubuntu|LINUX/);
   const matrix = JSON.stringify(workflow.jobs[VOUCHING_JOB.macos].strategy?.matrix ?? {});
   assert.match(matrix, /macos/i);
 });

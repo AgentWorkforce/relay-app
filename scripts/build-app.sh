@@ -527,6 +527,9 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Helpers" "$APP_BUNDL
 
 install -m 0755 "$BUILT_EXECUTABLE" "$APP_BUNDLE/Contents/MacOS/$EXECUTABLE_NAME"
 install -m 0755 "$PROBE_BINARY" "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME"
+# The x64 app is cross-compiled on Apple silicon: both binaries must be built
+# for --arch alone, never for the build host.
+bash "$SCRIPT_DIR/check-macos-arch.sh" "$ARCH" "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Helpers"
 install -m 0644 "$PROBE_CHECKSUM" "$APP_BUNDLE/Contents/Resources/$PROBE_NAME.sha256"
 # The project license and the bundled agent icons' license ship with the app.
 install -m 0644 "$REPO_ROOT/LICENSE" "$APP_BUNDLE/Contents/Resources/LICENSE"
