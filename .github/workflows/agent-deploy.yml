@@ -325,7 +325,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AgentWorkforce/layered-agents
-          ref: 34cef951c398cc2affe02ead5de81b78ef82d088 # layered-agents main 2026-12-29: layered-agent 0.1.72, tag v0.1.72
+          ref: 61dcb34e6524f8599f902d1b6a69211da7cf7f82 # layered-agents main 2026-12-29: layered-agent 0.1.73, tag v0.1.73
           token: ${{ steps.kit-token.outputs.token }}
           path: .layered-agents
           persist-credentials: false
