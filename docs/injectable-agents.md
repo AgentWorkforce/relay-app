@@ -1189,7 +1189,7 @@ ref; after local completion, the registered agent token sends a DM to the sender
 or a reply to the channel's original thread. Answers are capped at 4,000
 characters, with `[truncated]` appended. Raw webhook events are excluded unless
 already threaded. Claude app/cloud sessions have no local transcript and cannot
-auto-reply (with **Claude Code cloud sessions** on, their claude.ai transcript
+auto-reply (with **Claude cloud sessions** on, their claude.ai transcript
 is listed and uploaded, through the `claude-web` connector at most every five
 minutes, which is too late to answer from). Skipped, in-doubt and self-authored deliveries never create replies.
 

@@ -6,7 +6,7 @@
 //!
 //! - `devin-cloud` (Devin cloud sessions) through the helper's request
 //!   surface, exactly as the SDK's helper process does;
-//! - `claude-web` (Claude Code cloud sessions on claude.ai) through the same
+//! - `claude-web` (Claude cloud sessions on claude.ai) through the same
 //!   connector driven with an explicit home, so the login can come from the
 //!   macOS Keychain (see [`super::claude_cloud`]);
 //! - `cursor-cloud` (Cursor Cloud Agents, which write no local transcript)
@@ -16,12 +16,14 @@
 //! one or the local pass it rides, and a connector whose last listing failed
 //! is left alone until the next listing is due.
 pub(crate) mod claude_cloud;
-pub(crate) mod sign_in_reasons;
 mod claude_records;
 #[cfg(test)]
 mod cursor_tests;
 mod diagnostic;
+mod enumeration_report;
 mod enumeration_schedule;
+pub use enumeration_report::{ConnectorReport, Enumeration};
+pub(crate) mod sign_in_reasons;
 use enumeration_schedule::due_for;
 mod hydrate;
 mod pacing;
@@ -288,15 +290,24 @@ impl<'h, 'a> Pass<'h, 'a> {
         }
     }
 
+    fn claude_app_data(&self, connector: &str) -> Vec<PathBuf> {
+        if connector == CLAUDE_WEB_CONNECTOR {
+            crate::claude_desktop::conversation_cache_dirs(self.host.home)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// One connector's listing, as source observations.
     fn discover(&self, connector: &str) -> Result<Vec<SourceObservation>> {
         let home = self.connector_home(connector)?;
         direct(connector, || {
-            let provider = history_provider_sources::remote::provider(
+            let provider = history_provider_sources::remote::provider_with_claude_app_data(
                 home,
                 connector,
                 INSTANCE,
                 Some(10_000),
+                &self.claude_app_data(connector),
             )?;
             provider.check_available(home)?;
             // Enumeration takes the public engine context; this ephemeral
@@ -335,8 +346,13 @@ impl<'h, 'a> Pass<'h, 'a> {
                 observation.access_state == "available",
                 "SESSION_NOT_FOUND: observation unavailable"
             );
-            let provider =
-                history_provider_sources::remote::provider(home, connector, INSTANCE, None)?;
+            let provider = history_provider_sources::remote::provider_with_claude_app_data(
+                home,
+                connector,
+                INSTANCE,
+                None,
+                &self.claude_app_data(connector),
+            )?;
             provider.check_available(home)?;
             let evidence = adopt_cloud_session_id(
                 provider.acquire(home, &observation)?,
@@ -370,51 +386,6 @@ fn direct<T>(connector: &str, run: impl FnOnce() -> Result<T>) -> Result<T> {
             failure: pacing::classify(&format!("{error:#}")),
         })
     })
-}
-
-/// What one connector's listing did, as the remote diagnostic records it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ConnectorReport {
-    pub connector: String,
-    /// `listed`, `failed` or `unavailable`.
-    pub state: String,
-    #[serde(default)]
-    pub sessions: usize,
-    /// A plain reason for `failed` and `unavailable`; never provider detail.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// When this connector was checked, in Unix milliseconds.
-    #[serde(default)]
-    pub at_ms: i64,
-    /// Its most recent successful listing, retained across later failures.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_success_ms: Option<i64>,
-}
-
-/// What one enumeration pass did, per connector.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Enumeration {
-    pub connectors: Vec<ConnectorReport>,
-    /// The version that recorded it; none in records older than the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-}
-
-impl Enumeration {
-    pub fn rows(&self) -> usize {
-        self.connectors.iter().map(|c| c.sessions).sum()
-    }
-
-    pub fn failed(&self) -> usize {
-        self.connectors
-            .iter()
-            .filter(|c| c.state == "failed")
-            .count()
-    }
-
-    pub fn json(&self) -> Value {
-        serde_json::to_value(&self.connectors).unwrap_or(Value::Null)
-    }
 }
 
 /// The plain reason a connector failed. A Claude login that could not be
@@ -780,7 +751,7 @@ pub(crate) mod tests {
             // The upload consent check reads `$HOME`'s Claude choices.
             EnvGuard::set("HOME", home.path()),
         ];
-        // The person turned Claude Code cloud sessions on.
+        // The person turned Claude cloud sessions on.
         claude_dirs_here(home.path())
             .set_cloud_sessions(true)
             .unwrap();
@@ -825,7 +796,7 @@ pub(crate) mod tests {
             // The upload consent check reads `$HOME`'s Claude choices.
             EnvGuard::set("HOME", home.path()),
         ];
-        // Claude Code cloud sessions are on wherever a test gives Claude a
+        // Claude cloud sessions are on wherever a test gives Claude a
         // login.
         claude_dirs_here(home.path())
             .set_cloud_sessions(true)
@@ -1389,7 +1360,7 @@ pub(crate) mod tests {
         );
     }
 
-    // ---- claude-web: Claude Code cloud sessions on claude.ai ----
+    // ---- claude-web: Claude cloud sessions on claude.ai ----
 
     use super::claude_cloud::tests::{credentials, FakeKeychain};
     use std::sync::atomic::Ordering;
@@ -1877,10 +1848,7 @@ pub(crate) mod tests {
         fn present(&self) -> bool {
             true
         }
-        fn read(
-            &self,
-            _interactive: bool,
-        ) -> Result<Vec<u8>, crate::claude_keychain::ReadError> {
+        fn read(&self, _interactive: bool) -> Result<Vec<u8>, crate::claude_keychain::ReadError> {
             Ok(self.0.lock().unwrap().0.clone().into_bytes())
         }
         fn modified_ms(&self) -> Option<i64> {

@@ -426,10 +426,10 @@ pub const CLAUDE_FOLDERS_SHARE_HELP: &str =
     "Share this folder's sessions: put them on the relay and upload them";
 pub const CLAUDE_FOLDERS_NOT_SHARED: &str = "Not shared";
 /// The opt-in for claude.ai cloud sessions (`claude_cloud_sessions`).
-pub const CLAUDE_CLOUD_SESSIONS_TITLE: &str = "Claude Code cloud sessions";
+pub const CLAUDE_CLOUD_SESSIONS_TITLE: &str = "Claude cloud sessions";
 /// The Mac's line goes on to explain its Keychain prompt; Claude Code keeps
 /// its login in a file here, with no Keychain to ask.
-pub const CLAUDE_CLOUD_SESSIONS_DETAIL: &str = "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared.";
+pub const CLAUDE_CLOUD_SESSIONS_DETAIL: &str = "Also upload your Claude cloud sessions using the Claude Code sign-in in ~/.claude while that folder is shared. On macOS and Windows, this includes chats opened in Claude Desktop.";
 
 /// The button that opens Claude Code's own sign-in (`claude_cloud.sign_in`),
 /// offered while the core says it would resume cloud sessions here. Linux
@@ -882,10 +882,10 @@ mod tests {
             CLAUDE_FOLDERS_DETAIL,
             "Agent Relay finds Claude Code sessions and uploads their transcripts from each shared folder. A folder a running session uses through CLAUDE_CONFIG_DIR is added when it is seen. Turn a folder off to keep its sessions off the relay and out of uploads."
         );
-        assert_eq!(CLAUDE_CLOUD_SESSIONS_TITLE, "Claude Code cloud sessions");
+        assert_eq!(CLAUDE_CLOUD_SESSIONS_TITLE, "Claude cloud sessions");
         assert_eq!(
             CLAUDE_CLOUD_SESSIONS_DETAIL,
-            "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared."
+            "Also upload your Claude cloud sessions using the Claude Code sign-in in ~/.claude while that folder is shared. On macOS and Windows, this includes chats opened in Claude Desktop."
         );
         assert_eq!(
             claude_folder_origin_label("sibling"),
@@ -901,7 +901,7 @@ mod tests {
     fn claude_cloud_health_names_the_state_reason_fix_and_last_success() {
         let health = ClaudeCloudHealth {
             state: ClaudeCloudHealthState::Blocked,
-            reason: Some("Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude Code cloud sessions off and on again in Settings, then choose Always Allow".into()),
+            reason: Some("Agent Relay is blocked from reading Claude Code's credential (Keychain error -25337). Turn Claude cloud sessions off and on again in Settings, then choose Always Allow".into()),
             at_ms: Some(1_800_000_060_000),
             last_success_ms: Some(1_800_000_000_000),
             keychain_error_code: Some(-25337),

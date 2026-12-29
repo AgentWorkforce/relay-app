@@ -5,6 +5,7 @@
 pub mod account;
 pub mod capy;
 pub mod chat;
+pub mod claude_chat;
 pub mod cloud_transcript;
 pub mod contractors;
 pub mod coordination;
@@ -26,6 +27,7 @@ use agent_relay_node::relay::contract::{Availability, Done, Method, MethodSpec, 
 use agent_relay_node::relay::state::WorkspaceStatus;
 use capy::*;
 use chat::*;
+use claude_chat::*;
 use cloud_transcript::*;
 use contractors::*;
 use coordination::*;
@@ -84,6 +86,10 @@ methods! {
     // Opens Claude Code's own sign-in (`claude auth login`) where the person
     // can answer it, while `ClaudeCloudHealth::claude_code_sign_in` offers it.
     ClaudeCloudSignIn = "claude_cloud.sign_in", NoParams => Done;
+    // Only the person may choose or remove ordinary Claude inbox destinations.
+    ClaudeInboxOptionsRead = "claude_inbox.options", NoParams => ClaudeInboxOptions;
+    ClaudeInboxBind = "claude_inbox.bind", ClaudeInboxBindParams => Done;
+    ClaudeInboxUnlink = "claude_inbox.unlink", ClaudeInboxUnlinkParams => Done;
     // Adds another Claude account: a new `.claude-<n>` folder beside the
     // person's Claude Code folder, and Claude Code's own sign-in for it.
     ClaudeAccountAdd = "claude_account.add", NoParams => account::ClaudeAccountAdded;
