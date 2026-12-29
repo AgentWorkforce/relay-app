@@ -152,7 +152,7 @@ macos/
     UploadStages.swift          the reading / collecting / uploading checklist
     RelayPresence.swift         a session's relay switch state
     Filters.swift               search on the sessions table
-    SessionNavigation.swift     Cloud links for uploaded sessions
+    SessionCloudLinks.swift     Cloud links for uploaded sessions
     AppUpdate.swift             release metadata for self-update
     SVGPath.swift               M/L/C/Z path parser + the Agent Relay mark
     RelativeTime.swift          "3 minutes ago"
