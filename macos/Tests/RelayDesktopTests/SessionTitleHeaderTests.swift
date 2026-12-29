@@ -26,11 +26,13 @@ import Vision
         // Vision interpolates substring bounds when it groups the title with
         // Rename or Done/Cancel. Measure the title as a complete observation
         // in its own crop so changing those controls cannot move its OCR box.
+        // Rename's icon starts about 12pt after the title, so keep the margin well
+        // inside that gap or a sliver of the icon is read as another letter.
         let image = try XCTUnwrap(bitmap.cgImage)
         let scale = CGFloat(image.width) / host.bounds.width
-        let crop = CGRect(x: (title.minX - 12) * scale,
+        let crop = CGRect(x: (title.minX - 4) * scale,
             y: (host.bounds.height - title.maxY - 4) * scale,
-            width: (title.width + 24) * scale, height: (title.height + 8) * scale)
+            width: (title.width + 8) * scale, height: (title.height + 8) * scale)
             .integral.intersection(CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
         let cropped = try XCTUnwrap(image.cropping(to: crop))
         let isolated = VNRecognizeTextRequest()

@@ -158,13 +158,18 @@ final class SessionReaderLayoutTests: XCTestCase {
             XCTAssertEqual(titles.count, 1, "Render the session title once")
             let title = try XCTUnwrap(titles.first)
             let refresh = try XCTUnwrap(words.first { $0.0.contains("Refresh transcript") })
-            let back = try XCTUnwrap(words.first { $0.0.contains("Back to sessions") })
+            // Vision may join the wordmark and the back button into one
+            // observation, so measure the label's own range.
+            let backText = try XCTUnwrap((request.results ?? []).compactMap { $0.topCandidates(1).first }
+                .first { $0.string.contains("Back to sessions") })
+            let backRange = try XCTUnwrap(backText.string.range(of: "Back to sessions"))
+            let back = try XCTUnwrap(backText.boundingBox(for: backRange)).boundingBox
             // Vision uses normalized coordinates with the origin at the bottom left.
             XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the 64-point shared header")
             XCTAssertGreaterThan(refresh.1.minX, 0.74, "Refresh belongs in the 250-point right pane")
-            XCTAssertGreaterThan(back.1.minY, 0.9, "Back belongs in the shared header")
-            XCTAssertLessThan(back.1.maxX, title.1.minX, "Back precedes the session icon and title")
-            XCTAssertGreaterThan(back.1.minX, 0.15, "Back follows the wordmark")
+            XCTAssertGreaterThan(back.minY, 0.9, "Back belongs in the shared header")
+            XCTAssertLessThan(back.maxX, title.1.minX, "Back precedes the session icon and title")
+            XCTAssertGreaterThan(back.minX, 0.15, "Back follows the wordmark")
             XCTAssertTrue(words.contains { $0.0 == "Messaging" })
             if !messagingEnabled {
                 XCTAssertFalse(words.contains { $0.1.minY < 0.9 && ($0.0.contains("Agent name") || $0.0.contains("Rename") || $0.0.contains("Enable messages to set")) }, "Hide the entire name section when messaging is disabled")
