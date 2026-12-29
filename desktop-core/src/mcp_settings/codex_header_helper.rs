@@ -88,6 +88,60 @@ pub(super) fn expected(_home: &Path, _server: &str, command: &str) -> std::io::R
     Ok(command.to_owned())
 }
 
+/// A previous entry name is migratable only when its private wrapper is in
+/// this Codex home's exact old scope and still executes this core's helper.
+/// Do not treat a matching endpoint or a similarly named profile as proof.
+#[cfg(unix)]
+pub(super) fn legacy_matches(home: &Path, server: &str, existing: &str, command: &str) -> bool {
+    let Ok(expected) = expected(home, server, command) else {
+        return false;
+    };
+    if scope(existing) != scope(&expected) {
+        return false;
+    }
+    let path = Path::new(existing);
+    for (path, directory) in [
+        (path, false),
+        (path.parent().unwrap_or(home), true),
+        (path.parent().and_then(Path::parent).unwrap_or(home), true),
+    ] {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        if meta.is_dir() != directory
+            || (!directory && !meta.is_file())
+            || !private_fs::owned_by_current_user(&meta)
+            || !private_fs::private_to_owner(&meta, if directory { 0o022 } else { 0o077 })
+            || (!directory && meta.len() > 16_384)
+        {
+            return false;
+        }
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Some(old) = text
+        .strip_prefix("#!/bin/sh\nexec ")
+        .and_then(|s| s.strip_suffix('\n'))
+    else {
+        return false;
+    };
+    // The generic matcher also recognizes an unchanged executable prefix.
+    // A private wrapper still needs a known, equal socket before that path.
+    desktop_helper(old)
+        && desktop_helper(command)
+        && helper_socket(command).is_some()
+        && helper_socket(old) == helper_socket(command)
+        && managed_helper(old, command)
+}
+
+#[cfg(windows)]
+pub(super) fn legacy_matches(_home: &Path, _server: &str, _existing: &str, _command: &str) -> bool {
+    // Windows uses the command directly, so existing socket-scoped helper
+    // recognition already migrates the entry without a wrapper exception.
+    false
+}
+
 /// Stable build scope of one of our private Codex wrappers. Different site
 /// profile builds have different server directories and cannot adopt each
 /// other's hosted MCP entry.

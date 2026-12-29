@@ -99,7 +99,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=f0db014c8bee1c9aeb239c048c1e01d3eaf85d67#f0db014c8bee1c9aeb239c048c1e01d3eaf85d67"
+source = "git+https://github.com/AgentWorkforce/relay?rev=6c500d5f3b5f1407c476ad84a647087d1840c73a#6c500d5f3b5f1407c476ad84a647087d1840c73a"
 dependencies = [
  "anyhow",
  "atomicwrites",
@@ -155,12 +155,13 @@ dependencies = [
 
 [[package]]
 name = "ai-hist"
-version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+version = "0.66.2"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=a2477886e553cf4735514609edd71620fc61a422#a2477886e553cf4735514609edd71620fc61a422"
 dependencies = [
  "anyhow",
  "chrono",
  "fs4",
+ "kqueue",
  "notify",
  "rmpv",
  "rusqlite",
@@ -537,6 +538,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crc32c"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb"
+dependencies = [
+ "rustc_version",
 ]
 
 [[package]]
@@ -1297,17 +1307,22 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history-provider-sources"
-version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+version = "0.66.2"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=a2477886e553cf4735514609edd71620fc61a422#a2477886e553cf4735514609edd71620fc61a422"
 dependencies = [
  "ai-hist",
  "anyhow",
  "chrono",
+ "crc32c",
+ "leveldb-core",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "snap",
+ "thiserror 2.0.21",
  "ureq",
+ "url",
 ]
 
 [[package]]
@@ -1579,6 +1594,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "integer-encoding"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14c00403deb17c3221a1fe4fb571b9ed0370b3dcd116553c77fa294a3d918699"
+
+[[package]]
 name = "ioctl-rs"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1686,6 +1707,17 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "leveldb-core"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "206036deaee1924bca348eb843ee0dc001f9190d34846ee9c6216033be655611"
+dependencies = [
+ "crc32c",
+ "integer-encoding",
+ "snap",
+]
 
 [[package]]
 name = "libc"
@@ -2984,6 +3016,12 @@ name = "smallvec"
 version = "1.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
+
+[[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "socket2"

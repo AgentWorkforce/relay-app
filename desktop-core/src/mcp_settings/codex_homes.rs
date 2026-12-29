@@ -83,11 +83,39 @@ impl Installer {
                     &command,
                     Some(helper),
                     self.helper.server(),
+                    self.legacy_mcp_server.as_deref(),
                     logout,
                 )
             });
         }
         failed.then(|| "Codex hosted Agent Relay MCP setup could not use your Agent Relay sign-in. Existing configuration was preserved; check the Relay entry and that the installed Codex supports HTTP header helpers and MCP logout.".into())
+    }
+
+    fn legacy_codex_entry(
+        &self,
+        config: &CodexConfig,
+        server: &Item,
+        endpoint: Option<&str>,
+        helper: Option<&str>,
+    ) -> bool {
+        self.legacy_mcp_server
+            .as_deref()
+            .zip(helper)
+            .is_some_and(|(name, command)| {
+                endpoint.is_some()
+                    && server.get("url").and_then(Item::as_str) == endpoint
+                    && server
+                        .get("http_headers_helper")
+                        .and_then(Item::as_str)
+                        .is_some_and(|old| {
+                            codex_header_helper::legacy_matches(
+                                &config.home,
+                                name,
+                                old,
+                                &format!("{command} --provider codex"),
+                            )
+                        })
+            })
     }
 
     /// Whether any Codex home holds a recognized entry, and whether every
@@ -123,6 +151,9 @@ impl Installer {
         let legacy_helper = helper;
         let helper = expected_helper.as_deref();
         let present_entry = |server: &Item| {
+            if self.legacy_codex_entry(config, server, endpoint, legacy_helper) {
+                return true;
+            }
             let old = server.get("http_headers_helper").and_then(Item::as_str);
             if old.and_then(codex_header_helper::scope).is_some() {
                 recognized::toml(server, endpoint, helper)
@@ -176,7 +207,10 @@ impl Installer {
             let servers = doc.get_mut("mcp_servers")?.as_table_like_mut()?;
             let aliases: Vec<_> = servers
                 .iter()
-                .filter(|(_, s)| recognized::toml(s, endpoint, helper))
+                .filter(|(_, s)| {
+                    recognized::toml(s, endpoint, helper)
+                        || self.legacy_codex_entry(config, s, endpoint, helper)
+                })
                 .map(|(name, _)| name.to_string())
                 .collect();
             if aliases.is_empty() {
@@ -192,7 +226,10 @@ impl Installer {
             });
             let helpers = [helper, own.as_deref()];
             if !aliases.iter().all(|alias| {
-                clear_codex_auth(config, servers.get(alias), alias, endpoint, &helpers)
+                servers
+                    .get(alias)
+                    .is_some_and(|server| self.legacy_codex_entry(config, server, endpoint, helper))
+                    || clear_codex_auth(config, servers.get(alias), alias, endpoint, &helpers)
             }) {
                 return None;
             }

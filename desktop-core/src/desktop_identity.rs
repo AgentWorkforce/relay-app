@@ -779,6 +779,7 @@ mod tests {
             workspace_key: Some(Secret::new(key)),
             control_url: None,
             machine_prefix: Some("test-desk".into()),
+            registered_target: None,
             added_by_session: None,
             auto_activated: None,
             missing_since: None,

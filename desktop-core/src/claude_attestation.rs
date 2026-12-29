@@ -121,30 +121,8 @@ const TOOL_USE_ID_MAX: usize = 256;
 /// `POST {"attestation": "<compact JWS>"}`, 204 once stored.
 pub const HANDOFF_PATH: &str = "messaging/desktop-identities/attestations";
 
-/// Hosted tools that never act as the chat: Cloud answers them the same
-/// with or without a proof (its `RELAY_IDENTITY_FREE_TOOLS`, shared-session
-/// reads, team activity and screens in `tool-catalog.ts`). They are not
-/// signed, so they cost no round trip. Any tool not named here is signed,
-/// so a tool Cloud adds later keeps its chat identity.
-const IDENTITY_FREE_TOOLS: &[&str] = &[
-    "list_relay_agents",
-    "get_relay_agent_card",
-    "open_shared_sessions",
-    "search_shared_sessions",
-    "get_shared_session",
-    "get_shared_session_context",
-    "list_session_timings",
-    "list_session_summaries",
-    "get_session_summary",
-    "list_team_activity",
-    "show_ui",
-    "show_ui_guide",
-];
-
-/// Whether a hosted tool acts as the chat, and so is signed.
-pub fn needs_proof(tool: &str) -> bool {
-    !IDENTITY_FREE_TOOLS.contains(&tool)
-}
+mod identity;
+pub use identity::needs_proof;
 
 pub mod hook;
 
@@ -308,14 +286,14 @@ impl<'a> Claims<'a> {
     }
 }
 
-/// The hosted MCP server name this core's build writes into Claude Code and
-/// Codex: [`SERVER`] for the core on the default socket and for the
-/// development build, whose clients are private. A site profile build's core
-/// runs on `core.<bundle id>.sock` beside Agent Relay's, so its entry is
-/// `agent-relay-<profile id>`: the bundle id from that socket name, without
-/// Agent Relay's own `com.agentrelay.desktop.` prefix, in letters, digits and
-/// `-`. An id too long for Claude's tool names is a digest of it instead.
+/// Share the exact hosted MCP entry name with the pinned core's Codex hooks.
 pub fn server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
+    agent_relay_node::relay::hosted_mcp::server_for(config)
+}
+
+/// Previous socket-derived name, used only to migrate this build's own
+/// installed header helper. New entries and hooks always use `server_for`.
+pub(crate) fn legacy_server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
     use agent_relay_node::relay::{local::is_development, paths};
     if is_development(config) || config.paths.socket == paths::default_socket(&config.home) {
         return SERVER.into();
@@ -627,8 +605,7 @@ fn is_agent_relay_connector_name(name: &str) -> bool {
     let Some(suffix) = rest.strip_prefix("relay") else {
         return false;
     };
-    suffix.is_empty()
-        || ((suffix.starts_with('_') || suffix.starts_with('-')) && suffix.len() > 1)
+    suffix.is_empty() || ((suffix.starts_with('_') || suffix.starts_with('-')) && suffix.len() > 1)
 }
 
 /// A `tool_use_id` the core signs: bounded, printable ASCII.
