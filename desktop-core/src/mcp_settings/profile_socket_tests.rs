@@ -304,6 +304,116 @@ fn profile_and_agent_relay_keep_their_own_entries(coexists: bool) {
 }
 
 #[test]
+fn a_dotted_profile_installs_the_server_its_codex_join_hook_recognizes() {
+    use agent_relay_node::relay::codex::stop_hook::is_join_tool;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let directory = short("dotted");
+    let config = config(
+        home,
+        directory.join("com.agentrelay.desktop.acme.eu"),
+        directory.join("core.com.agentrelay.desktop.acme.eu.sock"),
+    );
+    let app = profile_installer(home, &config, false);
+    probe(home);
+    fs::create_dir_all(&app.codex.home).unwrap();
+    let b = binding();
+    app.select(vec!["codex".into()], Some(&b), None).unwrap();
+    assert!(app.refresh(Some(&b)).is_empty());
+    let codex: toml_edit::DocumentMut = fs::read_to_string(app.codex.home.join("config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let servers = codex["mcp_servers"].as_table_like().unwrap();
+    let (name, entry) = servers.iter().next().unwrap();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(entry["url"].as_str(), b.endpoint().as_deref());
+    let server = agent_relay_node::relay::hosted_mcp::server_for(&config);
+    assert_eq!(name, server);
+    assert_ne!(name, NAME);
+    assert_ne!(name, SERVER);
+
+    let tool = format!("mcp__{}__join_relay", name.replace('-', "_"));
+    assert!(is_join_tool(&server, &tool));
+    assert!(!is_join_tool(NAME, &tool));
+    assert!(!is_join_tool(SERVER, &tool));
+}
+
+#[test]
+fn refreshing_a_production_codex_entry_repairs_a_staging_url_without_adopting_alpha() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "site");
+    let stock = installer(home);
+    let alpha = profile_installer(home, &config, true);
+    probe(home);
+    let production = binding();
+    let staging = Binding {
+        site_url: "https://staging.agentrelay.com".into(),
+        ..binding()
+    };
+    fs::create_dir_all(&stock.codex.home).unwrap();
+    stock
+        .select(vec!["codex".into()], Some(&production), None)
+        .unwrap();
+    alpha
+        .select(vec!["codex".into()], Some(&staging), None)
+        .unwrap();
+    assert!(stock.refresh(Some(&production)).is_empty());
+    assert!(alpha.refresh(Some(&staging)).is_empty());
+    let path = stock.codex.home.join("config.toml");
+    let read = || {
+        fs::read_to_string(&path)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap()
+    };
+    let mut previous = read();
+    let alpha_entry = previous["mcp_servers"][SERVER].clone();
+    previous["mcp_servers"][NAME]["url"] = toml_edit::value(staging.endpoint().unwrap());
+    fs::write(&path, previous.to_string()).unwrap();
+
+    assert!(stock.refresh(Some(&production)).is_empty());
+    let repaired = read();
+    assert_eq!(
+        repaired["mcp_servers"][NAME]["url"].as_str(),
+        production.endpoint().as_deref()
+    );
+    assert_eq!(
+        repaired["mcp_servers"][SERVER].to_string(),
+        alpha_entry.to_string()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn another_alias_does_not_verify_a_codex_entry_pointing_to_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let app = installer(root.path());
+    fs::create_dir_all(&app.codex.home).unwrap();
+    let file = app.codex.home.join("config.toml");
+    let b = binding();
+    let helper = "/synthetic/agent-relay-mcp/agent-relay/headers-current.sh";
+    let text = format!(
+        "[mcp_servers.{NAME}]\nurl = \"https://staging.agentrelay.com{ROUTE}\"\n\
+         http_headers_helper = \"/synthetic/agent-relay-mcp/{SERVER}/headers-alpha.sh\"\n\
+         [mcp_servers.legacy]\nurl = {:?}\nhttp_headers_helper = {helper:?}\n",
+        b.endpoint().unwrap()
+    );
+    fs::write(&file, &text).unwrap();
+    assert!(!codex::install(
+        &app.codex,
+        &b,
+        helper,
+        None,
+        NAME,
+        None,
+        &mut |_, _| false
+    ));
+    assert_eq!(fs::read_to_string(file).unwrap(), text);
+}
+
+#[test]
 fn the_default_socket_leaves_every_command_as_it_was() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
