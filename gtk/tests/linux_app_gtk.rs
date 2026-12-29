@@ -4587,6 +4587,14 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     case.app.go(Page::Settings(Pane::Relay));
     case.pump(|case| case.settings_labels().contains(&LEGACY.to_string()));
     case.settle();
+    // The status is read again on connect and on opening Settings, and each
+    // answer shows IDLE until the display report it sends has answered.
+    // Settling can end between the two, so wait for the report's answer to
+    // be the one shown.
+    case.pump(|case| {
+        let shown = case.settings_labels();
+        shown.contains(&LEGACY.to_string()) && !shown.contains(&IDLE.to_string())
+    });
     let shown = case.settings_labels();
     for line in [
         COORDINATION_NOTIFICATIONS_TITLE,
