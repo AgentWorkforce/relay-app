@@ -256,6 +256,7 @@ mod tests {
             host: None,
             registration: None,
             delivery_wait: None,
+            work_status: None,
             suggested_name: "repo".into(),
         };
         let background = session(Some(SessionHolder::Background));

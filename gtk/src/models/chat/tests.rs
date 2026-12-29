@@ -23,6 +23,7 @@ fn session(id: &str, registered: Option<&str>) -> LocalSession {
             ..SessionRegistration::default()
         }),
         delivery_wait: None,
+        work_status: None,
         suggested_name: format!("claude-{id}"),
     }
 }

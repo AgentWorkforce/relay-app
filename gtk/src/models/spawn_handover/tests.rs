@@ -26,6 +26,7 @@ fn session(kind: SessionKind, spawn: Option<SessionSpawn>) -> LocalSession {
             ..SessionRegistration::default()
         }),
         delivery_wait: None,
+        work_status: None,
         suggested_name: "c1".into(),
     }
 }
