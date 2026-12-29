@@ -86,14 +86,14 @@ write_state() {
 # (docs/beta-features.md#declaring-every-change): `Stable: yes`,
 # `Beta-only: <key>` or `Beta-graduated: <key>` on the commit, or a later
 # `Stable: <sha>` naming it. Commits committed before DECLARE_SINCE
-# (2026-12-31 UTC, the same constant in release-worker.mjs) are not held to
+# (2027-01-15 UTC, the same constant in release-worker.mjs) are not held to
 # it. A commit's new bullets are the bullets of its CHANGELOG.md that its
 # parent's did not have, counted by occurrence, so a moved bullet is not new.
 # Deleting or rewording the bullet later, or reverting the commit, does not
 # clear it: what it shipped may still be there, so only a declaration does.
 # undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
-  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1798675200 fresh said off
+  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1799971200 fresh said off
   local -a range
   local -A cancelled=() graduated=() declared=()
   [ "$channel" = stable ] || return 0
