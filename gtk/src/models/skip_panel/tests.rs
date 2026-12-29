@@ -24,6 +24,7 @@ fn row(id: &str, live: bool) -> LocalSessionRow {
             host: None,
             registration: None,
             delivery_wait: None,
+            work_status: None,
             suggested_name: format!("claude-{id}"),
         }),
     }
