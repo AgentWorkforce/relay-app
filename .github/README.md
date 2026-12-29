@@ -235,10 +235,17 @@ rebuild the collector and test host locally. Restoring their combined
 debug and release cache took longer than compiling them on a fresh guest.
 The Swift build cache stays enabled.
 
+Linux GTK window tests run on separate Xvfb displays and D-Bus sessions,
+with three groups on x64 and two on ARM64. Set `RELAY_GTK_PARALLEL=1` to
+reproduce this locally without an outer `xvfb-run`. Linux test jobs omit
+debug symbols in dev and test builds and retain debug assertions.
+
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
 duplicate GTK builds when both are selected. Parallel package/test jobs save
-their own dependency builds. A new lane can seed itself from the
+their own dependency builds. On temporary `ci/` snapshots, Probe, Linux core,
+GTK tests and Linux packaging only restore Rust caches. This avoids writing
+large entries scoped to a single snapshot. A new lane can seed itself from the
 previous shared cache, using the complete historical key with read-only saves.
 A marker restored with the lane cache prevents an older shared seed from
 replacing a newer lane cache, including a partial lockfile match. Package

@@ -445,6 +445,7 @@ jobs:
       - name: Cache the desktop core build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspaces: desktop-core -> ../target
 
       - name: Set up Node
@@ -543,6 +544,7 @@ jobs:
         with:
           # Retain the old key+job namespace after renaming the producer.
           shared-key: ci-linux-probe-zig-v1-${{ matrix.arch }}-linux-probe-glibc
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspaces: desktop-core -> ../target
 
       - name: Install zig and cargo-zigbuild
@@ -1237,6 +1239,7 @@ jobs:
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspace: gtk
           lane: package
           discard-profile: debug
@@ -1295,6 +1298,8 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.linux-matrix) }}
     env:
       GLIBC_FLOOR: "2.34"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1304,7 +1309,7 @@ jobs:
       - name: Install GTK 4 and Xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb
+          sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb xauth dbus
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -1315,6 +1320,7 @@ jobs:
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspace: gtk
           lane: tests
           discard-profile: release
@@ -1366,6 +1372,7 @@ jobs:
       - name: Test the app's window
         if: needs.changes.outputs.linux == 'true'
         env:
+          RELAY_GTK_PARALLEL: "1"
           RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
         run: |
           # Harness-only runs retain the no-core path. Integration-selected
@@ -1374,7 +1381,7 @@ jobs:
             export RELAY_NATIVE_VISIBILITY_HOST="$GITHUB_WORKSPACE/target/debug/examples/native_visibility_host"
             export RELAY_NATIVE_VISIBILITY_PROBE="$GITHUB_WORKSPACE/probe-build/agent-relay-probe"
           fi
-          xvfb-run -a bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk
+          bash scripts/test-platform-cargo.sh --manifest-path gtk/Cargo.toml --locked ${{ needs.changes.outputs.linux_integration != 'true' && '--no-default-features' || '' }} --features gtk --test linux_app_gtk
 
       - name: Upload native visibility evidence
         if: always()
