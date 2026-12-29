@@ -52,10 +52,10 @@ pub struct Config {
     pub workspace_name: Option<String>,
     pub history_url: String,
     /// The workspace's own RelayHistory origin as Cloud named it during
-    /// authenticated setup, when that is not the default stage. Only setup
-    /// writes it, from the workspace-session answer; renewal re-checks it with
-    /// Cloud on every pass, and a `history_url` outside the default stages is
-    /// refused without it.
+    /// authenticated setup or renewal, when that is not the default stage.
+    /// Only a workspace-session answer writes it: at setup, or when a renewal
+    /// moves the install to the origin Cloud names now. A `history_url`
+    /// outside the default stages is refused without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_history_origin: Option<String>,
     pub delivery_account: String,
