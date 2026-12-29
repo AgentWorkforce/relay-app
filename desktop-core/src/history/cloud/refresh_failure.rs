@@ -13,14 +13,16 @@ pub(super) fn is_unauthorized(error: &ureq::Error) -> bool {
 }
 
 /// Whether the refresh endpoint refused the refresh token (`map_http_err`'s
-/// `HTTP 400/401/403`), as opposed to failing to answer.
+/// `HTTP 400/401/403`), or the stage has no refresh endpoint (404, 405, 410
+/// or 501, as an origin the workspace's History moved away from answers), as
+/// opposed to failing to answer. Neither gets better by retrying this token.
 pub(super) fn refresh_refused(error: &anyhow::Error) -> bool {
     // Through any context added on the way up.
     error.chain().any(|cause| {
         let message = cause.to_string();
-        ["HTTP 400:", "HTTP 401:", "HTTP 403:"]
+        [400, 401, 403, 404, 405, 410, 501]
             .iter()
-            .any(|status| message.starts_with(status))
+            .any(|status| message.starts_with(&format!("HTTP {status}:")))
     })
 }
 
@@ -176,7 +178,12 @@ mod tests {
             Err(anyhow::anyhow!("HTTP 401: expired")).context("refreshing relayhistory session");
         assert!(refresh_refused(&refused.unwrap_err()));
         assert!(refresh_refused(&anyhow::anyhow!("HTTP 400: bad token")));
-        assert!(!refresh_refused(&anyhow::anyhow!("HTTP 503: down")));
+        for gone in [404, 405, 410, 501] {
+            assert!(refresh_refused(&anyhow::anyhow!("HTTP {gone}: no route")));
+        }
+        for failing in [408, 429, 500, 502, 503, 504] {
+            assert!(!refresh_refused(&anyhow::anyhow!("HTTP {failing}: down")));
+        }
         assert!(!refresh_refused(&anyhow::anyhow!("connection reset")));
     }
 }

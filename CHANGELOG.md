@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: session uploads follow a workspace whose history server moves.** Agent Relay used to keep retrying the old address until you signed in again. When the old server refuses uploads, or takes none for five minutes, Agent Relay now asks your workspace which server it uses and moves there by itself, for the same organization, workspace and person only. Your sharing choice, selected sessions, exclusions and a pause move with it, also when you sign in again, and shared history uploads again to the new server. An outage moves nothing.
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.

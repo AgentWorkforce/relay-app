@@ -28,3 +28,12 @@ pub(super) fn newer_sharing_entry(directory: &Path) -> Option<Value> {
         "upgrade_required": true,
     }))
 }
+
+/// How a person is told what `mode` shares.
+pub fn describe_sharing(mode: SharingMode) -> &'static str {
+    match mode {
+        SharingMode::All => "all sessions, including ones from before setup",
+        SharingMode::New => "only sessions started after setup",
+        SharingMode::Selected => "only the sessions you selected",
+    }
+}

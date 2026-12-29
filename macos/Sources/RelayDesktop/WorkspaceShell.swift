@@ -374,7 +374,7 @@ struct HeaderAccountButton: View {
             Button("Sign out", role: .destructive) { Task { await model.disconnect() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Uploads stop and stay tied to \(model.workspaceName). Sign back in to that workspace to resume without uploading existing history again.")
+            Text("Uploads stop and stay tied to \(model.workspaceName). Sign back in to that workspace to resume where they stopped. If its history has moved to another server since, existing history uploads again there.")
         }
         .confirmationDialog("Log out of Agent Relay?", isPresented: $isConfirmingLogOut) {
             Button("Log out", role: .destructive) { Task { await model.disconnect() } }

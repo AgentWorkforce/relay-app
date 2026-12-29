@@ -867,7 +867,7 @@ impl App {
         let name = self.with_state(|state| state.workspace_name());
         let answer = self.confirm(Confirmation::new(
             "Sign out to switch workspace?",
-            &format!("Uploads stop and stay tied to {name}. Sign back in to that workspace to resume without uploading existing history again."),
+            &format!("Uploads stop and stay tied to {name}. Sign back in to that workspace to resume where they stopped. If its history has moved to another server since, existing history uploads again there."),
             "Sign out",
         ).destructive());
         let weak = self.downgrade();
