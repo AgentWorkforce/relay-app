@@ -104,7 +104,7 @@ export function betaGuardViolations(commits, doc) {
   return bad;
 }
 /** Commits committed before this are not held to the declare rule. release.sh's `since` is the same moment. */
-export const DECLARE_SINCE = '2026-12-31T00:00:00Z';
+export const DECLARE_SINCE = '2027-01-15T00:00:00Z';
 const bullets = text => text.split('\n').filter(line => /^[-*] \S/.test(line));
 /** The bullets `after` has that `before` did not, counted by occurrence: a moved bullet is not new. */
 export function newChangelogNotes(before, after) {

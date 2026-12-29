@@ -130,7 +130,7 @@ same check when it resolves a stable publication. Beta is never checked.
   `Stable: <sha>` names, refuses stable the same way. A `Stable: <sha>`
   prefix that names more than one commit declares none, and a
   `Beta-only:` or `Beta-graduated:` value that is not a key declares nothing.
-- That check holds commits committed on or after 2026-12-31 UTC (the
+- That check holds commits committed on or after 2027-01-15 UTC (the
   committer date). It does not depend on this file, so a hotfix on an older
   release is held to it for its new commits.
 - A bullet is a line starting `- ` or `* `, as the release notes read them.

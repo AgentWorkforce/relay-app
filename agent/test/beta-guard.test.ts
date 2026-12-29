@@ -39,7 +39,7 @@ ${keys.map((k) => `| \`${k}\` | Feature ${k} | Nothing |`).join("\n")}
 class Repo {
   readonly dir = mkdtempSync(join(tmpdir(), "beta-guard-"));
   /** Committer date of the commits made from here on: after the declare rule starts unless a test sets it back. */
-  when = "2027-01-05T00:00:00Z";
+  when = "2027-01-20T00:00:00Z";
   constructor() {
     this.git("init", "-q", "-b", "main");
     this.commit("Initial", { "docs/beta-features.md": doc() });
@@ -243,11 +243,11 @@ test("an undeclared note counts whatever its bullet mark, and one removal cancel
 }));
 
 test("commits from before the rule and moved bullets need no declaration", () => withRepo((r) => {
-  r.when = "2026-12-30T23:59:59Z";
+  r.when = "2027-01-14T23:59:59Z";
   r.commit("Start", { "CHANGELOG.md": log() });
   r.tag("released-v2026.12.1");
   r.commit("Old undeclared note", { "CHANGELOG.md": log("Old way.") });
-  r.when = "2026-12-31T00:00:00Z";
+  r.when = "2027-01-15T00:00:00Z";
   // The promoted changelog: the released bullet moves under its version heading.
   const promoted = "# Changelog\n\n## Unreleased\n\n## v2026.12.2\n\n- Old way.\n\n## v2026.12.1\n\n- Old note.\n";
   r.commit("Promote the changelog", { "CHANGELOG.md": promoted });
@@ -279,7 +279,7 @@ test("a hotfix on a release from before the rule is held to it; the rule does no
   r.commit("Start", { "CHANGELOG.md": log() });
   r.commit("Old undeclared note", { "CHANGELOG.md": log("Old way.") });
   r.tag("released-v2026.12.1");
-  r.when = "2027-01-05T00:00:00Z";
+  r.when = "2027-01-20T00:00:00Z";
   r.git("rm", "-q", "docs/beta-features.md");
   r.commit("Hotfix with a note", { "CHANGELOG.md": log("Old way.", "Hotfix.") });
   assert.deepEqual(both(r), ["Hotfix with a note"]);
