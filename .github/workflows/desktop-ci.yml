@@ -474,6 +474,7 @@ jobs:
       - name: Cache the desktop core build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspaces: desktop-core -> ../target
 
       - name: Set up Node
@@ -574,6 +575,7 @@ jobs:
         with:
           # Retain the old key+job namespace after renaming the producer.
           shared-key: ci-linux-probe-zig-v1-${{ matrix.arch }}-linux-probe-glibc
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspaces: desktop-core -> ../target
 
       - name: Install zig and cargo-zigbuild
@@ -1277,6 +1279,7 @@ jobs:
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspace: gtk
           lane: package
           discard-profile: debug
@@ -1376,6 +1379,7 @@ jobs:
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           workspace: gtk
           lane: tests
           discard-profile: release

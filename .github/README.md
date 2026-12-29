@@ -228,7 +228,7 @@ package version matches its downloaded core.
 
 Linux runs the GTK window suite in parallel processes with separate Xvfb displays
 and D-Bus sessions. This avoids repeated bus startup attempts on headless hosts.
-Two processes alternate cases on their own main threads. On ARM64 the slow
+Three processes on x64 and two on ARM64 run ordinary cases. The slow
 session pagination case runs alongside them in its own process. Every selected
 case runs once and every process must pass. To
 reproduce this locally, set `RELAY_GTK_PARALLEL=1` when running the GTK window
@@ -294,7 +294,9 @@ The Swift build cache stays enabled.
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
 duplicate GTK builds when both are selected. Parallel package/test jobs save
-their own dependency builds. A new lane can seed itself from the
+their own dependency builds. On temporary `ci/` snapshots, Probe, Linux core,
+GTK tests and Linux packaging only restore Rust caches. This avoids writing
+large entries scoped to a single snapshot. A new lane can seed itself from the
 previous shared cache, using the complete historical key with read-only saves.
 A marker restored with the lane cache prevents an older shared seed from
 replacing a newer lane cache, including a partial lockfile match. Package
