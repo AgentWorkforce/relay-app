@@ -75,7 +75,9 @@ export default defineLayeredAgent({
   relayDescription: "relay-app layered agent: ledger, sized review flows, releases (EC2, Claude Opus 5.5)",
   // Claude Opus, in config rather than a host override (Khaliq, 2026-12-12:
   // "it should stay opus for layered-relay-app ... don't override it, just change it").
-  lead: { harness: "claude", model: "claude-opus-5-5" },
+  // Keep the 0.1.67 lead settings during the supervisor upgrade.
+  lead: { harness: "claude", model: "claude-opus-5-5", serviceTier: "fast" },
+  sessionRotation: { maxEvents: 60_000, maxBytes: 48 * 1024 * 1024 },
   // Names. The rule: everything this stack CREATES carries a -relay-app
   // suffix or a /relay-app path segment, so it can never collide with the
   // relay-desktop agent's live stack or relaycast-cloud's shared host
