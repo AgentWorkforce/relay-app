@@ -916,6 +916,10 @@ use workspace_session::{issue_workspace_session, Issued};
 mod workspace_session;
 
 mod history_origin;
+mod named_history;
+mod renewal_outcome;
+pub use renewal_outcome::{Renewal, RenewalFailure};
+pub use named_history::history_moved;
 mod refresh_failure;
 pub(crate) use history_origin::{
     certificate_override_refused, note_cloud_named_origin, require_history_destination,
@@ -939,54 +943,6 @@ pub fn renewal_bearer(api_url: &str) -> Option<String> {
     env_cloud_bearer().or_else(|| stored_bearer(api_url))
 }
 
-/// Why a renewal produced no session, as an allowlisted code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RenewalFailure {
-    /// No Agent Relay sign-in with time left (`renewal_bearer`).
-    NoCloudSession,
-    /// Cloud refused the person or workspace (401, 403, 404), or issued
-    /// no usable session; or the workspace's own History refused its
-    /// sign-in.
-    CloudRefused,
-    /// Cloud, or the workspace's own History, did not answer, was rate
-    /// limiting (429) or was failing (5xx).
-    CloudUnreachable,
-    /// Cloud issued a session for another stage, organization or workspace.
-    WrongDestination,
-}
-
-impl RenewalFailure {
-    pub fn code(self) -> &'static str {
-        match self {
-            RenewalFailure::NoCloudSession => "no_cloud_session",
-            RenewalFailure::CloudRefused => "cloud_refused",
-            RenewalFailure::CloudUnreachable => "cloud_unreachable",
-            RenewalFailure::WrongDestination => "wrong_destination",
-        }
-    }
-
-    pub fn parse(code: &str) -> Option<RenewalFailure> {
-        [
-            RenewalFailure::NoCloudSession,
-            RenewalFailure::CloudRefused,
-            RenewalFailure::CloudUnreachable,
-            RenewalFailure::WrongDestination,
-        ]
-        .into_iter()
-        .find(|failure| failure.code() == code)
-    }
-}
-
-/// What one renewal did.
-#[derive(Debug)]
-pub enum Renewal {
-    /// A new session is saved.
-    Renewed(StoredAuth),
-    /// Another process holds this stage's rotation lock; the next pass retries.
-    Busy,
-    Failed(RenewalFailure),
-}
-
 /// Re-derive a connected workspace's `rth_*` session from Agent Relay's own
 /// sign-in, `bearer` (`renewal_bearer`), without a person.
 ///
@@ -996,14 +952,17 @@ pub enum Renewal {
 /// the same Agent Relay credential setup uses. `Err` is a local failure (the
 /// rotation lock or the store); every remote outcome is a `Renewal`.
 ///
-/// The renewed session must name the stage and tenancy the install was set up
-/// with, so renewal can never divert uploads to another destination.
+/// The renewed session must name the tenancy the install was set up with, so
+/// renewal can never divert uploads to another organization or workspace. One
+/// for another stage is `Moved`, only while `bearer` is still `user_id`'s, and
+/// nothing is stored for it here.
 pub fn renew_workspace_session(
     api_url: &str,
     bearer: &str,
     workspace: &str,
     history_url: &str,
     org_id: &str,
+    user_id: &str,
 ) -> Result<Renewal> {
     // Serialize with refresh so a concurrent rotation neither overwrites nor
     // is overwritten by this session. Never wait; the next pass retries.
@@ -1030,11 +989,13 @@ pub fn renew_workspace_session(
         Ok(session) => session,
         Err(failure) => return Ok(Renewal::Failed(failure)),
     };
-    if !(same_stage(&session.base_url, history_url)
-        && session.org_id.as_deref() == Some(org_id)
-        && session.workspace_id.as_deref() == Some(workspace))
+    if session.org_id.as_deref() != Some(org_id)
+        || session.workspace_id.as_deref() != Some(workspace)
     {
         return Ok(Renewal::Failed(RenewalFailure::WrongDestination));
+    }
+    if !same_stage(&session.base_url, history_url) {
+        return Ok(named_history::moved_for(session, api_url, bearer, user_id));
     }
     save_auth(&session)?;
     Ok(Renewal::Renewed(session))
@@ -2747,7 +2708,7 @@ pub(crate) mod tests {
         ] {
             let (site, server) = workspace_session_answer(status, "org_1", "ws_1");
             let api_url = format!("{site}/cloud");
-            let renewal = renew_workspace_session(&api_url, "cld", "ws_1", &site, "org_1");
+            let renewal = renew_workspace_session(&api_url, "cld", "ws_1", &site, "org_1", "user_1");
             server.join().unwrap();
             assert!(
                 matches!(renewal, Ok(Renewal::Failed(failure)) if failure == expected),
