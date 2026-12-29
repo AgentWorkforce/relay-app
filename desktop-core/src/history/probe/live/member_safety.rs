@@ -27,7 +27,10 @@ impl Poll {
         let mut visited = 0;
         while visited < members.len() && polled.len() < 32 {
             let member = &members[(start + visited) % members.len()];
-            if matches!(locators.get(member), Some(Locator::File(Some(_)))) {
+            if locators
+                .get(member)
+                .is_some_and(|locator| locator.transcript().is_some())
+            {
                 polled.insert(member.clone());
             }
             visited += 1;
@@ -35,6 +38,19 @@ impl Poll {
         self.next = (start + visited) % members.len();
         polled
     }
+}
+
+/// When `path` was last written, and its length; `None` when it is not there.
+fn written(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Whether the rollout at `path` was written since `seen`. One that is gone
+/// is not: the catalog row says where the session went.
+pub(super) fn rollout_moved(seen: Option<&Stamp>, path: &Path) -> bool {
+    let now = written(path);
+    now.is_some() && !matches!(seen, Some(Stamp::Rollout(file, ..)) if *file == now)
 }
 
 /// Each member's stamp now.
@@ -45,10 +61,7 @@ pub(super) fn stamps(
 ) -> anyhow::Result<Vec<Stamp>> {
     let catalog: Vec<SessionRef> = members
         .iter()
-        .filter_map(|member| match locators.get(member) {
-            Some(Locator::Catalog(reference)) => Some(reference.clone()),
-            _ => None,
-        })
+        .filter_map(|member| locators.get(member)?.catalog().cloned())
         .collect();
     let mut rows = if catalog.is_empty() {
         Vec::new()
@@ -59,10 +72,17 @@ pub(super) fn stamps(
     Ok(members
         .iter()
         .map(|member| match locators.get(member) {
-            Some(Locator::File(Some(path))) => std::fs::metadata(path)
-                .ok()
-                .and_then(|meta| Some(Stamp::File(meta.modified().ok()?, meta.len())))
-                .unwrap_or(Stamp::Unknown),
+            Some(Locator::File(Some(path))) => {
+                written(path).map_or(Stamp::Unknown, |(at, length)| Stamp::File(at, length))
+            }
+            Some(Locator::Rollout(_, path)) => match (written(path), rows.next().flatten()) {
+                (None, None) => Stamp::Unknown,
+                (file, row) => {
+                    let (source_stamp, last_activity) =
+                        row.map_or((None, None), |row| (row.source_stamp, row.last_activity_ms));
+                    Stamp::Rollout(file, source_stamp, last_activity)
+                }
+            },
             Some(Locator::Catalog(_)) => rows.next().flatten().map_or(Stamp::Unknown, |row| {
                 Stamp::Catalog(row.source_stamp, row.last_activity_ms)
             }),
@@ -116,8 +136,14 @@ pub(super) fn locate(
             let locator = match reference {
                 // The store's own rule for whether a path names one session.
                 Some(reference) if !reference.source().capabilities().hydrates_by_path => {
-                    paths.next();
-                    Locator::Catalog(reference)
+                    match paths.next().flatten() {
+                        // Not nameable by path to the store, but a rollout is
+                        // still one session's own file.
+                        Some(path) if reference.source() == Source::Codex => {
+                            Locator::Rollout(reference, path)
+                        }
+                        _ => Locator::Catalog(reference),
+                    }
                 }
                 Some(_) => Locator::File(paths.next().flatten()),
                 None => Locator::File(None),

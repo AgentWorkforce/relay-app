@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: new messages in a shared Codex session upload within seconds when you share only selected sessions.** Agent Relay waited for its next pass over the list of local sessions before it read a Codex session's new messages, which took half a minute or more, and up to ten minutes while many other sessions were busy. It now reads them as soon as Codex writes them, as it already did for Claude Code. Nothing was lost while it waited.
+
 - **Windows: sign in to cloud sessions with Claude Desktop’s bundled Claude Code.** When no separate Claude CLI is installed, Settings can offer **Sign in to Claude Code** using the app’s newest verified runtime. Agent Relay checks Anthropic’s signature before starting it.
 
 - **Windows: installing a release over the same version already running no longer rolls back.** When an in-app update had already installed and started a version, its Setup program could not close that version's background core and helper, and Setup undid the install. Setup now ends them first and restarts the background service on the installed version.

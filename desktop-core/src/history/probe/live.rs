@@ -20,7 +20,7 @@
 //! landed on, and after a short debounce the thread compares that member's
 //! transcript with what it last hydrated and hydrates it if it moved. A
 //! member in a shared database moves with its own catalog row, compared
-//! after each inventory pass. Every member is hydrated each
+//! after each inventory pass; a Codex member moves with either. Every member is hydrated each
 //! [`MEMBER_BACKSTOP_INTERVAL`], and a transcript no watch covers is
 //! compared every [`MEMBER_POLL_INTERVAL`].
 //!
@@ -423,6 +423,28 @@ enum Locator {
     /// catalog row, which the inventory's pass after a write to that file
     /// refreshes and a hydration refreshes too, says when this one moved.
     Catalog(SessionRef),
+    /// A Codex session: its rollout holds this session alone, so a write to
+    /// it is seen at once, though the store names the session only by id.
+    /// The catalog row is compared too, after each inventory pass: Codex
+    /// moves a rollout when it archives the session.
+    Rollout(SessionRef, PathBuf),
+}
+impl Locator {
+    /// The file only this member's session is written to.
+    fn transcript(&self) -> Option<&PathBuf> {
+        match self {
+            Locator::File(path) => path.as_ref(),
+            Locator::Rollout(_, path) => Some(path),
+            Locator::Catalog(_) => None,
+        }
+    }
+    /// The catalog row whose change is this member's.
+    fn catalog(&self) -> Option<&SessionRef> {
+        match self {
+            Locator::Catalog(reference) | Locator::Rollout(reference, _) => Some(reference),
+            Locator::File(_) => None,
+        }
+    }
 }
 
 /// A member as last seen.
@@ -432,6 +454,9 @@ enum Stamp {
     File(SystemTime, u64),
     /// Its catalog row's source stamp and last activity.
     Catalog(Option<String>, Option<i64>),
+    /// A rollout's modification time and length, `None` while it is not
+    /// there, and its catalog row's source stamp and last activity.
+    Rollout(Option<(SystemTime, u64)>, Option<String>, Option<i64>),
     /// Nothing to compare: no file, or no catalog row yet.
     Unknown,
 }
@@ -837,9 +862,9 @@ fn poll_members(
         Some(watch) => watch.follow(
             members
                 .iter()
-                .filter_map(|member| match state.locators.get(member) {
-                    Some(Locator::File(Some(path))) => Some((member.clone(), path.clone())),
-                    _ => None,
+                .filter_map(|member| {
+                    let path = state.locators.get(member)?.transcript()?;
+                    Some((member.clone(), path.clone()))
                 })
                 .collect(),
         ),
@@ -851,7 +876,12 @@ fn poll_members(
         // watches, too many open files) leaves each transcript to the stat.
         let files = members
             .iter()
-            .filter(|member| matches!(state.locators.get(*member), Some(Locator::File(Some(_)))))
+            .filter(|member| {
+                state
+                    .locators
+                    .get(*member)
+                    .is_some_and(|locator| locator.transcript().is_some())
+            })
             .count();
         let covered = state.watch.as_ref().map_or(0, |watch| watch.covered.len());
         let watching = state.watch.is_some() && (files == 0 || covered > 0);
@@ -891,6 +921,16 @@ fn poll_members(
                         || match state.locators.get(member) {
                             Some(Locator::Catalog(_)) => catalogued,
                             Some(Locator::File(Some(_))) => safety.contains(member),
+                            // The catalog row is read only when it may have
+                            // moved, or the rollout did.
+                            Some(Locator::Rollout(_, path)) => {
+                                catalogued
+                                    || (safety.contains(member)
+                                        && member_safety::rollout_moved(
+                                            state.seen.get(member),
+                                            path,
+                                        ))
+                            }
                             // Nothing to compare: the backstop hydrates it.
                             _ => false,
                         },
@@ -953,14 +993,18 @@ fn poll_members(
     // A file is stamped as it was before the hydration read it, so a write
     // during the hydration, whose event the next round takes, is seen as a
     // move. A catalog row is stamped after, because the hydration refreshes
-    // the row itself and that is not a change. A member that failed is not
+    // the row itself and that is not a change; a rollout takes each half from
+    // where that half belongs. A member that failed is not
     // retried each round either: the next change, or the backstop, tries it
     // again.
     let after = stamps(&readers.store, &changed, &state.locators)?;
     for ((member, before), after) in changed.iter().zip(before).zip(after) {
-        let stamp = match after {
-            Stamp::Catalog(..) => after,
-            _ => before,
+        let stamp = match (before, after) {
+            (_, after @ Stamp::Catalog(..)) => after,
+            (Stamp::Rollout(file, ..), Stamp::Rollout(_, source_stamp, last_activity)) => {
+                Stamp::Rollout(file, source_stamp, last_activity)
+            }
+            (before, _) => before,
         };
         state.seen.insert(member.clone(), stamp);
     }
@@ -2250,6 +2294,162 @@ pub(super) mod tests {
         )
         .unwrap();
         assert_ne!(stamp(), first);
+    }
+
+    fn codex_line(kind: &str, payload: serde_json::Value) -> String {
+        format!(
+            "{}\n",
+            json!({"timestamp":"2026-10-15T01:00:00Z","type":kind,"payload":payload})
+        )
+    }
+
+    fn codex_message(text: &str) -> String {
+        codex_line(
+            "event_msg",
+            json!({"type":"user_message","message":format!("synthetic {text}")}),
+        )
+    }
+
+    /// A selected job over the Codex sessions `members`, and their rollouts.
+    fn selected_codex_job(
+        home: &Path,
+        members: &[&str],
+    ) -> (PathBuf, PathBuf, Vec<PathBuf>, delivery::DeliveryStatus) {
+        let directory = home.join("probe");
+        let db = directory.join("history.db");
+        let conn = delivery::open_db(&db).unwrap();
+        let day = home.join(".codex/sessions/2026/10/15");
+        fs::create_dir_all(&day).unwrap();
+        let rollouts: Vec<PathBuf> = members
+            .iter()
+            .map(|session| {
+                let rollout = day.join(format!("rollout-{session}.jsonl"));
+                append(
+                    &rollout,
+                    &codex_line("session_meta", json!({"id":session,"cwd":"/tmp/project"})),
+                );
+                append(&rollout, &codex_message("one"));
+                rollout
+            })
+            .collect();
+        history::discover(&db, None, || false).unwrap();
+        let job = delivery::create_session_job(&conn, &job_config(), 0).unwrap();
+        for session in members {
+            let member = delivery::SessionIdentity {
+                source: "codex".into(),
+                session_id: (*session).into(),
+            };
+            delivery::set_job_session(&conn, &job.job_id, &member, true).unwrap();
+        }
+        (directory, db, rollouts, job)
+    }
+
+    /// No inventory runs here, so only the rollout itself can say a Codex
+    /// member moved. It waited for the paced inventory's catalog row before,
+    /// often more than a minute.
+    fn codex_member_moves_with_its_rollout(name: &str, options: LiveOptions, driver: &str) {
+        let Some(home) = isolated_home(&format!("history::probe::live::tests::{name}")) else {
+            return;
+        };
+        let (directory, db, rollouts, job) = selected_codex_job(&home, &["moving", "still"]);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Shared::default());
+        let capture = start(
+            &directory,
+            &config(&job, true),
+            cancelled.clone(),
+            shared.clone(),
+            options,
+        );
+        let hydrations = || metric(&shared, "hydrations").as_u64().unwrap_or(0);
+        eventually("both members hydrated", Duration::from_secs(30), || {
+            hydrations() == 2
+        });
+        assert_eq!(metric(&shared, "driver"), driver);
+        let first = events(&db, "moving");
+        assert!(first > 0);
+
+        append(&rollouts[0], &codex_message("two"));
+        eventually("the follow-up captured", Duration::from_secs(10), || {
+            events(&db, "moving") > first
+        });
+        eventually("its hydration counted", Duration::from_secs(5), || {
+            hydrations() == 3
+        });
+        // The inventory's next pass may restate the row once. Later passes
+        // over the same rollout, and idle rounds, hydrate nothing.
+        let after_a_pass = || {
+            history::discover(&db, None, || false).unwrap();
+            shared.catalogued();
+            std::thread::sleep(Duration::from_millis(700));
+            hydrations()
+        };
+        let settled = after_a_pass();
+        assert!(settled <= 4, "{settled} hydrations for one write");
+        assert_eq!(after_a_pass(), settled);
+        cancelled.store(true, Ordering::Relaxed);
+        drop(capture);
+    }
+
+    #[test]
+    fn a_codex_member_is_captured_when_its_rollout_is_written() {
+        codex_member_moves_with_its_rollout(
+            "a_codex_member_is_captured_when_its_rollout_is_written",
+            event_options(),
+            "member-events",
+        );
+    }
+
+    #[test]
+    fn a_codex_member_is_captured_without_filesystem_events() {
+        codex_member_moves_with_its_rollout(
+            "a_codex_member_is_captured_without_filesystem_events",
+            LiveOptions {
+                use_fs_events: false,
+                ..options()
+            },
+            "member-poll",
+        );
+    }
+
+    /// Codex moves a rollout when it archives a session. The file named at
+    /// the start is then gone, and the catalog row still says what moved.
+    #[test]
+    fn an_archived_codex_member_still_moves_with_its_catalog_row() {
+        let Some(home) = isolated_home(
+            "history::probe::live::tests::an_archived_codex_member_still_moves_with_its_catalog_row",
+        ) else {
+            return;
+        };
+        let (directory, db, rollouts, job) = selected_codex_job(&home, &["archived"]);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(Shared::default());
+        let capture = start(
+            &directory,
+            &config(&job, true),
+            cancelled.clone(),
+            shared.clone(),
+            options(),
+        );
+        let hydrations = || metric(&shared, "hydrations").as_u64().unwrap_or(0);
+        eventually("the member hydrated", Duration::from_secs(30), || {
+            hydrations() == 1
+        });
+        let first = events(&db, "archived");
+        let archive = home.join(".codex/archived_sessions");
+        fs::create_dir_all(&archive).unwrap();
+        let moved = archive.join(rollouts[0].file_name().unwrap());
+        fs::rename(&rollouts[0], &moved).unwrap();
+        append(&moved, &codex_message("two"));
+        history::discover(&db, None, || false).unwrap();
+        shared.catalogued();
+        eventually(
+            "the archived write captured",
+            Duration::from_secs(10),
+            || events(&db, "archived") > first,
+        );
+        cancelled.store(true, Ordering::Relaxed);
+        drop(capture);
     }
 
     /// Selected mode reads no provider: it hydrates every member once, then
