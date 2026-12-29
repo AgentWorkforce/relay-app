@@ -17,6 +17,7 @@ fn session(id: &str, registered: Option<&str>) -> LocalSession {
         holder: None,
         updated_at_ms: Some(1),
         host: None,
+        work_status: None,
         registration: registered.map(|name| SessionRegistration {
             name: name.into(),
             address: format!("{name}@desk"),

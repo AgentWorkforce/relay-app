@@ -18,13 +18,21 @@ const KEY: &[u8] = include_bytes!(concat!(
     "/src/telemetry/posthog/https/testdata/localhost-key.der"
 ));
 
+/// aws-lc-rs, named because the build also links ring's provider (through
+/// ureq), so rustls cannot pick a default by itself.
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 pub(super) fn config(trust_test_ca: bool) -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     if trust_test_ca {
         roots.add(CertificateDer::from(CA.to_vec())).unwrap();
     }
     Arc::new(
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     )
@@ -49,7 +57,9 @@ pub(super) fn server() -> (SocketAddr, thread::JoinHandle<bool>) {
         tcp.set_nonblocking(false).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         tcp.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
-        let tls = rustls::ServerConfig::builder()
+        let tls = rustls::ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(CERT.to_vec())],
