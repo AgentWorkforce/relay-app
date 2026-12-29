@@ -267,6 +267,13 @@ jobs:
           WANT_CORE: ${{ steps.changes.outputs.macos_core }}
           INTEL_ONLY: ${{ inputs.intel-only }}
           FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
+          LINUX_DIRECT: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics }}
+          LINUX_POOL: ${{ vars.CI_LINUX_POOL }}
+          LINUX_IDLE: ${{ vars.CI_LINUX_IDLE }}
+          WANT_GTK: ${{ steps.changes.outputs.linux == 'true' || steps.changes.outputs.linux_integration == 'true' }}
+          WANT_GTK_PACKAGE: ${{ steps.changes.outputs.linux_package == 'true' && !inputs.skip-packages }}
+          WANT_LINUX_CORE: ${{ steps.changes.outputs.linux_core }}
+          WANT_PROBE: ${{ steps.changes.outputs.probe }}
           LINUX_CHECKS_RUNNER: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
@@ -293,6 +300,9 @@ jobs:
           import sys
           sys.path.insert(0, "scripts")
           from ci_macos_capacity import route
+          from ci_linux_capacity import route_linux
+
+          route_linux()
 
           full = os.environ["FULL_MATRIX"] == "true"
           intel_only = os.environ["INTEL_ONLY"] == "true"
@@ -346,7 +356,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.shell == 'true'
     name: Shell scripts
-    runs-on: ${{ needs.changes.outputs.linux-checks-runner }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && !inputs.release-analytics && 'ubuntu-latest' || needs.changes.outputs.linux-checks-runner }}
     permissions:
       contents: read
     steps:
