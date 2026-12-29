@@ -1,6 +1,6 @@
 //! Bridge methods over Cloud's provider routes and session summaries: Cursor
 //! Cloud agents, Replicas, Capy, `sessions.overview.*` and
-//! `sessions.cloud_transcript`.
+//! `sessions.cloud_transcript` with its `.follow`.
 
 mod capy;
 mod cloud_transcript;
@@ -191,6 +191,12 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
         method::SessionsCloudTranscript::NAME => {
             answer::<method::SessionsCloudTranscript, _>(raw.clone(), |request| {
                 cloud_transcript::read(core, request)
+            })
+            .await
+        }
+        method::SessionsCloudTranscriptFollow::NAME => {
+            answer::<method::SessionsCloudTranscriptFollow, _>(raw.clone(), |request| {
+                cloud_transcript::follow(core, request)
             })
             .await
         }

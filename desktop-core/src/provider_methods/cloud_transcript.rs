@@ -1,6 +1,15 @@
 //! `sessions.cloud_transcript`: one page of an uploaded session from Cloud's
 //! session events (`GET …/reflex/sessions/:id/events`), newest first, as
-//! transcript entries the apps already draw.
+//! transcript entries the apps already draw. `sessions.cloud_transcript.follow`
+//! keeps the newest page current from the session's live stream (`follow`).
+
+mod follow;
+mod frames;
+mod live;
+mod session;
+mod window;
+
+pub(super) use session::follow;
 
 use super::*;
 use crate::contract::cloud_transcript::{CloudTranscriptPage, CloudTranscriptParams};

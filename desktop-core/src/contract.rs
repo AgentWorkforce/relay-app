@@ -150,6 +150,7 @@ methods! {
     SessionsOverviewRequest = "sessions.overview.request", SessionOverviewParams => serde_json::Value;
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
+    SessionsCloudTranscriptFollow = "sessions.cloud_transcript.follow", CloudTranscriptFollowParams => CloudTranscriptUpdate;
 
     // Launch at login.
     LoginItemSet = "login_item.set", LoginItemParams => Done;

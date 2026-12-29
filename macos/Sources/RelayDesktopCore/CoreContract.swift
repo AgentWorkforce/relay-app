@@ -133,6 +133,7 @@ public enum CoreMethod {
     public static let sessionsOverviewRequest = "sessions.overview.request"
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
+    public static let sessionsCloudTranscriptFollow = "sessions.cloud_transcript.follow"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
     public static let coordinationAdvisoriesStatus = "coordination_advisories.status"
@@ -3026,6 +3027,43 @@ public struct ClaudeSessionDeliveryParams: Codable, Equatable, Hashable, Sendabl
     }
 }
 
+/// `sessions.cloud_transcript.follow`'s parameters.
+public struct CloudTranscriptFollowParams: Codable, Equatable, Hashable, Sendable {
+    /// The `revision` already shown, to wait for a different one; absent
+    /// answers with the transcript as it is.
+    public let after: String?
+    /// The uploaded session, as the roster names it.
+    public let sessionId: String
+    /// The session's stored source, only as Cloud reported it.
+    public let source: String?
+
+    public init(after: String? = nil, sessionId: String, source: String? = nil) {
+        self.after = after
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case after
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.after = try c.decodeIfPresent(String.self, forKey: .after)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.after, forKey: .after)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(self.source, forKey: .source)
+    }
+}
+
 /// One page of an uploaded session, newest entries first, as the local
 /// reader's entries.
 public struct CloudTranscriptPage: Codable, Equatable, Hashable, Sendable {
@@ -3098,6 +3136,43 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.limit, forKey: .limit)
         try c.encode(self.sessionId, forKey: .sessionId)
         try c.encodeIfPresent(self.source, forKey: .source)
+    }
+}
+
+/// The newest part of an uploaded session, kept current while it is followed.
+public struct CloudTranscriptUpdate: Codable, Equatable, Hashable, Sendable {
+    /// Whether Cloud is streaming the session, rather than it being read
+    /// again every few seconds.
+    public let live: Bool
+    /// Replaces the page shown before it; absent when nothing changed.
+    public let page: CloudTranscriptPage?
+    /// Passed back as `after` in the next call.
+    public let revision: String
+
+    public init(live: Bool, page: CloudTranscriptPage? = nil, revision: String) {
+        self.live = live
+        self.page = page
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case live
+        case page
+        case revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.live = try c.decode(Bool.self, forKey: .live)
+        self.page = try c.decodeIfPresent(CloudTranscriptPage.self, forKey: .page)
+        self.revision = try c.decode(String.self, forKey: .revision)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.live, forKey: .live)
+        try c.encode(self.page, forKey: .page)
+        try c.encode(self.revision, forKey: .revision)
     }
 }
 
@@ -15716,6 +15791,12 @@ extension CoreClient {
     @discardableResult
     public func sessionsCloudTranscript(_ params: CloudTranscriptParams) async throws -> CloudTranscriptPage {
         try await call(CoreMethod.sessionsCloudTranscript, params)
+    }
+
+    /// `sessions.cloud_transcript.follow`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsCloudTranscriptFollow(_ params: CloudTranscriptFollowParams) async throws -> CloudTranscriptUpdate {
+        try await call(CoreMethod.sessionsCloudTranscriptFollow, params)
     }
 
     /// `login_item.set`; only a core built with an account answers it.

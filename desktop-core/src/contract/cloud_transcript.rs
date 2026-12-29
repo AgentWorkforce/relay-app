@@ -33,3 +33,29 @@ pub struct CloudTranscriptPage {
     /// Where the next, older page starts; absent at the session's start.
     pub next_cursor: Option<String>,
 }
+
+/// `sessions.cloud_transcript.follow`'s parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct CloudTranscriptFollowParams {
+    /// The uploaded session, as the roster names it.
+    pub session_id: String,
+    /// The session's stored source, only as Cloud reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The `revision` already shown, to wait for a different one; absent
+    /// answers with the transcript as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// The newest part of an uploaded session, kept current while it is followed.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, Deserialize)]
+pub struct CloudTranscriptUpdate {
+    /// Passed back as `after` in the next call.
+    pub revision: String,
+    /// Whether Cloud is streaming the session, rather than it being read
+    /// again every few seconds.
+    pub live: bool,
+    /// Replaces the page shown before it; absent when nothing changed.
+    pub page: Option<CloudTranscriptPage>,
+}
