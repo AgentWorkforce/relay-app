@@ -165,14 +165,25 @@ class DisplayTests(unittest.TestCase):
 
     def test_workflow_prepares_and_always_restores_around_existing_native_suite(self):
         workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/desktop-ci.yml").read_text()
-        windows = workflow.split("  windows-tests:", 1)[1].split("  linux-package:", 1)[0]
+        windows = workflow.split("  windows-tests:", 1)[1].split("  linux-package-x64:", 1)[0]
+        self.assertIn("target: ${{ fromJSON(needs.changes.outputs.windows-matrix) }}", windows)
+        self.assertIn("suite: [tests, GUI tests]", windows)
+        self.assertIn("runs-on: ${{ matrix.target.runner }}", windows)
+        self.assertIn("lane: ${{ matrix.suite == 'GUI tests' && 'gui' || 'shared' }}", windows)
+        for step in ("Prepare the Windows GUI test display", "Test the app's window"):
+            self.assertIn(f"name: {step}\n        if: matrix.suite == 'GUI tests'", windows)
+        for step in ("Test the desktop core's platform paths and session discovery",
+                     "Test the public offline storage refusal (Windows)",
+                     "Test the app's wording and state", "Test the app's hosting of the core",
+                     "Check the Windows entrypoints"):
+            self.assertIn(f"name: {step}\n        if: matrix.suite == 'tests'", windows)
         prepare = windows.index("name: Prepare the Windows GUI test display")
         suite = windows.index("name: Test the app's window")
         restore = windows.index("name: Restore the Windows GUI test display")
         self.assertLess(prepare, suite)
         self.assertLess(suite, restore)
         self.assertIn("--test linux_app_gtk", windows[suite:restore])
-        self.assertIn("if: always()", windows[restore:].split("- name:", 1)[0])
+        self.assertIn("if: always() && matrix.suite == 'GUI tests'", windows[restore:].split("- name:", 1)[0])
         self.assertIn("windows_test_display.py restore", windows[restore:])
 
     def test_state_must_stay_under_runner_temp(self):

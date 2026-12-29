@@ -160,6 +160,33 @@ jobs are named `Linux core (arch)`. Their
 gate summaries identify which architectures were checked and which are
 deferred; producer failure or an unexpected skip fails both gates.
 
+Linux has explicit `linux-core-x64` and `linux-core-arm64` jobs. Each
+architecture's `linux-tests-<arch>` and `linux-package-<arch>` depend only on
+its own core producer and change detection. They can start after that producer
+finishes validation and artifact upload, without waiting for the other
+architecture. There is no artifact polling or cross-run lookup. A failed or
+cancelled producer blocks its own consumers; the other architecture can finish,
+but the overall Linux gates still fail. Available runner capacity determines
+when a ready job actually starts.
+
+The original `linux-core`, `linux-tests` and `linux-package` job IDs now check
+the architecture results for their respective lanes. A selected architecture
+must succeed and a deferred architecture must be skipped. These checks run only
+when their lane is selected, preserving skipped-lane results for the existing
+completion gates and snapshot evidence schema. Native job names, required
+check names and release evidence step names are unchanged. Singleton native
+matrices derive from the same selected rows recorded in snapshot evidence;
+YAML aliases share each lane's steps and environment between architectures.
+
+Harness-only tests still run after an intentionally skipped core, without
+downloading it. `skip-packages`, `core-only`, `uncached-linux-core`, Intel-only
+calls and snapshot reuse retain their lane selection. Release caller core
+reuse still validates the matching artifact before that architecture's
+consumers run; artifact names, revision/target/version/checksum checks and
+release-only analytics gates are unchanged. Release packaging and publication
+retain their existing prerequisites. Run `python3 scripts/test_linux_ci.py`
+for local topology, gate and artifact-contract regression tests.
+
 Changelog/prose-only diffs skip all tests and builds; only change detection and
 lightweight compatibility status jobs run. CI uses [job conditions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)
 to skip build/test jobs rather than the entire workflow, while retaining the
@@ -192,9 +219,11 @@ reuses that validated artifact too. Core artifacts are retained for seven
 days. `probe-version` also flows to the Linux unsigned CI packages so the
 package version matches its downloaded core.
 
-Linux runs the GTK window suite in two processes with separate Xvfb displays
+Linux runs the GTK window suite in parallel processes with separate Xvfb displays
 and D-Bus sessions. This avoids repeated bus startup attempts on headless hosts.
-Each executes alternating cases on its own main thread. Both must pass. To
+Two processes alternate cases on their own main threads. On ARM64 the slow
+session pagination case runs alongside them in its own process. Every selected
+case runs once and every process must pass. To
 reproduce this locally, set `RELAY_GTK_PARALLEL=1` when running the GTK window
 test without an outer `xvfb-run`. The default local and Windows runs stay serial.
 Linux dev and test builds omit debug symbols but retain debug assertions.
@@ -228,6 +257,13 @@ disable dev/test debug symbols to limit linker work and cache size while
 retaining debug assertions and overflow checks. Release builds use the same
 Windows cache setup with their own release profile; test settings do not
 change release builds.
+
+Desktop CI runs the Windows GTK window suite on a separate native runner for
+each selected architecture, in parallel with the platform and hosting tests.
+Each GUI job prepares and restores its own display. The two suites use distinct
+compiled dependency cache keys. Both must pass for the Windows completion
+gate and for release evidence. This costs one additional toolchain setup per
+selected architecture.
 
 Windows platform, wording/state, GTK and hosting tests use targeted
 `cargo test --no-default-features --features gtk` commands with `--lib` or
