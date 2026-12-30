@@ -54,6 +54,9 @@ impl App {
         if let Some(summary) = &presentation.summary {
             column.append(&text(summary, &["settings-row-detail"]).wrapped());
         }
+        if let Some(handoff) = self.claude_chat_plugin_handoff(tool) {
+            column.append(&handoff);
+        }
         if let Some(snippet) = self.cloud_setup_snippet(&tool.id) {
             column.append(&snippet);
         } else if let Some(link) = self.cloud_setup_skill_link(&tool.id) {

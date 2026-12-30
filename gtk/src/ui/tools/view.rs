@@ -132,7 +132,17 @@ impl App {
         check.set_sensitive(chooser_eligible(tool) && !ui.busy && !ui.loading);
         let id = tool.id.clone();
         let weak = self.downgrade();
+        // Ticking Claude Desktop Chat shows its Claude plugin step right away.
+        let handoff = (tool.id == "claude-chat" && tool.supported).then(|| {
+            let handoff = self.claude_chat_plugin_steps();
+            handoff.set_visible(ui.selected.contains(&tool.id));
+            handoff
+        });
+        let shown = handoff.as_ref().map(|handoff| handoff.downgrade());
         check.connect_toggled(move |check| {
+            if let Some(handoff) = shown.as_ref().and_then(|handoff| handoff.upgrade()) {
+                handoff.set_visible(check.is_active());
+            }
             if let Some(app) = weak.upgrade() {
                 app.update_state(|state| state.tools.choose(&id, check.is_active()));
                 app.sync_chooser_choices();
@@ -183,6 +193,9 @@ impl App {
                 connections.set_sensitive(!ui.busy && !ui.loading);
                 words.append(&connections);
             }
+        }
+        if let Some(handoff) = handoff {
+            words.append(&handoff);
         }
         row.append(&words);
         row

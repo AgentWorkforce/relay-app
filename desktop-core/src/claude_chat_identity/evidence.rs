@@ -1,8 +1,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const MAX_BYTES: usize = 16 << 20;
-const MAX_EVENTS: usize = 4096;
+pub(super) const MAX_BYTES: usize = 16 << 20;
+pub(super) const MAX_EVENTS: usize = 4096;
 const MAX_RESULT: usize = 256 << 10;
 
 /// All fields come from the locally queued call, never from a model-selected

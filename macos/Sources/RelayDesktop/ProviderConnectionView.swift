@@ -39,6 +39,9 @@ struct ProviderConnectionView: View {
                 Text(summary).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if ClaudeChatPlugin.handoffShown(id: provider.id, selected: provider.selected, state: provider.state, supported: provider.supported) {
+                ClaudeChatPluginHandoff(plugin: ClaudeChatPlugin.forSite(model.siteURL))
+            }
             if CloudProviderSetup(rawValue: provider.id)?.copyOnly == true {
                 MuseSetupSnippet()
             } else if let skillURL = CloudProviderSetup(rawValue: provider.id)?.skillURL {
