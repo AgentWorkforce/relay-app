@@ -4960,9 +4960,9 @@ fn settings_reads_the_coordination_status_again_when_it_holds_one(
     let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
     // 0: status reads are answered as they come. 1: each is held.
     let holding = Arc::new(AtomicUsize::new(0));
-    // 0 until a held read has been answered: the core's line is BEFORE up
-    // to then and AFTER from then on, for status reads and reports alike,
-    // as the real core answers both from one state.
+    // 0 until a held read has been answered: status reads answer BEFORE
+    // up to then and AFTER from then on. The core refuses every report, so
+    // a line the app holds can only have come from a status read.
     let changed = Arc::new(AtomicUsize::new(0));
     let release = Arc::new(Notify::new());
     let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
@@ -4997,18 +4997,7 @@ fn settings_reads_the_coordination_status_again_when_it_holds_one(
                 }
             }),
         );
-        let (before, after, now) = (state(BEFORE), state(AFTER), changed.clone());
-        core.answer(
-            DISPLAY,
-            Answer::with(move |_| {
-                let answer = if now.load(Ordering::SeqCst) == 1 {
-                    after.clone()
-                } else {
-                    before.clone()
-                };
-                async move { Ok(answer) }
-            }),
-        );
+        core.answer(DISPLAY, fail(ErrorKind::Internal, "The core is busy."));
     });
     let seen = || seen.lock().unwrap().clone();
     let reading = || case.app.in_flight().contains("coordination_advisories");
@@ -5025,6 +5014,12 @@ fn settings_reads_the_coordination_status_again_when_it_holds_one(
         .iter()
         .map(|line| (line.to_string(), true))
         .collect()
+    };
+    let texts = || -> Vec<String> {
+        coordination_notifications_row(&case)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
     };
     // Every wait ends after ten seconds and says which step it was.
     let wait = |step: &str, until: &dyn Fn() -> bool| {
@@ -5062,11 +5057,24 @@ fn settings_reads_the_coordination_status_again_when_it_holds_one(
         reading(),
         "opening Settings reads the status again when one is held"
     );
+    // Before the main loop runs again, the row already reads what the app
+    // held.
+    assert_eq!(
+        texts(),
+        [
+            COORDINATION_NOTIFICATIONS_TITLE,
+            COORDINATION_NOTIFICATIONS_DETAIL,
+            BEFORE
+        ]
+    );
     wait("the core to see that read", &|| {
         seen().contains(&Seen::Held)
     });
-    // Until the read is answered the row shows what the app held.
-    assert_eq!(coordination_notifications_row(&case), row(BEFORE));
+    // While the core holds the read, that row is on screen.
+    wait("Settings to show the held line", &|| {
+        coordination_notifications_row(&case) == row(BEFORE)
+    });
+    assert!(!seen().contains(&Seen::Answered));
     // The core's line changes as it answers.
     holding.store(0, Ordering::SeqCst);
     release.notify_one();
@@ -5074,6 +5082,10 @@ fn settings_reads_the_coordination_status_again_when_it_holds_one(
         seen().contains(&Seen::Answered) && coordination_notifications_row(&case) == row(AFTER)
     });
     assert_eq!(held_line().as_deref(), Some(AFTER));
+    assert!(
+        !case.called(DISPLAY).is_empty(),
+        "the app reported, and each report was refused"
+    );
 }
 
 /// The display report repeats on the poll every 30 s on any page, shown
