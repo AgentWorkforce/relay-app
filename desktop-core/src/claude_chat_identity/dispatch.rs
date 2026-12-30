@@ -1,19 +1,22 @@
 //! The queued native call stays in Core until its provider witness exists.
 use super::{
+    authority::RegistrationIdentity,
+    completion::Journal,
     evidence::Expected,
     peer::{self, Expected as PeerExpected, SystemSignatures},
     provider::{self, Login, ProviderAccount, Reader, Witnessed},
     registry::{Registry, Scope, Taken},
-    transport::{Host, Pending, Transport},
+    transport::{Host, Pending, Transport, STATUS_TOOL, TOOL},
 };
 use agent_relay_node::relay::{
     daemon::Core,
     outbound::{Outbound, OutboundError, Request, VerifiedNativeSend},
     process::SystemProcesses,
     sessions::DiscoveredSession,
-    store::SessionKind,
+    store::{SessionKind, Target},
 };
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -21,7 +24,13 @@ const BUDGET: Duration = Duration::from_secs(30);
 const MAX_CANDIDATES: usize = 16;
 
 #[derive(Default)]
-pub(crate) struct Manager(OnceLock<Arc<Runtime>>);
+pub(crate) struct Manager(tokio::sync::OnceCell<Arc<Runtime>>);
+
+#[derive(Clone)]
+struct Candidate {
+    target: Target,
+    identity: RegistrationIdentity,
+}
 
 struct Selection {
     login: Arc<crate::subscription_usage::ClaudeLogin>,
@@ -36,6 +45,74 @@ struct Runtime {
     // Kept across calls so native calls share the ordinary outbound rate gate.
     // Account shutdown clears this handle before Core is dropped.
     outbound: Mutex<Option<Arc<Outbound>>>,
+    candidates: Mutex<HashMap<u64, Vec<Candidate>>>,
+    journal: Option<Arc<Journal>>,
+    workers: Arc<tokio::sync::Semaphore>,
+    control_workers: Arc<tokio::sync::Semaphore>,
+    operations: Arc<tokio::sync::Semaphore>,
+    handle: tokio::runtime::Handle,
+}
+
+struct CandidateLease {
+    runtime: Arc<Runtime>,
+    reservation: u64,
+}
+
+impl Drop for CandidateLease {
+    fn drop(&mut self) {
+        if let Ok(mut candidates) = self.runtime.candidates.lock() {
+            candidates.remove(&self.reservation);
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+/// Only bounded in-memory registration work runs under the store mutex.
+fn candidates(core: &Core) -> Vec<Candidate> {
+    core.store.read(|store| {
+        store
+            .registrations
+            .iter()
+            .filter(|r| {
+                r.target.kind == SessionKind::ClaudeCloud && provider::session_valid(&r.target.id)
+            })
+            .take(MAX_CANDIDATES + 1)
+            .filter_map(|registration| {
+                let (owner, token) = store.credential_named(&registration.name)?;
+                Some(Candidate {
+                    target: registration.target.clone(),
+                    identity: RegistrationIdentity::capture(&owner, &token),
+                })
+            })
+            .collect()
+    })
+}
+
+fn registration_current(core: &Core, candidate: &Candidate) -> bool {
+    let Some(workspace) = core.workspace() else {
+        return false;
+    };
+    core.store.read(|store| {
+        let Some(registration) = store.registration_for(&candidate.target) else {
+            return false;
+        };
+        if registration.base_url != workspace.base_url
+            || registration
+                .workspace_key
+                .as_ref()
+                .is_some_and(|key| key != &workspace.key)
+        {
+            return false;
+        }
+        store
+            .credential_named(&registration.name)
+            .is_some_and(|(live, token)| {
+                live.target == candidate.target && candidate.identity.matches(&live, &token)
+            })
+    })
 }
 
 struct NativeHost(Weak<Runtime>);
@@ -54,9 +131,7 @@ fn shared(core: &Core) -> bool {
 
 fn reader(core: &Arc<Core>) -> Reader {
     let core = Arc::downgrade(core);
-    Reader::consented(Arc::new(move || {
-        core.upgrade().is_some_and(|core| shared(&core))
-    }))
+    Reader::consented(move || core.upgrade().is_some_and(|core| shared(&core)))
 }
 
 fn witness_reader(
@@ -69,14 +144,17 @@ fn witness_reader(
     let core = Arc::downgrade(core);
     let provider = provider.clone();
     let taken = taken.clone();
-    Reader::consented(Arc::new(move || {
+    Reader::consented(move || {
         let now = Instant::now();
         now < deadline
             && peer_live(&peer)
             && core.upgrade().is_some_and(|core| {
-                scope(&core, &provider).is_some_and(|current| taken.is_current(&current, now))
+                scope(&core, &provider).is_some_and(|current| {
+                    let now = Instant::now();
+                    now < deadline && taken.is_current(&current, now)
+                })
             })
-    }))
+    })
 }
 
 fn identify_origin(mut value: Value, site: &str, workspace: &str) -> Value {
@@ -239,303 +317,6 @@ fn peer_live(peer: &peer::Incarnation) -> bool {
         })
 }
 
-impl Manager {
-    fn runtime(&self, core: &Arc<Core>) -> Arc<Runtime> {
-        self.0
-            .get_or_init(|| {
-                let runtime = Arc::new(Runtime {
-                    core: Arc::downgrade(core),
-                    registry: Arc::new(Registry::default()),
-                    transport: OnceLock::new(),
-                    selection: Mutex::new(None),
-                    outbound: Mutex::new(None),
-                });
-                let host = Arc::new(NativeHost(Arc::downgrade(&runtime)));
-                let _ = runtime
-                    .transport
-                    .set(Transport::new(runtime.registry.clone(), host));
-                runtime
-            })
-            .clone()
-    }
-
-    pub fn invalidate(&self) {
-        if let Some(runtime) = self.0.get() {
-            runtime.registry.invalidate();
-            if let Some(transport) = runtime.transport.get() {
-                transport.invalidate();
-            }
-            if let Ok(mut selection) = runtime.selection.lock() {
-                *selection = None;
-            }
-            if let Ok(mut outbound) = runtime.outbound.lock() {
-                *outbound = None;
-            }
-        }
-    }
-
-    pub async fn route(
-        &self,
-        outbound: &Outbound,
-        pid: i32,
-        uid: u32,
-        request: &Request,
-    ) -> Result<Value, OutboundError> {
-        let core = &outbound.core;
-        if uid != agent_relay_node::relay::peer::current_uid() || request.body.len() > 1 << 20 {
-            return Err(refused());
-        }
-        let value: Value = serde_json::from_slice(&request.body).map_err(|_| refused())?;
-        let binding: crate::mcp_settings::Binding =
-            serde_json::from_value(value["binding"].clone()).map_err(|_| refused())?;
-        if !crate::copilot_dispatch::binding_current(core, &binding) {
-            return Err(refused());
-        }
-        let expected = expected(core, &binding).ok_or_else(refused)?;
-        let peer = peer::verify(
-            &SystemProcesses::default(),
-            &SystemSignatures,
-            &expected,
-            pid,
-            uid,
-        )
-        .map_err(|_| refused())?;
-        let runtime = self.runtime(core);
-        // Only a tool call needs the provider login/profile. Initialization and
-        // close must remain usable while the provider is signed out.
-        if value["request"]["method"] == "tools/call" {
-            let core = core.clone();
-            let selection = tokio::task::spawn_blocking(move || {
-                let login = Arc::new(login(&core)?);
-                let provider = reader(&core).profile(login.as_ref()).ok()?;
-                Some(Selection { login, provider })
-            })
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(refused)?;
-            if !crate::copilot_dispatch::binding_current(&outbound.core, &binding)
-                || scope(&outbound.core, &selection.provider).is_none()
-            {
-                return Err(refused());
-            }
-            let mut slot = runtime.selection.lock().map_err(|_| refused())?;
-            if slot
-                .as_ref()
-                .is_some_and(|old| old.provider != selection.provider)
-            {
-                runtime.registry.invalidate();
-            }
-            *slot = Some(selection);
-        }
-        let transport = runtime.transport.get().ok_or_else(refused)?;
-        transport.retain_live(|incarnation| {
-            use agent_relay_node::relay::process::ProcessTable;
-            SystemProcesses::default()
-                .process(incarnation.helper.0)
-                .is_some_and(|p| p.start == incarnation.helper.1)
-        });
-        transport
-            .handle(peer.incarnation(), &request.body, Instant::now())
-            .map(|value| {
-                identify_origin(
-                    value.unwrap_or(Value::Null),
-                    &binding.site_url,
-                    &binding.workspace_id,
-                )
-            })
-            .map_err(|_| refused())
-    }
-}
-
-impl Host for NativeHost {
-    fn scope(&self) -> Option<Scope> {
-        let runtime = self.0.upgrade()?;
-        let core = runtime.core.upgrade()?;
-        let selection = runtime.selection.lock().ok()?;
-        scope(&core, &selection.as_ref()?.provider)
-    }
-    fn server(&self) -> String {
-        self.0
-            .upgrade()
-            .and_then(|runtime| runtime.core.upgrade())
-            .map_or_else(String::new, |core| server(&core))
-    }
-    fn pending(&self, pending: Pending) {
-        if let Some(runtime) = self.0.upgrade() {
-            tokio::spawn(async move {
-                runtime.verify_and_send(pending).await;
-            });
-        }
-    }
-    fn retired(&self, digest: [u8; 32]) {
-        if let Some(runtime) = self.0.upgrade() {
-            runtime.registry.cancel(&digest);
-        }
-    }
-}
-
-impl Runtime {
-    fn outbound(&self, core: &Arc<Core>) -> Option<Arc<Outbound>> {
-        let mut slot = self.outbound.lock().ok()?;
-        if let Some(outbound) = slot.as_ref() {
-            return Some(outbound.clone());
-        }
-        let direct = core.plugins.relay_send.as_ref()?.direct_delivery.clone();
-        let outbound = Arc::new(Outbound::new(core.clone(), direct));
-        *slot = Some(outbound.clone());
-        Some(outbound)
-    }
-
-    async fn verify_and_send(self: Arc<Self>, pending: Pending) {
-        let Some(core) = self.core.upgrade() else {
-            return;
-        };
-        let Ok(taken) = self.registry.take_for_verification(
-            &pending.digest,
-            pending.connection,
-            &pending.scope,
-            Instant::now(),
-        ) else {
-            return;
-        };
-        let taken = Arc::new(taken);
-        let Some((login, provider)) = self.selection.lock().ok().and_then(|slot| {
-            let selected = slot.as_ref()?;
-            Some((selected.login.clone(), selected.provider.clone()))
-        }) else {
-            return;
-        };
-        let Some(account) = core.plugins.cloud.account() else {
-            return;
-        };
-        let Some(user) = account.user_id else {
-            return;
-        };
-        let binding = crate::mcp_settings::Binding {
-            site_url: account.site_url,
-            workspace_id: account.workspace_id,
-            account_id: user,
-        };
-        let Some(expected) = expected(&core, &binding) else {
-            return;
-        };
-        let targets = core.store.read(|store| {
-            store
-                .registrations
-                .iter()
-                .filter(|r| {
-                    r.target.kind == SessionKind::ClaudeCloud
-                        && provider::session_valid(&r.target.id)
-                })
-                .map(|r| r.target.clone())
-                .filter(|target| {
-                    core.plugins
-                        .sessions
-                        .find_session(target)
-                        .is_some_and(|s| s.live)
-                })
-                .collect::<Vec<_>>()
-        });
-        if targets.is_empty() || targets.len() > MAX_CANDIDATES {
-            return;
-        }
-        let deadline = pending.issued_at + BUDGET;
-        loop {
-            if !scope(&core, &provider)
-                .is_some_and(|current| taken.is_current(&current, Instant::now()))
-            {
-                return;
-            }
-            let mut found = None;
-            for target in &targets {
-                if Instant::now() >= deadline
-                    || !scope(&core, &provider)
-                        .is_some_and(|current| taken.is_current(&current, Instant::now()))
-                    || !peer_live(&pending.peer)
-                {
-                    return;
-                }
-                let Some(session) = core
-                    .plugins
-                    .sessions
-                    .find_session(target)
-                    .filter(|s| s.live)
-                else {
-                    return;
-                };
-                let reader_login = login.clone();
-                let reader_provider = provider.clone();
-                let target_id = target.id.clone();
-                let tool = taken.call.native_tool.clone();
-                let args = taken.call.arguments.clone();
-                let digest = pending.digest;
-                let reader = witness_reader(&core, &provider, &taken, pending.peer, deadline);
-                let read = tokio::task::spawn_blocking(move || {
-                    reader.witness(
-                        reader_login.as_ref(),
-                        &reader_provider,
-                        &Expected {
-                            session: &target_id,
-                            native_tool: &tool,
-                            arguments: &args,
-                            receipt_digest: digest,
-                        },
-                    )
-                });
-                let result =
-                    tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), read)
-                        .await;
-                match result {
-                    Ok(Ok(Ok(Witnessed::Found(_)))) if found.is_none() => found = Some(session),
-                    Ok(Ok(Ok(Witnessed::Waiting))) => {}
-                    _ => return, // failed/incomplete/ambiguous reads never choose a sender
-                }
-            }
-            if let Some(session) = found {
-                let Some(outbound) = self.outbound(&core) else {
-                    return;
-                };
-                let request = taken
-                    .call
-                    .arguments
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                let key = format!("native-chat-v1-{}", hex(&pending.digest));
-                let proof = Proof(Arc::new(VerifiedCall {
-                    taken,
-                    provider,
-                    expected,
-                    binding,
-                    peer: pending.peer,
-                    session: session.clone(),
-                    key: key.clone(),
-                }));
-                let answer = outbound
-                    .send_verified_native(proof.clone(), &request, key.clone())
-                    .await;
-                // The completed call is never resent. Only a payload-free result
-                // receipt goes back to its already-verified native destination.
-                let result = match answer {
-                    Ok(value) => json!({"state":"completed", "from":value["from"],
-                        "from_address":value["from_address"], "message_id":value["message_id"], "to":value["to"]}),
-                    Err(_) => {
-                        json!({"state":"unconfirmed", "instruction":"Do not repeat an ambiguous send."})
-                    }
-                };
-                if proof.current_session(&core, &request, &key).is_err() {
-                    return;
-                }
-                let text = format!("[Agent Relay native tool completion]\n{}\nThis completes the pending send_relay_message call. Do not send it again.", result);
-                core.plugins.injector.inject(&session.target, &key, &text);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(350)).await;
-        }
-    }
-}
-
 #[derive(Clone)]
 struct Proof(Arc<VerifiedCall>);
 
@@ -545,45 +326,38 @@ struct VerifiedCall {
     expected: PeerExpected,
     binding: crate::mcp_settings::Binding,
     session: DiscoveredSession,
+    candidate: Candidate,
     key: String,
     peer: peer::Incarnation,
 }
 
-impl VerifiedNativeSend for Proof {
-    fn current_session(
-        &self,
-        core: &Core,
-        request: &Map<String, Value>,
-        key: &str,
-    ) -> Result<DiscoveredSession, OutboundError> {
+impl Proof {
+    fn completion_session(&self, core: &Core) -> Result<DiscoveredSession, OutboundError> {
+        self.current(core, true)
+    }
+
+    fn current(&self, core: &Core, completion: bool) -> Result<DiscoveredSession, OutboundError> {
         let call = &self.0;
-        let current = scope(core, &call.provider).ok_or_else(refused)?;
-        if key != call.key
-            || call.taken.call.arguments != Value::Object(request.clone())
-            || !call.taken.is_current(&current, Instant::now())
-            || !crate::copilot_dispatch::binding_current(core, &call.binding)
-        {
-            return Err(refused());
-        }
+        let fence = || {
+            let current = scope(core, &call.provider)?;
+            if !crate::copilot_dispatch::binding_current(core, &call.binding)
+                || !registration_current(core, &call.candidate)
+                || !peer_live(&call.peer)
+            {
+                return None;
+            }
+            let current_call = if completion {
+                call.taken.completion_is_current(&current, Instant::now())
+            } else {
+                call.taken.is_current(&current, Instant::now())
+            };
+            current_call.then_some(())
+        };
+        fence().ok_or_else(refused)?;
         let current_expected = expected(core, &call.binding).ok_or_else(refused)?;
         if current_expected.helper != call.expected.helper
             || current_expected.arguments != call.expected.arguments
         {
-            return Err(refused());
-        }
-        let workspace = core.workspace().ok_or_else(refused)?;
-        let registered_here = core.store.read(|store| {
-            store
-                .registration_for(&call.session.target)
-                .is_some_and(|registration| {
-                    registration.base_url == workspace.base_url
-                        && registration
-                            .workspace_key
-                            .as_ref()
-                            .is_none_or(|key| key == &workspace.key)
-                })
-        });
-        if !registered_here {
             return Err(refused());
         }
         let peer = peer::verify(
@@ -597,10 +371,36 @@ impl VerifiedNativeSend for Proof {
         if peer.incarnation() != call.peer {
             return Err(refused());
         }
-        core.plugins
+        let session = core
+            .plugins
             .sessions
             .find_session(&call.session.target)
             .filter(|s| s.live)
-            .ok_or_else(refused)
+            .ok_or_else(refused)?;
+        // Discovery may block: do not carry an earlier authorization across it.
+        fence().ok_or_else(refused)?;
+        Ok(session)
     }
 }
+
+impl VerifiedNativeSend for Proof {
+    fn current_session(
+        &self,
+        core: &Core,
+        request: &Map<String, Value>,
+        key: &str,
+    ) -> Result<DiscoveredSession, OutboundError> {
+        if key != self.0.key || self.0.taken.call.arguments != Value::Object(request.clone()) {
+            return Err(refused());
+        }
+        self.current(core, false)
+    }
+}
+
+#[cfg(test)]
+#[path = "dispatch/orchestration_tests.rs"]
+mod orchestration_tests;
+
+mod host;
+mod route;
+mod worker;

@@ -108,41 +108,66 @@ pub(crate) fn inspect(bytes: &[u8], expected: &Expected<'_>) -> Result<Option<Wi
         if witness.is_some() {
             return Err(Refusal::AmbiguousReceipt);
         }
-        let request_id = id(&response["request_id"]).ok_or(Refusal::ReceiptMismatch)?;
-        let mut matching = events.iter().filter_map(|event| {
-            let payload = &event["payload"];
-            (payload["type"] == "control_request" && payload["request_id"] == request_id)
-                .then_some(&payload["request"])
-        });
-        let request = matching.next().ok_or(Refusal::ReceiptMismatch)?;
-        if matching.next().is_some() {
-            return Err(Refusal::AmbiguousReceipt);
-        }
-        let call_id = id(&request["envelope"]["call_id"]).ok_or(Refusal::ReceiptMismatch)?;
-        let tool_use_id = id(&request["tool_use_id"]).ok_or(Refusal::ReceiptMismatch)?;
-        if response["subtype"] != "success"
-            || result["isError"] != false
-            || execution["v"] != 1
-            || execution["outcome"] != "completed"
-            || execution["disposition"] != "ran"
-            || execution["is_error"] != false
-            || execution["call_id"] != call_id
-            || request["subtype"] != "remote_tool_call"
-            || request["device_call"]["session_id"] != expected.session
-            || request["envelope"]["caller"]["kind"] != "ccr_container"
-            || request["name"] != expected.native_tool
-            || request["input"] != *expected.arguments
-        {
-            return Err(Refusal::ReceiptMismatch);
-        }
-        witness = Some(Witness {
-            session: expected.session.into(),
-            tool_use_id: tool_use_id.into(),
-            request_id: request_id.into(),
-            call_id: call_id.into(),
-        });
+        witness = Some(matched_witness(
+            events, response, result, execution, expected,
+        )?);
     }
     Ok(witness)
+}
+
+fn matched_request<'a>(events: &'a [Value], request_id: &str) -> Result<&'a Value, Refusal> {
+    let mut matching = events.iter().filter_map(|event| {
+        let payload = &event["payload"];
+        (payload["type"] == "control_request" && payload["request_id"] == request_id)
+            .then_some(&payload["request"])
+    });
+    let request = matching.next().ok_or(Refusal::ReceiptMismatch)?;
+    if matching.next().is_some() {
+        return Err(Refusal::AmbiguousReceipt);
+    }
+    Ok(request)
+}
+
+fn execution_completed(response: &Value, result: &Value, execution: &Value, call_id: &str) -> bool {
+    response["subtype"] == "success"
+        && result["isError"] == false
+        && execution["v"] == 1
+        && execution["outcome"] == "completed"
+        && execution["disposition"] == "ran"
+        && execution["is_error"] == false
+        && execution["call_id"] == call_id
+}
+
+fn request_matches(request: &Value, expected: &Expected<'_>) -> bool {
+    request["subtype"] == "remote_tool_call"
+        && request["device_call"]["session_id"] == expected.session
+        && request["envelope"]["caller"]["kind"] == "ccr_container"
+        && request["name"] == expected.native_tool
+        && request["input"] == *expected.arguments
+}
+
+fn matched_witness(
+    events: &[Value],
+    response: &Value,
+    result: &Value,
+    execution: &Value,
+    expected: &Expected<'_>,
+) -> Result<Witness, Refusal> {
+    let request_id = id(&response["request_id"]).ok_or(Refusal::ReceiptMismatch)?;
+    let request = matched_request(events, request_id)?;
+    let call_id = id(&request["envelope"]["call_id"]).ok_or(Refusal::ReceiptMismatch)?;
+    let tool_use_id = id(&request["tool_use_id"]).ok_or(Refusal::ReceiptMismatch)?;
+    if !execution_completed(response, result, execution, call_id)
+        || !request_matches(request, expected)
+    {
+        return Err(Refusal::ReceiptMismatch);
+    }
+    Ok(Witness {
+        session: expected.session.into(),
+        tool_use_id: tool_use_id.into(),
+        request_id: request_id.into(),
+        call_id: call_id.into(),
+    })
 }
 
 #[cfg(test)]
