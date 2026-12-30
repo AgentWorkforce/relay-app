@@ -16,6 +16,7 @@ const MAX_RECORDS: usize = 4096;
 const RETENTION: u64 = 8 * 24 * 60 * 60;
 const HOUR: u64 = 60 * 60;
 const HUMAN_HOURLY_CAP: usize = 3;
+const HOURLY_CAP_STATUS: &str = "System notification hourly limit reached.";
 /// A note whose injection asked to be retried waits this long (seconds).
 const URGENT_RETRY_AFTER: u64 = 5 * 60;
 /// An app's report that it can show a system notification counts this long;
@@ -103,6 +104,10 @@ struct Saved {
     version: u8,
     agents: Vec<AgentReceipt>,
     humans: Vec<HumanBatch>,
+    /// The sign-in that reached the cap in this process. Receipts persist
+    /// across sign-ins, but the last pass's status belongs to one sign-in.
+    #[serde(skip)]
+    hourly_cap_principal: Option<Principal>,
 }
 
 #[derive(Clone)]
@@ -117,6 +122,22 @@ pub(super) struct Journal {
     /// While blocked: the sessions the last urgent pass found no local notice
     /// reaches, whose urgent notes the turn end need not keep back.
     unreached: HashSet<Target>,
+}
+
+impl Journal {
+    fn status_for(&self, principal: Option<&Principal>) -> &'static str {
+        if self.status == HOURLY_CAP_STATUS
+            && (principal.is_none() || self.saved.hourly_cap_principal.as_ref() != principal)
+        {
+            return "idle";
+        }
+        self.status
+    }
+
+    fn set_hourly_cap_status(&mut self, principal: Principal) {
+        self.status = HOURLY_CAP_STATUS;
+        self.saved.hourly_cap_principal = Some(principal);
+    }
 }
 
 fn unix_now() -> u64 {
@@ -262,8 +283,12 @@ impl Advisories {
 
     /// The fault of a blocked journal, else the last pass's status.
     pub fn urgent_status(&self) -> String {
+        let principal = self.tokens.principal();
         let journal = self.urgent.lock().unwrap_or_else(|p| p.into_inner());
-        journal.fault.clone().unwrap_or_else(|| journal.status.into())
+        journal
+            .fault
+            .clone()
+            .unwrap_or_else(|| journal.status_for(principal.as_ref()).into())
     }
 
     /// The status line while notes and notifications are on: a blocked
@@ -272,9 +297,10 @@ impl Advisories {
     /// too: the platform, a person to notify, the OS permission; then the
     /// last pass's status, then a legacy-only listing.
     pub(super) fn notification_status(&self) -> String {
+        let principal = self.tokens.principal();
         let (status, fault) = {
             let journal = self.urgent.lock().unwrap_or_else(|p| p.into_inner());
-            (journal.status, journal.fault.clone())
+            (journal.status_for(principal.as_ref()), journal.fault.clone())
         };
         if let Some(fault) = fault {
             return fault;
@@ -285,7 +311,6 @@ impl Advisories {
         if !platform_notifies() {
             return PLATFORM_STATUS.into();
         }
-        let principal = self.tokens.principal();
         if principal.as_ref().is_some_and(|p| p.user_id.is_none()) {
             return NO_USER_STATUS.into();
         }
@@ -364,10 +389,7 @@ impl Advisories {
     /// Clears the last pass's status, so a changed setting or a new pass
     /// never shows a stale one; a blocked journal keeps its reason.
     pub(super) fn reset_urgent_status(&self) {
-        let mut journal = self.urgent.lock().unwrap_or_else(|p| p.into_inner());
-        if !journal.blocked() {
-            journal.status = "idle";
-        }
+        self.reset_urgent_status_if(|_| true);
     }
 
     /// [`Advisories::reset_urgent_status`], only when the current status
@@ -376,6 +398,7 @@ impl Advisories {
         let mut journal = self.urgent.lock().unwrap_or_else(|p| p.into_inner());
         if !journal.blocked() && stale(journal.status) {
             journal.status = "idle";
+            journal.saved.hourly_cap_principal = None;
         }
     }
 
@@ -507,7 +530,7 @@ impl Advisories {
                 .count()
                 >= HUMAN_HOURLY_CAP
             {
-                journal.status="System notification hourly limit reached.";
+                journal.set_hourly_cap_status(principal);
                 return;
             }
             let ids = rows.iter().map(|a| a.key.clone()).collect();

@@ -30,6 +30,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: session uploads no longer get stuck on sites that take direct uploads only.** When a batch could not go straight to the upload inbox, or was retried after part of it was accepted, Agent Relay posted it to a route those sites do not have, and the batch stayed blocked even after **Retry**. It now sends what is left of the batch as a direct upload, or waits and tries direct again later. A batch that cannot go as a direct upload at all is set aside with an error instead of being retried, and Agent Relay checks the site's upload route again after a while.
 
+- **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
+
 ## v2026.12.26
 
 - **macOS, Linux and Windows: provider setup recognizes Cloud's desktop reauthentication response.** When a saved app sign-in predates desktop consent, Agent Relay now offers a fresh sign-in instead of treating Cloud's coded refusal as a generic provider error.

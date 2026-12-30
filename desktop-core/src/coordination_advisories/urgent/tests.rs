@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 struct Tokens;
 impl TokenSource for Tokens {
@@ -609,8 +610,8 @@ async fn with_advisories_off_an_urgent_pass_injects_and_notifies_nothing() {
     assert!(sink.notices.lock().unwrap().is_empty());
 }
 
-/// A token source whose signed-in user can change mid-test.
-struct Switch(Mutex<&'static str>);
+/// A token source whose signed-in principal can change mid-test.
+struct Switch(Mutex<&'static str>, AtomicU64);
 impl Switch {
     fn principal_for(user: &str) -> Principal {
         Principal {
@@ -623,7 +624,10 @@ impl Switch {
 }
 impl TokenSource for Switch {
     fn principal(&self) -> Option<Principal> {
-        Some(Self::principal_for(&self.0.lock().unwrap()))
+        Some(Principal {
+            generation: self.1.load(Ordering::SeqCst),
+            ..Self::principal_for(&self.0.lock().unwrap())
+        })
     }
     fn token(&self) -> BoxFuture<'_, Option<ReadToken>> {
         let principal = self.principal().unwrap();
@@ -642,11 +646,42 @@ impl TokenSource for Switch {
 fn switchable() -> (tempfile::TempDir, Arc<Api>, Arc<Switch>, Arc<Advisories>) {
     let dir = tempfile::tempdir().unwrap();
     let api = Arc::new(Api::default());
-    let tokens = Arc::new(Switch(Mutex::new("alice")));
+    let tokens = Arc::new(Switch(Mutex::new("alice"), AtomicU64::new(1)));
     let advisories = displayed(Advisories::new(dir.path(), tokens.clone(), api.clone()));
     advisories.set_enabled(true).unwrap();
     advisories.set_notifications_enabled(true).unwrap();
     (dir, api, tokens, advisories)
+}
+
+#[tokio::test]
+async fn hourly_cap_status_belongs_to_the_principal_that_reached_it() {
+    let (_dir, api, tokens, advisories) = switchable();
+    let sink = Sink::default();
+    let t = target(A);
+    let now = Instant::now();
+    for n in 0..=HUMAN_HOURLY_CAP {
+        api.rows
+            .lock()
+            .unwrap()
+            .insert(t.clone(), vec![p1(&format!("p{n}"))]);
+        advisories.poll(&[t.clone()], now).await;
+        advisories.deliver_urgent(&sink, now).await;
+    }
+    assert_eq!(sink.notices.lock().unwrap().len(), HUMAN_HOURLY_CAP);
+    assert_eq!(advisories.report().notification_status, HOURLY_CAP_STATUS);
+    assert_eq!(advisories.urgent_status(), HOURLY_CAP_STATUS);
+
+    tokens.1.store(2, Ordering::SeqCst);
+    assert_eq!(advisories.report().notification_status, IDLE_STATUS);
+
+    *tokens.0.lock().unwrap() = "bob";
+    tokens.1.store(1, Ordering::SeqCst);
+    assert_eq!(advisories.report().notification_status, IDLE_STATUS);
+    assert_eq!(advisories.urgent_status(), "idle");
+    advisories.poll(&[t], now).await;
+    assert_eq!(advisories.report().notification_status, IDLE_STATUS);
+    advisories.deliver_urgent(&sink, now).await;
+    assert_eq!(sink.notices.lock().unwrap().len(), HUMAN_HOURLY_CAP + 1);
 }
 
 #[tokio::test]
@@ -836,7 +871,12 @@ async fn each_urgent_pass_clears_last_passes_one_off_status_but_not_read_access(
     let t = target(A);
     let now = Instant::now();
     advisories.poll(&[t.clone()], now).await;
-    advisories.urgent.lock().unwrap().status = "System notification hourly limit reached.";
+    advisories
+        .urgent
+        .lock()
+        .unwrap()
+        .set_hourly_cap_status(Tokens.principal().unwrap());
+    assert_eq!(advisories.urgent_status(), HOURLY_CAP_STATUS);
     advisories.deliver_urgent(&Sink::default(), now).await;
     assert_eq!(advisories.urgent_status(), "idle");
     advisories.urgent.lock().unwrap().status =
