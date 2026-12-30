@@ -178,3 +178,47 @@ fn a_move_records_only_an_origin_this_build_trusts() {
         assert_eq!(read_config(dir.path()).unwrap().job_id, back.job_id);
     }
 }
+
+/// Signing out while the collector recorded a move leaves nothing that a later
+/// start could bring the signed-out install back with.
+#[test]
+fn signing_out_during_a_move_stays_signed_out() {
+    let _home = super::super::super::cloud::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (dir, config) = fixture(SharingMode::Selected);
+    let config = apply(dir.path(), config, None, &["claude:old"], true);
+    let conn = db(dir.path()).unwrap();
+    plan_move(&conn, dir.path(), config, MOVED).unwrap();
+    disconnect(dir.path()).unwrap();
+    assert!(!change_pending(dir.path()));
+    assert!(start_stopped(dir.path()).is_err());
+    assert!(!dir.path().join("config.json").exists());
+    // The next sign-in finds the moved install, with its selection.
+    let kept = crate::history::probe::saved_config(dir.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.history_url, MOVED);
+    assert_eq!(
+        members(&conn, &kept.job_id),
+        [parse_key("claude:old").unwrap()]
+    );
+}
+
+/// A plan a sign-out could not finish waits for the next sign-in: no start
+/// replays it, whatever change it is.
+#[test]
+fn a_plan_left_beside_a_signed_out_install_is_not_replayed_by_a_start() {
+    let _home = super::super::super::cloud::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (dir, config) = fixture(SharingMode::All);
+    let conn = db(dir.path()).unwrap();
+    plan_move(&conn, dir.path(), config, MOVED).unwrap();
+    retain_signed_out_install(dir.path()).unwrap();
+    assert!(start_stopped(dir.path()).is_err());
+    assert!(!dir.path().join("config.json").exists());
+    assert!(change_pending(dir.path()));
+    recover(dir.path()).unwrap();
+    assert_eq!(read_config(dir.path()).unwrap().history_url, MOVED);
+}

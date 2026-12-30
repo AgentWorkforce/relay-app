@@ -444,23 +444,30 @@ the same Cloud, each with more than a minute left. It asks Cloud at most once ev
 nothing, so it is checked on every pass. It never starts a device login in
 the background, and it adopts the new session only when it names the same
 organization and workspace; at the same history stage the job resumes with its
-queue intact. A stage that answers the refresh 404, 405, 410 or 501 has no
-refresh route, which counts as a dead session; 5xx, a rate limit or no answer
-does not.
+queue intact. Only a refresh answered 400, 401 or 403 is a dead session. A
+missing refresh route (404, 405, 410 or 501), 5xx, a rate limit or no answer is
+retried as `transient`.
 
 When Cloud names another history origin, the collector moves the install to
 it, but only for the same organization, workspace and Cloud user, and only to
 an origin setup would accept. An upload that keeps failing as `transient` with
-no progress for five minutes and three attempts also asks Cloud which origin
-the workspace uses (`GET …/relayhistory/origin`, at most every five minutes);
-the same origin or no answer changes nothing, so an outage never moves an
-install. The collector saves the new session, records the move in
-`sharing-change.json` and stops; the move is applied with no collector running
-and resumes if interrupted. It starts a new delivery job that keeps the sharing
+no progress for five minutes and three attempts, or a job blocked on
+`unsupported_evidence` (an upload route answered 405, 410 or 501), also asks
+Cloud which origin the workspace uses (`GET …/relayhistory/origin`, at most
+every five minutes); the same origin or no answer changes nothing, so an outage
+never moves an install. The collector saves the new session, records the move
+in `sharing-change.json` and stops; the move is applied with no collector
+running and resumes if interrupted. It starts a new delivery job that keeps the
+sharing
 mode, the selected sessions, the exclusions and a pause, and uploads that
 history from the start, since the new origin holds none of it. The old job and
-its queue are cancelled and the old session is removed. The supervisor then
-starts the collector again. Signing in again moves an install the same way.
+its queue are cancelled and the old session is removed. The stopped collector
+then starts its successor, unless a supervisor did so first or it was asked to
+stop. Setup kept in the terminal with `--foreground` owns the install for as
+long as it runs, so it never moves by itself: stop it and run setup again.
+Signing out finishes a recorded move first; a plan left beside a signed-out
+install waits for the next sign-in. Signing in again moves an install the same
+way.
 
 When a renewal fails, the job stays blocked and `status --json` keeps reporting
 `authentication_required` with `last_acknowledged_ms`, plus

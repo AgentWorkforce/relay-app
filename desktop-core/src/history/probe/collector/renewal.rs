@@ -1,9 +1,11 @@
 //! What the collector asks Cloud when the History it uploads to stops
 //! taking uploads: a new session, and whether the workspace's History moved.
 //!
-//! Cloud is asked only when the History refused the session, or has taken
-//! nothing for `SUSTAINED_FAILURE_MS`. The install moves only to an origin
-//! Cloud itself names for the same organization, workspace and Cloud user.
+//! Cloud is asked only when the History refused the session or the uploads, or
+//! has taken nothing for `SUSTAINED_FAILURE_MS`. A missing route never asks the
+//! person to sign in: it is an old address or a deploy, and Cloud knows which.
+//! The install moves only to an origin Cloud itself names for the same
+//! organization, workspace and Cloud user.
 //! An outage, of the History or of Cloud, names no other origin and moves
 //! nothing.
 
@@ -13,8 +15,9 @@ use crate::history::cloud::StoredAuth;
 use crate::history::delivery_status::retry_failure_is_sustained;
 
 /// Renews the job's session, or records a move to the History Cloud names
-/// now. `true` when a move was recorded: this run must stop, since the
-/// install's recovery applies the move with no collector running. A pass that
+/// now. `true` when a move was recorded: this run stops, since the install's
+/// recovery applies the move with no collector running, and `cancelled` is set
+/// so that no other pass or lane sends to the old History meanwhile. A pass that
 /// runs `before_exit` belongs to setup, which has just asked Cloud, so it
 /// never moves.
 pub(super) fn renew_or_move(
@@ -23,26 +26,46 @@ pub(super) fn renew_or_move(
     config: &Config,
     job: &delivery::JobCheck,
     before_exit: bool,
+    cancelled: &AtomicBool,
 ) -> Result<bool> {
     let moved =
         match recover_authentication_of(conn, directory, config, job, || renew_session(config))? {
             Some(session) => Some(session),
             None => moved_after_failures(conn, config, job, now(), || ask_for_move(config))?,
         };
-    match moved {
-        Some(session) if !before_exit => record_move(conn, directory, config, &session),
-        _ => Ok(false),
+    let recorded = match moved {
+        Some(session) if !before_exit => record_move(conn, directory, config, &session)?,
+        _ => false,
+    };
+    if recorded {
+        cancelled.store(true, Ordering::Relaxed);
     }
+    Ok(recorded)
 }
 
 /// Applies a move this run recorded, once its threads have ended and while it
 /// still owns the collector lock, so the install is not left waiting for its
-/// next start. Another control action holding the install, or a failure here,
-/// leaves the durable plan for that start.
-pub(super) fn finish_move(directory: &Path) {
+/// next start, then hands over to a collector that uploads there: one started
+/// from a terminal has no supervisor to start it. A run asked to stop stays
+/// stopped, and a collector someone else starts first wins the handover.
+pub(super) fn finish_move(directory: &Path, startup_id: &str) {
     if !bridge::change_pending(directory) {
         return;
     }
+    apply_move(directory);
+    if !stop_requested(directory, startup_id)
+        && detached::spawn_replacement_handoff(directory, startup_id).is_err()
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "Uploads could not restart by themselves. Start them again."
+        );
+    }
+}
+
+/// Another control action holding the install, or a failure here, leaves the
+/// durable plan for the next start.
+fn apply_move(directory: &Path) {
     let applied = bridge::control_lock(directory).and_then(|_control| bridge::recover(directory));
     if applied.is_err() {
         let _ = writeln!(
@@ -52,10 +75,12 @@ pub(super) fn finish_move(directory: &Path) {
     }
 }
 
-/// The session of the History the workspace moved to, when an active job's
-/// uploads have failed for long enough and `ask` finds one. A History that
-/// answers 404 for its upload route, or nothing at all, never refuses the
-/// session, so the job stays active on `transient`.
+/// The session of the History the workspace moved to, when `ask` finds one for
+/// a job whose uploads have failed for long enough, or were refused as nothing
+/// this History takes. A History that answers 404 for its upload route, or
+/// nothing at all, never refuses the session, so the job stays active on
+/// `transient`; one that answers it 405, 410 or 501 blocks the job on
+/// `unsupported_evidence`, now or under an earlier build.
 fn moved_after_failures(
     conn: &Connection,
     config: &Config,
@@ -63,16 +88,20 @@ fn moved_after_failures(
     now_ms: i64,
     ask: impl FnOnce() -> Result<Renewal>,
 ) -> Result<Option<StoredAuth>> {
-    if job.state != "active" || job.failure.as_deref() != Some("transient") {
-        return Ok(None);
-    }
-    let status = delivery::status(conn, &config.job_id)?;
-    if !retry_failure_is_sustained(
-        status.attempts,
-        status.last_acknowledged_ms,
-        status.oldest_pending_ms,
-        now_ms,
-    ) {
+    let failing = match (job.state.as_str(), job.failure.as_deref()) {
+        ("blocked", Some("unsupported_evidence")) => true,
+        ("active", Some("transient")) => {
+            let status = delivery::status(conn, &config.job_id)?;
+            retry_failure_is_sustained(
+                status.attempts,
+                status.last_acknowledged_ms,
+                status.oldest_pending_ms,
+                now_ms,
+            )
+        }
+        _ => false,
+    };
+    if !failing {
         return Ok(None);
     }
     // Everything but a move leaves the job to its own retries.
@@ -195,7 +224,10 @@ fn renew_session(config: &Config) -> Result<Renewal> {
 }
 /// Asks Cloud which History the workspace uses now, and for a session only
 /// when it is another one: a History outage asks one read per interval of
-/// Cloud, and issues nothing.
+/// Cloud, and issues nothing. Once Cloud names another one, a refresh holding
+/// the rotation lock leaves the gap unstarted, so the move is tried again on
+/// the next pass instead of waiting out the interval; that refresh is bounded,
+/// and so are the reads repeated meanwhile.
 fn ask_for_move(config: &Config) -> Result<Renewal> {
     static LAST_ASKED: LastAsked = LastAsked::new(None);
     ask_cloud(config, &LAST_ASKED, |api_url, bearer| {

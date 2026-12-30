@@ -62,6 +62,30 @@ pub(in crate::history::probe) fn move_now(
     read_config(directory)
 }
 
+/// Recovery for a start. Only a connected install has a `config.json`; a
+/// signed-out one keeps its plan for the next sign-in, since replaying it here
+/// would write `config.json` again and undo the sign-out.
+pub(super) fn recover_connected(directory: &Path) -> Result<()> {
+    read_config(directory)?;
+    recover(directory)?;
+    read_config(directory).map(|_| ())
+}
+
+/// Finishes a move the collector recorded and could not apply because this
+/// sign-out held the install, so signing out leaves no plan behind. A failure
+/// never keeps a person signed in: `recover_connected` refuses what is left.
+pub(super) fn finish_before_sign_out(directory: &Path) {
+    let moving = fs::read(directory.join("sharing-change.json"))
+        .ok()
+        .and_then(|plan| serde_json::from_slice::<Value>(&plan).ok())
+        .is_some_and(|plan| plan["moved_from"].is_string());
+    if moving && recover(directory).is_err() {
+        eprintln!(
+            "The move to the workspace's current history server will finish at the next sign-in."
+        );
+    }
+}
+
 /// Saves the configuration `plan` leaves. Once it names another History, the
 /// old one's session and what its last renewal reported are not used again.
 pub(super) fn save_config(directory: &Path, plan: &ChangePlan) -> Result<()> {

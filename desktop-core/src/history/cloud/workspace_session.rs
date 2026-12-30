@@ -204,8 +204,11 @@ fn issued_session(
     if history_origin(&base_url, site).is_err() {
         note_cloud_named_origin(&base_url);
     }
+    // A renewal may move the install to this session and drop the old one.
     anyhow::ensure!(
         !session.org_id.is_empty()
+            && !session.access_token.trim().is_empty()
+            && !session.refresh_token.trim().is_empty()
             && (session.scopes.is_empty()
                 || session.scopes.iter().any(|scope| scope == required_scope)),
         "invalid scoped session"
@@ -279,6 +282,24 @@ mod tests {
 
         if let Some(value) = previous {
             std::env::set_var("RELAYHISTORY_ALLOW_UNTRUSTED_CLOUD_BASE_URL", value);
+        }
+    }
+
+    /// An answer without both tokens is no session to renew or move to.
+    #[test]
+    fn a_session_without_tokens_is_refused() {
+        for field in ["accessToken", "refreshToken"] {
+            for blank in ["", " "] {
+                let mut session = answer("https://history.agentrelay.com");
+                match field {
+                    "accessToken" => session.access_token = blank.into(),
+                    _ => session.refresh_token = blank.into(),
+                }
+                assert!(
+                    issued_session(session, SITE, "rth:sync").is_err(),
+                    "{field}"
+                );
+            }
         }
     }
 

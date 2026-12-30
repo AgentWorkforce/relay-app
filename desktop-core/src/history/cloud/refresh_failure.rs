@@ -13,16 +13,17 @@ pub(super) fn is_unauthorized(error: &ureq::Error) -> bool {
 }
 
 /// Whether the refresh endpoint refused the refresh token (`map_http_err`'s
-/// `HTTP 400/401/403`), or the stage has no refresh endpoint (404, 405, 410
-/// or 501, as an origin the workspace's History moved away from answers), as
-/// opposed to failing to answer. Neither gets better by retrying this token.
+/// `HTTP 400/401/403`), as opposed to failing to answer. A missing route (404,
+/// 405, 410, 501) says nothing about the token: a deploy answers it for a
+/// moment, and a History the workspace moved away from for good, which the
+/// collector finds out from Cloud (`collector::renewal`).
 pub(super) fn refresh_refused(error: &anyhow::Error) -> bool {
     // Through any context added on the way up.
     error.chain().any(|cause| {
         let message = cause.to_string();
-        [400, 401, 403, 404, 405, 410, 501]
+        ["HTTP 400:", "HTTP 401:", "HTTP 403:"]
             .iter()
-            .any(|status| message.starts_with(&format!("HTTP {status}:")))
+            .any(|status| message.starts_with(status))
     })
 }
 
@@ -178,10 +179,7 @@ mod tests {
             Err(anyhow::anyhow!("HTTP 401: expired")).context("refreshing relayhistory session");
         assert!(refresh_refused(&refused.unwrap_err()));
         assert!(refresh_refused(&anyhow::anyhow!("HTTP 400: bad token")));
-        for gone in [404, 405, 410, 501] {
-            assert!(refresh_refused(&anyhow::anyhow!("HTTP {gone}: no route")));
-        }
-        for failing in [408, 429, 500, 502, 503, 504] {
+        for failing in [404, 405, 408, 410, 429, 500, 501, 502, 503, 504] {
             assert!(!refresh_refused(&anyhow::anyhow!("HTTP {failing}: down")));
         }
         assert!(!refresh_refused(&anyhow::anyhow!("connection reset")));

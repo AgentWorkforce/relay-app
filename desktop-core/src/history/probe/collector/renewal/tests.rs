@@ -167,7 +167,7 @@ impl Installed {
     }
 
     fn moved_to(&self) -> Option<String> {
-        finish_move(&self.directory);
+        apply_move(&self.directory);
         let now = read_config(&self.directory).unwrap();
         (now.job_id != self.config.job_id).then_some(now.history_url)
     }
@@ -175,7 +175,11 @@ impl Installed {
 
 /// The origin the workspace moved away from: every route is a 404.
 fn gone() -> Server {
-    Server::start(|_| ("404 Not Found", json!("not found")))
+    answering("404 Not Found")
+}
+
+fn answering(status: &'static str) -> Server {
+    Server::start(move |_| (status, json!({"error": "gone"})))
 }
 
 fn child(name: &str) -> Option<std::path::PathBuf> {
@@ -184,8 +188,8 @@ fn child(name: &str) -> Option<std::path::PathBuf> {
     ))
 }
 
-/// The session is refused and the old origin has no refresh route: the job
-/// blocks on sign-in, and Cloud's answer moves it.
+/// The session is refused and the old origin has no refresh route: nobody is
+/// asked to sign in, and once it has lasted Cloud's answer moves it.
 #[test]
 fn a_refused_session_at_a_gone_history_moves_the_install() {
     let Some(home) = child("a_refused_session_at_a_gone_history_moves_the_install") else {
@@ -200,8 +204,10 @@ fn a_refused_session_at_a_gone_history_moves_the_install() {
     assert!(old.asked("POST /v1/auth/token/refresh") >= 1);
     assert_eq!(
         install.verdict(),
-        ("blocked".into(), Some("authentication_required".into()))
+        ("active".into(), Some("transient".into()))
     );
+    assert_eq!(site.asked(ORIGIN), 0);
+    install.age();
     install.pass();
     assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
     let kept = |url: &str| cloud::load_auth(Some(url)).unwrap();
@@ -261,6 +267,96 @@ fn direct_uploads_off_and_no_batch_route_moves_the_install_once_it_lasts() {
                 && bearer == "Bearer rth_at_new"),
         "{asked:?}"
     );
+}
+
+/// The refresh route is missing for a moment, as during a deploy, and no Agent
+/// Relay sign-in could renew the session. Its own next refresh brings uploads
+/// back, so the missing route must not end in a request to sign in.
+#[test]
+fn a_missing_refresh_route_is_retried_not_a_lost_sign_in() {
+    let Some(home) = child("a_missing_refresh_route_is_retried_not_a_lost_sign_in") else {
+        return;
+    };
+    let route = Arc::new(AtomicBool::new(false));
+    let back = route.clone();
+    let refreshed = AtomicBool::new(false);
+    let history = Server::start(move |line| match line {
+        "POST /v1/auth/token/refresh" if !back.load(Ordering::Relaxed) => {
+            ("404 Not Found", json!("not found"))
+        }
+        "POST /v1/auth/token/refresh" => {
+            refreshed.store(true, Ordering::Relaxed);
+            let pair = json!({"accessToken": "rth_at_next", "refreshToken": "rth_rt_next"});
+            ("200 OK", pair)
+        }
+        _ if refreshed.load(Ordering::Relaxed) => ("503 Service Unavailable", json!({})),
+        _ => ("401 Unauthorized", json!({})),
+    });
+    let site = Cloud::naming(&history.url).start();
+    let install = Installed::at(&home, &site.url, &history.url);
+    std::env::remove_var("CLOUD_API_ACCESS_TOKEN");
+    let retrying = ("active".to_owned(), Some("transient".to_owned()));
+    install.pass();
+    assert!(history.asked("POST /v1/auth/token/refresh") >= 1);
+    assert_eq!(install.verdict(), retrying);
+    route.store(true, Ordering::Relaxed);
+    install.age();
+    install.pass();
+    assert_eq!(install.verdict(), retrying);
+    let kept = cloud::load_auth(Some(&history.url)).unwrap().unwrap();
+    assert_eq!(kept.access_token, "rth_at_next");
+}
+
+/// An old History that answers its upload route 410 (or 405, 501) blocks the
+/// job as nothing it takes. Cloud is asked at once, also for a job an earlier
+/// build left blocked, and the run stops sending the moment it moves.
+#[test]
+fn a_history_that_refuses_every_upload_moves_the_install() {
+    let Some(home) = child("a_history_that_refuses_every_upload_moves_the_install") else {
+        return;
+    };
+    let (old, new) = (answering("410 Gone"), gone());
+    let site = Cloud::naming(&new.url).start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    install.pass();
+    assert_eq!(
+        install.verdict(),
+        ("blocked".into(), Some("unsupported_evidence".into()))
+    );
+    let cancelled = AtomicBool::new(false);
+    let _ = deliver_captured_with_stop(&install.directory, &install.config, false, &cancelled);
+    assert!(bridge::change_pending(&install.directory));
+    assert!(
+        cancelled.load(Ordering::Relaxed),
+        "every lane stops at once"
+    );
+    let before = old.asked("");
+    let _ = deliver_captured_with_stop(&install.directory, &install.config, false, &cancelled);
+    assert_eq!(old.asked(""), before);
+    assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
+}
+
+/// The same refusal by the History Cloud still names moves nothing, keeps its
+/// verdict, and asks Cloud once per interval.
+#[test]
+fn a_refusal_by_the_current_history_moves_nothing() {
+    let Some(home) = child("a_refusal_by_the_current_history_moves_nothing") else {
+        return;
+    };
+    let here = answering("410 Gone");
+    let site = Cloud::naming(&here.url).start();
+    let install = Installed::at(&home, &site.url, &here.url);
+    let cancelled = AtomicBool::new(false);
+    for _ in 0..3 {
+        let _ = deliver_captured_with_stop(&install.directory, &install.config, false, &cancelled);
+    }
+    assert!(!cancelled.load(Ordering::Relaxed));
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 0));
+    assert_eq!(
+        install.verdict(),
+        ("blocked".into(), Some("unsupported_evidence".into()))
+    );
+    assert_eq!(install.moved_to(), None);
 }
 
 /// A History that is down, and one whose refresh is failing, stay where they

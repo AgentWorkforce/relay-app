@@ -572,7 +572,7 @@ fn deliver_captured_on(
                 && job.config.mapping_version == destination::MAPPING_VERSION,
             "delivery config mismatch"
         );
-        if renewal::renew_or_move(&conn, directory, config, &job, before_exit)? {
+        if renewal::renew_or_move(&conn, directory, config, &job, before_exit, cancelled)? {
             return Ok(());
         }
     }
@@ -804,7 +804,7 @@ pub fn run_background(directory: &Path, startup_id: &str) -> Result<()> {
     // The capture thread ends on the same stop request, after its in-flight
     // sweep; the collector lock is released only once it has.
     drop(capture);
-    renewal::finish_move(directory);
+    renewal::finish_move(directory, startup_id);
     save_json(
         &directory.join("runtime.json"),
         &claims::launch_record(startup_id, false),

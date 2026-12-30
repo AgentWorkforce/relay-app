@@ -375,8 +375,7 @@ pub fn start(directory: &Path, replace_same_release: bool) -> Result<()> {
 
 pub fn start_stopped(directory: &Path) -> Result<()> {
     let guard = lock(directory)?;
-    recover(directory)?;
-    read_config(directory)?;
+    destination_move::recover_connected(directory)?;
     drop(guard);
     collector::start_background(directory)
 }
@@ -844,6 +843,7 @@ pub fn disconnect(directory: &Path) -> Result<()> {
     let _control = control_lock(directory)?;
     collector::stop(directory)?;
     let _guard = lock(directory)?;
+    destination_move::finish_before_sign_out(directory);
     let config = super::saved_config(directory)?.context("No saved workspace connection")?;
     std::env::set_var("RELAYHISTORY_HOME", directory);
     if let Ok(Some(auth)) = crate::history::cloud::load_auth(Some(&config.history_url)) {
