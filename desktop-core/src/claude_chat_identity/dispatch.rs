@@ -144,11 +144,34 @@ fn login(core: &Core) -> Option<crate::subscription_usage::ClaudeLogin> {
         // Development provider profiles must never reach the real provider login.
         return None;
     }
-    let folder = core.config.home.join(".claude");
-    let bytes = crate::account_usage::claude_login_bytes(&folder, true).ok()?;
-    crate::subscription_usage::parse_claude_login(&bytes, chrono::Utc::now().timestamp_millis())
-        .ok()
+    selected_login(
+        &core.config.home,
+        &crate::history::probe::remote_sources::claude_cloud::system_keychain(),
+        chrono::Utc::now().timestamp_millis(),
+    )
 }
+
+/// Use the same provider selection as the opted-in history connector. On
+/// macOS an old, empty credentials file can coexist with Claude Code's current
+/// Keychain login. A selected source that cannot be read or parsed still
+/// refuses; this never tries another login after that failure.
+fn selected_login(
+    home: &std::path::Path,
+    keychain: &crate::history::probe::remote_sources::claude_cloud::Keychain,
+    now_ms: i64,
+) -> Option<crate::subscription_usage::ClaudeLogin> {
+    use crate::history::probe::remote_sources::claude_cloud::{self, Ask, Login};
+    let bytes = match claude_cloud::choose(home, keychain.source(), now_ms) {
+        Login::File => std::fs::read(claude_cloud::credentials_path(home)).ok()?,
+        Login::Keychain => keychain.read(Ask::Pass).ok()?,
+        _ => return None,
+    };
+    crate::subscription_usage::parse_claude_login(&bytes, now_ms).ok()
+}
+
+#[cfg(test)]
+#[path = "dispatch/login_tests.rs"]
+mod login_tests;
 
 fn scope(core: &Core, provider: &ProviderAccount) -> Option<Scope> {
     if !core.plugins.cloud.may_sync_identities() || !shared(core) {
