@@ -34,44 +34,74 @@ fi
 REPO=AgentWorkforce/relay-app
 WF=desktop-release.yml
 state=$HOME/state/candidates.json
+export GIT_NO_REPLACE_OBJECTS=1
+command -v flock >/dev/null || { echo "release host requires flock" >&2; exit 1; }
+valid_id() {
+  [[ $1 =~ ^[1-9][0-9]{0,15}$ ]] && [ "$1" -le 9007199254740991 ]
+}
+# The host scripts are deployed independently. Keep this policy reader identical
+# in tick and release. Reject ambiguous JSON and IDs jq cannot represent exactly.
+read_policy() {
+  git fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+  head=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+  [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "invalid fetched main" >&2; exit 1; }
+  excluded=$(git show "$head:agent/candidate-exclusions.json" | python3 -c '
+import json, re, sys
+ids = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+if (type(ids) is not list or not all(type(i) is str and re.fullmatch("[1-9][0-9]{0,15}", i)
+                                      and int(i) <= 9007199254740991 for i in ids)
+        or len(set(ids)) != len(ids)):
+    sys.exit("invalid candidate exclusions")
+print(json.dumps(ids))')
+}
+
 mkdir -p "$HOME/state"
-[ -f "$state" ] || echo '[]' > "$state"
-exec 9> "$HOME/state/.tick.lock"; flock -n 9 || { echo "tick already running"; exit 0; }
+exec 9> "$HOME/state/.tick.lock"
+if [ "${1:-}" = --refresh ]; then
+  flock -w 600 9 || { echo "cannot refresh candidate state" >&2; exit 1; }
+else
+  flock -n -E 75 9 || {
+    rc=$?
+    [ "$rc" = 75 ] || exit "$rc"
+    echo "tick already running"
+    exit 0
+  }
+fi
 cd "$HOME/build/relay-app"
-git fetch -q origin main
-# Tags separately: a local tag that differs from origin's ("would clobber
-# existing tag") must not stop the run, but it is worth surfacing.
-git fetch -q --tags origin 2>/dev/null || echo "warning: tag fetch failed (a local tag differs from origin?)" >&2
-head=$(git rev-parse origin/main)
+read_policy
+# Only publish complete snapshots. A removed exclusion gets a fresh run
+# lookup, never assume a formerly stale candidate is still ready.
+ledger=$state
+work=$(mktemp -d "$HOME/state/.refresh.XXXXXX")
+state=$work/rows
+tmp=$work/tmp
+trap 'rm -f "$state" "$tmp"; rmdir "$work"' EXIT
+[ -f "$ledger" ] || echo '[]' > "$ledger"
+jq -e --argjson excluded "$excluded" '
+  map(if .run_id != null and (.run_id | type != "number" or . < 1 or . > 9007199254740991 or . != floor)
+      then error("invalid candidate id")
+      elif ((.run_id | tostring) as $id | $excluded | index($id) != null) then
+        if .status == "pending" or .status == "ready" then .status = "stale:excluded" else . end
+      elif .status == "stale:excluded" then .status = "pending" else . end)' "$ledger" > "$state"
 
 resolve_log() {  # the "Resolve version" job log of a Desktop Release run
   local job
   job=$(gh api "repos/$REPO/actions/runs/$1/jobs" --jq '.jobs[] | select(.name=="Resolve version") | .id' | head -1)
   [ -n "$job" ] && gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null
 }
-run_version() {  # the version a run resolved: "Releasing v<version>"
-  resolve_log "$1" | grep -oE 'Releasing v[0-9][0-9A-Za-z.-]*' | head -1 | cut -c12-
-}
-run_source() {  # the commit a run tested and built: "Source <sha>"
-  resolve_log "$1" | grep -oE 'Source [0-9a-f]{40}' | head -1 | cut -c8-
-}
-
-# Read reviewed data from freshly fetched main, never the candidate or working tree.
-excluded=$(git show origin/main:agent/candidate-exclusions.json | jq -ces '
-  if length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length)) then .[0]
-  else error("invalid candidate exclusions") end')
-
 # 1a. Adopt automatic stable candidates: workflow_run-triggered Desktop Release runs the tick did not dispatch.
-tmp=$(mktemp)
 # A run that skipped (cancelled CI, or no Unreleased bullet) is no candidate: don't adopt it.
 # Oldest first, so the file's order is time order and "last" is the newest.
 gh run list -R "$REPO" --workflow "$WF" --event workflow_run --limit 10 --json databaseId,createdAt,conclusion \
   --jq 'sort_by(.createdAt) | .[] | select(.conclusion != "skipped")' | while read -r r; do
   id=$(jq -r .databaseId <<<"$r")
+  valid_id "$id" || exit 1
+  if jq -e --arg id "$id" 'index($id) != null' <<<"$excluded" >/dev/null; then continue; fi
   if ! jq -e --argjson id "$id" 'any(.[]; .run_id == $id)' "$state" >/dev/null; then
     jq --argjson id "$id" --arg at "$(jq -r .createdAt <<<"$r")" \
-      '. + [{channel: "stable", sha: null, run_id: $id, dispatched_at: $at, status: "pending", version: null, auto: true}] | .[-40:]' \
-      "$state" > "$tmp" && mv "$tmp" "$state"
+      '. + [{channel: "stable", sha: null, run_id: $id, dispatched_at: $at, status: "pending", version: null, auto: true}] | (length - 40) as $cut | [to_entries[] | select(.key >= $cut or .value.status == "promoting" or .value.status == "tagging" or .value.status == "reconcile:promotion-failed") | .value]' \
+      "$state" > "$tmp"
+    mv "$tmp" "$state"
     echo "adopted automatic stable candidate run $id"
   fi
 done
@@ -102,7 +132,8 @@ jq -c '.[]' "$state" | while read -r c; do
     fi
   fi
   echo "$c"
-done | jq -s '.' > "$tmp" && mv "$tmp" "$state"
+done | jq -s '.' > "$tmp"
+mv "$tmp" "$state"
 
 # 1c. A version that already exists as a release tag in the releases repository
 #     is taken (a hotfix publishes from its own branch, never from a candidate):
@@ -114,21 +145,17 @@ done | jq -s '.' > "$tmp" && mv "$tmp" "$state"
 if tags=$(gh api "repos/AgentWorkforce/relay-desktop-releases/releases?per_page=100" --paginate --jq '.[].tag_name') && [ -n "$tags" ]; then
   jq --arg tags "$tags" \
     '($tags | split("\n")) as $taken
-     | map(if (.status == "pending" or .status == "ready") and .version != null
+     | map(if (.status == "pending" or .status == "ready" or .status == "stale:excluded") and .version != null
               and ((("v" + .version) as $t | $taken | index($t)) != null
                    or ((.version | contains("-beta."))
                        and (("v" + (.version | split("-beta.")[0])) as $b | $taken | index($b)) != null))
            then .status = "stale:version-taken" else . end)' \
-    "$state" > "$tmp" && mv "$tmp" "$state"
+    "$state" > "$tmp"
+  mv "$tmp" "$state"
 else
   echo "warning: could not list the releases repository's tags; version-taken check skipped" >&2
 fi
-# Keep version-taken marks and in-flight receipts intact.
-jq --argjson excluded "$excluded" '
-  map(if (.status == "pending" or .status == "ready")
-         and ((.run_id | tostring) as $id | $excluded | index($id) != null)
-      then .status = "stale:excluded" else . end)' "$state" > "$tmp"
-mv "$tmp" "$state"
+mv "$state" "$ledger"
 [ "${1:-}" = --refresh ] && exit 0
 
 # 2. One release run at a time.
@@ -138,7 +165,10 @@ if [ "$busy" != 0 ]; then echo "a Desktop Release run is in flight; skipping"; e
 # 3. Which channel is behind main with buildable changes? Stable is the workflow's own job now.
 # shellcheck disable=SC2043  # stable is no longer dispatched here
 for channel in beta; do
-  last=$(jq -r --arg ch "$channel" '[.[] | select(.channel == $ch)] | last | .sha // empty' "$state")
+  last=$(jq -r --argjson excluded "$excluded" --arg ch "$channel" '
+    [.[] | select(.channel == $ch)
+      | select((.run_id | tostring) as $id | $excluded | index($id) == null)]
+    | last | .sha // empty' "$ledger")
   [ "$last" = "$head" ] && continue
   if [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null; then
     # main's own copy of the classifier: this clone's working tree is never
@@ -149,6 +179,10 @@ for channel in beta; do
       continue
     fi
   fi
+  # Never dispatch on a changed main or stale exclusion decision.
+  planned=$head
+  read_policy
+  [ "$planned" = "$head" ] || { echo "main moved during tick, refresh required" >&2; exit 1; }
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   gh workflow run "$WF" -R "$REPO" --ref main -f channel="$channel" -f prepare-only=true
   run_id=""
@@ -158,11 +192,19 @@ for channel in beta; do
       --json databaseId,headSha,createdAt --jq "[.[] | select(.headSha == \"$head\" and .createdAt >= \"$since\")][0].databaseId // empty")
     [ -n "$run_id" ] && break
   done
+  if [ -n "$run_id" ]; then
+    valid_id "$run_id" || exit 1
+    if jq -e --arg id "$run_id" 'index($id) != null' <<<"$excluded" >/dev/null; then
+      echo "excluded run returned for new dispatch, reconcile before retry" >&2
+      exit 1
+    fi
+  fi
   jq --arg ch "$channel" --arg sha "$head" --arg id "${run_id:-}" --arg at "$since" \
-    '. + [{channel: $ch, sha: $sha, run_id: (if $id == "" then null else ($id | tonumber) end), dispatched_at: $at, status: "pending", version: null, auto: false}] | .[-40:]' \
-    "$state" > "$tmp" && mv "$tmp" "$state"
+    '. + [{channel: $ch, sha: $sha, run_id: (if $id == "" then null else ($id | tonumber) end), dispatched_at: $at, status: "pending", version: null, auto: false}] | (length - 40) as $cut | [to_entries[] | select(.key >= $cut or .value.status == "promoting" or .value.status == "tagging" or .value.status == "reconcile:promotion-failed") | .value]' \
+    "$ledger" > "$tmp"
+  mv "$tmp" "$ledger"
   echo "dispatched $channel candidate for $head (run ${run_id:-unknown})"
   exit 0
 done
-stable=$(jq -r '[.[] | select(.channel == "stable" and .status == "ready")] | last | .sha // empty' "$state")
+stable=$(jq -r '[.[] | select(.channel == "stable" and .status == "ready")] | last | .sha // empty' "$ledger")
 echo "beta candidates current with main ($head); newest ready stable candidate: ${stable:-none} (prepared by the workflow after Desktop CI on main)"

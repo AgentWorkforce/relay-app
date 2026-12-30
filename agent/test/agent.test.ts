@@ -367,7 +367,7 @@ test("release.sh records a command-line profile only with the promote and drops 
   assert.match(release, /\.status = "promoting" \| [^\n]*\n\s+\| if \$pr == "" or \.profile == \$pr then \. else \.profile = \$pr \| \.profile_source = "cli" end\)'/);
   assert.equal(release.match(/\.profile = \$pr/g)?.length, 1);
   const reset = release.slice(release.indexOf("    completed/*)"), release.indexOf("exit 1 ;;", release.indexOf("    completed/*)")));
-  assert.match(reset, /\.status = "ready"/);
+  assert.match(reset, /\.status = "reconcile:promotion-failed"/);
   assert.match(reset, /if \.profile_source == "cli" then del\(\.profile\) \| del\(\.profile_source\) else \. end/);
 });
 

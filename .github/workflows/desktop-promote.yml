@@ -14,6 +14,11 @@ on:
         description: 'Successful Desktop Release candidate run ID (manual or automatic; within seven days).'
         required: true
         type: string
+      expected-source-sha:
+        description: 'When supplied, require this exact verified producer source commit.'
+        required: false
+        default: ''
+        type: string
       version:
         description: 'Exact prepared version, including beta suffix when present.'
         required: true
@@ -63,6 +68,7 @@ jobs:
       attestations: write
     env:
       CANDIDATE_RUN_ID: ${{ inputs.candidate-run-id }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.expected-source-sha }}
       VERSION: ${{ inputs.version }}
       CHANNEL: ${{ inputs.channel }}
     steps:
@@ -70,7 +76,8 @@ jobs:
       - name: Check out trusted promotion tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Reject excluded candidate runs
@@ -78,7 +85,8 @@ jobs:
           set -euo pipefail
           [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           jq -es --arg id "$CANDIDATE_RUN_ID" '
-            length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length))
+            def valid: type == "string" and test("^[1-9][0-9]*\\z") and (length < 16 or (length == 16 and . <= "9007199254740991"));
+            ($id | valid) and length == 1 and (.[0] | type == "array" and all(.[]; valid) and length == (unique | length))
             and (.[0] | index($id) == null)' agent/candidate-exclusions.json >/dev/null || {
             echo "::error::Excluded candidate or invalid candidate exclusions"; exit 1;
           }
@@ -229,6 +237,9 @@ jobs:
             --source-sha "$source_sha" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" \
             --profile "$PROFILE" "${args[@]}"
+          if [ -n "$EXPECTED_SOURCE_SHA" ] && [ "$EXPECTED_SOURCE_SHA" != "$source_sha" ]; then
+            echo "::error::Verified source differs from the requested source commit"; exit 1
+          fi
           # Dispatched Cloud candidates record the selected gate too. Recheck
           # it independently before publishing; legacy automatic provenance
           # above retains its existing checks.
@@ -274,20 +285,30 @@ jobs:
       - name: Publish prepared assets
         if: env.RELEASE_FEED != 'cloud'
         env:
+          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
+          POLICY_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
           TITLE: ${{ steps.version.outputs.title }}
         run: |
           set -euo pipefail
+          authorize() {
+            GH_TOKEN='' python3 scripts/release_policy.py \
+              --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" \
+              --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+          }
           args=(release create "v$VERSION" --draft --repo "$RELEASES_REPOSITORY" --target main \
             --title "$TITLE" --notes-file candidate/release-notes.md)
           if [ "$CHANNEL" = beta ]; then
             args+=(--prerelease)
           fi
+          authorize
           gh "${args[@]}" candidate/assets/*
           # Keep the release private until every upload succeeds.
           if [ "$CHANNEL" = stable ]; then
+            authorize
             gh release edit "v$VERSION" --repo "$RELEASES_REPOSITORY" --draft=false --latest
           else
+            authorize
             gh release edit "v$VERSION" --repo "$RELEASES_REPOSITORY" --draft=false --latest=false
           fi
           echo "Published unchanged candidate from source run $CANDIDATE_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
@@ -325,10 +346,30 @@ jobs:
       # request. The customer operator verifies the attested bundle and sends
       # it from inside the customer's network. A direct profile is declared,
       # uploaded and published here as before.
-      - name: Publish prepared assets to the cloud feed
-        if: env.RELEASE_FEED == 'cloud'
+      - name: Prepare the pull feed request
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
+          # The CLI validates a nonempty token before its offline dry-run
+          # branch. Never pass a publishing credential to this step.
+          DESKTOP_FEED_PUBLISHER_TOKEN: offline-dry-run
+        run: |
+          set -euo pipefail
+          python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
+            --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
+            --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
+            --output cloud-assets.txt
+          python3 scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
+            --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
+            --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
+            --assets cloud-assets.txt --dry-run --request-out publish-request.json
+          echo "Prepared the pull bundle's create request without contacting the customer feed." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish prepared assets to the cloud feed
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''
+        env:
+          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
+          POLICY_TOKEN: ${{ github.token }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
         run: |
           set -euo pipefail
@@ -336,15 +377,6 @@ jobs:
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
             --output cloud-assets.txt
-          publish_args=()
-          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]; then
-            python3 scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
-              --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
-              --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
-              --assets cloud-assets.txt --dry-run --request-out publish-request.json
-            echo "Prepared the pull bundle's create request without contacting the customer feed." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           # The signed envelope the feed returned (Keep the published envelope).
           publish_args=(--envelope-out feed-envelope.json)
           if [ "$(jq -r '.unlisted == true' candidate/release-candidate.json)" = true ]; then
@@ -413,10 +445,17 @@ jobs:
       - name: Publish the pull bundle
         if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
         env:
+          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
+          POLICY_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
           BUNDLE_PATH: ${{ steps.pull-attest.outputs.bundle-path }}
         run: |
           set -euo pipefail
+          authorize() {
+            GH_TOKEN='' python3 scripts/release_policy.py \
+              --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" \
+              --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+          }
           cp "$BUNDLE_PATH" pull/SHA256SUMS.sigstore.json
           tag="v$VERSION"
           gh api "repos/$PULL_RELEASES_REPOSITORY/releases?per_page=100" --paginate --slurp \
@@ -425,6 +464,7 @@ jobs:
             rm -rf pull-published
             gh release download "$tag" --repo "$PULL_RELEASES_REPOSITORY" --pattern SHA256SUMS --dir pull-published
             if cmp -s pull-published/SHA256SUMS pull/SHA256SUMS; then
+              authorize
               echo "::notice::The pull repository already holds $tag with this SHA256SUMS; nothing to publish."
               exit 0
             fi
@@ -432,6 +472,7 @@ jobs:
             exit 1
           fi
           for id in $(jq -r '.[] | select(.draft == true) | .id' pull-existing.json); do
+            authorize
             gh api -X DELETE "repos/$PULL_RELEASES_REPOSITORY/releases/$id" > /dev/null
           done
           args=(release create "$tag" --draft --repo "$PULL_RELEASES_REPOSITORY" \
@@ -439,10 +480,13 @@ jobs:
           if [ "$CHANNEL" = beta ]; then
             args+=(--prerelease)
           fi
+          authorize
           gh "${args[@]}" pull/*
           if [ "$CHANNEL" = stable ]; then
+            authorize
             gh release edit "$tag" --repo "$PULL_RELEASES_REPOSITORY" --draft=false --latest
           else
+            authorize
             gh release edit "$tag" --repo "$PULL_RELEASES_REPOSITORY" --draft=false --latest=false
           fi
           echo "Published the pull bundle for $tag." >> "$GITHUB_STEP_SUMMARY"
@@ -485,6 +529,7 @@ jobs:
     timeout-minutes: 10
     env:
       CANDIDATE_RUN_ID: ${{ inputs.candidate-run-id }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.expected-source-sha }}
       VERSION: ${{ inputs.version }}
       CHANNEL: ${{ inputs.channel }}
       PROFILE: ${{ inputs.profile }}
@@ -492,7 +537,8 @@ jobs:
       - name: Check out trusted promotion tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Reject excluded candidate runs
@@ -500,7 +546,8 @@ jobs:
           set -euo pipefail
           [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           jq -es --arg id "$CANDIDATE_RUN_ID" '
-            length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length))
+            def valid: type == "string" and test("^[1-9][0-9]*\\z") and (length < 16 or (length == 16 and . <= "9007199254740991"));
+            ($id | valid) and length == 1 and (.[0] | type == "array" and all(.[]; valid) and length == (unique | length))
             and (.[0] | index($id) == null)' agent/candidate-exclusions.json >/dev/null || {
             echo "::error::Excluded candidate or invalid candidate exclusions"; exit 1;
           }
@@ -578,6 +625,7 @@ jobs:
       # The same verification as the promote job: only the cloud candidate
       # the feed just published reaches the bridge repository.
       - name: Verify identity and every prepared byte
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -596,6 +644,10 @@ jobs:
             --source-sha "$source_sha" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" \
             --profile "$PROFILE" "${args[@]}"
+          if [ -n "$EXPECTED_SOURCE_SHA" ] && [ "$EXPECTED_SOURCE_SHA" != "$source_sha" ]; then
+            echo "::error::Verified source differs from the requested source commit"; exit 1
+          fi
+          echo "source-sha=$source_sha" >> "$GITHUB_OUTPUT"
 
       - name: Check publishing access and reserve exact version
         id: version
@@ -627,19 +679,29 @@ jobs:
 
       - name: Publish prepared assets
         env:
+          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
+          POLICY_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.releases-token.outputs.token }}
           TITLE: ${{ steps.version.outputs.title }}
         run: |
           set -euo pipefail
+          authorize() {
+            GH_TOKEN='' python3 scripts/release_policy.py \
+              --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" \
+              --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+          }
           args=(release create "v$VERSION" --draft --repo "$RELEASES_REPOSITORY" --target main \
             --title "$TITLE" --notes-file candidate/release-notes.md)
           if [ "$CHANNEL" = beta ]; then
             args+=(--prerelease)
           fi
+          authorize
           gh "${args[@]}" candidate/assets/*
           if [ "$CHANNEL" = stable ]; then
+            authorize
             gh release edit "v$VERSION" --repo "$RELEASES_REPOSITORY" --draft=false --latest
           else
+            authorize
             gh release edit "v$VERSION" --repo "$RELEASES_REPOSITORY" --draft=false --latest=false
           fi
           echo "Published the cloud candidate from source run $CANDIDATE_RUN_ID to the bridge repository." >> "$GITHUB_STEP_SUMMARY"

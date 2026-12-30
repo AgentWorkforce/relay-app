@@ -8,7 +8,9 @@ import { withReleaseGithubToken, RELEASE_APP_SECRETS } from './release-github-au
 
 export const REPO = 'AgentWorkforce/relay-app';
 const sha = /^[0-9a-f]{40}$/;
-const id = /^[1-9][0-9]*$/;
+// Match the host's numeric ledger and the publication verifier exactly.
+const validId = value => ['number', 'string'].includes(typeof value) &&
+  /^[1-9][0-9]{0,15}$/.test(String(value)) && Number.isSafeInteger(Number(value));
 export function freshCiRun(run, now = Date.now()) {
   const created = Date.parse(run.created_at);
   // Match release-ci-evidence.py: seven days old, five minutes of clock skew.
@@ -20,7 +22,7 @@ export function validate(input) {
   if (!/^[a-zA-Z0-9-]{8,80}$/.test(input.requestId ?? '')) throw Error('a unique request ID is required');
   if (!/^(?:|[a-z0-9]+(?:-[a-z0-9]+)*)$/.test(input.profile ?? '') || (input.profile?.length ?? 0) > 40) throw Error('invalid profile');
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,180}$/.test(input.ref ?? 'main') || (input.ref ?? '').includes('..')) throw Error('invalid source ref');
-  for (const key of ['gateRunId', 'candidateRunId']) if (input[key] !== undefined && !id.test(String(input[key]))) throw Error(`invalid ${key}`);
+  for (const key of ['gateRunId', 'candidateRunId']) if (input[key] !== undefined && !validId(input[key])) throw Error(`invalid ${key}`);
   return input;
 }
 export function candidateIdentity(run, log) {
@@ -32,6 +34,7 @@ export function candidateIdentity(run, log) {
   if (!['workflow_dispatch', 'workflow_run'].includes(run.event)) throw Error('unsupported candidate event');
   const profiles = [...log.matchAll(/\bProfile ([a-z0-9-]+)\b/g)].map(m => m[1]);
   const gates = [...log.matchAll(/\bCI run ([1-9][0-9]*)\b/g)].map(m => Number(m[1]));
+  if (!validId(run.id) || !gates.every(validId)) throw Error('invalid candidate or gate run id');
   if (new Set(profiles).size > 1 || new Set(gates).size > 1) throw Error('candidate has ambiguous profile/CI identity');
   return { candidateRunId: run.id, sourceSha: source[0], version: version[0], channel: version[0].includes('-beta.') ? 'beta' : 'stable', profile: profiles[0] ?? '', gateRunId: gates[0] };
 }
@@ -135,18 +138,21 @@ export function ruledNoteCommits(commits, source) {
  * reverted commit's trailers and reverts do not count; its note still needs
  * a declaration.
  */
-export function undeclaredNoteCommits(commits) {
+export function undeclaredNoteCommits(commits, resolvePrefix) {
   const cancelled = new Set(); const declared = new Set(); const bad = [];
   for (const { sha: commitSha, message, ruled, addsNote } of commits) {
-    let said = [...declared].some(prefix => commitSha.startsWith(prefix));
+    let said = declared.has(commitSha);
     if (!cancelled.has(commitSha)) {
       for (const match of message.matchAll(REVERTS)) cancelled.add(match[1]);
       if ([...trailerValues(message, 'Beta-only'), ...trailerValues(message, 'Beta-graduated')].some(key => /^[a-z0-9-]+$/.test(key))) said = true;
       for (const value of trailerValues(message, 'Stable')) {
         if (/^yes$/i.test(value)) said = true;
-        // A prefix naming more than one commit in the range declares none, as
-        // release.sh's rev-parse refuses an ambiguous one.
-        else if (/^[0-9a-f]{7,40}$/.test(value) && commits.filter(entry => entry.sha.startsWith(value)).length === 1) declared.add(value);
+        else if (/^[0-9a-f]{7,40}$/.test(value)) {
+          const matches = commits.filter(entry => entry.sha.startsWith(value));
+          // The live caller also resolves abbreviations across the repository,
+          // including objects outside the release range. Never infer on API error.
+          if (matches.length === 1 && (value.length === 40 || !resolvePrefix || resolvePrefix(value) === matches[0].sha)) declared.add(matches[0].sha);
+        }
       }
     }
     if (ruled && addsNote && !said) bad.push({ sha: commitSha, subject: message.split('\n')[0] });
@@ -204,7 +210,7 @@ function betaGuard(sourceSha) {
       return changelogs.get(commitSha);
     },
   });
-  const undeclared = undeclaredNoteCommits(checked);
+  const undeclared = undeclaredNoteCommits(checked, prefix => commit(prefix).sha);
   if (undeclared.length) throw Error(`refusing stable: these commits since ${base ?? 'the last 1000 commits'} add a changelog note without saying which channel it is for (end the commit message with \`Stable: yes\` or \`Beta-only: <key>\`; for a commit already on main, land a commit whose message ends with \`Stable: <its sha>\` once it is ready for stable): ${undeclared.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject}`).join('; ')}`);
 }
 const env = () => {
@@ -213,30 +219,39 @@ const env = () => {
   for (const name of [...RELEASE_APP_SECRETS, 'DESKTOP_RELEASE_GH_TOKEN', 'GITHUB_TOKEN']) delete child[name];
   return child;
 };
-const command = (bin, args, input) => execFileSync(bin, args, { encoding: 'utf8', input, env: env(), maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+const rawCommand = (bin, args, input) => execFileSync(bin, args, { encoding: 'utf8', input, env: env(), maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
+const command = (...args) => rawCommand(...args).trim();
 const api = (path, body) => {
   const out = command('gh', ['api', `repos/${REPO}/${path}`, ...(body === undefined ? [] : ['--method', 'POST', '--input', '-'])], body === undefined ? undefined : JSON.stringify(body));
   return out ? JSON.parse(out) : {};
 };
 // Resolve against reviewed main even when resuming an older flow after a human wait.
 function candidateExclusions() {
-  const data = JSON.parse(command('gh', ['api', `repos/${REPO}/contents/agent/candidate-exclusions.json?ref=main`, '-H', 'Accept: application/vnd.github.raw+json']));
-  if (!Array.isArray(data) || !data.every(value => typeof value === 'string' && id.test(value)) || new Set(data).size !== data.length) throw Error('invalid candidate exclusions');
+  const data = JSON.parse(rawCommand('gh', ['api', `repos/${REPO}/contents/agent/candidate-exclusions.json?ref=refs/heads/main`, '-H', 'Accept: application/vnd.github.raw+json']));
+  if (!Array.isArray(data) || !data.every(value => typeof value === 'string' && validId(value)) || new Set(data).size !== data.length) throw Error('invalid candidate exclusions');
   return new Set(data);
 }
 function checkCandidate(value, excluded) {
-  if (!['number', 'string'].includes(typeof value) || !id.test(String(value)) || !Number.isSafeInteger(Number(value))) throw Error('invalid candidate run id');
+  if (!validId(value)) throw Error('invalid candidate run id');
   if (excluded.has(String(value))) throw Error(`candidate run ${value} is excluded from promotion`);
 }
-const run = runId => api(`actions/runs/${runId}`);
-const jobs = runId => {
+const run = runId => {
+  if (!validId(runId)) throw Error('invalid workflow run id');
+  return api(`actions/runs/${runId}`);
+};
+const jobs = (runId, attempt) => {
+  const path = attempt ? `attempts/${attempt}/jobs?` : 'jobs?filter=latest&';
   const all = []; let page = 1;
-  for (;;) { const batch = api(`actions/runs/${runId}/jobs?filter=latest&per_page=100&page=${page++}`).jobs; all.push(...batch); if (batch.length < 100) return all; }
+  for (;;) { const batch = api(`actions/runs/${runId}/${path}per_page=100&page=${page++}`).jobs; all.push(...batch); if (batch.length < 100) return all; }
 };
 const commit = ref => api(`commits/${encodeURIComponent(ref)}`);
-const ciEvidence = (runId, sourceSha) => JSON.parse(command('python3', ['scripts/release-ci-evidence.py', '--run-id', String(runId), '--source-sha', sourceSha]));
+const ciEvidence = (runId, sourceSha) => {
+  if (!validId(runId)) throw Error('invalid CI run id');
+  return JSON.parse(command('python3', ['scripts/release-ci-evidence.py', '--run-id', String(runId), '--source-sha', sourceSha]));
+};
 const identity = candidateRunId => {
   const producer = run(candidateRunId);
+  if (String(producer.id) !== String(candidateRunId)) throw Error('candidate run mismatch');
   const resolve = jobs(candidateRunId).filter(job => job.name === 'Resolve version');
   if (resolve.length !== 1 || resolve[0].conclusion !== 'success') throw Error('candidate has not resolved its identity');
   return { ...candidateIdentity(producer, command('gh', ['api', `repos/${REPO}/actions/jobs/${resolve[0].id}/logs`])), status: producer.status, conclusion: producer.conclusion };
@@ -251,6 +266,34 @@ export function dispatchInputs(phase, input, plan) {
   if (phase === 'prepare') Object.assign(inputs, { channel: input.channel, profile: input.profile ?? '', 'prepare-only': 'true', 'ci-run-id': String(plan.gateRunId), 'expected-source-sha': plan.sourceSha });
   if (phase === 'promote') Object.assign(inputs, { channel: input.channel, profile: input.profile ?? '', version: plan.version, 'candidate-run-id': String(plan.candidateRunId) });
   return inputs;
+}
+// A job can fail *after* publishing. Keep successful destinations visible
+// even when another step fails. A failed write is never evidence of no write.
+export function promotionReceipt(attemptJobs) {
+  function only(items, name) {
+    const matches = items?.filter(item => item.name === name);
+    return matches?.length === 1 ? matches[0] : undefined;
+  }
+  function outcome(job, name) {
+    const result = only(job?.steps, name)?.conclusion;
+    return result === 'success' ? 'published' : result === 'skipped' ? 'skipped' : 'unknown';
+  }
+  const primary = only(attemptJobs, 'Verify and publish prepared candidate');
+  const bridge = only(attemptJobs, 'Publish the candidate to the bridge repository');
+  const pullRequest = only(primary?.steps, 'Prepare the pull feed request')?.conclusion;
+  const destinations = {
+    github: outcome(primary, 'Publish prepared assets'),
+    // Older workers used a single step for both dry-run and actual publish.
+    feed: pullRequest ? outcome(primary, 'Publish prepared assets to the cloud feed') : 'unknown',
+    pull: outcome(primary, 'Publish the pull bundle'),
+    bridge: bridge?.conclusion === 'skipped' ? 'skipped' : outcome(bridge, 'Publish prepared assets'),
+  };
+  // Cloud does not request a bridge. Exactly one primary destination is required.
+  const states = Object.values(destinations);
+  const complete = primary?.conclusion === 'success' && bridge?.conclusion === 'skipped' &&
+    !states.includes('unknown') && states.filter(state => state === 'published').length === 1 &&
+    pullRequest === (destinations.pull === 'published' ? 'success' : 'skipped');
+  return { destinations, complete };
 }
 export function perform(action, payload) {
   const { input, plan = {}, phase, runId } = payload;
@@ -280,7 +323,6 @@ export function perform(action, payload) {
       if (!candidateRunId) throw Error('no ready candidate; prepare one first');
       checkCandidate(candidateRunId, excluded);
       const row = identity(candidateRunId);
-      if (String(row.candidateRunId) !== String(candidateRunId)) throw Error('candidate run mismatch');
       if (row.status !== 'completed' || row.conclusion !== 'success') throw Error('candidate is not ready; wait for its existing Cloud/Actions run');
       if (row.channel !== input.channel || row.profile !== (input.profile ?? '')) throw Error('candidate channel/profile mismatch');
       const sourceTree = commit(row.sourceSha).commit.tree.sha;
@@ -313,7 +355,7 @@ export function perform(action, payload) {
     if (!plan.gateRunId) {
       const green = api(`actions/workflows/desktop-ci.yml/runs?head_sha=${source.sha}&branch=main&event=push&status=success&per_page=20`).workflow_runs;
       const reusable = green.find(run => freshCiRun(run));
-      if (reusable) plan.gateRunId = reusable.id;
+      if (reusable && validId(reusable.id)) plan.gateRunId = reusable.id;
     }
     return plan;
   }
@@ -324,8 +366,20 @@ export function perform(action, payload) {
     const expected = phase === 'promote' ? commit('main').sha : plan.sourceSha;
     if (phase !== 'promote' && commit(ref).sha !== expected) throw Error('source ref moved; resolve and gate the new source in a new flow');
     const inputs = dispatchInputs(phase, input, plan);
-    const title = `cloud-release/${inputs['request-id']}`;
-    const existing = matchingRun(list(workflow), title, phase === 'promote' ? undefined : expected);
+    const runs = list(workflow);
+    let title = `cloud-release/${inputs['request-id']}`;
+    let existing = matchingRun(runs, title, phase === 'promote' ? undefined : expected);
+    if (phase === 'prepare' && existing) {
+      const excluded = candidateExclusions();
+      // One deterministic replacement for a *known* excluded tick producer.
+      // Never rotate a reservation on timeout, unknown identity or POST error.
+      if (input.operation === 'tick' && validId(existing.id) && excluded.has(String(existing.id))) {
+        inputs['request-id'] += '-replacement';
+        title = `cloud-release/${inputs['request-id']}`;
+        existing = matchingRun(runs, title, expected);
+      }
+      if (existing) checkCandidate(existing.id, excluded);
+    }
     if (existing) return { runId: existing.id };
     // GitHub dispatch has no idempotency key. Reserve an atomic, durable ref
     // before POST. A lost response never causes a second dispatch: a retry
@@ -343,28 +397,50 @@ export function perform(action, payload) {
   }
   if (action === 'find') {
     const found = matchingRun(list(payload.dispatch.workflow), payload.dispatch.title, payload.dispatch.sourceSha);
+    if (found && payload.dispatch.workflow === 'desktop-release.yml') checkCandidate(found.id, candidateExclusions());
     return found ? { runId: found.id } : {};
   }
   if (action === 'inspect') { const current = run(runId); return { status: current.status, conclusion: current.conclusion, attempt: current.run_attempt }; }
   if (action === 'verify-gate') return ciEvidence(plan.gateRunId, plan.sourceSha);
   if (action === 'candidate') {
     const row = identity(runId);
+    checkCandidate(runId, candidateExclusions());
     if (row.status !== 'completed' || row.conclusion !== 'success' || row.sourceSha !== plan.sourceSha || row.channel !== input.channel || row.profile !== (input.profile ?? '')) throw Error('producer is not a successful candidate of the expected source/channel/profile');
     return row;
   }
   if (action === 'retry') {
+    // Only CI can be retried. Recheck its associated producer, including the
+    // overlapping prepare run, immediately before the single failed-job POST.
+    if (phase !== 'gate' || !validId(runId) || String(plan.gateRunId) !== String(runId)) return { retried: false };
     const current = run(runId);
+    if (String(current.id) !== String(runId) || current.path !== '.github/workflows/desktop-ci.yml' ||
+        current.repository?.full_name !== REPO || current.head_repository?.full_name !== REPO ||
+        current.head_sha !== plan.sourceSha || !['push', 'workflow_dispatch'].includes(current.event)) return { retried: false };
     if (current.status !== 'completed' || current.conclusion !== 'failure' || current.run_attempt !== 1) return { retried: false };
     const failed = jobs(runId).filter(job => job.conclusion === 'failure');
     if (!failed.length || failed.some(job => !knownFlake(command('gh', ['api', `repos/${REPO}/actions/jobs/${job.id}/logs`])))) return { retried: false };
-    // One run-level failed-job retry, only when every failure is allowlisted.
+    checkCandidate(plan.candidateRunId, candidateExclusions());
     api(`actions/runs/${runId}/rerun-failed-jobs`, {});
     return { retried: true };
   }
   if (action === 'tag') {
+    if (!validId(runId) || !validId(plan.candidateRunId) || input.operation !== 'publish') throw Error('invalid promotion identity');
     const promoted = run(runId);
-    if (promoted.path !== '.github/workflows/desktop-promote.yml' || promoted.repository?.full_name !== REPO || promoted.conclusion !== 'success' || promoted.status !== 'completed') throw Error('promotion has not succeeded');
-    if (input.profile) return { tagged: false };
+    const title = `cloud-release/${dispatchInputs('promote', input, plan)['request-id']}`;
+    if (String(promoted.id) !== String(runId) || promoted.path !== '.github/workflows/desktop-promote.yml' ||
+        promoted.repository?.full_name !== REPO || promoted.head_repository?.full_name !== REPO ||
+        promoted.head_branch !== 'main' || promoted.event !== 'workflow_dispatch' || promoted.display_title !== title ||
+        promoted.status !== 'completed' || promoted.run_attempt !== 1) {
+      return { tagged: false, reconcile: 'unverified promotion or multiple attempts' };
+    }
+    let receipt;
+    try { receipt = promotionReceipt(jobs(runId, promoted.run_attempt)); }
+    catch { return { tagged: false, reconcile: 'destination evidence unavailable' }; }
+    const { destinations } = receipt;
+    if (!receipt.complete || promoted.conclusion !== 'success') return { tagged: false, destinations, reconcile: 'incomplete promotion' };
+    try { checkCandidate(plan.candidateRunId, candidateExclusions()); }
+    catch { return { tagged: false, destinations, reconcile: 'candidate excluded or policy unavailable' }; }
+    if (input.profile) return { tagged: false, destinations };
     const tag = `released-v${plan.version}`;
     // An annotated tag is created once. Existing tags are peeled and checked,
     // never force-updated, including after a lost response or flow restart.
@@ -378,7 +454,7 @@ export function perform(action, payload) {
       const annotated = api('git/tags', { tag, message: `relay-app v${plan.version}; candidate ${plan.candidateRunId}, promote ${runId}`, object: plan.sourceSha, type: 'commit' });
       api('git/refs', { ref: `refs/tags/${tag}`, sha: annotated.sha });
     }
-    return { tagged: true, tag };
+    return { tagged: true, tag, destinations };
   }
   if (action === 'result') {
     mkdirSync('release-state', { recursive: true });

@@ -446,7 +446,8 @@ esac
         self.assertTrue(refs)
         self.assertEqual(refs[0], '${{ steps.source.outputs.sha }}')
         self.assertEqual(refs.count('main'), 1)  # trusted evidence verifier only
-        self.assertTrue(all(ref in ('main', '${{ needs.version.outputs.source-sha }}') for ref in refs[1:]))
+        self.assertEqual(refs.count('refs/heads/main'), 1)  # trusted publication tools
+        self.assertTrue(all(ref in ('main', 'refs/heads/main', '${{ needs.version.outputs.source-sha }}') for ref in refs[1:]))
         self.assertEqual(len(refs), self.workflow.count('uses: actions/checkout@'))
         self.assertIn('github.event.workflow_run.head_sha || github.sha', self.workflow)
         self.assertNotIn('--source-sha "$GITHUB_SHA"', self.workflow)
@@ -1293,7 +1294,9 @@ esac
             # The token's value is never printed, and reaches only the cloud
             # feed steps' environment (test_release_workflow_cloud.py).
             handed = 'DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}'
-            self.assertEqual(text.replace(handed, '').count('DESKTOP_FEED_PUBLISHER_TOKEN'), uses)
+            dry = 'DESKTOP_FEED_PUBLISHER_TOKEN: offline-dry-run'
+            self.assertEqual(text.count(dry), int(text == self.promote))
+            self.assertEqual(text.replace(handed, '').replace(dry, '').count('DESKTOP_FEED_PUBLISHER_TOKEN'), uses)
             self.assertNotRegex(text, r'echo[^\n]*\$\{\{ *secrets\.DESKTOP_FEED_PUBLISHER_TOKEN')
 
     def test_site_profile_outputs_reach_the_build_steps(self):

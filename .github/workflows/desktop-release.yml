@@ -2119,6 +2119,21 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      # Direct publication uses trusted main tools and history, even when
+      # the selected source came from a different release ref.
+      - name: Require an unused policy checkout path
+        if: github.event_name != 'workflow_run' && !inputs.prepare-only
+        run: test ! -e .release-policy && test ! -L .release-policy
+
+      - name: Check out trusted direct publication tools
+        if: github.event_name != 'workflow_run' && !inputs.prepare-only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          path: .release-policy
+          persist-credentials: false
+
       # A cloud feed: declare the candidate's fixed cloud set of 19 assets,
       # its versioned packages (the macOS probe bundles included), install.sh,
       # install.ps1 and install-macos.sh (never the unversioned aliases,
@@ -2135,22 +2150,37 @@ jobs:
       - name: Publish to the cloud feed
         if: ${{ env.RELEASE_FEED == 'cloud' && github.event_name != 'workflow_run' && !inputs.prepare-only }}
         env:
+          POLICY_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ github.run_id }}
           VERSION: ${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
           SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
         run: |
           set -euo pipefail
-          python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
+          python3 .release-policy/scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --profile "$PROFILE" \
             --output cloud-assets.txt
-          python3 scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
+          python3 .release-policy/scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
             --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
             --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
             --assets cloud-assets.txt
 
+      - name: Authorize the direct release draft
+        if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
+        env:
+          SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+          POLICY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          GH_TOKEN='' python3 .release-policy/scripts/release_policy.py \
+            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+
       - name: Create the release
+        id: release-draft
         if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
@@ -2162,9 +2192,8 @@ jobs:
           target_commitish: main
           tag_name: ${{ needs.version.outputs.tag }}
           name: ${{ needs.version.outputs.title }}
-          draft: false
+          draft: true
           prerelease: ${{ needs.version.outputs.channel == 'beta' }}
-          make_latest: ${{ needs.version.outputs.channel == 'stable' }}
           # Generated notes would describe the distribution repo, not the app.
           generate_release_notes: false
           fail_on_unmatched_files: true
@@ -2243,6 +2272,31 @@ jobs:
             release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-Setup.exe
             release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-Setup.exe.sha256
           body_path: release-notes.md
+
+      # Authorize the exact draft again after all uploads, before making
+      # anything public. A refusal leaves it private for reconciliation.
+      - name: Publish the verified draft
+        if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
+        env:
+          SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+          POLICY_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ steps.release-draft.outputs.id }}
+          TAG: ${{ needs.version.outputs.tag }}
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$DRAFT_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$RELEASES_REPOSITORY/releases/$DRAFT_ID"
+          gh api "$endpoint" | jq -e --arg tag "$TAG" --arg channel "$CHANNEL" \
+            '.draft == true and .tag_name == $tag and .prerelease == ($channel == "beta")' > /dev/null
+          latest=false
+          if [ "$CHANNEL" = stable ]; then latest=true; fi
+          GH_TOKEN='' python3 .release-policy/scripts/release_policy.py \
+            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+          gh api -X PATCH "$endpoint" -F draft=false -f make_latest="$latest" \
+            | jq -e --arg tag "$TAG" '.draft == false and .tag_name == $tag' > /dev/null
 
   changelog:
     # always(): a skipped full matrix upstream must not skip this job. The

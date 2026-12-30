@@ -17,6 +17,30 @@ For hotfixes based on an older release, backport those build-tool changes
 through review or keep that release on the explicit legacy path; never
 substitute main's source for the requested older release.
 
+## Publication boundaries
+
+Follow the [maintainer exclusion policy](maintainer-workflow.md#candidate-exclusions).
+Each destination authorizes its next write at the last successful main policy
+read before the command. A change during a request cannot recall that request.
+An exclusion after a primary publication may still stop the bridge. A pull
+receipt covers distribution of the bundle only. Downstream installation or
+publication of an already distributed bundle is outside this gate.
+
+The worker allows one replacement reservation for an excluded tick producer.
+Automatic retries are confined to an allowlisted first-attempt CI gate failure.
+For missing evidence, reruns or partial completion, reconcile the individual
+destination steps and published artifacts against producer, source, version
+and profile. Preserve the journal and receipts. Resolve any missing destination
+separately with the maintainer before retrying or tagging.
+
+Keep incident holds until the deployed host and publisher credentials are
+verified. Inventory queued, running and rerunnable older Desktop Release and
+Promote workflows and older Cloud runs. Freeze their publishing access or
+drain and disable those paths under the existing release gates. Check for
+outstanding drafts and distributed bundles. An old workflow can run old
+code even after main advances. Test a denied producer and an allowed replacement
+under the deployed controls before lifting a hold.
+
 ## Rollout
 
 The switch is **off by default**. Land and deploy the reviewed code first;

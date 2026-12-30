@@ -176,6 +176,26 @@ or after 2027-01-15 UTC, is undeclared. The promoted changelog ends with
 
 ## Releases
 
+### Candidate exclusions
+
+The release maintainer owns [the exclusion list](../agent/candidate-exclusions.json).
+Change it through the same review and landing process as the release scripts.
+List unique Desktop Release producer run IDs as decimal strings from 1 through
+9007199254740991, without leading zeroes. Removal restores eligibility only
+after a fresh policy check. Missing, unreadable or malformed policy stops
+selection or publication. An exclusion never grants permission to publish
+a substitute. Review the final producer, source and stable declarations again.
+
+Use Linux with Bash 4+, GNU coreutils and util-linux flock for the host lane.
+Keep the spent approval journal at `~/state/spent-approvals.jsonl` across
+upgrades. If Promote fails or its outcome is uncertain, inspect the exact
+attempt's jobs, draft and public releases, feed envelope, pull bundle, bridge
+and source tag. Record each destination's result before clearing a
+`reconcile:promotion-failed` row. Never replay a spent permit. See
+[Cloud recovery](cloud-release-orchestration.md#publication-boundaries).
+
+### Release ownership
+
 Releases are `layered-relay-app`'s job:
 - It keeps a signed candidate of `main` built.
 - It publishes a beta when you ask it to.

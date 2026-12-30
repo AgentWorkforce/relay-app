@@ -50,7 +50,11 @@ too, so the token never follows one to another host.
 
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -392,6 +396,29 @@ class Response:
         return self.body.get("error") if isinstance(self.body, dict) else None
 
 
+def authorize_feed_write():
+    """Check every Desktop Actions publication write, including 429 retries.
+
+    Standalone operators and local fixtures have no Actions producer.
+    Earlier Desktop workflows missing the policy token must fail closed.
+    """
+    workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").partition("@")[0]
+    if "POLICY_TOKEN" not in os.environ and not workflow.endswith((
+            "/.github/workflows/desktop-promote.yml", "/.github/workflows/desktop-release.yml")):
+        return
+    if not os.environ.get("POLICY_TOKEN"):
+        raise FeedError("missing Desktop publication policy reader")
+    try:
+        # Neither publishing credential belongs to the policy reader.
+        env = {key: value for key, value in os.environ.items() if key not in (TOKEN_ENV, "GH_TOKEN")}
+        subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("release_policy.py")),
+                        "--repository", env["GITHUB_REPOSITORY"], "--run-id", env["CANDIDATE_RUN_ID"],
+                        "--source-sha", env["SOURCE_SHA"], "--channel", env["CHANNEL"]],
+                       env=env, check=True)
+    except (KeyError, OSError, subprocess.CalledProcessError):
+        raise FeedError("Desktop publication policy refused or unavailable") from None
+
+
 class Client:
     """One profile's publisher calls. `open_url` is the transport, which
     tests replace; it never changes what is sent."""
@@ -439,6 +466,8 @@ class Client:
                                              headers=request_headers)
             try:
                 try:
+                    if method != "GET":
+                        authorize_feed_write()
                     with self.open_url(request, TIMEOUT) as reply:
                         status, raw, retry = reply.status, reply.read(), None
                 except urllib.error.HTTPError as error:

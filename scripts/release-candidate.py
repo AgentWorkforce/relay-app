@@ -365,6 +365,9 @@ def main():
         parser.error("verify requires --run-metadata and a positive --max-age-days")
     try:
         {"create": create, "verify": verify, "cloud-assets": assets}[args.command](args)
+        if args.command == "verify":
+            from release_policy import authorize
+            authorize(args)
     except (ValueError, KeyError, OSError, TypeError) as exc:
         parser.exit(1, f"release candidate: {exc}\n")
     # The cloud asset list without --output is this command's whole stdout.

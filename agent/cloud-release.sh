@@ -21,10 +21,14 @@ done
 repo=$HOME/build/relay-app
 state=$HOME/state/cloud-releases
 mkdir -p "$state"
-(
-  flock -w 600 9
-  git -C "$repo" fetch -q origin main
-) 9> "$HOME/state/.tick.lock"
+export GIT_NO_REPLACE_OBJECTS=1
+head=$(
+  exec 9> "$HOME/state/.tick.lock"
+  flock -w 600 9 || exit 1
+  git -C "$repo" fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main' || exit 1
+  git -C "$repo" rev-parse --verify 'refs/remotes/origin/main^{commit}'
+)
+[[ $head =~ ^[0-9a-f]{40}$ ]] || exit 1
 # A temporary checkout per submission; retain pointers and diagnostics only.
 cleanup() {
   local status=$? pointer
@@ -46,7 +50,7 @@ cleanup() {
 work=$(mktemp -d "$state/request.XXXXXX")
 trap cleanup EXIT
 git clone -q --shared --no-checkout "$repo" "$work/source"
-git -C "$work/source" checkout -q --detach "$(git -C "$repo" rev-parse origin/main)"
+git -C "$work/source" checkout -q --detach "$head"
 cd "$work/source"
 npm --prefix flows ci --no-audit --no-fund --ignore-scripts >&2
 if node flows/lib/release-launcher.mjs "${args[@]}"; then

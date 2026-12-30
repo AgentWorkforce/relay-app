@@ -68,7 +68,7 @@ class CloudWorkflowTests(unittest.TestCase):
             for step in handed:
                 self.assertIn('          ' + HANDED, step)
                 self.assertIn("env.RELEASE_FEED == 'cloud'", step.split('\n', 2)[1])
-                self.assertIn('python3 scripts/desktop-feed-publish.py ', step)
+                self.assertRegex(step, r'python3 (?:\.release-policy/)?scripts/desktop-feed-publish.py ')
                 self.assertIn('--site "$SITE_URL" --profile "$PROFILE"', step)
                 self.assertIn('--feed "$RELEASE_FEED"', step)
                 self.assertNotIn('--token', step)
@@ -260,7 +260,7 @@ class CloudWorkflowTests(unittest.TestCase):
         verify = block(self.promote_job, '- name: Verify identity and every prepared byte', 6)
         self.assertIn('if [ "${RELEASE_FEED:-}" = cloud ]; then args+=(--feed cloud); fi', verify)
         step = block(self.promote_job, '- name: Publish prepared assets to the cloud feed', 6)
-        self.assertEqual(condition(step, 8), "env.RELEASE_FEED == 'cloud'")
+        self.assertEqual(condition(step, 8), "env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''")
         self.assertIn('release-candidate.py cloud-assets --directory candidate --feed cloud', step)
         self.assertIn('--run-id "$CANDIDATE_RUN_ID"', step)
         self.assertNotIn('gh release', step)
@@ -396,24 +396,26 @@ class CloudWorkflowTests(unittest.TestCase):
     def test_pull_bundle_steps_run_only_for_a_cloud_profile_with_a_pull_repository(self):
         gate = "if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''"
         parts = {part.split('\n', 1)[0]: part for part in steps(self.promote_job)}
-        names = ['Check pull repository access', 'Prepare the pull bundle', 'Attest the pull bundle',
+        names = ['Check pull repository access', 'Prepare the pull feed request', 'Prepare the pull bundle', 'Attest the pull bundle',
                  'Publish the pull bundle']
         for name in names:
             self.assertIn(gate, parts[name], name)
         self.assertIn("if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''",
                       parts['Skip the pull bundle'])
         order = list(parts)
-        cloud = order.index('Publish prepared assets to the cloud feed')
+        cloud = order.index('Prepare the pull feed request')
         self.assertLess(order.index('Check pull repository access'), cloud)
-        for name in names[1:]:
+        for name in names[2:]:
             self.assertGreater(order.index(name), cloud, name)
-        publish = parts['Publish prepared assets to the cloud feed']
+        publish = parts['Prepare the pull feed request']
         self.assertIn('--dry-run --request-out publish-request.json', publish)
-        self.assertIn('if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]', publish)
+        self.assertIn('          DESKTOP_FEED_PUBLISHER_TOKEN: offline-dry-run\n', publish)
+        self.assertNotIn('secrets.', publish)
         self.assertNotIn('pull-receipt', self.promote_job)
 
     def run_cloud_publish(self, root, pull_repository):
-        step = block(self.promote_job, '- name: Publish prepared assets to the cloud feed', 6)
+        name = 'Prepare the pull feed request' if pull_repository else 'Publish prepared assets to the cloud feed'
+        step = block(self.promote_job, '- name: ' + name, 6)
         (root / 'candidate').mkdir(exist_ok=True)
         (root / 'candidate' / 'release-candidate.json').write_text(json.dumps({'feed': 'cloud', 'unlisted': True}))
         python = root / 'python3'
@@ -464,8 +466,26 @@ class CloudWorkflowTests(unittest.TestCase):
 
     def test_pull_bundle_never_reads_the_publisher_token(self):
         for part in steps(self.promote_job):
-            if 'pull' in part.split('\n', 1)[0]:
+            name = part.split('\n', 1)[0]
+            if 'pull' in name:
+                if name == 'Prepare the pull feed request':
+                    part = part.replace('          DESKTOP_FEED_PUBLISHER_TOKEN: offline-dry-run\n', '', 1)
                 self.assertNotIn('DESKTOP_FEED_PUBLISHER_TOKEN', part)
+
+    def test_pull_dry_run_prepares_a_real_request_with_only_the_inert_value(self):
+        import test_desktop_feed_publish as fake
+        step = block(self.promote_job, '- name: Prepare the pull feed request', 6)
+        token = re.search(r'^          DESKTOP_FEED_PUBLISHER_TOKEN: (.+)$', step, re.M).group(1)
+        self.assertEqual(token, 'offline-dry-run')
+        harness = fake.FeedHarness()
+        with tempfile.TemporaryDirectory() as temporary:
+            harness.temp = Path(temporary)
+            harness.token = 'unused-credential'
+            harness.open_url = lambda *_: self.fail('the pull dry run attempted a network request')
+            path = harness.temp / 'publish-request.json'
+            code, _, err = harness.publish(fake.STABLE, 'stable', '--dry-run', '--request-out', str(path), token=token)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(path.read_bytes())['version'], fake.STABLE)
 
 
 RECEIPT_TOOL = Path(__file__).resolve().parent / 'pull-receipt.py'

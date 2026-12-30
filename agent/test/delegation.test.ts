@@ -20,11 +20,20 @@ const RUN = 40000000001;
 const MSG = "250000000000000001";
 const SHA = "a".repeat(40);
 
-interface Outcome { status: number | null; stdout: string; stderr: string; calls: string[]; decideArgv: string[] | null; before: Array<Record<string, unknown>>; rows: Array<Record<string, unknown>>; bridge: string | null }
+interface Outcome { audit: string; status: number | null; stdout: string; stderr: string; calls: string[]; decideArgv: string[] | null; before: Array<Record<string, unknown>>; rows: Array<Record<string, unknown>>; bridge: string | null }
 
 interface Options {
   args: string[];
   exclusions?: string;
+  blockOnRead?: number;
+  failPolicy?: boolean;
+  failTick?: boolean;
+  failPromote?: boolean;
+  wrongSource?: boolean;
+  automatic?: boolean;
+  wrongCI?: boolean;
+  failTags?: boolean;
+  audit?: string;
   decideOut?: string;
   decideExit?: number;
   /** false: no validator at the path release.sh looks at. */
@@ -43,20 +52,39 @@ function release(opts: Options): Outcome {
     const rows = opts.rows ?? [{ channel: "stable", sha: null, run_id: RUN, dispatched_at: "2026-11-19T00:00:00Z", status: "ready", version: null, auto: false, profile: null }];
     const state = join(root, "state/candidates.json");
     writeFileSync(state, JSON.stringify(rows));
+    const journal = join(root, "state/spent-approvals.jsonl");
+    if (opts.audit) writeFileSync(journal, opts.audit);
+    executable(join(bin, "flock"), "exit 0");
+    const metadata = (ci: boolean) => JSON.stringify({
+      id: ci ? 222 : RUN, status: "completed", conclusion: "success",
+      event: ci ? "push" : opts.automatic ? "workflow_run" : "workflow_dispatch",
+      head_sha: (ci ? opts.wrongCI : opts.wrongSource || opts.automatic) ? "b".repeat(40) : SHA,
+      repository: { full_name: "AgentWorkforce/relay-app" }, head_repository: { full_name: "AgentWorkforce/relay-app" },
+      head_branch: "main", path: ci ? ".github/workflows/desktop-ci.yml" : ".github/workflows/desktop-release.yml",
+    });
     executable(join(bin, "gh"), `printf 'gh %s\\n' "$*" >> "$CALLS"
 case "$1 $2" in
-  "api repos/AgentWorkforce/relay-app/actions/runs/${RUN}") echo '{"conclusion":"success","event":"workflow_dispatch","head_sha":"${SHA}"}' ;;
+  "api repos/AgentWorkforce/relay-app/actions/runs/${RUN}") echo '${metadata(false)}' ;;
+  "api repos/AgentWorkforce/relay-app/actions/runs/222") echo '${metadata(true)}' ;;
   "api repos/AgentWorkforce/relay-app/actions/runs/${RUN}/jobs") echo 555 ;;
-  "api --allow-escape-sequences") printf 'Releasing v2026.11.99\\nSource ${SHA}\\n' ;;
+  "api --allow-escape-sequences") printf 'Releasing v2026.11.99\\nSource ${SHA}\\nCI run 222\\n' ;;
   "run list") echo 777 ;;
-  "run view") echo "completed success" ;;
+  "run watch") exit ${opts.failPromote ? 1 : 0} ;;
+  "run view") echo "completed ${opts.failPromote ? "failure" : "success"}" ;;
 esac
 exit 0
 `);
     executable(join(bin, "git"), `printf 'git %s\\n' "$*" >> "$CALLS"
 case "$1" in
-  show) if [ "$2" = origin/main:agent/candidate-exclusions.json ]; then echo "$EXCLUSIONS"; fi ;;
-  rev-parse) exit 1 ;;
+  show) if [ "$2" = "${SHA}:agent/candidate-exclusions.json" ]; then
+    [ "$GIT_NO_REPLACE_OBJECTS" = 1 ] || exit 2
+    [ "${opts.failPolicy ? 1 : 0}" = 0 ] || exit 3
+    if [ "$(grep -c ':agent/candidate-exclusions.json' "$CALLS")" = "${opts.blockOnRead ?? 0}" ]; then
+      echo '["${RUN}"]'
+    else printf '%s' "$EXCLUSIONS"; fi
+  fi ;;
+  rev-parse) [ "$*" = 'rev-parse --verify refs/remotes/origin/main^{commit}' ] || exit 1; echo "${SHA}" ;;
+  for-each-ref) exit ${opts.failTags ? 1 : 0} ;;
   rev-list) echo 3 ;;
 esac
 exit 0
@@ -73,7 +101,7 @@ exit "$DECIDE_EXIT"
     const bridge = join(root, "cloud-release.sh");
     executable(bridge, `printf '%s\\0' "$@" > "$BRIDGE_ARGV"\n`);
     const tick = join(root, "tick.sh");
-    executable(tick, `printf 'tick %s\\n' "$*" >> "$CALLS"\n`);
+    executable(tick, `printf 'tick %s\\n' "$*" >> "$CALLS"\nexit ${opts.failTick ? 1 : 0}\n`);
     const script = source("release.sh")
       .replaceAll("/opt/agent-host/delegation-decide.py", decide)
       .replaceAll("/opt/agent-host/cloud-release.sh", bridge)
@@ -83,7 +111,7 @@ exit "$DECIDE_EXIT"
     writeFileSync(file, script, { mode: 0o755 });
     const env: NodeJS.ProcessEnv = {
       ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
-      EXCLUSIONS: opts.exclusions ?? source("candidate-exclusions.json"),
+      EXCLUSIONS: opts.exclusions ?? '["50001"]',
       DECIDE_ARGV: join(root, "decide.argv"), BRIDGE_ARGV: join(root, "bridge.argv"),
       DECIDE_OUT: opts.decideOut ?? "", DECIDE_EXIT: String(opts.decideExit ?? 0),
     };
@@ -95,6 +123,7 @@ exit "$DECIDE_EXIT"
       status: result.status, stdout: result.stdout, stderr: result.stderr,
       calls: existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
       decideArgv: argv(join(root, "decide.argv")),
+      audit: existsSync(journal) ? readFileSync(journal, "utf8") : "",
       before: rows,
       rows: JSON.parse(readFileSync(state, "utf8")) as Array<Record<string, unknown>>,
       bridge: existsSync(join(root, "bridge.argv")) ? argv(join(root, "bridge.argv"))!.join("|") : null,
@@ -375,8 +404,8 @@ test("the lead prompt keeps the permit-only sentences", () => {
 });
 
 test("an excluded run cannot spend a permit, even without a local row", () => {
-  for (const exclusions of [undefined, "", "{}", "[123]", '["12","12"]', '[]\n[]']) {
-    const o = release({ args: ["stable", "--run", "52558054797", "--approval-message", MSG], rows: [], exclusions });
+  for (const exclusions of [undefined, "", "{}", "[123]", '["9007199254740992"]', "\u00a0[]", '["12","12"]', '[]\n[]']) {
+    const o = release({ args: ["stable", "--run", "50001", "--approval-message", MSG], rows: [], exclusions });
     assert.notEqual(o.status, 0);
     if (exclusions === undefined) assert.match(o.stderr, /excluded from promotion/);
     assert.ok(!o.calls.some(c => c.startsWith("gh ") || c === "decide"));
@@ -387,7 +416,7 @@ test("an excluded run cannot spend a permit, even without a local row", () => {
 test("auto selection skips excluded ready runs but never replaces an in-flight promotion", () => {
   const ready = { channel: "stable", status: "ready", run_id: RUN, dispatched_at: "2026-12-28" };
   for (const status of ["ready", "promoting", "tagging"]) {
-    const rows = [ready, { ...ready, status, run_id: 52558054797, dispatched_at: "2026-12-29" }];
+    const rows = [ready, { ...ready, status, run_id: 50001, dispatched_at: "2026-12-29" }];
     const o = release({ args: ["stable"], rows });
     if (status === "ready") {
       assert.equal(o.status, 0, o.stderr);
@@ -398,5 +427,56 @@ test("auto selection skips excluded ready runs but never replaces an in-flight p
       assert.ok(!dispatched(o));
       assert.deepEqual(o.rows, rows);
     }
+  }
+});
+
+test("unavailable policy, failed auto refresh and unsafe IDs fail closed", () => {
+  for (const options of [
+    { args: delegated, failPolicy: true }, { args: ["stable"], failTick: true },
+    { args: ["stable", "--run", "9007199254740992"] },
+  ]) {
+    const o = release(options);
+    assert.notEqual(o.status, 0);
+    assert.ok(!dispatched(o) && !tagged(o) && !o.decideArgv);
+    assert.ok(!o.calls.some(c => c.startsWith("gh ")));
+  }
+});
+
+test("stable consults the verified producer or main CI source and fails closed on tag lookup", () => {
+  for (const options of [{ wrongSource: true }, { automatic: true, wrongCI: true }, { failTags: true }]) {
+    const o = release({ args: delegated, decideOut: permit(), ...options });
+    assert.notEqual(o.status, 0);
+    assert.ok(!dispatched(o) && !tagged(o) && !o.decideArgv);
+  }
+  const auto = release({ args: delegated, decideOut: permit(), automatic: true });
+  assert.equal(auto.status, 0, auto.stderr);
+  assert.ok(auto.calls.some(c => c.includes("expected-source-sha=" + SHA)));
+});
+
+test("legacy refreshes exclusions before spending, dispatch, tagging and pushing", () => {
+  for (const blockOnRead of [2, 3, 4, 5, 6, 7]) {
+    const o = release({ args: delegated, decideOut: permit(), blockOnRead });
+    assert.notEqual(o.status, 0);
+    assert.match(o.stderr, /excluded from promotion/);
+    assert.equal(o.decideArgv !== null, blockOnRead > 2);
+    assert.equal(dispatched(o), blockOnRead > 4);
+    assert.equal(tagged(o), blockOnRead > 6);
+    assert.ok(!o.calls.some(c => c.startsWith("git push")));
+    if (blockOnRead > 2) assert.equal(JSON.parse(o.audit).messageId, MSG);
+  }
+});
+
+test("failed promotion keeps a non-reusable receipt and requires reconciliation", () => {
+  const o = release({ args: delegated, decideOut: permit(), failPromote: true });
+  assert.notEqual(o.status, 0);
+  assert.ok(dispatched(o) && !tagged(o));
+  assert.equal(o.rows[0]?.status, "reconcile:promotion-failed");
+  assert.equal(o.rows[0]?.approval_message, undefined);
+  assert.equal((o.rows[0]?.failed_promotion as { approval_message: string }).approval_message, MSG);
+  assert.equal(JSON.parse(o.audit).messageId, MSG);
+  for (const rows of [o.rows, [row()]]) {
+    const retry = release({ args: delegated, rows, audit: o.audit, decideOut: permit() });
+    assert.notEqual(retry.status, 0);
+    assert.ok(!retry.decideArgv && !dispatched(retry) && !tagged(retry));
   }
 });

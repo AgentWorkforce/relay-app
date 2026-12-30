@@ -11,14 +11,15 @@ interface Readiness {
   blockerFixesReviewed: boolean;
   localCiPassed: boolean;
 }
+type RunId = number | string;
 interface ReleaseInput {
   operation: 'prepare' | 'publish' | 'tick' | 'inventory';
   channel: 'stable' | 'beta';
   requestId: string;
   ref?: string;
   profile?: string;
-  gateRunId?: number;
-  candidateRunId?: number;
+  gateRunId?: RunId;
+  candidateRunId?: RunId;
   /** Trusted lead attestation of the ledger/round, not a claim from an author. */
   readiness?: Readiness;
 }
@@ -26,8 +27,8 @@ interface Plan {
   sourceSha: string;
   sourceTree: string;
   ref?: string;
-  gateRunId?: number;
-  candidateRunId?: number;
+  gateRunId?: RunId;
+  candidateRunId?: RunId;
   version?: string;
   current?: boolean;
 }
@@ -38,26 +39,27 @@ async function effect<T>(f: Ctx, action: string, payload: unknown): Promise<T> {
     secrets: ['DESKTOP_RELEASE_GH_APP_ID', 'DESKTOP_RELEASE_GH_INSTALLATION_ID', 'DESKTOP_RELEASE_GH_APP_PRIVATE_KEY'], timeout: '3m',
   })) as T;
 }
-async function dispatch(f: Ctx, input: ReleaseInput, plan: Plan, phase: string): Promise<number> {
-  const submitted = await effect<{ runId?: number; title?: string; workflow?: string; sourceSha?: string }>(f, 'dispatch', { input, plan, phase });
+async function dispatch(f: Ctx, input: ReleaseInput, plan: Plan, phase: string): Promise<RunId> {
+  const submitted = await effect<{ runId?: RunId; title?: string; workflow?: string; sourceSha?: string }>(f, 'dispatch', { input, plan, phase });
   if (submitted.runId) return submitted.runId;
   // Submission is a journaled step, never repeated when the run is merely
   // slow to appear. Match its explicit request ID, not the newest timestamp.
   for (let attempt = 0; attempt < 24; attempt++) {
-    const found = await effect<{ runId?: number }>(f, 'find', { dispatch: submitted });
+    const found = await effect<{ runId?: RunId }>(f, 'find', { dispatch: submitted });
     if (found.runId) return found.runId;
     await f.run('sleep 5');
   }
   throw Error(`worker dispatch not visible (${submitted.title}); inspect before submitting another flow`);
 }
-async function wait(f: Ctx, runId: number): Promise<void> {
+async function wait(f: Ctx, runId: RunId, phase: 'gate' | 'prepare' | 'promote', plan: Plan): Promise<void> {
   let retried = false;
   for (let poll = 0; poll < 240; poll++) {
     const run = await effect<{ status: string; conclusion: string }>(f, 'inspect', { runId });
     if (run.status === 'completed') {
-      if (run.conclusion === 'success') return;
-      if (!retried) {
-        const retry = await effect<{ retried: boolean }>(f, 'retry', { runId });
+      // Reconcile even failed promotions. Some destinations may have shipped.
+      if (phase === 'promote' || run.conclusion === 'success') return;
+      if (phase === 'gate' && !retried) {
+        const retry = await effect<{ retried: boolean }>(f, 'retry', { runId, phase, plan });
         if (retry.retried) { retried = true; await f.run('sleep 30'); continue; }
       }
       throw Error(`worker ${runId} ended ${run.conclusion}; release stopped`);
@@ -79,15 +81,15 @@ export default flow<ReleaseInput>('relay-app.cloud-release', { budget: { wallclo
     // Native compilation overlaps the gate. The prepare worker independently
     // waits for and verifies this gate before it can produce a candidate.
     const producer = await dispatch(f, input, plan, 'prepare');
-    await wait(f, plan.gateRunId);
+    await wait(f, plan.gateRunId, 'gate', { ...plan, candidateRunId: producer });
     await effect(f, 'verify-gate', { plan });
-    await wait(f, producer);
+    await wait(f, producer, 'prepare', plan);
     plan = { ...plan, ...await effect<Plan>(f, 'candidate', { input, plan, runId: producer }) };
-    await effect(f, 'result', { result: { status: 'ready', ...plan, channel: input.channel, profile: input.profile ?? '' } });
+    await effect(f, 'result', { result: { ...plan, status: 'ready', channel: input.channel, profile: input.profile ?? '' } });
     return f.done('success', { detail: `candidate ${producer} ready for ${plan.sourceSha}; publication is a separate request` });
   }
   if (!plan.gateRunId) throw Error('publication requires an explicit CI run for this source tree');
-  await wait(f, plan.gateRunId);
+  await wait(f, plan.gateRunId, 'gate', plan);
   await effect(f, 'verify-gate', { plan });
   // Check the selected run before asking. Dispatch checks main again after the wait.
   await effect(f, 'check-candidate', { input, plan });
@@ -95,8 +97,13 @@ export default flow<ReleaseInput>('relay-app.cloud-release', { budget: { wallclo
     return f.done('needs_human', { detail: 'stable publication declined' });
   }
   const promotion = await dispatch(f, input, plan, 'promote');
-  await wait(f, promotion);
-  await effect(f, 'tag', { input, plan, runId: promotion });
-  await effect(f, 'result', { result: { status: 'published', ...plan, promoteRunId: promotion, channel: input.channel, profile: input.profile ?? '', hostedUploadRecovery: 'pending' } });
+  await wait(f, promotion, 'promote', plan);
+  const receipt = await effect<{ reconcile?: string; destinations?: Record<string, string> }>(f, 'tag', { input, plan, runId: promotion });
+  const result = { ...plan, promoteRunId: promotion, channel: input.channel, profile: input.profile ?? '', destinations: receipt.destinations };
+  if (receipt.reconcile || !receipt.destinations) {
+    await effect(f, 'result', { result: { ...result, status: 'needs_reconciliation', reason: receipt.reconcile } });
+    return f.done('needs_human', { detail: `Inspect promotion ${promotion} before any retry: ${receipt.reconcile ?? 'missing receipts'}; ${JSON.stringify(receipt.destinations ?? {})}` });
+  }
+  await effect(f, 'result', { result: { ...result, status: 'published', hostedUploadRecovery: 'pending' } });
   f.done('success', { detail: `published v${plan.version}, source ${plan.sourceSha}, promote ${promotion}; hosted recovery still needs live verification` });
 });

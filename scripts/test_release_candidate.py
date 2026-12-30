@@ -154,14 +154,24 @@ class CandidateTests(unittest.TestCase):
         root = Path(self.temp.name)
         (root / 'scripts').mkdir()
         shutil.copyfile(checkout / 'scripts/release-candidate.py', root / 'scripts/release-candidate.py')
+        shutil.copyfile(checkout / 'scripts/release_policy.py', root / 'scripts/release_policy.py')
         gh = root / 'gh'
-        gh.write_text('#!/bin/sh\nprintf \'%s\n\' "$*" >> "$GH_CALLS"\ncat "$CI_FIXTURE"\n')
+        gh.write_text('#!/bin/sh\nprintf \'%s\n\' "$*" >> "$GH_CALLS"\ncase "$*" in *candidate-exclusions*) echo "[]" ;; *) cat "$CI_FIXTURE";; esac\n')
         gh.chmod(0o755)
         env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'],
-                   VERSION=self.args.version, CHANNEL=self.args.channel,
+                   VERSION=self.args.version, CHANNEL=self.args.channel, GH_TOKEN='fixture', EXPECTED_SOURCE_SHA='',
                    GITHUB_REPOSITORY=self.args.repository, CANDIDATE_RUN_ID='123',
                    GITHUB_OUTPUT=str(root / 'output'), CI_FIXTURE=str(root / 'ci.json'),
                    GH_CALLS=str(root / 'calls'), PROFILE='')
+        (root / "agent").mkdir()
+        shutil.copyfile(checkout / "agent/release.sh", root / "agent/release.sh")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "fixture"], cwd=root, check=True)
+        self.args.source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        self.run["head_sha"] = self.args.source_sha
+        self.write_run()
+        candidate.create(self.args)
         for automatic in (False, True):
             if automatic:
                 self.automatic_candidate()

@@ -62,13 +62,34 @@ if [ "${DESKTOP_RELEASE_ORCHESTRATOR:-legacy}" = cloud ]; then
 fi
 REPO=AgentWorkforce/relay-app
 state=$HOME/state/candidates.json
+export GIT_NO_REPLACE_OBJECTS=1
+command -v flock >/dev/null || { echo "release host requires flock" >&2; exit 1; }
+valid_id() {
+  [[ $1 =~ ^[1-9][0-9]{0,15}$ ]] && [ "$1" -le 9007199254740991 ]
+}
+# The host scripts are deployed independently. Keep this policy reader identical
+# in tick and release. Reject ambiguous JSON and IDs jq cannot represent exactly.
+read_policy() {
+  git fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+  head=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+  [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "invalid fetched main" >&2; exit 1; }
+  excluded=$(git show "$head:agent/candidate-exclusions.json" | python3 -c '
+import json, re, sys
+ids = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+if (type(ids) is not list or not all(type(i) is str and re.fullmatch("[1-9][0-9]{0,15}", i)
+                                      and int(i) <= 9007199254740991 for i in ids)
+        or len(set(ids)) != len(ids)):
+    sys.exit("invalid candidate exclusions")
+print(json.dumps(ids))')
+}
+
 # Every rewrite of the candidates file takes the tick's lock, so a tick
 # refresh running at the same time cannot read the file before a rewrite
 # and put the old state back after it.
 write_state() {
   (
     flock -w 600 8 || { echo "could not lock $state" >&2; exit 1; }
-    tmp=$(mktemp) && jq "$@" "$state" > "$tmp" && mv "$tmp" "$state"
+    tmp=$(mktemp "$HOME/state/.candidates.XXXXXX") && jq "$@" "$state" > "$tmp" && mv "$tmp" "$state"
   ) 8> "$HOME/state/.tick.lock"
 }
 # beta_guard <channel> <source sha>: refuse a stable whose commits since the
@@ -94,12 +115,18 @@ write_state() {
 # undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
   local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1799971200 fresh said off
+  [ "$channel" = stable ] || return 0
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "stable check requires Bash 4 or newer" >&2; return 1; }
   local -a range
   local -A cancelled=() graduated=() declared=()
-  [ "$channel" = stable ] || return 0
-  base=$(git for-each-ref --merged "$src" --format='%(refname:short)' 'refs/tags/released-v*' | grep -E '^released-v[0-9]{4}\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+  # Git's version ordering is portable. A failed tag walk must not silently
+  # switch to the shorter no-base history window.
+  local tags
+  tags=$(git for-each-ref --merged "$src" --sort=-version:refname --format='%(refname)' 'refs/tags/released-v*') || return 1
+  base=$(awk '/^refs\/tags\/released-v[0-9][0-9][0-9][0-9]\.[0-9]+\.[0-9]+$/ {print; exit}' <<<"$tags") || return 1
   if [ -n "$base" ]; then
     range=("$base..$src")
+    base=${base#refs/tags/}
   else
     range=(--max-count=1000 "$src")
     echo "beta check: no stable released-v tag is an ancestor of $src; checking its last 1000 commits" >&2
@@ -156,10 +183,21 @@ beta_guard() {
   echo "beta check: no ungated beta-only commit and no undeclared changelog note since ${base:-the last 1000 commits}"
 }
 cd "$HOME/build/relay-app"
-git fetch -q origin main
-# Tags separately: a local tag that differs from origin's ("would clobber
-# existing tag") must not stop the run, but it is worth surfacing.
-git fetch -q --tags origin 2>/dev/null || echo "warning: tag fetch failed (a local tag differs from origin?)" >&2
+refresh_policy() {
+  {
+    flock -w 600 9
+    read_policy
+  } 9> "$HOME/state/.tick.lock"
+}
+require_eligible() {
+  jq -e --arg id "$run_id" 'index($id) == null' <<<"$excluded" >/dev/null || {
+    echo "candidate run $run_id is excluded from promotion" >&2; exit 1;
+  }
+}
+recheck() {
+  refresh_policy
+  require_eligible
+}
 
 PREPARE_USAGE="usage: release.sh prepare beta|stable <ref> [--profile <id>]"
 USAGE="usage: release.sh beta|stable [--run <id>] [--profile <id>] [--approval-message <msg id> (needs --run)]"
@@ -204,14 +242,13 @@ if [ -n "$approval" ]; then
   [ -z "$profile" ] || [[ "$profile" =~ ^[a-z0-9]+$ ]] || { echo "--approval-message needs a profile id of lowercase letters and digits, not $profile; $USAGE" >&2; exit 2; }
 fi
 
-# Read reviewed data from freshly fetched main, never the candidate or working tree.
-excluded=$(git show origin/main:agent/candidate-exclusions.json | jq -ces '
-  if length == 1 and (.[0] | type == "array" and all(.[]; type == "string" and test("^[1-9][0-9]*\\z")) and length == (unique | length)) then .[0]
-  else error("invalid candidate exclusions") end')
 explicit=yes
 if [ -z "$run_id" ]; then
   explicit=no
-  /opt/agent-host/tick.sh --refresh >/dev/null 2>&1 || true   # refresh candidate statuses (never dispatches)
+  /opt/agent-host/tick.sh --refresh >/dev/null
+fi
+refresh_policy
+if [ "$explicit" = no ]; then
   # A promote this command was killed while watching is resumed first;
   # otherwise the newest ready candidate by dispatch time (the tick adopts
   # automatic runs in batches, so array order is not time order). Only rows
@@ -222,10 +259,10 @@ if [ -z "$run_id" ]; then
   [ -n "$run_id" ] || { echo "no ready $channel candidate${profile:+ for profile $profile} yet (see ~/state/candidates.json); the tick builds one when main changes" >&2; exit 1; }
 fi
 # An excluded in-flight run requires reconciliation. Never silently replace it.
-[[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "invalid candidate run id" >&2; exit 2; }
-jq -e --arg id "$run_id" 'index($id) == null' <<<"$excluded" >/dev/null || {
-  echo "candidate run $run_id is excluded from promotion" >&2; exit 1;
-}
+valid_id "$run_id" || { echo "invalid candidate run id" >&2; exit 2; }
+require_eligible
+jq -e --argjson id "$run_id" 'all(.[]; .run_id != $id or .status != "reconcile:promotion-failed")' "$state" >/dev/null ||
+  { echo "prior promotion requires reconciliation before retry" >&2; exit 1; }
 if [ "$explicit" = yes ]; then
   # --run: the row's own profile is used when none was given; a row with no recorded
   # profile accepts --profile only while ready or pending; a different
@@ -254,7 +291,14 @@ if [ "$explicit" = yes ]; then
   fi
 fi
 run=$(gh api "repos/$REPO/actions/runs/$run_id")
-[ "$(jq -r .conclusion <<<"$run")" = success ] || { echo "run $run_id did not succeed" >&2; exit 1; }
+# Verify the producer API identity independently of its Resolve version log.
+trusted_run() {
+  jq -e --arg repo "$REPO" --arg id "$1" --arg workflow "$2" '
+    (.id | tostring) == $id and .repository.full_name == $repo and .head_repository.full_name == $repo
+    and .path == (".github/workflows/" + $workflow) and .status == "completed" and .conclusion == "success"
+    and (.head_sha | test("^[0-9a-f]{40}\\z"))' >/dev/null
+}
+trusted_run "$run_id" desktop-release.yml <<<"$run" || { echo "unverified candidate producer" >&2; exit 1; }
 job=$(gh api "repos/$REPO/actions/runs/$run_id/jobs" --jq '.jobs[] | select(.name=="Resolve version") | .id' | head -1)
 log=$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs")
 # `|| true`: under set -e a grep that matches nothing would end the script
@@ -262,10 +306,22 @@ log=$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs")
 version=$(grep -oE 'Releasing v[0-9][0-9A-Za-z.-]*' <<<"$log" | head -1 | cut -c12- || true)
 [ -n "$version" ] || { echo "cannot read the prepared version from run $run_id (an automatic run that skipped has none)" >&2; exit 1; }
 sha=$(grep -oE 'Source [0-9a-f]{40}' <<<"$log" | head -1 | cut -c8- || true)
-if [ -z "$sha" ]; then
-  [ "$(jq -r .event <<<"$run")" = workflow_dispatch ] || { echo "run $run_id has no Source line and was not dispatched by hand: cannot tell what it built" >&2; exit 1; }
-  sha=$(jq -r .head_sha <<<"$run")
-fi
+case $(jq -r .event <<<"$run") in
+  workflow_dispatch)
+    verified=$(jq -er .head_sha <<<"$run")
+    [ -n "$sha" ] || sha=$verified ;;
+  workflow_run)
+    ci_id=$(grep -oE 'CI run [0-9]+' <<<"$log" | cut -c8- | sort -u)
+    valid_id "$ci_id" || exit 1
+    ci=$(gh api "repos/$REPO/actions/runs/$ci_id")
+    trusted_run "$ci_id" desktop-ci.yml <<<"$ci" || exit 1
+    verified=$(jq -er 'select(.event == "push" and .head_branch == "main") | .head_sha' <<<"$ci") ;;
+  *) echo "untrusted producer event" >&2; exit 1 ;;
+esac
+[ "$sha" = "$verified" ] || { echo "candidate source mismatch" >&2; exit 1; }
+# Promote independently compares expected-source-sha to the immutable manifest
+# and the trusted CI run, including the workflow_run case.
+git fetch -q --tags origin
 git cat-file -e "$sha^{commit}" 2>/dev/null || { echo "source $sha of run $run_id is not a commit here" >&2; exit 1; }
 # A tag for this version refuses the candidate, unless the tag is this very
 # candidate's own, left by a run killed between the promote and the push:
@@ -280,7 +336,7 @@ fi
 # A stable carries no beta-only feature without its gate. Refused before the
 # permit is spent and before anything is written or dispatched.
 beta_guard "$channel" "$sha"
-behind=$(git rev-list --count "$sha..origin/main")
+behind=$(git rev-list --count "$sha..$head")
 echo "promoting v$version ($channel${profile:+, profile $profile}) from run $run_id, source $sha ($behind commits behind main)"
 
 # A delegated approval: the profile is final here and nothing has been written
@@ -302,6 +358,14 @@ elif [ -n "$approval" ]; then
   [ -x "$decide" ] || { echo "refusing: --approval-message needs $decide, which is not installed" >&2; exit 4; }
   action=release-$channel
   target="$channel run $run_id profile ${profile:--}"
+  # The validator is authoritative for one-time spending. A local audit
+  # record is never an authorization, including after state compaction.
+  journal=$HOME/state/spent-approvals.jsonl
+  if [ -f "$journal" ]; then
+    jq -es --arg id "$approval" 'all(.[]; .messageId != $id)' "$journal" >/dev/null ||
+      { echo "approval already spent or audit unreadable" >&2; exit 4; }
+  fi
+  recheck
   rc=0
   permit=$("$decide" --action "$action" --target "$target" --message-id "$approval" --repo "$REPO") || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -319,6 +383,10 @@ elif [ -n "$approval" ]; then
     echo "refusing: no permit for $action \"$target\" from message $approval (got: ${why:-nothing})" >&2
     exit 4
   fi
+  (
+    flock -w 600 8
+    jq -c '{messageId,action,target,auditSeq,agent}' <<<"$permit" >> "$journal"
+  ) 8> "$HOME/state/.tick.lock"
   echo "delegated approval: permit for $(jq -r '.agent // "unknown"' <<<"$permit"), message $approval, audit seq $(jq -r '.auditSeq // "unknown"' <<<"$permit")"
 fi
 
@@ -337,7 +405,7 @@ if [ -n "$resume" ]; then
     found=$(gh run list -R "$REPO" --workflow desktop-promote.yml --limit 10 --json databaseId,createdAt \
       --jq "[.[] | select(.createdAt >= \"$resume\") | .databaseId] | join(\" \")")
     case "$found" in
-      "") ;;
+      "") echo "cannot prove prior dispatch outcome, reconcile before retry" >&2; exit 1 ;;
       *" "*) echo "several promote runs started since $resume ($found); which one is candidate $run_id's cannot be told from the API. Check them, set promote_run_id on the candidate in $state by hand, and rerun." >&2; exit 1 ;;
       *) promote=$found ;;
     esac
@@ -345,12 +413,14 @@ if [ -n "$resume" ]; then
   [ -z "$promote" ] || echo "resuming promote run $promote (dispatched at $resume)"
 fi
 if [ -z "$promote" ]; then
+  [ "$resuming" = 0 ] || { echo "incomplete promotion record, reconcile before retry" >&2; exit 1; }
+  recheck
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   # A candidate release.sh prepare built (a hotfix) is not in the file yet;
   # it is recorded too, so its promote can be resumed like any other.
   if ! jq -e --argjson id "$run_id" 'any(.[]; .run_id == $id)' "$state" >/dev/null; then
     write_state --arg ch "$channel" --argjson id "$run_id" --arg at "$since" \
-      '. + [{channel: $ch, sha: null, run_id: $id, dispatched_at: $at, status: "ready", version: null, auto: false, profile: null}] | .[-40:]'
+      '. + [{channel: $ch, sha: null, run_id: $id, dispatched_at: $at, status: "ready", version: null, auto: false, profile: null}] | (length - 40) as $cut | [to_entries[] | select(.key >= $cut or (.value.status == "promoting" or .value.status == "tagging" or .value.status == "reconcile:promotion-failed")) | .value]'
   fi
   # The profile goes on the row with the promote intent. One the row did not
   # already carry came from the command line: profile_source "cli" lets a
@@ -360,7 +430,8 @@ if [ -z "$promote" ]; then
     '(.[] | select(.run_id == $id)) |= (.status = "promoting" | .promote_since = $at | .version = $v | .sha = $sha | if $am == "" then . else .approval_message = $am end
       | if $pr == "" or .profile == $pr then . else .profile = $pr | .profile_source = "cli" end)'
   pflag=(); [ -z "$profile" ] || pflag=(-f "profile=$profile")
-  gh workflow run desktop-promote.yml -R "$REPO" --ref main -f candidate-run-id="$run_id" -f version="$version" -f channel="$channel" ${pflag[@]+"${pflag[@]}"}
+  recheck
+  gh workflow run desktop-promote.yml -R "$REPO" --ref main -f expected-source-sha="$sha" -f candidate-run-id="$run_id" -f version="$version" -f channel="$channel" ${pflag[@]+"${pflag[@]}"}
   for _ in $(seq 1 12); do
     sleep 5
     promote=$(gh run list -R "$REPO" --workflow desktop-promote.yml --limit 5 --json databaseId,createdAt \
@@ -371,22 +442,19 @@ if [ -z "$promote" ]; then
 fi
 write_state --argjson id "$run_id" --argjson p "$promote" '(.[] | select(.run_id == $id)).promote_run_id = $p'
 # gh run watch also exits non-zero on an API error or a rotated token while
-# the promote keeps running, so the run's own conclusion decides: only a run
-# that failed goes back to ready (the next run of this command dispatches a
-# fresh promote; the released-v tag check still refuses a version that
-# shipped meanwhile). A run still going is left as promoting for a rerun;
-# one that succeeded goes on to the tag.
+# the promote keeps running. Preserve failed attempts for reconciliation:
+# a primary write may have succeeded before a later destination failed.
 if ! gh run watch "$promote" -R "$REPO" --exit-status --interval 20 >/dev/null; then
   read -r pstatus pconcl < <(gh run view "$promote" -R "$REPO" --json status,conclusion --jq '"\(.status) \(.conclusion)"' 2>/dev/null || echo "unknown unknown")
   case "$pstatus/$pconcl" in
     completed/success) ;;
     completed/*)
-      # A profile the command line supplied is dropped with the attempt, so a
-      # wrong --profile does not stick to the candidate; so is the attempt's
-      # spent message id, so a later promote cannot resume under it.
-      write_state --argjson id "$run_id" '(.[] | select(.run_id == $id)) |= (.status = "ready" | del(.promote_since) | del(.promote_run_id) | del(.approval_message)
-        | if .profile_source == "cli" then del(.profile) | del(.profile_source) else . end)'
-      echo "promote run $promote $pconcl: https://github.com/$REPO/actions/runs/$promote (candidate back to ready; rerun to promote again)" >&2
+      write_state --argjson id "$run_id" --arg result "$pconcl" '
+        (.[] | select(.run_id == $id)) |= (.status = "reconcile:promotion-failed"
+          | .failed_promotion = {result:$result,run:.promote_run_id,since:.promote_since,approval_message,profile}
+          | del(.promote_since,.promote_run_id,.approval_message)
+          | if .profile_source == "cli" then del(.profile) | del(.profile_source) else . end)'
+      echo "promote run $promote $pconcl: https://github.com/$REPO/actions/runs/$promote (reconcile all destinations before retry)" >&2
       exit 1 ;;
     *)
       echo "lost track of promote run $promote ($pstatus/$pconcl): https://github.com/$REPO/actions/runs/$promote; the candidate stays promoting, rerun this command to watch it again" >&2
@@ -394,6 +462,7 @@ if ! gh run watch "$promote" -R "$REPO" --exit-status --interval 20 >/dev/null; 
   esac
 fi
 
+recheck
 if [ -n "$profile" ]; then
   # Version strings are shared across profiles: a released-v tag would be ambiguous.
   write_state --argjson id "$run_id" '(.[] | select(.run_id == $id)).status = "published"'
@@ -407,8 +476,10 @@ write_state --argjson id "$run_id" '(.[] | select(.run_id == $id)).status = "tag
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" ] || { echo "local tag $tag points elsewhere than $sha; fix it by hand" >&2; exit 1; }
 else
+  recheck
   git tag -a "$tag" "$sha" -m "relay-app v$version ($channel), published from Desktop Release run $run_id"
 fi
+recheck
 git push -q origin "refs/tags/$tag" || { echo "pushing $tag failed; rerun this command to push it again (the release is published)" >&2; exit 1; }
 write_state --argjson id "$run_id" '(.[] | select(.run_id == $id)).status = "published"'
 if [ "$channel" = stable ]; then
