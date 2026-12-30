@@ -365,7 +365,8 @@ final class SessionLiveFollowerTests: XCTestCase {
             }, sleep: { self.log.append("wait \(Int($0))") }, now: { self.clock })
         }
 
-        func run(_ follower: SessionLiveFollower = SessionLiveFollower(sessionID: "s1")) async -> SessionLiveFollower.Outcome {
+        func run(_ kept: SessionLiveFollower? = nil) async -> SessionLiveFollower.Outcome {
+            let follower = kept ?? SessionLiveFollower(sessionID: "s1")
             let task = Task { await follower.run(self.hooks()) }
             self.task = task
             return await task.value
