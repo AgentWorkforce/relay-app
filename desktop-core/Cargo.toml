@@ -122,8 +122,8 @@ service-callers-dev-attest = []
 # owner's fresh DM to a person-opened Antigravity chat through its hook inbox
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
-# Candidate-only pin for public Core #2610: independently verified native calls.
-# Unmerged; this branch is not release-ready. Previous pin 6c500d5 includes
+# Candidate-only pin for public Core #2619: route native Chat MCP to Desktop.
+# Unmerged; this branch is not release-ready. Core #2610 is merged. Pin 6c500d5 includes
 # merged Claude Chat delivery support (#2554/#2562).
 # Move it in desktop-core and gtk together.
 # Core pin adaptation, f0db014..6c500d5 (35 commits, including changelogs):
@@ -144,7 +144,7 @@ service-callers-dev-attest = []
 # #2554: source-backed Chat admission/delivery uses Desktop plugin authority.
 # #2562: Windows long-path journals remain the core's durable input path.
 # #2610: reviewed native direct-text dispatch; no socket identity override.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "a533a365c3eb29a84bd43c870fd714121898b10a", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "86aea4b6e549fec06f9561badd0abba992604a51", default-features = false }
 # Reviewed native Claude Chat history sources from relayhistory#655, including
 # equal-timestamp cache exclusions. Both crates share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "a2477886e553cf4735514609edd71620fc61a422", features = ["opencode-backup", "git-hooks", "fs-events"] }
