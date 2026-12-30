@@ -37,7 +37,9 @@ unchanged to the customer's own site
 A publish prints the envelope's key_id, the SHA-256 of the manifest's
 canonical bytes (what the Control signed and the app verifies) and the
 signature; with --envelope-out it also writes the signed envelope, as the
-feed returned it, to that file. A replay prints and writes neither.
+feed returned it, to a new file. Actions publication requires this receipt.
+An envelope request rejects a version collision even when the listing
+matches. Reconcile a lost reply or failed receipt before another attempt.
 
 Exit status:
   0  done.
@@ -101,7 +103,7 @@ def parse(argv):
                                  " pull model's publish-request.json; written on a rerun too")
     publishing.add_argument("--envelope-out", type=Path,
                             help="write the signed envelope the feed returned here, for an observer to compare"
-                                 " with what the installed app verifies; not written on a replay")
+                                 " with what the installed app verifies. Required in Actions. Refuses replay")
     return parser.parse_args(argv)
 
 
@@ -186,25 +188,33 @@ def run(args, environ, open_url, out):
         listing = [("GET", "/releases?include_drafts=true", None, {}, None)] if args.unlisted else []
         feed.show_plan(client, listing + steps)
         return 0
+    if (environ.get("GITHUB_ACTIONS") == "true" or "POLICY_TOKEN" in environ) and not args.envelope_out:
+        raise feed.Refusal("Actions publication requires --envelope-out")
+    if args.envelope_out and (not args.envelope_out.parent.is_dir() or args.envelope_out.exists()
+                              or args.envelope_out.is_symlink()):
+        raise feed.Refusal("--envelope-out requires a fresh file in an existing directory")
     on_request = None
     if args.request_out:
         def on_request(data):
             args.request_out.write_bytes(data)
             client.say(f"Wrote the create request body to {args.request_out}.")
     envelope = feed.publish(client, args.directory, args.version, args.channel, notes, assets, args.unlisted,
-                            on_request)
+                            on_request, require_envelope=args.envelope_out is not None)
     if envelope is None:
+        if args.envelope_out:
+            raise feed.FeedError("missing published envelope. Reconcile before retrying.")
         return 0
     manifest = envelope["manifest"]
     if args.envelope_out:
-        # The feed has accepted the publication: a failed write must not turn
-        # it into a failed run (a retry is refused as a replay).
+        # Publication may already be effective. Never credit a stale file
+        # or let a local write failure trigger a bridge publication.
         try:
-            args.envelope_out.write_text(json.dumps(envelope, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            client.say(f"Wrote the published envelope to {args.envelope_out}.")
-        except OSError as error:
-            print(f"Warning: could not write the published envelope to {args.envelope_out}: {feed.redact(error, '')}",
-                  file=sys.stderr)
+            with args.envelope_out.open("x", encoding="utf-8") as output:
+                output.write(json.dumps(envelope, indent=2, sort_keys=True) + "\n")
+        except OSError:
+            raise feed.FeedError("feed accepted publication but envelope retention failed. "
+                                 "Reconcile before retrying.") from None
+        client.say(f"Wrote the published envelope to {args.envelope_out}.")
     client.say(f"Published v{manifest['version']} at {manifest.get('published_at')}.")
     client.say(f"Signed by key_id {envelope.get('key_id')}.")
     client.say(f"Signed manifest canonical SHA-256: {feed.manifest_digest(manifest)}")

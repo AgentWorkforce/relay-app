@@ -75,6 +75,7 @@ else if(path.endsWith('/git/refs')) { if(s.refs[body.ref])failure='HTTP 422';els
 else if(path.includes('/git/ref/heads/'))out={object:{sha:s.refs['refs/heads/'+path.split('/git/ref/heads/')[1]]}};
 else if(path.includes('/actions/runs/'))out=s.producer??{};
 else if(path.includes('/git/ref/tags/'))out={object:{type:'commit',sha:'f'.repeat(40)}};
+if(s.after?.[path]) Object.assign(s.responses,s.after[path]);
 fs.writeFileSync(process.env.FAKE_GITHUB,JSON.stringify(s)); if(failure){console.error(failure);process.exit(1)}console.log(typeof out==='string'?out:JSON.stringify(out));
 `;
   writeFileSync(join(root, 'gh'), script, { mode: 0o755 });
@@ -152,7 +153,9 @@ test('missing shipped tag creates the exact annotated tag and ref; existing tags
     try {
       const result = fx.call('tag', { input: { ...input, operation: 'publish' }, plan, runId: 789 });
       assert.equal(result.status, 0, result.stderr);
-      const writes = fx.state().calls.filter(c => c.body);
+      const { calls } = fx.state();
+      const writes = calls.filter(c => c.body);
+      for (const write of writes) assert.equal(calls[calls.indexOf(write) - 1].path, policyPath);
       assert.deepEqual(writes, kind === 'missing' ? [
         { path: endpoint('git/tags'), body: { tag: `released-v${plan.version}`, message: `relay-app v${plan.version}; candidate 456, promote 789`, object: plan.sourceSha, type: 'commit' } },
         { path: endpoint('git/refs'), body: { ref: `refs/tags/released-v${plan.version}`, sha: tagObject } },
@@ -259,7 +262,8 @@ function promotion(destination = 'github') {
     [attemptJobs]: { jobs: [
       { name: 'Verify and publish prepared candidate', conclusion: 'success', steps: [
         step('Publish prepared assets', 'github'), step('Prepare the pull feed request', 'pull'),
-        step('Publish prepared assets to the cloud feed', 'feed'), step('Publish the pull bundle', 'pull'),
+        step('Publish prepared assets to the cloud feed', 'feed'), step('Keep the published envelope', 'feed'),
+        step('Confirm published envelope retention', 'feed'), step('Publish the pull bundle', 'pull'),
       ] },
       { name: 'Publish the candidate to the bridge repository', conclusion: 'skipped' },
     ] },
@@ -400,4 +404,61 @@ test('receipt fixture matches the reviewed worker job and step names', async () 
   assert.equal(jobs.bridge.name, bridge.name);
   for (const { name } of primary.steps) assert.equal(jobs.promote.steps.filter(s => s.name === name).length, 1, name);
   assert.equal(jobs.bridge.steps.filter(s => s.name === 'Publish prepared assets').length, 1);
+});
+
+test('a policy change after lookup or annotation stops the next tag write and preserves publication evidence', () => {
+  const lookup = endpoint(`git/ref/tags/released-v${plan.version}`);
+  const annotation = endpoint('git/tags');
+  for (const boundary of [lookup, annotation]) {
+    for (const policy of [['456'], { error: 'HTTP 503' }]) {
+      const fx = effectsFixture({
+        responses: { ...promotion(), [lookup]: { error: 'HTTP 404' }, [annotation]: { sha: 'e'.repeat(40) } },
+        after: { [boundary]: { [policyPath]: policy } },
+      });
+      try {
+        const result = fx.call('tag', { input: publish, plan, runId: 789 });
+        assert.equal(result.status, 0, result.stderr);
+        const receipt = JSON.parse(result.stdout);
+        assert.equal(receipt.tagged, false);
+        assert.match(receipt.reconcile, /excluded or policy unavailable/);
+        assert.equal(receipt.destinations.github, 'published');
+        const calls = fx.state().calls;
+        assert.deepEqual(calls.filter(c => c.body).map(c => c.path), boundary === lookup ? [] : [annotation]);
+        assert.deepEqual(calls.slice(-2).map(c => c.path), [boundary, policyPath]);
+      } finally { fx.close(); }
+    }
+  }
+});
+
+test('feed collisions and ambiguous envelope evidence grant neither publication nor bridge credit', () => {
+  for (const name of ['Keep the published envelope', 'Confirm published envelope retention']) {
+    for (const state of ['missing', 'duplicate', 'skipped', 'failure', 'cancelled']) {
+      const { jobs } = promotion('feed')[attemptJobs];
+      const { steps } = jobs[0];
+      const envelope = steps.find(step => step.name === name);
+      if (state === 'missing') steps.splice(steps.indexOf(envelope), 1);
+      else if (state === 'duplicate') steps.push(envelope);
+      else envelope.conclusion = state;
+      jobs[1] = { ...jobs[1], conclusion: 'success', steps: [{ name: 'Publish prepared assets', conclusion: 'success' }] };
+      const receipt = promotionReceipt(jobs);
+      assert.equal(receipt.destinations.feed, 'unknown', state);
+      assert.equal(receipt.destinations.bridge, 'unknown', state);
+      assert.equal(receipt.complete, false);
+    }
+  }
+});
+
+test('aggregate success and a feed publish step without its signed envelope require reconciliation before tagging', () => {
+  const responses = promotion('feed');
+  responses[attemptJobs].jobs[0].steps.find(step => step.name === 'Keep the published envelope').conclusion = 'skipped';
+  const fx = effectsFixture({ responses });
+  try {
+    const result = fx.call('tag', { input: publish, plan, runId: 789 });
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.tagged, false);
+    assert.equal(receipt.destinations.feed, 'unknown');
+    assert.equal(receipt.reconcile, 'incomplete promotion');
+    assert.ok(!fx.state().calls.some(c => c.body));
+  } finally { fx.close(); }
 });

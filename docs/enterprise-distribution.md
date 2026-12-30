@@ -602,8 +602,9 @@ already using the version is refused.
 SHA-256 of the signed manifest's canonical (RFC 8785) bytes, which are what
 the Control signed and the installed app verifies, and the base64 signature;
 the job also keeps the signed envelope as the workflow artifact
-`feed-envelope-<profile>-v<version>` (90 days; not on a replay of a lost
-publish reply). Pull profiles get the envelope from their operator-side
+`feed-envelope-<profile>-v<version>-attempt-<run_attempt>` for 90 days.
+A missing receipt or a version collision requires reconciliation before
+another publication. The bridge requires confirmed envelope retention. Pull profiles get the envelope from their operator-side
 publish instead of a workflow artifact. For a cloud feed
 the site-profile action prints a notice, `Feed public key SHA-256
 fingerprint: <hex>`: the SHA-256 of the decoded 32-byte Ed25519 key the

@@ -281,12 +281,18 @@ export function promotionReceipt(attemptJobs) {
   const primary = only(attemptJobs, 'Verify and publish prepared candidate');
   const bridge = only(attemptJobs, 'Publish the candidate to the bridge repository');
   const pullRequest = only(primary?.steps, 'Prepare the pull feed request')?.conclusion;
+  // Older workers could report success for a dry run or a version collision.
+  // Require both the separate dry-run step and matching envelope evidence.
+  const publish = outcome(primary, 'Publish prepared assets to the cloud feed');
+  const retained = only(primary?.steps, 'Keep the published envelope')?.conclusion === 'success' &&
+    only(primary?.steps, 'Confirm published envelope retention')?.conclusion === 'success';
+  const feed = publish === 'published' && (pullRequest !== 'skipped' || !retained) ? 'unknown' : publish;
   const destinations = {
     github: outcome(primary, 'Publish prepared assets'),
-    // Older workers used a single step for both dry-run and actual publish.
-    feed: pullRequest ? outcome(primary, 'Publish prepared assets to the cloud feed') : 'unknown',
+    feed,
     pull: outcome(primary, 'Publish the pull bundle'),
-    bridge: bridge?.conclusion === 'skipped' ? 'skipped' : outcome(bridge, 'Publish prepared assets'),
+    bridge: bridge?.conclusion === 'skipped' ? 'skipped' :
+      feed === 'published' ? outcome(bridge, 'Publish prepared assets') : 'unknown',
   };
   // Cloud does not request a bridge. Exactly one primary destination is required.
   const states = Object.values(destinations);
@@ -438,8 +444,12 @@ export function perform(action, payload) {
     catch { return { tagged: false, reconcile: 'destination evidence unavailable' }; }
     const { destinations } = receipt;
     if (!receipt.complete || promoted.conclusion !== 'success') return { tagged: false, destinations, reconcile: 'incomplete promotion' };
-    try { checkCandidate(plan.candidateRunId, candidateExclusions()); }
-    catch { return { tagged: false, destinations, reconcile: 'candidate excluded or policy unavailable' }; }
+    function authorized() {
+      try { checkCandidate(plan.candidateRunId, candidateExclusions()); return true; }
+      catch { return false; }
+    }
+    const refused = { tagged: false, destinations, reconcile: 'candidate excluded or policy unavailable' };
+    if (!authorized()) return refused;
     if (input.profile) return { tagged: false, destinations };
     const tag = `released-v${plan.version}`;
     // An annotated tag is created once. Existing tags are peeled and checked,
@@ -451,7 +461,11 @@ export function perform(action, payload) {
       while (object.type === 'tag') object = api(`git/tags/${object.sha}`).object;
       if (object.sha !== plan.sourceSha) throw Error('released tag points elsewhere; refusing to move it');
     } else {
+      // Policy may change during lookup or between the two writes. A tag
+      // object alone is not a shipped ref and never authorizes its creation.
+      if (!authorized()) return refused;
       const annotated = api('git/tags', { tag, message: `relay-app v${plan.version}; candidate ${plan.candidateRunId}, promote ${runId}`, object: plan.sourceSha, type: 'commit' });
+      if (!authorized()) return refused;
       api('git/refs', { ref: `refs/tags/${tag}`, sha: annotated.sha });
     }
     return { tagged: true, tag, destinations };

@@ -2158,6 +2158,7 @@ jobs:
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
         run: |
           set -euo pipefail
+          test ! -e feed-envelope.json && test ! -L feed-envelope.json || exit 1
           python3 .release-policy/scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --profile "$PROFILE" \
@@ -2165,138 +2166,45 @@ jobs:
           python3 .release-policy/scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
             --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
             --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
-            --assets cloud-assets.txt
+            --assets cloud-assets.txt --envelope-out feed-envelope.json
+          test -s feed-envelope.json
 
-      - name: Authorize the direct release draft
-        if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
+      - name: Keep the published envelope
+        id: keep-envelope
+        if: ${{ env.RELEASE_FEED == 'cloud' && github.event_name != 'workflow_run' && !inputs.prepare-only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed-envelope-${{ inputs.profile }}-v${{ needs.version.outputs.version }}-attempt-${{ github.run_attempt }}
+          path: feed-envelope.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Confirm published envelope retention
+        id: confirm-envelope
+        if: ${{ env.RELEASE_FEED == 'cloud' && github.event_name != 'workflow_run' && !inputs.prepare-only }}
         env:
-          SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
-          CHANNEL: ${{ needs.version.outputs.channel }}
-          POLICY_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.keep-envelope.outputs.artifact-id }}
+          RESULT: ${{ steps.keep-envelope.outcome }}
         run: |
           set -euo pipefail
-          GH_TOKEN='' python3 .release-policy/scripts/release_policy.py \
-            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
-            --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
+          [[ "$RESULT" = success && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          echo "retained=true" >> "$GITHUB_OUTPUT"
 
+      # Create a new private draft only. The trusted publisher binds its ID,
+      # rechecks each upload and refuses any existing release or draft.
       - name: Create the release
-        id: release-draft
-        if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          # The profile's repository, and the App token minted for it (or
-          # RELEASES_TOKEN), from its environment.
-          repository: ${{ env.RELEASES_REPOSITORY }}
-          token: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
-          # Tags belong to the distribution repo, never the source SHA.
-          target_commitish: main
-          tag_name: ${{ needs.version.outputs.tag }}
-          name: ${{ needs.version.outputs.title }}
-          draft: true
-          prerelease: ${{ needs.version.outputs.channel == 'beta' }}
-          # Generated notes would describe the distribution repo, not the app.
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          # The prefix comes from this job's own site-profile step (env), never
-          # from a job output: a job output that contains a masked value (a
-          # profile id equal to its link scheme, say) is dropped by the runner.
-          files: |
-            release-assets/install.sh
-            release-assets/install.sh.sha256
-            release-assets/install-macos.sh
-            release-assets/install-macos.sh.sha256
-            release-assets/install.ps1
-            release-assets/install.ps1.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS*-arm64.dmg
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS*-arm64.dmg.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS*-x64.dmg
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS*-x64.dmg.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-arm64.dmg
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-arm64.dmg.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-x64.dmg
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-x64.dmg.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS-arm64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS-arm64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS-x64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-macOS-x64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-arm64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-arm64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-x64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-macOS-x64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64.deb
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64.deb.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64.deb
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64.deb.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64.deb
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64.deb.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64.deb
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64.deb.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-arm64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Linux-x64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-arm64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64-probe.tar.gz
-            release-assets/${{ env.ASSET_PREFIX }}-Linux-x64-probe.tar.gz.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64.zip
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64.zip
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64.zip
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64.zip
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64-probe.zip
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64-probe.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64-probe.zip
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64-probe.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64-probe.zip
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64-probe.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-probe.zip
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-probe.zip.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64-Setup.exe
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-arm64-Setup.exe.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64-Setup.exe
-            release-assets/${{ env.ASSET_PREFIX }}-${{ needs.version.outputs.version }}-Windows-x64-Setup.exe.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64-Setup.exe
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-arm64-Setup.exe.sha256
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-Setup.exe
-            release-assets/${{ env.ASSET_PREFIX }}-Windows-x64-Setup.exe.sha256
-          body_path: release-notes.md
-
-      # Authorize the exact draft again after all uploads, before making
-      # anything public. A refusal leaves it private for reconciliation.
-      - name: Publish the verified draft
         if: ${{ github.event_name != 'workflow_run' && !inputs.prepare-only && env.RELEASE_FEED != 'cloud' }}
         env:
           SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
           CHANNEL: ${{ needs.version.outputs.channel }}
-          POLICY_TOKEN: ${{ github.token }}
-          DRAFT_ID: ${{ steps.release-draft.outputs.id }}
+          VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
+          TITLE: ${{ needs.version.outputs.title }}
+          POLICY_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          [[ "$DRAFT_ID" =~ ^[1-9][0-9]*$ ]]
-          endpoint="repos/$RELEASES_REPOSITORY/releases/$DRAFT_ID"
-          gh api "$endpoint" | jq -e --arg tag "$TAG" --arg channel "$CHANNEL" \
-            '.draft == true and .tag_name == $tag and .prerelease == ($channel == "beta")' > /dev/null
-          latest=false
-          if [ "$CHANNEL" = stable ]; then latest=true; fi
-          GH_TOKEN='' python3 .release-policy/scripts/release_policy.py \
-            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
-            --source-sha "$SOURCE_SHA" --channel "$CHANNEL"
-          gh api -X PATCH "$endpoint" -F draft=false -f make_latest="$latest" \
-            | jq -e --arg tag "$TAG" '.draft == false and .tag_name == $tag' > /dev/null
+          python3 -I .release-policy/scripts/publish_github.py
 
   changelog:
     # always(): a skipped full matrix upstream must not skip this job. The

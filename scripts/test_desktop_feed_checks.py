@@ -67,6 +67,9 @@ class ReplyCheckTests(harness.FeedHarness):
     def test_an_envelope_that_differs_fails(self):
         cases = {
             "no signature": (lambda payload: payload.pop("signature"), "no manifest and signature"),
+            "empty signature": (setter("signature", ""), "no manifest and signature"),
+            "missing key": (lambda payload: payload.pop("key_id"), "no key_id"),
+            "blank key": (setter("key_id", " "), "no key_id"),
             "no manifest": (setter("manifest", None), "no manifest and signature"),
             "another profile": (setter("profile", "other1", "manifest"), "another profile, version or channel"),
             "another version": (setter("version", "2026.11.9", "manifest"), "another profile, version or channel"),

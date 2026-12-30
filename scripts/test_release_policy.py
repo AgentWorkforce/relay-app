@@ -103,3 +103,7 @@ class ReleasePolicyTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 41)
                     self.assertNotIn("release edit", (root / "calls").read_text())
         self.assertEqual(tested, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

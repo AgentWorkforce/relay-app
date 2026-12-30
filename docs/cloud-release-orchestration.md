@@ -20,8 +20,17 @@ substitute main's source for the requested older release.
 ## Publication boundaries
 
 Follow the [maintainer exclusion policy](maintainer-workflow.md#candidate-exclusions).
-Each destination authorizes its next write at the last successful main policy
-read before the command. A change during a request cannot recall that request.
+Direct GitHub publication refuses an existing release or draft for the tag.
+The publisher creates a private draft, pins its ID, checks the current main
+policy before creation, each upload and publication, and compares the uploaded
+asset names, sizes and digests against the local inventory before going public.
+A failed attempt may leave a draft. Inspect it before any cleanup or retry.
+
+Promote checks policy before each GitHub CLI write. A CLI command can issue
+multiple requests. Feed publication checks each write and retry and requires
+a retained envelope. A version collision alone cannot prove which producer
+published. The worker checks policy again before creating the shipped tag ref.
+No check can recall an in-flight request or undo an accepted write.
 An exclusion after a primary publication may still stop the bridge. A pull
 receipt covers distribution of the bundle only. Downstream installation or
 publication of an already distributed bundle is outside this gate.

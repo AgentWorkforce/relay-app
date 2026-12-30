@@ -2,7 +2,7 @@
 """Exercise the actual release workflow gates without a YAML dependency."""
 import ast
 import base64
-import glob
+import importlib.util
 import hashlib
 import json
 import os
@@ -327,7 +327,8 @@ esac
         # site-profile step exports the prefix into env instead.
         self.assertNotIn('asset-prefix: ${{ steps.resolve.outputs.asset-prefix }}', self.workflow)
         self.assertNotIn('needs.version.outputs.asset-prefix', self.workflow)
-        self.assertGreater(self.workflow.count('release-assets/${{ env.ASSET_PREFIX }}-'), 40)
+        self.assertIn('.release-policy/scripts/publish_github.py', self.publish)
+        self.assertNotIn('softprops/action-gh-release', self.publish)
 
     def test_profile_release_notes_come_from_the_unreleased_section(self):
         # A profile's version numbers are its own repository's, so a
@@ -1402,9 +1403,7 @@ cat "$CI_FIXTURE"
                       '            cp windows/install.ps1 release-assets/install.ps1\n', stage)
         self.assertIn('for script in install.sh install-macos.sh install.ps1; do sha256sum "$script" > "$script.sha256"', stage)
         release = block(self.publish, '- name: Create the release', 6)
-        for name in ('install.sh', 'install.sh.sha256', 'install-macos.sh', 'install-macos.sh.sha256',
-                     'install.ps1', 'install.ps1.sha256'):
-            self.assertIn(f'            release-assets/{name}\n', release)
+        self.assertIn('.release-policy/scripts/publish_github.py', release)
         self.assertNotIn("env.PROFILE == ''", release)
 
     def test_candidate_staging_excludes_checkout_branding_and_matches_published_files(self):
@@ -1527,27 +1526,17 @@ cat "$CI_FIXTURE"
                 self.assertEqual(installer, source)
                 self.assertEqual(mac_installer, mac_source)
                 self.assertEqual(windows_installer, windows_source)
-            # Normal publication and prepare-only must select the same packages
-            # and checksums, with every configured upload pattern matching files.
-            release = block(self.publish, '- name: Create the release', 6)
-            patterns = release.split('          files: |\n', 1)[1].split('          body_path:', 1)[0]
-            published = set()
-            for pattern in patterns.splitlines():
-                pattern = pattern.strip()
-                if pattern.startswith('#'):
-                    continue
-                # An expression the runner evaluates to the name or to an
-                # empty line, which the release action skips.
-                guarded = re.fullmatch(r"\$\{\{ env\.PROFILE == '' && '([^']+)' \|\| '' \}\}", pattern)
-                if guarded:
-                    if profile:
-                        continue
-                    pattern = guarded[1]
-                pattern = (pattern.replace('${{ needs.version.outputs.version }}', version)
-                           .replace('${{ env.ASSET_PREFIX }}', prefix))
-                matches = glob.glob(str(root / pattern))
-                self.assertTrue(matches, pattern)
-                published.update(Path(path).name for path in matches)
+            # Compare the exact trusted publisher inventory with independently
+            # prepared candidate bytes, including every profile installer.
+            spec = importlib.util.spec_from_file_location('publisher', checkout / 'scripts/publish_github.py')
+            publisher = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(publisher)
+            inventory = publisher.inventory(root / 'release-assets', version, profile, publisher.macos.deployment_floor(root / 'macos/Package.swift'))
+            published = set(inventory)
+            for name, (size, digest) in inventory.items():
+                raw = (root / 'candidate/assets' / name).read_bytes()
+                self.assertEqual((len(raw), 'sha256:' + hashlib.sha256(raw).hexdigest()), (size, digest))
+            self.assertTrue({'install.sh', 'install-macos.sh', 'install.ps1'} <= published)
             prepared = {Path(path).name for path in manifest['files'] if path.startswith('assets/')}
             self.assertEqual(published, prepared)
             shutil.rmtree(root / 'candidate')

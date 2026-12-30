@@ -59,6 +59,8 @@ jobs:
     # the default profile runs under no environment.
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     timeout-minutes: 10
+    outputs:
+      feed-retained: ${{ steps.confirm-envelope.outputs.retained }}
     # id-token and attestations: the pull model's SHA256SUMS provenance
     # attestation (actions/attest-build-provenance), this job only.
     permissions:
@@ -119,8 +121,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$BRIDGE_ENVIRONMENT" ]; then
-            if [ "${RELEASE_FEED:-}" != cloud ] || [ "$BRIDGE_ENVIRONMENT" != "desktop-$PROFILE-bridge" ]; then
-              echo "::error::bridge-environment is only for a cloud profile, and must be desktop-<id>-bridge for the profile being promoted."
+            if [ "${RELEASE_FEED:-}" != cloud ] || [ -n "${PULL_RELEASES_REPOSITORY:-}" ] || [ "$BRIDGE_ENVIRONMENT" != "desktop-$PROFILE-bridge" ]; then
+              echo "::error::bridge-environment is only for a directly published cloud profile, and must be desktop-<id>-bridge for the profile being promoted."
               exit 1
             fi
           fi
@@ -373,6 +375,7 @@ jobs:
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
         run: |
           set -euo pipefail
+          test ! -e feed-envelope.json && test ! -L feed-envelope.json || exit 1
           python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
@@ -386,25 +389,37 @@ jobs:
             --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
             --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
             --assets cloud-assets.txt ${publish_args[@]+"${publish_args[@]}"}
-          echo "Published unchanged candidate from source run $CANDIDATE_RUN_ID to the cloud feed." >> "$GITHUB_STEP_SUMMARY"
-          if [ -f feed-envelope.json ] && key_id="$(jq -r '.key_id' feed-envelope.json)" \
-            && digest="$(python3 -c 'import importlib.util, json, sys; spec = importlib.util.spec_from_file_location("desktop_feed", "scripts/desktop_feed.py"); feed = importlib.util.module_from_spec(spec); spec.loader.exec_module(feed); print(feed.manifest_digest(json.load(open(sys.argv[1], encoding="utf-8"))["manifest"]))' feed-envelope.json)"; then
-            echo "Signed by key_id $key_id; signed manifest canonical SHA-256 $digest." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          test -s feed-envelope.json
 
-      # The signed envelope (manifest, signature, key_id) the feed returned
-      # above, so an observer can compare it with what the installed app
-      # verifies. A re-run attempt of this run replaces its own. A replay
-      # (an earlier attempt's publish reply was lost) has no envelope to keep.
+      # A listing or a successful POST alone cannot establish the bytes
+      # published. Preserve each attempt separately for reconciliation.
       - name: Keep the published envelope
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && hashFiles('feed-envelope.json') != ''
+        id: keep-envelope
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: feed-envelope-${{ inputs.profile }}-v${{ inputs.version }}
+          name: feed-envelope-${{ inputs.profile }}-v${{ inputs.version }}-attempt-${{ github.run_attempt }}
           path: feed-envelope.json
           if-no-files-found: error
           retention-days: 90
-          overwrite: true
+
+      - name: Confirm published envelope retention
+        id: confirm-envelope
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''
+        env:
+          RESULT: ${{ steps.keep-envelope.outcome }}
+          ARTIFACT_ID: ${{ steps.keep-envelope.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$RESULT" = success && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Missing feed envelope artifact receipt. Reconcile before retrying."
+            exit 1
+          }
+          key_id="$(jq -er '.key_id' feed-envelope.json)"
+          digest="$(python3 -c 'import sys, json; sys.path.insert(0, "scripts"); import desktop_feed; print(desktop_feed.manifest_digest(json.load(open("feed-envelope.json", encoding="utf-8"))["manifest"]))')"
+          echo "Published unchanged candidate from source run $CANDIDATE_RUN_ID to the cloud feed." >> "$GITHUB_STEP_SUMMARY"
+          echo "Envelope artifact $ARTIFACT_ID signed by key_id $key_id with signed manifest canonical SHA-256 $digest." >> "$GITHUB_STEP_SUMMARY"
+          echo "retained=true" >> "$GITHUB_OUTPUT"
 
       # The pull bundle (docs/enterprise-distribution.md, Pull model): the
       # create body sent above, pull-bundle.json (the profile, version and
@@ -523,7 +538,7 @@ jobs:
   bridge:
     name: Publish the candidate to the bridge repository
     needs: promote
-    if: inputs.bridge-environment != '' && inputs.profile != '' && inputs.bridge-environment == format('desktop-{0}-bridge', inputs.profile)
+    if: needs.promote.result == 'success' && needs.promote.outputs.feed-retained == 'true' && inputs.bridge-environment != '' && inputs.profile != '' && inputs.bridge-environment == format('desktop-{0}-bridge', inputs.profile)
     runs-on: ${{ vars.DEPLOY_LINUX_RUNNER || 'ubuntu-latest' }}
     environment: ${{ inputs.bridge-environment }}
     timeout-minutes: 10

@@ -23,6 +23,7 @@ import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
 SCRIPT = SCRIPTS / "desktop-feed-publish.py"
@@ -301,9 +302,11 @@ class FeedHarness(unittest.TestCase):
         (self.temp / "notes.md").write_text("What's new\n")
         return directory
 
-    def run_cli(self, *argv, token=None, summary=None):
+    def run_cli(self, *argv, token=None, summary=None, actions=False):
         stdout, stderr = io.StringIO(), io.StringIO()
         environ = {feed.TOKEN_ENV: self.token if token is None else token}
+        if actions:
+            environ["GITHUB_ACTIONS"] = "true"
         if summary is not None:
             environ["GITHUB_STEP_SUMMARY"] = str(summary)
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -312,13 +315,13 @@ class FeedHarness(unittest.TestCase):
         self.assertNotIn(self.token, output)
         return status, stdout.getvalue(), stderr.getvalue()
 
-    def publish(self, version, channel, *extra, token=None, summary=None):
+    def publish(self, version, channel, *extra, token=None, summary=None, actions=False):
         if not (self.temp / version).exists():
             self.stage(version)
         return self.run_cli("publish", "--site", SITE, "--profile", PROFILE, "--feed", "cloud",
                             "--asset-prefix", PREFIX, "--version", version, "--channel", channel,
                             "--notes", str(self.temp / "notes.md"), "--directory", str(self.temp / version),
-                            "--assets", str(self.temp / f"{version}.txt"), *extra, token=token, summary=summary)
+                            "--assets", str(self.temp / f"{version}.txt"), *extra, token=token, summary=summary, actions=actions)
 
 
 class FeedTest(FeedHarness):
@@ -457,29 +460,49 @@ class FeedTest(FeedHarness):
                          json.dumps(written, indent=2, sort_keys=True) + "\n")
         self.assertIn(f"Signed manifest canonical SHA-256: {feed.manifest_digest(written['manifest'])}", out)
 
-    def test_an_unwritable_envelope_file_is_a_warning_not_a_failure(self):
-        envelope = self.temp / "missing-directory" / "feed-envelope.json"
-        status, out, err = self.publish(STABLE, "stable", "--envelope-out", str(envelope))
-        self.assertEqual(status, 0)
-        self.assertIn(f"Published v{STABLE}", out)
-        self.assertIn("Signed by key_id k1.", out)
-        self.assertIn("Signed manifest canonical SHA-256:", out)
-        self.assertIn("Signature: c2ln", out)
+    def test_actions_requires_a_fresh_receipt_path_before_publication(self):
+        stale = self.temp / "feed-envelope.json"
+        stale.write_text("prior receipt")
+        for extra in [[], ["--envelope-out", str(stale)], ["--envelope-out", str(self.temp / "absent" / "file")]]:
+            status, _, err = self.publish(STABLE, "stable", *extra, actions=True)
+            self.assertEqual(status, 2)
+            self.assertIn("--envelope-out", err)
+            self.assertFalse(self.feed.requests)
+        self.assertEqual(stale.read_text(), "prior receipt")
+        self.assertEqual(self.publish(STABLE, "stable", "--dry-run", actions=True)[0], 0)
+        self.assertFalse(self.feed.requests)
+
+    def test_a_failed_receipt_after_publish_requires_reconciliation(self):
+        envelope = self.temp / "feed-envelope.json"
+        original = Path.open
+
+        def opened(path, *args, **kwargs):
+            if path == envelope:
+                raise OSError("receipt write failed")
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", opened):
+            status, out, err = self.publish(STABLE, "stable", "--envelope-out", str(envelope), actions=True)
+        self.assertEqual(status, 1, err)
+        self.assertEqual(self.feed.releases[STABLE]["state"], "published")
+        self.assertIn("envelope retention failed", err)
         self.assertNotIn("Wrote the published envelope", out)
-        self.assertIn(f"Warning: could not write the published envelope to {envelope}:", err)
         self.assertFalse(envelope.exists())
 
-    def test_a_replay_prints_and_writes_no_envelope(self):
-        status, _, _ = self.publish(STABLE, "stable")
-        self.assertEqual(status, 0)
+    def test_a_matching_listing_never_proves_an_actions_publication(self):
+        self.assertEqual(self.publish(STABLE, "stable")[0], 0)
         envelope = self.temp / "feed-envelope.json"
-        status, out, _ = self.publish(STABLE, "stable", "--envelope-out", str(envelope))
-        self.assertEqual(status, 0)
-        self.assertIn("already published", out)
-        self.assertFalse(envelope.exists())
-        for line in ("Wrote the published envelope", "Signed by key_id", "Signed manifest canonical SHA-256",
-                     "Signature:"):
-            self.assertNotIn(line, out)
+        for changed in (False, True):
+            if changed:
+                (self.temp / STABLE / package_names(STABLE)[0]).write_bytes(b"different bytes")
+            self.feed.requests.clear()
+            status, out, err = self.publish(STABLE, "stable", "--envelope-out", str(envelope), actions=True)
+            self.assertEqual(status, 1, err)
+            self.assertIn("HTTP 409 version_exists", err)
+            self.assertIn("Reconcile before retrying", err)
+            self.assertNotIn("Wrote the published envelope", out)
+            self.assertFalse(envelope.exists())
+            self.assertEqual([method for method, _, _ in self.feed.requests], ["GET", "POST"])
 
     def test_changed_bytes_after_planning_are_a_mismatch(self):
         directory = self.stage(STABLE)

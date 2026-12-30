@@ -206,7 +206,8 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertIn('required: false', bridge_input)
         self.assertIn('needs: promote', self.bridge)
         self.assertIn('    environment: ${{ inputs.bridge-environment }}', self.bridge)
-        self.assertIn("if: inputs.bridge-environment != '' && inputs.profile != '' && "
+        self.assertIn("if: needs.promote.result == 'success' && needs.promote.outputs.feed-retained == 'true' && "
+                      "inputs.bridge-environment != '' && inputs.profile != '' && "
                       "inputs.bridge-environment == format('desktop-{0}-bridge', inputs.profile)", self.bridge)
         step = block(self.promote_job, '- name: Check the bridge environment', 6)
         for feed, profile, bridge, ok in [('cloud', 'x7k2q', '', True),
@@ -215,9 +216,50 @@ class CloudWorkflowTests(unittest.TestCase):
                                           ('cloud', 'x7k2q', 'desktop-other-bridge', False),
                                           ('cloud', 'x7k2q', 'desktop-x7k2q', False),
                                           ('github:acme/desktop-releases', 'x7k2q', 'desktop-x7k2q-bridge', False)]:
-            env = dict(os.environ, RELEASE_FEED=feed, PROFILE=profile, BRIDGE_ENVIRONMENT=bridge)
+            env = dict(os.environ, RELEASE_FEED=feed, PROFILE=profile, BRIDGE_ENVIRONMENT=bridge, PULL_RELEASES_REPOSITORY="")
             result = subprocess.run(['bash', '-c', run_block(step)], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, ok, (feed, bridge, result.stdout))
+
+        env = dict(os.environ, RELEASE_FEED="cloud", PROFILE="x7k2q", BRIDGE_ENVIRONMENT="desktop-x7k2q-bridge",
+                   PULL_RELEASES_REPOSITORY="org/pull")
+        result = subprocess.run(["bash", "-c", run_block(step)], env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_cloud_publish_needs_a_retained_envelope_before_bridge_credit(self):
+        self.assertIn("feed-retained: ${{ steps.confirm-envelope.outputs.retained }}", self.promote_job)
+        for job, title in [(self.promote_job, "Publish prepared assets to the cloud feed"),
+                           (self.publish, "Publish to the cloud feed")]:
+            publish = block(job, "- name: " + title, 6)
+            retain = block(job, "- name: Keep the published envelope", 6)
+            confirm = block(job, "- name: Confirm published envelope retention", 6)
+            self.assertLess(job.index(publish), job.index(retain))
+            self.assertLess(job.index(retain), job.index(confirm))
+            self.assertIn("--envelope-out feed-envelope.json", publish)
+            self.assertIn("test -s feed-envelope.json", publish)
+            for step in (publish, retain, confirm):
+                self.assertEqual(condition(step, 8), condition(publish, 8))
+                self.assertNotIn("continue-on-error", step)
+            for requirement in ("id: keep-envelope", "actions/upload-artifact@", "path: feed-envelope.json",
+                                "if-no-files-found: error", "-attempt-${{ github.run_attempt }}"):
+                self.assertIn(requirement, retain)
+            self.assertNotIn("overwrite: true", retain)
+            self.assertIn("RESULT: ${{ steps.keep-envelope.outcome }}", confirm)
+            self.assertIn("ARTIFACT_ID: ${{ steps.keep-envelope.outputs.artifact-id }}", confirm)
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / "feed-envelope.json").write_text(json.dumps({"key_id": "k1", "manifest": {"assets": []}}))
+                (root / "scripts").mkdir()
+                shutil.copy(WORKFLOW.parents[2] / "scripts/desktop_feed.py", root / "scripts")
+                for result, artifact, ok in [("success", "42", True), ("success", "", False),
+                                             ("success", "0", False), ("success", "oops", False),
+                                             ("skipped", "42", False), ("failure", "42", False)]:
+                    (root / "out").write_text("")
+                    env = dict(os.environ, RESULT=result, ARTIFACT_ID=artifact, CANDIDATE_RUN_ID="123",
+                               GITHUB_OUTPUT=str(root / "out"), GITHUB_STEP_SUMMARY=str(root / "summary"))
+                    attempt = subprocess.run(["bash", "-c", run_block(confirm)], env=env, cwd=root,
+                                             capture_output=True, text=True)
+                    self.assertEqual(attempt.returncode == 0, ok, attempt.stderr)
+                    self.assertEqual((root / "out").read_text(), "retained=true\n" if ok else "")
 
     def test_bridge_never_builds_and_reads_only_its_publishing_secrets(self):
         self.assertEqual(set(re.findall(r'secrets\.(\w+)', self.bridge)), BRIDGE_SECRETS)
@@ -277,7 +319,7 @@ class CloudWorkflowTests(unittest.TestCase):
             root = Path(temporary)
             (root / 'candidate').mkdir()
             python = root / 'python3'
-            python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
+            python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *--envelope-out*) echo receipt > feed-envelope.json ;; esac\n')
             python.chmod(0o755)
             env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], CALLS=str(root / 'calls'),
                        GITHUB_STEP_SUMMARY=str(root / 'summary'), RELEASE_FEED='cloud', PROFILE='x7k2q',
@@ -288,6 +330,7 @@ class CloudWorkflowTests(unittest.TestCase):
                                        ({'feed': 'cloud', 'unlisted': 'true'}, False)):
                 (root / 'candidate' / 'release-candidate.json').write_text(json.dumps(manifest))
                 (root / 'calls').write_text('')
+                (root / 'feed-envelope.json').unlink(missing_ok=True)
                 result = subprocess.run(['bash', '-c', run_block(step)], cwd=root, env=env,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -419,7 +462,7 @@ class CloudWorkflowTests(unittest.TestCase):
         (root / 'candidate').mkdir(exist_ok=True)
         (root / 'candidate' / 'release-candidate.json').write_text(json.dumps({'feed': 'cloud', 'unlisted': True}))
         python = root / 'python3'
-        python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
+        python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\ncase "$*" in *--envelope-out*) echo receipt > feed-envelope.json ;; esac\n')
         python.chmod(0o755)
         (root / 'calls').write_text('')
         env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], CALLS=str(root / 'calls'),

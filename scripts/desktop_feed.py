@@ -678,10 +678,11 @@ def same_declaration(draft, assets):
     return sorted(strip, key=key) == sorted(ours, key=key)
 
 
-def publish(client, directory, version, channel, notes, assets, unlisted=False, on_request=None):
+def publish(client, directory, version, channel, notes, assets, unlisted=False, on_request=None, *,
+            require_envelope=False):
     """Create (or resume) the draft, upload what it lacks, and publish.
-    Returns the signed envelope, or None when an earlier attempt already
-    published this version. Any failure leaves the draft unpublished; a
+    Returns the signed envelope. Only standalone callers without an
+    envelope requirement may accept a listing-only replay (None). A
     manifest over the signer's limit fails before any draft exists, unless
     the feed's own measure refuses it at publish, which leaves the uploaded
     draft. The notes are cut to what fits first, and the macOS headless
@@ -708,6 +709,9 @@ def publish(client, directory, version, channel, notes, assets, unlisted=False, 
         if unlisted:
             client.fail("Creating the draft", response, f": v{version} was taken as given when the candidate"
                         " was prepared and the feed already holds it; nothing is published")
+        if require_envelope:
+            client.fail("Creating the draft", response, ": no signed envelope for this attempt. "
+                        "The listing cannot prove matching assets. Reconcile before retrying.")
         return replayed(client, response, version, channel, cut)
     if response.status not in (200, 201) or not isinstance(response.body, dict):
         client.fail("Creating the draft", response)
@@ -800,8 +804,11 @@ def unheld(client, version, channel):
 
 def check_envelope(envelope, profile, version, channel, assets):
     manifest = envelope.get("manifest")
-    if not isinstance(manifest, dict) or not isinstance(envelope.get("signature"), str):
+    if (not isinstance(manifest, dict) or not isinstance(envelope.get("signature"), str)
+            or not envelope["signature"].strip()):
         raise FeedError("the published envelope has no manifest and signature")
+    if not isinstance(envelope.get("key_id"), str) or not envelope["key_id"].strip():
+        raise FeedError("the published envelope has no key_id")
     if (manifest.get("profile"), manifest.get("version"), manifest.get("channel")) != (profile, version, channel):
         raise FeedError("the published manifest names another profile, version or channel")
     published = manifest.get("assets")
