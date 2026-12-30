@@ -16,6 +16,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
 
+- **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
+
 ## v2026.12.27
 
 - **macOS, Linux and Windows: link a Claude Chat Relay inbox to a shared cloud chat.** In **Claude Code → Sharing → Claude Chat inboxes…**, choose the inbox Claude joined and the chat that should receive its messages. New messages arrive through a push connection without inbox polling. Existing sharing and incoming-message settings apply. You can unlink an inbox while sharing is off. A temporary refusal known to have sent nothing can retry after a short delay; an unconfirmed send stays pending. Chats that become ready reconnect automatically while other inboxes stay connected. Sites that have not added inbox routing report it as unavailable.
