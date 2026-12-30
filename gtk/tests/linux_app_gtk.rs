@@ -4567,34 +4567,202 @@ fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runti
 /// The urgent-notifications status is its own line under the unchanged
 /// detail, as on the Mac; the app reports what the OS lets it show
 /// (`unknown` on Linux) and takes the core's answer when it differs.
+///
+/// Connecting reads the status too, and a status answer is what sends a
+/// report. So the core refuses the status read until Settings is opened:
+/// nothing connecting starts can send a report, and the first report the
+/// core sees can only follow the read Settings makes.
 fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Runtime) {
     use agent_relay_app::models::{
         COORDINATION_NOTIFICATIONS_DETAIL, COORDINATION_NOTIFICATIONS_TITLE,
     };
     const IDLE: &str = "Waiting for validated priority-one advisories.";
     const LEGACY: &str = "Your workspace does not provide urgent alerts yet.";
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    // What the core saw, in order.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Seen {
+        /// A status read arrived while the core refuses them.
+        StatusRefused,
+        /// A status read arrived and is held.
+        StatusHeld,
+        /// A held status read was answered.
+        StatusAnswered,
+        /// A display report arrived.
+        Display,
+    }
+    let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
+    // 0 while the core refuses status reads, 1 while it holds each one it
+    // gets, 2 once it answers them as they come.
+    let answering = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
     let case = Case::with(runtime, |core| {
-        core.answer(
-            "coordination_advisories.status",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": IDLE}),
+        let (log, answering, release, idle) = (
+            seen.clone(),
+            answering.clone(),
+            release.clone(),
+            state(IDLE),
         );
         core.answer(
-            "coordination_advisories.notifications.display",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": LEGACY}),
+            STATUS,
+            Answer::with(move |_| {
+                let phase = answering.load(Ordering::SeqCst);
+                match phase {
+                    0 => log.lock().unwrap().push(Seen::StatusRefused),
+                    1 => log.lock().unwrap().push(Seen::StatusHeld),
+                    _ => {}
+                }
+                let (log, release, idle) = (log.clone(), release.clone(), idle.clone());
+                async move {
+                    if phase == 0 {
+                        return Err(RpcError::new(ErrorKind::Internal, "The core is busy."));
+                    }
+                    if phase == 1 {
+                        release.notified().await;
+                    }
+                    log.lock().unwrap().push(Seen::StatusAnswered);
+                    Ok(idle)
+                }
+            }),
+        );
+        let (log, legacy) = (seen.clone(), state(LEGACY));
+        core.answer(
+            DISPLAY,
+            Answer::with(move |_| {
+                log.lock().unwrap().push(Seen::Display);
+                let legacy = legacy.clone();
+                async move { Ok(legacy) }
+            }),
         );
     });
+    let seen = || seen.lock().unwrap().clone();
+    // Every wait ends: a pump that never comes true fails after ten
+    // seconds and says which step it was.
+    let wait = |step: &str, until: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !until() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {step}; the core saw {:?}",
+                seen()
+            );
+            dispatch_one();
+        }
+    };
+    let held_line = || {
+        case.app
+            .with_state(|state| state.coordination_notification_status.clone())
+    };
+    // The labels of the urgent-notifications row's text column, in order,
+    // and whether each is on screen: the smallest box holding both the
+    // row's title and its detail.
+    let row = || -> Vec<(String, bool)> {
+        let column = case.app.shell().unwrap().settings.column.clone();
+        let mut title = None;
+        walk(column.upcast_ref(), &mut |item| {
+            if let Some(label) = item.downcast_ref::<gtk::Label>() {
+                if label.text() == COORDINATION_NOTIFICATIONS_TITLE {
+                    title = Some(label.clone());
+                }
+            }
+        });
+        let lines = |widget: &gtk::Widget| {
+            let mut found = Vec::new();
+            walk(widget, &mut |item| {
+                if let Some(label) = item.downcast_ref::<gtk::Label>() {
+                    found.push((label.text().to_string(), label.is_mapped()));
+                }
+            });
+            found
+        };
+        let mut parent = title.and_then(|title| title.parent());
+        while let Some(widget) = parent {
+            let found = lines(&widget);
+            if found
+                .iter()
+                .any(|(text, _)| text == COORDINATION_NOTIFICATIONS_DETAIL)
+            {
+                return found;
+            }
+            parent = widget.parent();
+        }
+        Vec::new()
+    };
+    let expected: Vec<(String, bool)> = [
+        COORDINATION_NOTIFICATIONS_TITLE,
+        COORDINATION_NOTIFICATIONS_DETAIL,
+        LEGACY,
+    ]
+    .iter()
+    .map(|line| (line.to_string(), true))
+    .collect();
+
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Relay));
-    case.pump(|case| case.settings_labels().contains(&LEGACY.to_string()));
-    case.settle();
-    // The status is read again on connect and on opening Settings, and each
-    // answer shows IDLE until the display report it sends has answered.
-    // Settling can end between the two, so wait for the report's answer to
-    // be the one shown.
-    case.pump(|case| {
-        let shown = case.settings_labels();
-        shown.contains(&LEGACY.to_string()) && !shown.contains(&IDLE.to_string())
+    // Connecting's status read ends refused, with none on its way or
+    // waiting to run again: a read stays in flight until its answer has
+    // been handled. No status answer has succeeded, so the app holds no
+    // coordination state and has sent no report, and none can be on its
+    // way: only a status answer, or the poll once that state is held,
+    // sends one.
+    wait("connecting's status read to end refused", &|| {
+        !case.app.in_flight().contains("coordination_advisories")
+            && seen().contains(&Seen::StatusRefused)
     });
+    assert_eq!(held_line(), None);
+    assert!(
+        case.app
+            .with_state(|state| state.coordination_advisories.is_none()),
+        "no status answer has been applied"
+    );
+    assert!(!seen().contains(&Seen::Display), "{:?}", seen());
+    // From here the core holds each status read and then answers it. None
+    // is in flight, and opening Settings starts one before it returns: that
+    // read is Settings' own.
+    answering.store(1, Ordering::SeqCst);
+    assert!(!case.app.in_flight().contains("coordination_advisories"));
+    case.app.go(Page::Settings(Pane::Relay));
+    assert!(
+        case.app.in_flight().contains("coordination_advisories"),
+        "opening Settings starts a status read"
+    );
+    wait("the core to see Settings' status read", &|| {
+        seen().contains(&Seen::StatusHeld)
+    });
+    // Still no report: nothing but that read's answer can send the first.
+    assert!(!seen().contains(&Seen::Display), "{:?}", seen());
+    answering.store(2, Ordering::SeqCst);
+    // The held read may not be waiting yet: one wake-up is kept for it.
+    release.notify_one();
+    wait("the report Settings sends to be shown", &|| {
+        row() == expected
+    });
+    case.settle();
+    // Each status answer shows IDLE until the display report it sends has
+    // answered. Settling can end between the two, so wait for the report's
+    // answer to be the one shown.
+    wait("the report's line to stay shown", &|| row() == expected);
+    // The row reads title, detail, status, each on screen and nothing else:
+    // the status is its own label, after the detail, in this row.
+    assert_eq!(row(), expected);
+    // In the core's order: the first report arrived after exactly one
+    // status read had been answered, the one Settings made and the core
+    // held. No report came before it, so none came from connecting.
+    let order = seen();
+    let reported = order
+        .iter()
+        .position(|event| event == &Seen::Display)
+        .unwrap_or_else(|| panic!("a report arrived: {order:?}"));
+    let answered: Vec<&Seen> = order[..reported]
+        .iter()
+        .filter(|event| **event == Seen::StatusAnswered)
+        .collect();
+    assert_eq!(
+        answered.len(),
+        1,
+        "one status answer comes before the first report: {order:?}"
+    );
     let shown = case.settings_labels();
     for line in [
         COORDINATION_NOTIFICATIONS_TITLE,
@@ -4611,7 +4779,7 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
         "the status is not appended to the detail: {shown:?}"
     );
     assert!(!shown.contains(&IDLE.to_string()), "{shown:?}");
-    let reports = case.called("coordination_advisories.notifications.display");
+    let reports = case.called(DISPLAY);
     assert!(!reports.is_empty());
     assert!(
         reports
