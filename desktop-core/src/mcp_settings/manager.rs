@@ -6,6 +6,7 @@ pub(super) const TOOLS: &[(&str, &str)] = &[
     (antigravity::ID, "Antigravity"),
     ("codex", "Codex"),
     ("claude", "Claude Code"),
+    (claude_chat::ID, "Claude Desktop Chat"),
     ("conductor", "Conductor"),
     ("paseo", "Paseo"),
     ("capy", "Capy"),

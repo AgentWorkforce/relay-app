@@ -119,7 +119,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # owner's fresh DM to a person-opened Antigravity chat through its hook inbox
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
-# 6c500d5 includes merged Claude Chat delivery support (#2554/#2562).
+# Candidate-only pin for public Core #2610: independently verified native calls.
+# Unmerged; this branch is not release-ready. Previous pin 6c500d5 includes
+# merged Claude Chat delivery support (#2554/#2562).
 # Move it in desktop-core and gtk together.
 # Core pin adaptation, f0db014..6c500d5 (35 commits, including changelogs):
 # #2564/#2565: first-turn questions use existing Desktop question contracts.

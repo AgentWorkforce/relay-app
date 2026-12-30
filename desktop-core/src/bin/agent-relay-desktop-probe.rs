@@ -35,6 +35,9 @@ fn main() {
     }
     if let [command, rest @ ..] = arguments.as_slice() {
         match command.as_str() {
+            "claude-chat-mcp" => {
+                std::process::exit(agent_relay_desktop_core::claude_chat_identity::main(rest))
+            }
             "copilot-mcp-observe" => std::process::exit(
                 agent_relay_desktop_core::copilot_dispatch::observer::run(rest),
             ),
