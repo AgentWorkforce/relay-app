@@ -12,6 +12,7 @@ pub mod claude_attestation;
 pub mod claude_desktop;
 pub mod claude_sign_in;
 pub mod claude_chat_delivery;
+pub mod claude_chat_identity;
 pub mod codex_accounts;
 pub mod codex_sign_in;
 pub mod claude_keychain;

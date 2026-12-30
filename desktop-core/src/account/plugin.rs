@@ -366,6 +366,7 @@ impl AccountPlugin for Plugin {
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
+        self.0.native_claude_chat.invalidate();
         Box::pin(Account::shutdown(&self.0))
     }
 
@@ -448,6 +449,9 @@ impl AccountPlugin for Plugin {
         uid: u32,
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
+        if request.path == "/claude-chat/mcp" && request.method == "POST" {
+            return Some(Box::pin(self.0.native_claude_chat.route(outbound, pid, uid, request)));
+        }
         let server = agent_relay_node::relay::hosted_mcp::server_for(outbound.core.config());
         if let Some(fields) = codex_join_request(&server, request) {
             return Some(Box::pin(crate::codex_join::route(
