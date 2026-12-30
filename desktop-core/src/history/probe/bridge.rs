@@ -6,7 +6,7 @@ pub(super) mod openclaw_upgrade;
 mod selection_validation;
 mod sharing_plan;
 mod destination_move;
-pub(super) use destination_move::{change_pending, move_now, plan_move};
+pub(super) use destination_move::{change_pending, move_now, plan_move, saved_config_path};
 use sharing_plan::make_plan;
 mod sharing_entry;
 pub use sharing_entry::describe_sharing;
@@ -757,6 +757,9 @@ fn prepare_restart(directory: &Path) -> Result<bool> {
 /// partial write; replay is idempotent, with delivery stopped until completion.
 pub fn recover(directory: &Path) -> Result<()> {
     super::session_reset::recover(directory)?;
+    recover_change(directory)
+}
+fn recover_change(directory: &Path) -> Result<()> {
     let path = directory.join("sharing-change.json");
     if path.exists() {
         apply_plan(directory, serde_json::from_slice(&fs::read(path)?)?)?;
@@ -807,7 +810,7 @@ fn apply_plan_with_cloud(
             )?;
         }
         save_json(&directory.join("selected.json"), &plan.selected)?;
-        save_json(&directory.join("config.json"), &plan.config)?;
+        destination_move::save_config(directory, &plan)?;
         fs::remove_file(directory.join("sharing-change.json"))?;
         return Ok(());
     }
@@ -843,17 +846,11 @@ pub fn disconnect(directory: &Path) -> Result<()> {
     let _control = control_lock(directory)?;
     collector::stop(directory)?;
     let _guard = lock(directory)?;
-    destination_move::finish_before_sign_out(directory);
+    let moving = destination_move::finish_before_sign_out(directory);
     let config = super::saved_config(directory)?.context("No saved workspace connection")?;
     std::env::set_var("RELAYHISTORY_HOME", directory);
-    if let Ok(Some(auth)) = crate::history::cloud::load_auth(Some(&config.history_url)) {
-        let token = auth.refresh_token.as_deref().unwrap_or(&auth.access_token);
-        let _ = crate::history::cloud::history_agent()
-            .timeout(Duration::from_secs(5))
-            .redirects(0)
-            .build()
-            .post(&format!("{}/v1/auth/token/revoke", config.history_url))
-            .send_json(json!({"token":token}));
+    for history_url in moving.iter().chain([&config.history_url]) {
+        destination_move::revoke_session(history_url);
     }
     retain_signed_out_install(directory)?;
     emit(json!({"disconnected":true}));

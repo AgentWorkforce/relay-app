@@ -13,8 +13,8 @@ pub enum RenewalFailure {
     /// Cloud, or the workspace's own History, did not answer, was rate
     /// limiting (429) or was failing (5xx).
     CloudUnreachable,
-    /// Cloud issued a session for another organization or workspace, or for
-    /// another stage to another person.
+    /// Cloud issued a session for another organization or workspace, or the
+    /// Agent Relay sign-in is another person's now.
     WrongDestination,
 }
 

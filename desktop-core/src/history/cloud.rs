@@ -389,7 +389,7 @@ fn refresh_lock_path(base_url: &str) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-fn acquire_refresh_lock(base_url: &str) -> Result<AuthRefreshLock> {
+pub(crate) fn acquire_refresh_lock(base_url: &str) -> Result<AuthRefreshLock> {
     acquire_refresh_lock_with_budget(base_url, None)
 }
 
@@ -929,7 +929,7 @@ pub use history_origin::{history_agent, workspace_history_origin};
 pub(crate) use refresh_failure::RefreshUnavailable;
 use refresh_failure::{
     forget_unsaved, is_unauthorized, locked_reload, over_unsaved, refresh_kept, refresh_refused,
-    save_rotated, with_unsaved,
+    save_rotated, try_refresh_lock, with_unsaved,
 };
 
 pub(crate) mod devin_credential;
@@ -953,9 +953,11 @@ pub fn renewal_bearer(api_url: &str) -> Option<String> {
 /// rotation lock or the store); every remote outcome is a `Renewal`.
 ///
 /// The renewed session must name the tenancy the install was set up with, so
-/// renewal can never divert uploads to another organization or workspace. One
-/// for another stage is `Moved`, only while `bearer` is still `user_id`'s, and
-/// nothing is stored for it here.
+/// renewal can never divert uploads to another organization or workspace, and
+/// `bearer` must still be `user_id`'s: another member of the same workspace
+/// signs in to the same Agent Relay. One for another stage is `Moved`, and
+/// nothing is stored for it here. With `only_if_moved`, no session is asked
+/// for while Cloud names `history_url`.
 pub fn renew_workspace_session(
     api_url: &str,
     bearer: &str,
@@ -963,26 +965,16 @@ pub fn renew_workspace_session(
     history_url: &str,
     org_id: &str,
     user_id: &str,
+    only_if_moved: bool,
 ) -> Result<Renewal> {
     // Serialize with refresh so a concurrent rotation neither overwrites nor
     // is overwritten by this session. Never wait; the next pass retries.
-    let path = refresh_lock_path(history_url)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    let Some(_lock) = try_refresh_lock(history_url)? else {
+        return Ok(Renewal::Busy);
+    };
+    if only_if_moved && !history_moved(api_url, bearer, workspace, history_url) {
+        return Ok(Renewal::Unmoved);
     }
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path)?;
-    if let Err(error) = fs2::FileExt::try_lock_exclusive(&file) {
-        if agent_relay_node::platform::fs::lock_held(&error) {
-            return Ok(Renewal::Busy);
-        }
-        return Err(error.into());
-    }
-    let _lock = AuthRefreshLock { _file: file };
     let issued =
         issue_workspace_session(api_url, bearer, workspace, "sync", "Probe session renewal");
     let session = match workspace_session::renewed(issued) {
@@ -994,8 +986,11 @@ pub fn renew_workspace_session(
     {
         return Ok(Renewal::Failed(RenewalFailure::WrongDestination));
     }
+    if let Err(failure) = named_history::still_signed_in_as(api_url, bearer, user_id) {
+        return Ok(Renewal::Failed(failure));
+    }
     if !same_stage(&session.base_url, history_url) {
-        return Ok(named_history::moved_for(session, api_url, bearer, user_id));
+        return Ok(Renewal::Moved(session));
     }
     save_auth(&session)?;
     Ok(Renewal::Renewed(session))
@@ -2708,7 +2703,7 @@ pub(crate) mod tests {
         ] {
             let (site, server) = workspace_session_answer(status, "org_1", "ws_1");
             let api_url = format!("{site}/cloud");
-            let renewal = renew_workspace_session(&api_url, "cld", "ws_1", &site, "org_1", "user_1");
+            let renewal = renew_workspace_session(&api_url, "cld", "ws_1", &site, "org_1", "user_1", false);
             server.join().unwrap();
             assert!(
                 matches!(renewal, Ok(Renewal::Failed(failure)) if failure == expected),

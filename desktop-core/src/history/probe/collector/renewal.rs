@@ -20,6 +20,10 @@ use crate::history::delivery_status::retry_failure_is_sustained;
 /// so that no other pass or lane sends to the old History meanwhile. A pass that
 /// runs `before_exit` belongs to setup, which has just asked Cloud, so it
 /// never moves.
+///
+/// Refuses a stored session for another destination. Without a readable one
+/// nothing can be sent, so the job never fails in a way that would ask Cloud:
+/// it is renewed as a refused session is, and the pass goes on only with one.
 pub(super) fn renew_or_move(
     conn: &Connection,
     directory: &Path,
@@ -28,6 +32,17 @@ pub(super) fn renew_or_move(
     before_exit: bool,
     cancelled: &AtomicBool,
 ) -> Result<bool> {
+    let stored = || destination::selected_account(Some(&config.history_url));
+    let account = stored();
+    let without_session = account.is_err().then(|| delivery::JobCheck {
+        state: "blocked".into(),
+        failure: Some("authentication_required".into()),
+        config: job.config.clone(),
+    });
+    if let Ok(account) = account {
+        ensure!(account == config.delivery_account, "wrong destination");
+    }
+    let job = without_session.as_ref().unwrap_or(job);
     let moved =
         match recover_authentication_of(conn, directory, config, job, || renew_session(config))? {
             Some(session) => Some(session),
@@ -39,6 +54,8 @@ pub(super) fn renew_or_move(
     };
     if recorded {
         cancelled.store(true, Ordering::Relaxed);
+    } else if without_session.is_some() {
+        ensure!(stored()? == config.delivery_account, "wrong destination");
     }
     Ok(recorded)
 }
@@ -219,25 +236,25 @@ type LastAsked = std::sync::Mutex<Option<Instant>>;
 fn renew_session(config: &Config) -> Result<Renewal> {
     static LAST_ASKED: LastAsked = LastAsked::new(None);
     ask_cloud(config, &LAST_ASKED, |api_url, bearer| {
-        renew_from(config, api_url, bearer)
+        renew_from(config, api_url, bearer, false)
     })
 }
 /// Asks Cloud which History the workspace uses now, and for a session only
 /// when it is another one: a History outage asks one read per interval of
-/// Cloud, and issues nothing. Once Cloud names another one, a refresh holding
-/// the rotation lock leaves the gap unstarted, so the move is tried again on
-/// the next pass instead of waiting out the interval; that refresh is bounded,
-/// and so are the reads repeated meanwhile.
+/// Cloud, and issues nothing. While a refresh holds the rotation lock nothing
+/// is asked, so the next pass tries again.
 fn ask_for_move(config: &Config) -> Result<Renewal> {
     static LAST_ASKED: LastAsked = LastAsked::new(None);
     ask_cloud(config, &LAST_ASKED, |api_url, bearer| {
-        if !cloud::history_moved(api_url, bearer, &config.workspace_id, &config.history_url) {
-            return Ok(Renewal::Unmoved);
-        }
-        renew_from(config, api_url, bearer)
+        renew_from(config, api_url, bearer, true)
     })
 }
-fn renew_from(config: &Config, api_url: &str, bearer: &str) -> Result<Renewal> {
+fn renew_from(
+    config: &Config,
+    api_url: &str,
+    bearer: &str,
+    only_if_moved: bool,
+) -> Result<Renewal> {
     cloud::renew_workspace_session(
         api_url,
         bearer,
@@ -245,6 +262,7 @@ fn renew_from(config: &Config, api_url: &str, bearer: &str) -> Result<Renewal> {
         &config.history_url,
         &config.org_id,
         &config.account_id,
+        only_if_moved,
     )
 }
 fn ask_cloud(

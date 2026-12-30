@@ -341,13 +341,8 @@ fn flush_to_filesystem(file: &fs::File) -> io::Result<()> {
 
 // Only explicit authenticated setup may restore a signed-out installation.
 fn saved_config(directory: &Path) -> Result<Option<Config>> {
-    for name in ["config.json", "signed-out.json"] {
-        let path = directory.join(name);
-        if path.exists() {
-            return read_config_file(&path).map(Some);
-        }
-    }
-    Ok(None)
+    let path = bridge::saved_config_path(directory);
+    path.exists().then(|| read_config_file(&path)).transpose()
 }
 
 fn lock(directory: &Path) -> Result<fs::File> {

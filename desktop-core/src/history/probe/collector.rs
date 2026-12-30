@@ -559,10 +559,6 @@ fn deliver_captured_on(
         if job.state == "paused" {
             return Ok(());
         }
-        ensure!(
-            destination::selected_account(Some(&config.history_url))? == config.delivery_account,
-            "wrong destination"
-        );
         // The receiver rejects a batch whose account or mapping does not
         // match, but only once one exists. An idle generation pointed at
         // another destination must not look healthy, so the saved

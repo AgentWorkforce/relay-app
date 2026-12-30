@@ -1,8 +1,8 @@
 //! The RelayHistory origin Cloud names for a workspace now, read without
 //! issuing a session.
 use super::{
-    cloud_request, cloud_site, rotate_key, same_stage, whoami, workspace_history_origin, Renewal,
-    RenewalFailure, StoredAuth,
+    cloud_request, cloud_site, rotate_key, same_stage, whoami, workspace_history_origin,
+    RenewalFailure,
 };
 
 /// Whether Cloud names another trusted RelayHistory for `workspace` than
@@ -35,18 +35,17 @@ fn named_history_origin(api_url: &str, bearer: &str, workspace: &str) -> Option<
     workspace_history_origin(named, &site).ok()
 }
 
-/// A session Cloud issued for this organization and workspace at another
-/// History. It is a move only for the person the install was set up by; the
-/// caller saves it with the move.
-pub(super) fn moved_for(
-    session: StoredAuth,
+/// Whether `bearer` is the person the install was set up by. A session Cloud
+/// issues names its organization and workspace but not whose it is, so this is
+/// asked before one is saved or moved to.
+pub(super) fn still_signed_in_as(
     api_url: &str,
     bearer: &str,
     user_id: &str,
-) -> Renewal {
+) -> Result<(), RenewalFailure> {
     match whoami(api_url, bearer) {
-        Ok(who) if who.user_id == user_id => Renewal::Moved(session),
-        Ok(_) => Renewal::Failed(RenewalFailure::WrongDestination),
-        Err(_) => Renewal::Failed(RenewalFailure::CloudUnreachable),
+        Ok(who) if who.user_id == user_id => Ok(()),
+        Ok(_) => Err(RenewalFailure::WrongDestination),
+        Err(_) => Err(RenewalFailure::CloudUnreachable),
     }
 }

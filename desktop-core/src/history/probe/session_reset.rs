@@ -287,7 +287,7 @@ fn recover_with(directory: &Path, cloud: impl FnOnce(&ResetPlan) -> Result<()>) 
         &directory.join("selected.json"),
         &Vec::<SessionIdentity>::new(),
     )?;
-    save_json(&directory.join("config.json"), &plan.config)?;
+    save_json(&bridge::saved_config_path(directory), &plan.config)?;
     fs::remove_file(pending)?;
     Ok(())
 }

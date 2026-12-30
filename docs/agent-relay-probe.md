@@ -442,9 +442,11 @@ then asks the workspace bridge for a new session with Agent Relay's own sign-in
 — `CLOUD_API_ACCESS_TOKEN`, else the desktop app's kept `cloudSession` for
 the same Cloud, each with more than a minute left. It asks Cloud at most once every five minutes; finding no sign-in asks
 nothing, so it is checked on every pass. It never starts a device login in
-the background, and it adopts the new session only when it names the same
-organization and workspace; at the same history stage the job resumes with its
-queue intact. Only a refresh answered 400, 401 or 403 is a dead session. A
+the background, and it saves the new session only when it names the same
+organization and workspace and Cloud says that sign-in still belongs to the
+person who set the install up; at the same history stage the job resumes with
+its queue intact. A stored session that is missing or unreadable is replaced the
+same way. Only a refresh answered 400, 401 or 403 is a dead session. A
 missing refresh route (404, 405, 410 or 501), 5xx, a rate limit or no answer is
 retried as `transient`.
 
@@ -454,20 +456,22 @@ an origin setup would accept. An upload that keeps failing as `transient` with
 no progress for five minutes and three attempts, or a job blocked on
 `unsupported_evidence` (an upload route answered 405, 410 or 501), also asks
 Cloud which origin the workspace uses (`GET …/relayhistory/origin`, at most
-every five minutes); the same origin or no answer changes nothing, so an outage
-never moves an install. The collector saves the new session, records the move
-in `sharing-change.json` and stops; the move is applied with no collector
-running and resumes if interrupted. It starts a new delivery job that keeps the
-sharing
-mode, the selected sessions, the exclusions and a pause, and uploads that
+every five minutes, and not while a session refresh is under way); the same
+origin or no answer changes nothing, so an outage never moves an install. The
+collector saves the new session, records the move in `sharing-change.json` and
+stops; the move is applied with no collector running and resumes if interrupted. It starts a new delivery job that keeps the
+sharing mode, the selected sessions, the exclusions and a pause, and uploads that
 history from the start, since the new origin holds none of it. The old job and
 its queue are cancelled and the old session is removed. The stopped collector
 then starts its successor, unless a supervisor did so first or it was asked to
 stop. Setup kept in the terminal with `--foreground` owns the install for as
 long as it runs, so it never moves by itself: stop it and run setup again.
-Signing out finishes a recorded move first; a plan left beside a signed-out
-install waits for the next sign-in. Signing in again moves an install the same
-way.
+Signing out finishes a recorded move first. If it cannot, it revokes and removes
+the new origin's session as well as the old one's, and the plan waits for the
+next sign-in: a replay writes the configuration where the install keeps it
+(`signed-out.json`), so only a completed sign-in restores `config.json`. A start
+refuses a signed-out install, and first removes any session an interrupted
+sign-out left. Signing in again moves an install the same way.
 
 When a renewal fails, the job stays blocked and `status --json` keeps reporting
 `authentication_required` with `last_acknowledged_ms`, plus

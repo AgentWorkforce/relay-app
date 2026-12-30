@@ -15,6 +15,13 @@ struct Server {
 
 impl Server {
     fn start(answer: impl Fn(&str) -> (&'static str, serde_json::Value) + Send + 'static) -> Self {
+        Self::reading(move |line, _| answer(line))
+    }
+
+    /// [`Server::start`] whose `answer` also reads the request's body.
+    fn reading(
+        answer: impl Fn(&str, &str) -> (&'static str, serde_json::Value) + Send + 'static,
+    ) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -22,10 +29,10 @@ impl Server {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let (line, headers, _) = read_http_request(&mut stream);
+                let (line, headers, body) = read_http_request(&mut stream);
                 let line = line.rsplit_once(' ').unwrap().0.to_owned();
                 let bearer = headers.get("authorization").cloned().unwrap_or_default();
-                let (status, body) = answer(&line);
+                let (status, body) = answer(&line, &body);
                 log.lock().unwrap().push((line, bearer));
                 write_http_response(&mut stream, status, &body.to_string());
             }
@@ -182,6 +189,24 @@ fn answering(status: &'static str) -> Server {
     Server::start(move |_| (status, json!({"error": "gone"})))
 }
 
+/// A History that durably takes every batch.
+fn receiving() -> Server {
+    Server::reading(|line, body| {
+        if line != "POST /v1/delivery/batches" {
+            return ("404 Not Found", json!({"error": "not_found"}));
+        }
+        let request: serde_json::Value = serde_json::from_str(body).unwrap();
+        let records = request["batch"]["records"].as_array().unwrap();
+        let ids: Vec<_> = records.iter().map(|r| r["revision_id"].clone()).collect();
+        let receipt = json!({
+            "protocolVersion": 1, "batchId": request["batch"]["batch_id"],
+            "acceptedRevisionIds": ids, "unsupportedRevisionIds": [],
+            "acceptanceLevel": "durable",
+        });
+        ("200 OK", receipt)
+    })
+}
+
 fn child(name: &str) -> Option<std::path::PathBuf> {
     isolated_home(&format!(
         "history::probe::collector::renewal::tests::{name}"
@@ -239,7 +264,7 @@ fn direct_uploads_off_and_no_batch_route_moves_the_install_once_it_lasts() {
     else {
         return;
     };
-    let (old, new) = (gone(), gone());
+    let (old, new) = (gone(), receiving());
     let site = Cloud::naming(&new.url).start();
     let install = Installed::at(&home, &site.url, &old.url);
     install.pass();
@@ -256,9 +281,13 @@ fn direct_uploads_off_and_no_batch_route_moves_the_install_once_it_lasts() {
     install.pass();
     assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 1));
     assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
-    // The next collector posts to the new History, with its session.
+    // The next collector posts to the new History, with its session, and the
+    // new History acknowledges what the old one never took.
     let config = read_config(&install.directory).unwrap();
-    let _ = deliver_captured(&install.directory, &config, false);
+    deliver_captured(&install.directory, &config, false).unwrap();
+    let status = delivery::status(&install.conn(), &config.job_id).unwrap();
+    assert!(status.acknowledged_records > 0);
+    assert_eq!((status.pending_records, status.failure), (0, None));
     let asked = new.asked.lock().unwrap();
     assert!(
         asked
@@ -359,6 +388,123 @@ fn a_refusal_by_the_current_history_moves_nothing() {
     assert_eq!(install.moved_to(), None);
 }
 
+/// While a refresh holds the old History's rotation lock Cloud is not asked at
+/// all, however many passes find it held; the first pass after it asks once.
+#[test]
+fn a_held_rotation_lock_asks_cloud_nothing() {
+    let Some(home) = child("a_held_rotation_lock_asks_cloud_nothing") else {
+        return;
+    };
+    let (old, new) = (gone(), gone());
+    let site = Cloud::naming(&new.url).start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    install.pass();
+    let held = cloud::acquire_refresh_lock(&old.url).unwrap();
+    for _ in 0..3 {
+        install.age();
+        install.pass();
+    }
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (0, 0));
+    drop(held);
+    install.age();
+    install.pass();
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 1));
+    assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
+}
+
+fn stored_session_file(install: &Installed) -> std::path::PathBuf {
+    fs::read_dir(install.directory.join("stages"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(".auth.json"))
+        .unwrap()
+}
+
+/// Without a stored session nothing is ever sent, so no failure could ask
+/// Cloud where the workspace's History is. It is asked anyway.
+#[test]
+fn an_install_whose_session_is_missing_still_moves() {
+    let Some(home) = child("an_install_whose_session_is_missing_still_moves") else {
+        return;
+    };
+    let (old, new) = (gone(), gone());
+    let site = Cloud::naming(&new.url).start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    fs::remove_file(stored_session_file(&install)).unwrap();
+    install.pass();
+    assert_eq!(old.asked(""), 0);
+    assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
+}
+
+/// An unreadable one is replaced in place when the History is still the same,
+/// and the same pass uploads with it.
+#[test]
+fn an_unreadable_session_is_replaced_at_the_same_history() {
+    let Some(home) = child("an_unreadable_session_is_replaced_at_the_same_history") else {
+        return;
+    };
+    let here = receiving();
+    let site = Cloud::naming(&here.url).start();
+    let install = Installed::at(&home, &site.url, &here.url);
+    fs::write(stored_session_file(&install), "{ half written").unwrap();
+    deliver_captured(&install.directory, &install.config, false).unwrap();
+    assert_eq!(install.moved_to(), None);
+    let kept = cloud::load_auth(Some(&here.url)).unwrap().unwrap();
+    assert_eq!(kept.access_token, "rth_at_new");
+    assert_eq!(install.verdict(), ("active".into(), None));
+}
+
+/// Another member of the same workspace signed in to Agent Relay. The session
+/// Cloud issues them names the install's organization, workspace and History,
+/// and must not replace the install's own; nor may one whose person Cloud
+/// cannot name.
+#[test]
+fn another_members_session_is_never_saved() {
+    let Some(home) = child("another_members_session_is_never_saved") else {
+        return;
+    };
+    let here = "http://127.0.0.1:8";
+    let install = Installed::at(&home, "http://127.0.0.1:7", here);
+    let renew = |site: &Server| {
+        let api_url = format!("{}/cloud", site.url);
+        cloud::renew_workspace_session(
+            &api_url,
+            "cld",
+            "workspace",
+            here,
+            "org",
+            &install.config.account_id,
+            false,
+        )
+        .unwrap()
+    };
+    let kept = || cloud::load_auth(Some(here)).unwrap().unwrap().access_token;
+    let mut other = Cloud::naming(here);
+    other.user = "another";
+    let outcome = renew(&other.start());
+    assert_eq!(kept(), "rth_at_old");
+    assert!(
+        matches!(outcome, Renewal::Failed(RenewalFailure::WrongDestination)),
+        "{outcome:?}"
+    );
+    let unnamed = Server::start(move |line| {
+        if line.ends_with("/relayhistory/session") {
+            ("200 OK", session("org", "workspace", here))
+        } else {
+            ("503 Service Unavailable", json!({}))
+        }
+    });
+    let outcome = renew(&unnamed);
+    assert_eq!(kept(), "rth_at_old");
+    assert!(
+        matches!(outcome, Renewal::Failed(RenewalFailure::CloudUnreachable)),
+        "{outcome:?}"
+    );
+    let outcome = renew(&Cloud::naming(here).start());
+    assert!(matches!(outcome, Renewal::Renewed(_)), "{outcome:?}");
+    assert_eq!(kept(), "rth_at_new");
+}
+
 /// A History that is down, and one whose refresh is failing, stay where they
 /// are however long it lasts: Cloud still names the same origin, is asked
 /// once per interval, and issues nothing.
@@ -429,6 +575,7 @@ fn only_the_same_organization_workspace_and_person_move() {
             "http://127.0.0.1:8",
             "org",
             "account",
+            false,
         )
         .unwrap()
     };
@@ -519,4 +666,12 @@ fn a_move_never_races_another_change_to_the_install() {
     assert!(record(&install.config));
     // One move is recorded once.
     assert!(!record(&install.config));
+    // None is recorded, and no session saved, once the install signed out.
+    fs::remove_file(install.directory.join("sharing-change.json")).unwrap();
+    fs::remove_dir_all(install.directory.join("stages")).unwrap();
+    let config = install.directory.join("config.json");
+    fs::rename(config, install.directory.join("signed-out.json")).unwrap();
+    assert!(record_move(&conn, &install.directory, &install.config, &session).is_err());
+    assert!(!bridge::change_pending(&install.directory));
+    assert!(!install.directory.join("stages").exists());
 }

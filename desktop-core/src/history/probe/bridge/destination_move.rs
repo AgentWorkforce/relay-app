@@ -11,6 +11,18 @@ pub(in crate::history::probe) fn change_pending(directory: &Path) -> bool {
     directory.join("sharing-change.json").exists()
 }
 
+/// The file that holds the install's configuration. A replayed change writes
+/// here, so whatever it changes, a signed-out install stays signed out.
+pub(in crate::history::probe) fn saved_config_path(directory: &Path) -> std::path::PathBuf {
+    let [connected, signed_out] =
+        ["config.json", "signed-out.json"].map(|name| directory.join(name));
+    if !connected.exists() && signed_out.exists() {
+        signed_out
+    } else {
+        connected
+    }
+}
+
 /// Records the move of the install `config` describes to `history_url`. The
 /// caller owns collector.lock and desktop.lock, and has saved the session for
 /// `history_url`.
@@ -49,8 +61,9 @@ pub(in crate::history::probe) fn plan_move(
     save_json(&directory.join("sharing-change.json"), &plan)
 }
 
-/// Moves the install at once, for a sign-in, which owns both locks. Returns
-/// the configuration it now has.
+/// Moves the install at once, for a sign-in, which owns both locks and has
+/// authenticated: a signed-out install is connected again by the last step.
+/// Returns the configuration it now has.
 pub(in crate::history::probe) fn move_now(
     conn: &Connection,
     directory: &Path,
@@ -59,13 +72,20 @@ pub(in crate::history::probe) fn move_now(
 ) -> Result<Config> {
     plan_move(conn, directory, config, history_url)?;
     recover(directory)?;
+    let (saved, connected) = (saved_config_path(directory), directory.join("config.json"));
+    if saved != connected {
+        fs::rename(saved, connected)?;
+    }
     read_config(directory)
 }
 
-/// Recovery for a start. Only a connected install has a `config.json`; a
-/// signed-out one keeps its plan for the next sign-in, since replaying it here
-/// would write `config.json` again and undo the sign-out.
+/// Recovery for a start, which a signed-out install refuses: its plan waits
+/// for the next sign-in. The credentials of a sign-out that stopped after its
+/// fence are removed first.
 pub(super) fn recover_connected(directory: &Path) -> Result<()> {
+    if saved_config_path(directory) != directory.join("config.json") {
+        retain_signed_out_install(directory)?;
+    }
     read_config(directory)?;
     recover(directory)?;
     read_config(directory).map(|_| ())
@@ -73,23 +93,41 @@ pub(super) fn recover_connected(directory: &Path) -> Result<()> {
 
 /// Finishes a move the collector recorded and could not apply because this
 /// sign-out held the install, so signing out leaves no plan behind. A failure
-/// never keeps a person signed in: `recover_connected` refuses what is left.
-pub(super) fn finish_before_sign_out(directory: &Path) {
-    let moving = fs::read(directory.join("sharing-change.json"))
-        .ok()
-        .and_then(|plan| serde_json::from_slice::<Value>(&plan).ok())
-        .is_some_and(|plan| plan["moved_from"].is_string());
-    if moving && recover(directory).is_err() {
-        eprintln!(
-            "The move to the workspace's current history server will finish at the next sign-in."
-        );
+/// never keeps a person signed in: a plan that is left connects nothing
+/// (`save_config`), and the History it names is returned, whose session the
+/// sign-out revokes too. A pending session reset is not replayed here.
+pub(super) fn finish_before_sign_out(directory: &Path) -> Option<String> {
+    let plan = fs::read(directory.join("sharing-change.json")).ok()?;
+    let plan: Value = serde_json::from_slice(&plan).ok()?;
+    plan["moved_from"].as_str()?;
+    if recover_change(directory).is_ok() {
+        return None;
+    }
+    eprintln!(
+        "The move to the workspace's current history server will finish at the next sign-in."
+    );
+    plan["config"]["history_url"].as_str().map(str::to_owned)
+}
+
+/// Revokes the session stored for `history_url`, if there is one: best effort,
+/// since a History that does not answer never keeps a person signed in.
+pub(super) fn revoke_session(history_url: &str) {
+    if let Ok(Some(auth)) = crate::history::cloud::load_auth(Some(history_url)) {
+        let token = auth.refresh_token.as_deref().unwrap_or(&auth.access_token);
+        let _ = crate::history::cloud::history_agent()
+            .timeout(Duration::from_secs(5))
+            .redirects(0)
+            .build()
+            .post(&format!("{history_url}/v1/auth/token/revoke"))
+            .send_json(json!({"token":token}));
     }
 }
 
-/// Saves the configuration `plan` leaves. Once it names another History, the
-/// old one's session and what its last renewal reported are not used again.
+/// Saves the configuration `plan` leaves, where the install keeps it: a
+/// signed-out one stays signed out. Once it names another History, the old
+/// one's session and what its last renewal reported are not used again.
 pub(super) fn save_config(directory: &Path, plan: &ChangePlan) -> Result<()> {
-    save_json(&directory.join("config.json"), &plan.config)?;
+    save_json(&saved_config_path(directory), &plan.config)?;
     if let Some(moved_from) = &plan.moved_from {
         std::env::set_var("RELAYHISTORY_HOME", directory);
         crate::history::cloud::remove_auth(moved_from)?;

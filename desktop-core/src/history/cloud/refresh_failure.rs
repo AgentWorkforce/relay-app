@@ -1,7 +1,7 @@
 //! What a failed session refresh means for the request that needed it.
 use super::{
     acquire_refresh_lock_with_budget, load_auth, normalized_stage, refresh_auth_with_agent,
-    save_auth, AuthRefreshLock, RequestBudget, StoredAuth,
+    refresh_lock_path, save_auth, AuthRefreshLock, RequestBudget, StoredAuth,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -72,6 +72,26 @@ pub(super) fn locked_reload(
         let _ = save_auth(&current);
     }
     Ok((lock, current))
+}
+
+/// The refresh lock for a stage without waiting for it: `None` while another
+/// process, or another refresh in this one, holds it.
+pub(super) fn try_refresh_lock(base_url: &str) -> anyhow::Result<Option<AuthRefreshLock>> {
+    let path = refresh_lock_path(base_url)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    match fs2::FileExt::try_lock_exclusive(&file) {
+        Ok(()) => Ok(Some(AuthRefreshLock { _file: file })),
+        Err(error) if agent_relay_node::platform::fs::lock_held(&error) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// A rotated pair this process could not store, and the refresh token it

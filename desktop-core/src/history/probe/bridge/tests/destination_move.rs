@@ -205,20 +205,120 @@ fn signing_out_during_a_move_stays_signed_out() {
     );
 }
 
-/// A plan a sign-out could not finish waits for the next sign-in: no start
-/// replays it, whatever change it is.
+/// The session a recorded move saved for the History it moves to.
+fn save_session(dir: &Path, history_url: &str) {
+    std::env::set_var("RELAYHISTORY_HOME", dir);
+    let auth = crate::history::cloud::StoredAuth {
+        base_url: history_url.into(),
+        access_token: "rth_at_moved".into(),
+        refresh_token: Some("rth_rt_moved".into()),
+        ..Default::default()
+    };
+    crate::history::cloud::save_auth(&auth).unwrap();
+}
+
+/// Nothing on this computer can bring uploads back: no start or replacement
+/// connects the install, and no upload session is left.
+fn assert_signed_out(dir: &Path) {
+    assert!(start_stopped(dir).is_err());
+    assert!(complete_replacement(dir, "first").is_err());
+    assert!(!dir.join("config.json").exists());
+    assert!(!dir.join("stages").exists());
+}
+
+/// A plan a sign-out could not finish waits for the next sign-in. No start
+/// replays it, and replaying it, as a sign-in does before it authenticated
+/// with the History, connects nothing.
 #[test]
-fn a_plan_left_beside_a_signed_out_install_is_not_replayed_by_a_start() {
+fn a_plan_left_beside_a_signed_out_install_never_connects_it() {
     let _home = super::super::super::cloud::tests::ENV_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let (dir, config) = fixture(SharingMode::All);
     let conn = db(dir.path()).unwrap();
+    save_session(dir.path(), MOVED);
     plan_move(&conn, dir.path(), config, MOVED).unwrap();
     retain_signed_out_install(dir.path()).unwrap();
-    assert!(start_stopped(dir.path()).is_err());
-    assert!(!dir.path().join("config.json").exists());
+    assert_signed_out(dir.path());
     assert!(change_pending(dir.path()));
+
     recover(dir.path()).unwrap();
-    assert_eq!(read_config(dir.path()).unwrap().history_url, MOVED);
+    assert!(!change_pending(dir.path()));
+    assert_signed_out(dir.path());
+    let kept = crate::history::probe::saved_config(dir.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.history_url, MOVED);
+    // Only a completed sign-in connects it, also when Cloud moved it again.
+    let again = "https://history.again.example";
+    let after = move_now(&conn, dir.path(), kept, again).unwrap();
+    assert_eq!(after.history_url, again);
+    assert!(!dir.path().join("signed-out.json").exists());
+}
+
+/// A sign-out that cannot finish the recorded move still signs out: the new
+/// History's session is revoked and removed, and signing out again finishes
+/// the move without connecting the install.
+#[test]
+fn a_sign_out_that_cannot_finish_a_move_revokes_its_session() {
+    let _home = super::super::super::cloud::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let history = format!("http://{}", listener.local_addr().unwrap());
+    let (dir, config) = fixture(SharingMode::All);
+    let conn = db(dir.path()).unwrap();
+    save_session(dir.path(), &history);
+    plan_move(&conn, dir.path(), config, MOVED).unwrap();
+    // A loopback History is not one a saved plan may name, so it is written in.
+    let path = dir.path().join("sharing-change.json");
+    let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plan["config"]["history_url"] = json!(history);
+    save_json(&path, &plan).unwrap();
+    // The move cannot finish while this name is taken by a directory.
+    fs::create_dir_all(dir.path().join("selected.json/taken")).unwrap();
+    let revoked = std::thread::spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_secs(20) {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let (line, _, body) = crate::history::cloud::tests::read_http_request(&mut stream);
+                crate::history::cloud::tests::write_http_response(&mut stream, "200 OK", "{}");
+                return Some((line, body));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    });
+    disconnect(dir.path()).unwrap();
+    let (line, body) = revoked.join().unwrap().expect("the session is revoked");
+    assert!(line.starts_with("POST /v1/auth/token/revoke "), "{line}");
+    assert!(body.contains("rth_rt_moved"));
+    assert!(change_pending(dir.path()));
+    assert_signed_out(dir.path());
+
+    fs::remove_dir_all(dir.path().join("selected.json")).unwrap();
+    assert_eq!(destination_move::finish_before_sign_out(dir.path()), None);
+    assert!(!change_pending(dir.path()));
+    assert_signed_out(dir.path());
+}
+
+/// A sign-out that stopped between its fence and removing the credentials is
+/// completed by whatever starts the install next, which it refuses.
+#[test]
+fn an_interrupted_credential_cleanup_is_finished_by_a_refused_start() {
+    let _home = super::super::super::cloud::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (dir, config) = fixture(SharingMode::All);
+    let conn = db(dir.path()).unwrap();
+    save_session(dir.path(), MOVED);
+    plan_move(&conn, dir.path(), config, MOVED).unwrap();
+    fs::rename(
+        dir.path().join("config.json"),
+        dir.path().join("signed-out.json"),
+    )
+    .unwrap();
+    assert!(dir.path().join("stages").exists());
+    assert_signed_out(dir.path());
 }
