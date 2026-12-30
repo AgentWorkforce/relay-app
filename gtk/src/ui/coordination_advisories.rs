@@ -47,11 +47,14 @@ impl App {
     /// Tells the core what the OS lets this app show, so it requests an
     /// urgent system notification only while an app can show it. Sent on
     /// connect and on the poll timer, well inside the core's 150 s window.
+    /// The answer is for the account view that sent the report, as on the
+    /// Mac: one that arrives after a sign-out or a reconnect is dropped, so
+    /// it never replaces the next account's status line.
     pub(super) fn report_notification_display(&self) {
         if self.with_state(|s| s.coordination_advisories.is_none()) {
             return;
         }
-        self.call::<method::CoordinationNotificationsDisplay>(
+        self.view_call::<method::CoordinationNotificationsDisplay>(
             CoordinationNotificationsDisplayParams {
                 permission: notification_permission(),
             },
