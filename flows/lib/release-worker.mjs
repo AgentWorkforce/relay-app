@@ -74,28 +74,82 @@ export function trailerValues(message, key) {
   const lines = paragraphs.at(-1).split('\n');
   const trailer = /^([A-Za-z0-9-]+)[ \t]*:[ \t]*(.*)$/;
   const entries = [];
-  let others = 0, generated = false;
+  let others = 0, generated = false, picked = 0;
   for (const line of lines) {
     if (/^[ \t]/.test(line) && entries.length) { entries.at(-1).value += ' ' + line.trim(); continue; }
-    if (line.startsWith('(cherry picked from commit ')) { generated = true; continue; }
+    if (line.startsWith('#')) continue;
+    if (line.startsWith('(cherry picked from commit ')) { generated = true; picked++; continue; }
     const match = trailer.exec(line);
     if (match) { entries.push({ key: match[1], value: match[2] }); if (/^signed-off-by$/i.test(match[1])) generated = true; }
     else others++;
   }
-  if (!entries.length || (others && !(generated && entries.length * 3 >= others))) return [];
+  if (!entries.length || (others && !(generated && (entries.length + picked) * 3 >= others))) return [];
   return entries.filter(entry => entry.key.toLowerCase() === key.toLowerCase()).map(entry => entry.value.trim()).filter(Boolean);
 }
+// The line `git revert` writes, alone on its line: a commit that only quotes
+// the words in prose reverts nothing.
+const REVERTS = /^This reverts commit ([0-9a-f]{40})\.?$/gm;
 /** commits newest first, [{ sha, message }]; returns [{ sha, subject, key }] that refuse stable. */
 export function betaGuardViolations(commits, doc) {
   const keys = betaFeatureKeys(doc);
   const cancelled = new Set(); const graduated = new Set(); const bad = [];
   for (const { sha: commitSha, message } of commits) {
-    if ([...cancelled].some(revert => commitSha.startsWith(revert))) continue;
-    for (const match of message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)) cancelled.add(match[1]);
+    if (cancelled.has(commitSha)) continue;
+    for (const match of message.matchAll(REVERTS)) cancelled.add(match[1]);
     for (const key of trailerValues(message, 'Beta-graduated')) graduated.add(key);
     for (const key of trailerValues(message, 'Beta-only')) {
       if (!graduated.has(key) && !keys.has(key)) bad.push({ sha: commitSha, subject: message.split('\n')[0], key });
     }
+  }
+  return bad;
+}
+/** Commits committed before this are not held to the declare rule. release.sh's `since` is the same moment. */
+export const DECLARE_SINCE = '2027-01-15T00:00:00Z';
+const bullets = text => text.split('\n').filter(line => /^[-*] \S/.test(line));
+/** The bullets `after` has that `before` did not, counted by occurrence: a moved bullet is not new. */
+export function newChangelogNotes(before, after) {
+  const had = new Map();
+  for (const line of bullets(before)) had.set(line, (had.get(line) ?? 0) + 1);
+  return bullets(after).filter(line => { const left = had.get(line) ?? 0; if (left) had.set(line, left - 1); return !left; });
+}
+/**
+ * commits newest first, [{ sha, message, date, parent }] (date the committer
+ * date, parent the first parent's sha or undefined). source reads the
+ * repository: touchesChangelog(sha) and changelogAt(sha), '' when the file
+ * is absent. Returns [{ sha, message, ruled, addsNote }] for
+ * undeclaredNoteCommits: ruled from DECLARE_SINCE on, addsNote when the
+ * commit's changelog has a bullet its parent's did not. A bullet deleted or
+ * reworded later still counts: what the commit shipped may still be there.
+ */
+export function ruledNoteCommits(commits, source) {
+  return commits.map(({ sha: commitSha, message, date, parent }) => {
+    const ruled = Date.parse(date) >= Date.parse(DECLARE_SINCE);
+    const addsNote = ruled && source.touchesChangelog(commitSha)
+      && newChangelogNotes(parent ? source.changelogAt(parent) : '', source.changelogAt(commitSha)).length > 0;
+    return { sha: commitSha, message, ruled, addsNote };
+  });
+}
+/**
+ * commits newest first, [{ sha, message, ruled, addsNote }]. Returns
+ * [{ sha, subject }] that refuse stable: release.sh's undeclared list. A
+ * reverted commit's trailers and reverts do not count; its note still needs
+ * a declaration.
+ */
+export function undeclaredNoteCommits(commits) {
+  const cancelled = new Set(); const declared = new Set(); const bad = [];
+  for (const { sha: commitSha, message, ruled, addsNote } of commits) {
+    let said = [...declared].some(prefix => commitSha.startsWith(prefix));
+    if (!cancelled.has(commitSha)) {
+      for (const match of message.matchAll(REVERTS)) cancelled.add(match[1]);
+      if ([...trailerValues(message, 'Beta-only'), ...trailerValues(message, 'Beta-graduated')].some(key => /^[a-z0-9-]+$/.test(key))) said = true;
+      for (const value of trailerValues(message, 'Stable')) {
+        if (/^yes$/i.test(value)) said = true;
+        // A prefix naming more than one commit in the range declares none, as
+        // release.sh's rev-parse refuses an ambiguous one.
+        else if (/^[0-9a-f]{7,40}$/.test(value) && commits.filter(entry => entry.sha.startsWith(value)).length === 1) declared.add(value);
+      }
+    }
+    if (ruled && addsNote && !said) bad.push({ sha: commitSha, subject: message.split('\n')[0] });
   }
   return bad;
 }
@@ -130,6 +184,28 @@ function betaGuard(sourceSha) {
   catch (error) { if (!String(error.stderr).includes('404')) throw error; }
   const bad = betaGuardViolations(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message })), doc);
   if (bad.length) throw Error(`refusing stable: these beta-only commits since ${base ?? 'the last 1000 commits'} have no row in docs/beta-features.md at ${sourceSha} (ungated, or graduated without a Beta-graduated trailer): ${bad.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject} (Beta-only: ${entry.key})`).join('; ')}`);
+  const changelogs = new Map();
+  const checked = ruledNoteCommits(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message, date: entry.commit.committer.date, parent: entry.parents[0]?.sha })), {
+    // GitHub pages a commit's files: every page is read, so a large commit is not guessed at.
+    touchesChangelog: commitSha => {
+      for (let page = 1; ; page++) {
+        const files = api(`commits/${commitSha}?per_page=100&page=${page}`).files ?? [];
+        if (files.some(file => file.filename === 'CHANGELOG.md')) return true;
+        if (files.length < 100) return false;
+      }
+    },
+    // The file itself, not a patch: GitHub leaves large patches out.
+    changelogAt: commitSha => {
+      if (!changelogs.has(commitSha)) {
+        // Untrimmed: a bullet's trailing spaces are part of the line release.sh compares.
+        try { changelogs.set(commitSha, execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${REPO}/contents/CHANGELOG.md?ref=${commitSha}`], { encoding: 'utf8', env: env(), maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] })); }
+        catch (error) { if (!String(error.stderr).includes('404')) throw error; changelogs.set(commitSha, ''); }
+      }
+      return changelogs.get(commitSha);
+    },
+  });
+  const undeclared = undeclaredNoteCommits(checked);
+  if (undeclared.length) throw Error(`refusing stable: these commits since ${base ?? 'the last 1000 commits'} add a changelog note without saying which channel it is for (end the commit message with \`Stable: yes\` or \`Beta-only: <key>\`; for a commit already on main, land a commit whose message ends with \`Stable: <its sha>\` once it is ready for stable): ${undeclared.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject}`).join('; ')}`);
 }
 const env = () => {
   if (!process.env.DESKTOP_RELEASE_GH_TOKEN) throw Error('Cloud release credential DESKTOP_RELEASE_GH_TOKEN is not configured');

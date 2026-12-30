@@ -80,10 +80,22 @@ write_state() {
 # commit that counts does not count, and a later `Beta-graduated: <key>`
 # clears the key. Beta is never checked. flows/lib/release-worker.mjs
 # (betaGuardViolations) is the Cloud flow's copy of this rule.
+#
+# It also refuses a stable whose range has a commit that adds a CHANGELOG.md
+# bullet without saying which channel the change is for
+# (docs/beta-features.md#declaring-every-change): `Stable: yes`,
+# `Beta-only: <key>` or `Beta-graduated: <key>` on the commit, or a later
+# `Stable: <sha>` naming it. Commits committed before DECLARE_SINCE
+# (2027-01-15 UTC, the same constant in release-worker.mjs) are not held to
+# it. A commit's new bullets are the bullets of its CHANGELOG.md that its
+# parent's did not have, counted by occurrence, so a moved bullet is not new.
+# Deleting or rewording the bullet later, or reverting the commit, does not
+# clear it: what it shipped may still be there, so only a declaration does.
+# undeclaredNoteCommits is the Cloud flow's copy.
 beta_guard() {
-  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad=""
+  local channel=$1 src=$2 base doc keys revs c msg trailers t x bad="" undeclared="" since=1799971200 fresh said off
   local -a range
-  local -A cancelled=() graduated=()
+  local -A cancelled=() graduated=() declared=()
   [ "$channel" = stable ] || return 0
   base=$(git for-each-ref --merged "$src" --format='%(refname:short)' 'refs/tags/released-v*' | grep -E '^released-v[0-9]{4}\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
   if [ -n "$base" ]; then
@@ -96,12 +108,17 @@ beta_guard() {
   doc=$(git show "$src:docs/beta-features.md" 2>/dev/null || true)
   keys=$(awk '/^\| *Key *\| *Feature *\|/ { t = 1; next } t && !/^\|/ { exit } t' <<<"$doc" | sed -n 's/^| *`\([a-z0-9-]*\)` *|.*/\1/p')
   for c in $revs; do
-    [ -z "${cancelled[$c]:-}" ] || continue
+    # A reverted commit's trailers and reverts do not count. Its changelog
+    # note still needs a declaration.
+    off=${cancelled[$c]:-}
     msg=$(git log -1 --format=%B "$c") || { echo "beta check: cannot read commit $c; refusing" >&2; return 1; }
-    while read -r x; do
-      x=$(git rev-parse -q --verify "$x^{commit}" 2>/dev/null) && cancelled[$x]=1
-    done < <(grep -oE 'This reverts commit [0-9a-f]{7,40}' <<<"$msg" | cut -c21- || true)
-    trailers=$(git interpret-trailers --parse <<<"$msg")
+    trailers=""
+    [ -n "$off" ] || trailers=$(git interpret-trailers --parse --no-divider <<<"$msg")
+    if [ -z "$off" ]; then
+      while read -r x; do
+        x=$(git rev-parse -q --verify "$x^{commit}" 2>/dev/null) && cancelled[$x]=1
+      done < <(grep -xE 'This reverts commit [0-9a-f]{40}\.?' <<<"$msg" | cut -c21-60 || true)
+    fi
     while IFS= read -r t; do
       [ -z "$t" ] || graduated[$t]=1
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Gg][Rr][Aa][Dd][Uu][Aa][Tt][Ee][Dd]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
@@ -109,12 +126,34 @@ beta_guard() {
       if [ -z "$t" ] || [ -n "${graduated[$t]:-}" ]; then continue; fi
       grep -qxF -- "$t" <<<"$keys" || bad+="  ${c:0:12} $(git log -1 --format=%s "$c") (Beta-only: $t)"$'\n'
     done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-[Oo][Nn][Ll][Yy]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
+    said=${declared[$c]:-}
+    while IFS= read -r t; do
+      ! [[ $t =~ ^[abcdefghijklmnopqrstuvwxyz0123456789-]+$ ]] || said=1
+    done < <(sed -n -E 's/^[Bb][Ee][Tt][Aa]-([Oo][Nn][Ll][Yy]|[Gg][Rr][Aa][Dd][Uu][Aa][Tt][Ee][Dd]): *(.*[^ ]) *$/\2/p' <<<"$trailers")
+    while IFS= read -r t; do
+      if [ "${t,,}" = yes ]; then
+        said=1
+      elif [[ $t =~ ^[0-9a-f]{7,40}$ ]]; then
+        x=$(git rev-parse -q --verify "$t^{commit}" 2>/dev/null) && declared[$x]=1
+      fi
+    done < <(sed -n -E 's/^[Ss][Tt][Aa][Bb][Ll][Ee]: *(.*[^ ]) *$/\1/p' <<<"$trailers")
+    [ -z "$said" ] || continue
+    [ "$(git log -1 --format=%ct "$c")" -ge "$since" ] || continue
+    git diff --quiet "$c^" "$c" -- CHANGELOG.md 2>/dev/null && continue
+    fresh=$(LC_ALL=C comm -13 \
+      <(git show "$c^:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true) \
+      <(git show "$c:CHANGELOG.md" 2>/dev/null | grep -E '^[-*] [^[:space:]]' | LC_ALL=C sort || true))
+    [ -z "$fresh" ] || undeclared+="  ${c:0:12} $(git log -1 --format=%s "$c")"$'\n'
   done
   if [ -n "$bad" ]; then
     printf 'refusing stable: these beta-only commits since %s have no row in docs/beta-features.md at %s (ungated, or graduated without a Beta-graduated trailer):\n%s' "${base:-the last 1000 commits}" "$src" "$bad" >&2
     return 1
   fi
-  echo "beta check: no ungated beta-only commit since ${base:-the last 1000 commits}"
+  if [ -n "$undeclared" ]; then
+    printf 'refusing stable: these commits since %s add a changelog note without saying which channel it is for (end the commit message with `Stable: yes` or `Beta-only: <key>`; for a commit already on main, land a commit whose message ends with `Stable: <its sha>` once it is ready for stable):\n%s' "${base:-the last 1000 commits}" "$undeclared" >&2
+    return 1
+  fi
+  echo "beta check: no ungated beta-only commit and no undeclared changelog note since ${base:-the last 1000 commits}"
 }
 cd "$HOME/build/relay-app"
 git fetch -q origin main

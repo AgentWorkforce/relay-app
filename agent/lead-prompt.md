@@ -151,7 +151,12 @@ section 2 like any other change; your own assessment is not its review.
   - Hand out a hotfix base only as: the verified released-v commit, or the
     commit the owner named.
 - After a stable release, land ~/state/promoted/v<version>/CHANGELOG.md on main
-  through the normal review flow.
+  through the normal review flow. End that commit's message with `Stable: yes`
+  after checking its bullets against the released changelog: it can restore a
+  released wording or bring a hotfix's note to main, and a new bullet with no
+  trailer refuses the next stable (docs/beta-features.md#the-release-check).
+  When squashing any landing, check the message still ends with the author's
+  `Stable:`, `Beta-only:` or `Beta-graduated:` trailer.
 - Hotfix (main has moved on with changes that must not ship):
   1. `hotfix.sh <shipped version> <slug>`.
   2. Fix it there and push.
