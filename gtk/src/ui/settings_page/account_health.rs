@@ -78,23 +78,25 @@ impl App {
         self.relay_changed();
         self.render_settings();
         let identity = self.with_state(|state| state.request_identity_revision);
-        self.call::<agent_relay_desktop_core::contract::method::AccountStatus>(NoParams {}, move |app, result| {
-            app.update_state(|state| {
-                state.checking_account_health = false;
-                if state.request_identity_revision != identity {
-                    return;
-                }
-                match result {
-                    Ok(report) => {
-                        if let Some(snapshot) = state.snapshot.as_mut() {
-                            snapshot.account = report.account;
-                        }
+        self.view_call::<agent_relay_desktop_core::contract::method::AccountStatus>(
+            NoParams {},
+            move |app, result| {
+                let current = app.update_state(|state| {
+                    if state.request_identity_revision != identity {
+                        return false;
                     }
-                    Err(error) => state.account_health_error = Some(error.message),
+                    state.checking_account_health = false;
+                    match result {
+                        Ok(report) => state.apply_account_health(report.account),
+                        Err(error) => state.account_health_error = Some(error.message),
+                    }
+                    true
+                });
+                if current {
+                    app.relay_changed();
+                    app.render_settings();
                 }
-            });
-            app.relay_changed();
-            app.render_settings();
-        });
+            },
+        );
     }
 }

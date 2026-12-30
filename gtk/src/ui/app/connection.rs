@@ -76,14 +76,18 @@ impl App {
     }
 
     /// A direct account switch replaces the shell. Discovering a workspace
-    /// for the same person can keep the shell and refresh coordination.
-    pub(super) fn reconcile_connected_account_view(&self, retire: bool, identity_changed: bool) {
+    /// for the same person or reconnecting can keep the shell and refresh coordination.
+    pub(super) fn reconcile_connected_account_view(
+        &self,
+        retire: bool,
+        refresh_coordination: bool,
+    ) {
         if self.view() != Some(View::Connected) || !self.with_state(State::account_connected) {
             return;
         }
         if retire {
             self.retire_connected_account_view();
-        } else if identity_changed {
+        } else if refresh_coordination {
             self.reset_coordination_view();
             self.load_coordination_advisories();
         }
@@ -117,6 +121,7 @@ impl App {
                 state.stale_core = stale;
                 return (false, resumed);
             }
+            state.coordination_ready = false;
             state.connection_interrupted();
             if claude_interrupted {
                 state.claude_delivery_error = Some(CoreError::interrupted().message);

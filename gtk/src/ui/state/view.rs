@@ -121,6 +121,8 @@ impl State {
     /// shell and its last useful snapshot until the replacement answers.
     pub fn connection_interrupted(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.clear_coordination_settings();
+        self.checking_account_health = false;
         self.reading_requests = false;
         self.refreshing_uploader = false;
         self.refreshing_sessions = false;
@@ -133,8 +135,6 @@ impl State {
         // Answers to these never arrive from the old core: what was asked
         // for falls back to the last confirmed state.
         self.sharing_mode_wanted.clear();
-        self.coordination_advisories_wanted.clear();
-        self.coordination_notifications_wanted.clear();
         self.sharing_replay_confirmed = None;
         self.sharing_previewing = false;
         self.paused_wanted.clear();
@@ -197,7 +197,6 @@ impl State {
     /// refreshes still in flight are dropped when they arrive.
     pub fn forget_account_view(&mut self) {
         self.connection_interrupted();
-        self.clear_coordination_settings();
         self.status = None;
         self.sessions.clear();
         self.session_query.local_sessions = None;
@@ -238,10 +237,11 @@ impl State {
     pub(in crate::ui) fn clear_coordination_settings(&mut self) {
         self.coordination_advisories = None;
         self.coordination_advisories_wanted.clear();
+        self.coordination_advisories_error = None;
         self.coordination_notifications = None;
         self.coordination_notifications_wanted.clear();
+        self.coordination_notifications_error = None;
         self.coordination_notification_status = None;
-        self.settings_error = None;
     }
 }
 

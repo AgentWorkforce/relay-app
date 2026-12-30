@@ -93,6 +93,7 @@ pub(super) struct Inner {
     next_ticket: Cell<u64>,
     rerun: RefCell<HashMap<&'static str, Action>>,
     pub(super) claude_delivery_changes: Cell<usize>,
+    pub(super) coordination_display_calls: Cell<usize>,
     /// Settings are being drawn: switches set while drawing change nothing.
     pub(super) updating: Cell<bool>,
     timers_started: Cell<bool>,
@@ -141,6 +142,7 @@ impl App {
                 rerun: RefCell::default(),
                 sign_in_provider: Cell::new(SignInProvider::Google),
                 claude_delivery_changes: Cell::new(0),
+                coordination_display_calls: Cell::new(0),
                 updating: Cell::new(false),
                 timers_started: Cell::new(false),
                 search_telemetry: RefCell::default(),
@@ -214,7 +216,11 @@ impl App {
 
     /// The reads in flight, by name.
     pub fn in_flight(&self) -> HashSet<&'static str> {
-        self.inner.in_flight.borrow().keys().copied().collect()
+        let mut reads: HashSet<_> = self.inner.in_flight.borrow().keys().copied().collect();
+        if self.inner.coordination_display_calls.get() != 0 {
+            reads.insert("coordination_display");
+        }
+        reads
     }
 
     // Lifecycle.
@@ -423,46 +429,51 @@ impl App {
 
     /// A snapshot newer than any before.
     pub fn on_status(&self, snapshot: Status) {
-        let (landed, first, retire_account_view, identity_changed) = self.update_state(|state| {
-            let previous_account = state.prepare_account_update(&snapshot.account);
-            let before = state
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.account.state);
-            state.snapshot = Some(snapshot);
-            state.core_connected = true;
-            let landed = state.sign_in_landed(before);
-            let first = !std::mem::replace(&mut state.launch_recorded, true);
-            let identity = state.request_identity_revision;
-            let retire_account_view = state.note_account_identity_change(&previous_account, before);
-            let identity_changed = state.request_identity_revision != identity;
-            let account = state.account();
-            match account.state {
-                SignInState::Denied | SignInState::Expired | SignInState::Error => {
-                    state.sign_in_error = account.error.clone();
+        let (landed, first, retire_account_view, refresh_coordination) =
+            self.update_state(|state| {
+                let previous_account = state.prepare_account_update(&snapshot.account);
+                let before = state
+                    .snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.account.state);
+                state.snapshot = Some(snapshot);
+                state.core_connected = true;
+                let landed = state.sign_in_landed(before);
+                let first = !std::mem::replace(&mut state.launch_recorded, true);
+                let identity = state.request_identity_revision;
+                let retire_account_view =
+                    state.note_account_identity_change(&previous_account, before);
+                let ready = state.account_connected();
+                let was_ready = std::mem::replace(&mut state.coordination_ready, ready);
+                let refresh_coordination =
+                    state.request_identity_revision != identity || (ready && !was_ready);
+                let account = state.account();
+                match account.state {
+                    SignInState::Denied | SignInState::Expired | SignInState::Error => {
+                        state.sign_in_error = account.error.clone();
+                    }
+                    SignInState::SignedOut => {}
+                    _ => state.sign_in_error = None,
                 }
-                SignInState::SignedOut => {}
-                _ => state.sign_in_error = None,
-            }
-            if account.state != SignInState::PendingApproval && !state.connecting_workspace() {
-                state.sign_in_link = None;
-            }
-            if state.connect_requested && state.has_workspace() {
-                state.connect_requested = false;
-            }
-            if state.starting_sign_in
-                && (Some(account.state) != state.sign_in_from || state.sign_in_answered)
-            {
-                // The snapshot shows where the attempt stands; its state
-                // guards from here.
-                state.starting_sign_in = false;
-            }
-            if state.signing_out && state.sign_out_answered && !state.account_present() {
-                state.signing_out = false;
-            }
-            (landed, first, retire_account_view, identity_changed)
-        });
-        self.reconcile_connected_account_view(retire_account_view, identity_changed);
+                if account.state != SignInState::PendingApproval && !state.connecting_workspace() {
+                    state.sign_in_link = None;
+                }
+                if state.connect_requested && state.has_workspace() {
+                    state.connect_requested = false;
+                }
+                if state.starting_sign_in
+                    && (Some(account.state) != state.sign_in_from || state.sign_in_answered)
+                {
+                    // The snapshot shows where the attempt stands; its state
+                    // guards from here.
+                    state.starting_sign_in = false;
+                }
+                if state.signing_out && state.sign_out_answered && !state.account_present() {
+                    state.signing_out = false;
+                }
+                (landed, first, retire_account_view, refresh_coordination)
+            });
+        self.reconcile_connected_account_view(retire_account_view, refresh_coordination);
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,

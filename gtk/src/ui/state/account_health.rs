@@ -37,6 +37,8 @@ impl State {
             || person_changed
             || (account.state == SignInState::SignedOut && before != Some(SignInState::SignedOut))
         {
+            self.checking_account_health = false;
+            self.account_health_error = None;
             self.relaycast_upgrade = None;
             self.last_relaycast_upgrade_at = None;
             self.request_identity_revision = self.request_identity_revision.wrapping_add(1);
@@ -46,6 +48,25 @@ impl State {
         let unchanged_known_person = previous.person.is_some() && !person_changed;
         person_changed
             || (workspace_changed && (previous.workspace_id.is_some() || !unchanged_known_person))
+    }
+
+    /// A health response can precede the snapshot that announces an account
+    /// switch. The event stream owns identity and all sign-in transitions.
+    pub(in crate::ui) fn apply_account_health(&mut self, report: AccountStatus) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        let current = &mut snapshot.account;
+        if current.site_url != report.site_url
+            || current.workspace_id != report.workspace_id
+            || current.person.as_ref().map(|person| &person.id)
+                != report.person.as_ref().map(|person| &person.id)
+        {
+            return;
+        }
+        current.auth_health = report.auth_health;
+        current.auth_error = report.auth_error;
+        current.auth_checked_at = report.auth_checked_at;
     }
 }
 
