@@ -19,6 +19,7 @@ pub fn kind_label(kind: SessionKind) -> &'static str {
         SessionKind::Omp => "Oh My Pi",
         SessionKind::Antigravity => "Antigravity",
         SessionKind::External => "External session",
+        SessionKind::Aside => "Aside",
     }
 }
 
