@@ -368,12 +368,14 @@ private func isTranscriptTool(_ entry: LocalTranscriptEntry) -> Bool {
     entry.kind == "tool_use" || entry.kind == "tool_result" || entry.role == "tool_result"
 }
 
-private struct TranscriptGroupView: View {
+struct TranscriptGroupView: View {
     let entries: [LocalTranscriptEntry]
     let source: String
     let tableCellBudgets: [String: Int]
     let inChat: Bool
     let throughRelay: Bool
+    /// Who user turns are from when that is not the person signed in.
+    var userName: String?
     @State private var expanded = false
 
     var body: some View {
@@ -390,14 +392,14 @@ private struct TranscriptGroupView: View {
                 if expanded {
                     ForEach(entries, id: \.id) { entry in
                         TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0,
-                                            inChat: inChat, throughRelay: throughRelay)
+                                            inChat: inChat, throughRelay: throughRelay, userName: userName)
                     }
                 }
             }
         } else {
             ForEach(entries, id: \.id) { entry in
                 TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0,
-                                            inChat: inChat, throughRelay: throughRelay)
+                                            inChat: inChat, throughRelay: throughRelay, userName: userName)
             }
         }
     }
@@ -410,6 +412,7 @@ private struct TranscriptEntryView: View {
     let tableCellBudget: Int
     let inChat: Bool
     let throughRelay: Bool
+    let userName: String?
     @State private var expanded = false
     @State private var hovering = false
     @FocusState private var copyFocused: Bool
@@ -477,9 +480,10 @@ private struct TranscriptEntryView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     if user {
-                        PersonAvatar(name: model.accountName ?? "You", url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 24)
+                        PersonAvatar(name: userName ?? model.accountName ?? "You",
+                                     url: userName == nil ? model.accountAvatarURL.flatMap(URL.init(string:)) : nil, size: 24)
                     } else { AgentIconView(source: source, size: 16) }
-                    Text(user ? model.accountName ?? "You" : source.lowercased() == "claude" ? "Claude Code" : AgentIconView.name(for: source)).zoomFont(size: 12, weight: .semibold)
+                    Text(user ? userName ?? model.accountName ?? "You" : source.lowercased() == "claude" ? "Claude Code" : AgentIconView.name(for: source)).zoomFont(size: 12, weight: .semibold)
                         .foregroundStyle(CloudTheme.secondary)
                     Text(Date(timeIntervalSince1970: Double(entry.timestampMs) / 1000), style: .time)
                         .zoomFont(size: 10).foregroundStyle(CloudTheme.secondary.opacity(0.7))

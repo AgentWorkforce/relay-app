@@ -226,6 +226,14 @@ pub const CHAT_NO_AGENTS: &str = "No agents are running on this computer.";
 pub const CHAT_NO_MATCH: &str = "No agents match these filters.";
 pub const CHAT_NO_MESSAGES: &str = "No messages yet. Say hello.";
 pub const CHAT_LOADING: &str = "Loading conversation…";
+/// Over the part read of an agent elsewhere's long session.
+pub const CHAT_UPLOADED_EARLIER: &str = "Earlier parts of this session aren’t shown here.";
+/// What someone typed to an agent that is not yours is not marked as you.
+pub const CHAT_THEIR_USER: &str = "User";
+/// Under the conversation when the agent's session cannot be read, and why.
+pub fn chat_uploaded_failed(reason: &str) -> String {
+    format!("Couldn’t read this agent’s session. {reason}")
+}
 pub const CHAT_SENDING: &str = "Sending…";
 pub const CHAT_JOINING: &str = "Putting this session on the relay…";
 /// An agent with no address on the relay and no session on this computer.
@@ -380,7 +388,9 @@ fn chat_app_link_for(source: &str, id: &str) -> Option<String> {
     // Grok Bot's agent ids: letters, digits, `_` and `-`, at most 128.
     let agent = !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     Some(if agent {
         format!("grokbot://app/v1/agent?id={id}")
     } else {
@@ -590,13 +600,16 @@ mod order;
 mod pasted;
 mod relay_lines;
 mod skip_task;
+mod uploaded;
 pub use agent::chat_row_names;
 pub use copies::ChatCopies;
 pub use inbox::{ChatInbox, ChatNotice, Unread};
 pub use order::{chat_sort_elsewhere, chat_sorts_before};
 pub use pasted::{chat_attached_images, chat_attachment_lines, chat_pasted_images};
+use relay_lines::relay_message_id;
 pub use relay_lines::{chat_relay_incoming, chat_relay_outgoing, RelayIncoming, RelayOutgoing};
 pub use skip_task::{SkipTask, SkipTaskAgent, SKIP_LEAD};
+pub use uploaded::{ChatUploaded, CHAT_DIRECT};
 
 #[cfg(test)]
 mod tests;

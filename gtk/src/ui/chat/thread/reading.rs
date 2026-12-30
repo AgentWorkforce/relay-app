@@ -15,7 +15,8 @@ impl App {
         let Some(agent) = self.chat_agent(key) else {
             return;
         };
-        let Some(generation) = self.with_chat(|page| page.thread.reset(&agent)) else {
+        let uploaded = self.uploaded_session(&agent);
+        let Some(generation) = self.with_chat(|page| page.thread.reset(&agent, uploaded)) else {
             return;
         };
         // What was read before shows at once; the read below adds what is
@@ -31,6 +32,7 @@ impl App {
             }
         });
         self.read_chat_pages(agent, None, generation, 0);
+        self.follow_uploaded();
     }
 
     fn read_chat_pages(
@@ -53,7 +55,7 @@ impl App {
                     app.with_chat(|chat| {
                         // A remembered conversation stays; the failure is
                         // noted under the box.
-                        if !chat.thread.ids.borrow().is_empty() {
+                        if !chat.thread.ids.borrow().is_empty() || chat.thread.shows_uploaded() {
                             chat.composer.note.set_text(&error.message);
                             *chat.thread.cursor.borrow_mut() = Some(requested.clone());
                             return;
@@ -72,6 +74,19 @@ impl App {
                 .filter(|next| Some(next) != requested.as_ref());
             let follow = SpawnHandover::follow_cursor(requested.as_ref(), &page);
             let source = entry_source(&agent);
+            let uploaded = app.with_chat(|chat| {
+                let thread = &chat.thread;
+                if !thread.shows_uploaded() {
+                    return false;
+                }
+                thread.take_direct(page.entries.clone());
+                thread.show_uploaded(&agent, &person, false);
+                *thread.cursor.borrow_mut() = Some(None);
+                true
+            });
+            if uploaded == Some(true) {
+                return app.chat_read_ended();
+            }
             app.with_chat(|chat| chat.thread.take_page(page.entries));
             match next {
                 Some(next) if pages + 1 < MAX_PAGES => {
@@ -98,6 +113,7 @@ impl App {
                 return glib::ControlFlow::Break;
             };
             app.follow_chat_once();
+            app.follow_uploaded();
             glib::ControlFlow::Continue
         });
     }
@@ -137,9 +153,13 @@ impl App {
             self.with_chat(|page| page.thread.following.set(None));
             return;
         };
+        if self.uploaded_session_changed(&agent) {
+            // It started another session, or the core can follow it now.
+            return self.load_chat_thread(&key);
+        }
         let requested = cursor.clone();
         let source = entry_source(&agent);
-        read_page(self, &agent, cursor, true, move |app, result| {
+        read_page(self, &agent.clone(), cursor, true, move |app, result| {
             let person = app.person_name();
             app.with_chat(|chat| {
                 let thread = &chat.thread;
@@ -158,7 +178,13 @@ impl App {
                     .filter(|next| Some(next) != requested.as_ref())
                     .or_else(|| SpawnHandover::follow_cursor(requested.as_ref(), &page));
                 *thread.cursor.borrow_mut() = Some(next);
-                if thread.append(page.entries, &source, &person) {
+                let arrived = if thread.shows_uploaded() {
+                    let sent = thread.take_direct(page.entries);
+                    thread.show_uploaded(&agent, &person, sent)
+                } else {
+                    thread.append(page.entries, &source, &person)
+                };
+                if arrived {
                     thread.set_status(Some(CHAT_DELIVERED.to_string()));
                     chat.composer.note.set_text(CHAT_DELIVERED);
                 }

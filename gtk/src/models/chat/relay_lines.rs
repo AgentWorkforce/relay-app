@@ -51,10 +51,24 @@ pub fn chat_relay_incoming(text: &str) -> Option<RelayIncoming> {
 /// Whether a frame line carries the relay's id for the message
 /// (`· message 2505… ·`).
 fn has_message_id(frame: &str) -> bool {
-    frame.split(" message ").skip(1).any(|rest| {
+    frame_message_id(frame).is_some()
+}
+
+fn frame_message_id(frame: &str) -> Option<String> {
+    frame.split(" message ").skip(1).find_map(|rest| {
         let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        id.len() >= 6
+        (id.len() >= 6).then_some(id)
     })
+}
+
+/// The relay's id for the message `text` delivers, when `text` opens with
+/// its frame.
+pub(super) fn relay_message_id(text: &str) -> Option<String> {
+    let text = text.trim_start();
+    if frame_start(text) != Some(0) {
+        return None;
+    }
+    frame_message_id(text.lines().next()?)
 }
 
 /// The relay message `text`, a tool call, sends, when it sends one: the

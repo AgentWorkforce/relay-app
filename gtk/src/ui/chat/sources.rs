@@ -1,9 +1,10 @@
 //! Where a conversation's entries come from: a session's transcript on
 //! this computer (or a headless spawned agent's own output), and for an
-//! agent elsewhere your direct messages with it, as on macOS.
+//! agent elsewhere your direct messages with it, as on macOS. Its uploaded
+//! session is followed on its own (`thread/uploaded.rs`).
 
 use super::super::app::App;
-use crate::models::{ChatAgent, ChatPlace, SpawnHandover};
+use crate::models::{ChatAgent, ChatPlace, SpawnHandover, CHAT_DIRECT};
 use agent_relay_node::relay::contract::directory::HistoryParams;
 use agent_relay_node::relay::contract::method;
 use agent_relay_node::relay::contract::transcript::{
@@ -11,15 +12,11 @@ use agent_relay_node::relay::contract::transcript::{
 };
 use agent_relay_node::relay::messaging::DirectMessage;
 
-/// The id prefix of a direct message's entry, telling it from a
-/// transcript's.
-pub(super) const DIRECT: &str = "dm:";
-
 /// A direct message as a conversation entry: yours as the person's turn,
 /// the agent's as its reply.
 fn direct_entry(message: &DirectMessage) -> LocalTranscriptEntry {
     LocalTranscriptEntry {
-        id: format!("{DIRECT}{}", message.id),
+        id: format!("{CHAT_DIRECT}{}", message.id),
         role: if message.mine { "user" } else { "assistant" }.into(),
         kind: "text".into(),
         text: message.text.clone(),
@@ -47,8 +44,6 @@ pub(super) fn read_page(
         ChatPlace::Local { row, session } => (row, Some(session)),
         ChatPlace::History(row) => (row, None),
         ChatPlace::Elsewhere(_) => {
-            // Your direct messages with it, not its session's transcript:
-            // that is on another computer.
             read_direct(app, agent.address().unwrap_or_else(|| agent.name()), done);
             return;
         }

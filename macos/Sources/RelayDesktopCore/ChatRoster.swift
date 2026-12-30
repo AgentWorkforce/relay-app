@@ -109,6 +109,21 @@ public struct ChatAgent: Identifiable {
         return true
     }
 
+    /// Whether this is the cloud Skip lead, whose conversation is its
+    /// replies to you. An agent of that name on someone's computer is not.
+    private var isSkipLead: Bool {
+        guard case .elsewhere(let agent, _) = destination else { return false }
+        return agent.where == .cloud && agent.name.lowercased() == "skip"
+    }
+
+    /// The uploaded session an agent elsewhere's conversation shows, when
+    /// the roster names one.
+    public var uploadedSessionID: String? {
+        guard case .elsewhere(let agent, _) = destination, !isSkipLead,
+              let id = agent.sessionId, !id.isEmpty else { return nil }
+        return id
+    }
+
     public var relayNames: [String] {
         switch destination {
         case .local(let row):
@@ -140,11 +155,14 @@ public struct ChatAgent: Identifiable {
                         summary: summaries[row.id] ?? "", lastActivity: last)
         }
         let localAddresses = Set(rows.compactMap { $0.relay?.registration?.address })
-        let localUploads = Set(rows.compactMap { $0.upload?.sessionId })
+        // A roster agent is a row's when it is that session, or is registered
+        // here at its exact address; a shared name does not make it one. GTK's
+        // `listed` is the same rule.
+        let localSessions = Set(rows.compactMap { $0.upload?.sessionId ?? $0.relay?.target.id })
         var addresses = Set<String>()
         let elsewhere = roster.compactMap { agent -> Self? in
             guard agent.kind == "agent", agent.where != .thisComputer,
-                  !(agent.isSelf && agent.sessionId.map { localUploads.contains($0) } == true),
+                  agent.sessionId.map({ localSessions.contains($0) }) != true,
                   let address = agent.address, !address.isEmpty, !localAddresses.contains(address),
                   addresses.insert(address).inserted else { return nil }
             return Self(destination: .elsewhere(agent, address: address), activity: ChatActivity(agent: agent),

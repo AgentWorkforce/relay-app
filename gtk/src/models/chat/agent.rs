@@ -229,6 +229,18 @@ impl ChatAgent {
         )
     }
 
+    /// The uploaded session an agent elsewhere's conversation shows, when
+    /// the roster names one. The Skip lead's conversation is its replies to
+    /// you, with their task cards.
+    pub fn uploaded_session(&self) -> Option<&str> {
+        match &self.place {
+            ChatPlace::Elsewhere(remote) if !self.is_skip_lead() => {
+                remote.session_id.as_deref().filter(|id| !id.is_empty())
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the agent is yours: every agent on this computer is, and an
     /// agent elsewhere when the relay says so.
     pub fn is_yours(&self) -> bool {

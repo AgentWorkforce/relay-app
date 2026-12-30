@@ -5,19 +5,21 @@
 //! so a turn reads as it was typed, and every message that came through the
 //! relay carries a marker naming who sent it. A headless agent's turns all
 //! arrive over the relay's stdio input, so each is marked; an agent on
-//! another computer has its direct messages as its conversation, all marked.
+//! another computer has its direct messages, all marked, and its uploaded
+//! session when there is one (`thread/uploaded.rs`).
 //! What was just sent waits at the end as a bubble marked Sending… until
 //! the session's own turn for it appears.
 
 use super::super::app::App;
 use super::super::transcript::{entry_view, is_tool, tool_group_label};
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
-use super::sources::{entry_source, read_page, DIRECT};
+use super::sources::{entry_source, read_page};
 use crate::models::{
-    chat_attached_images, chat_is_relayed, chat_pasted_images, chat_relay_incoming, chat_relay_marker,
-    chat_relay_outgoing, chat_relay_sent_marker, chat_turn_open, chat_user_text,
+    chat_attached_images, chat_is_relayed, chat_pasted_images, chat_relay_incoming,
+    chat_relay_marker, chat_relay_outgoing, chat_relay_sent_marker, chat_turn_open, chat_user_text,
     transcript_entry_visible, ChatAgent, ChatPlace, SkipTask, SpawnHandover, CHAT_DELIVERED,
-    CHAT_EARLIER, CHAT_JUMP_LATEST, CHAT_LOADING, CHAT_NO_MESSAGES, CHAT_SENDING, CHAT_WORKING,
+    CHAT_DIRECT, CHAT_EARLIER, CHAT_JUMP_LATEST, CHAT_LOADING, CHAT_NO_MESSAGES, CHAT_SENDING,
+    CHAT_THEIR_USER, CHAT_WORKING,
 };
 use agent_relay_node::relay::contract::transcript::{LocalTranscriptCursor, LocalTranscriptEntry};
 use gtk::{glib, prelude::*};
@@ -29,6 +31,7 @@ use std::time::Duration;
 mod earlier;
 mod jump;
 mod reading;
+mod uploaded;
 
 /// How often the conversation shown is read for what was written since.
 const FOLLOW_EVERY: Duration = Duration::from_secs(3);
@@ -102,6 +105,14 @@ pub struct Thread {
     ticks: Cell<u32>,
     /// Whether the conversation is with an agent elsewhere.
     elsewhere: Cell<bool>,
+    /// Whether that agent is someone else's.
+    theirs: Cell<bool>,
+    /// The uploaded session shown with an agent elsewhere's messages.
+    uploaded: RefCell<Option<uploaded::Uploaded>>,
+    uploaded_earlier: gtk::Label,
+    uploaded_error: gtk::Label,
+    /// The messages waiting at the end, as they were sent.
+    awaited: RefCell<Vec<String>>,
 }
 
 impl Thread {
@@ -110,6 +121,8 @@ impl Thread {
         super::super::zoom::spacing(&column, 20);
         let earlier = earlier::button();
         column.append(&earlier);
+        let (uploaded_earlier, uploaded_error) = uploaded::notes();
+        column.append(&uploaded_earlier);
         let messages = vbox(20, &[]);
         column.append(&messages);
         let pending = vbox(12, &[]);
@@ -124,6 +137,7 @@ impl Thread {
         let placeholder = text(CHAT_LOADING, &["secondary"]).centered();
         placeholder.set_halign(gtk::Align::Center);
         column.append(&placeholder);
+        column.append(&uploaded_error);
         // Centered in the space, as Claude's and Pear's conversations are.
         holder.set_halign(gtk::Align::Center);
         let scroll = widgets::scrolled(&holder);
@@ -158,18 +172,25 @@ impl Thread {
             drawn_texts: RefCell::default(),
             ticks: Cell::new(0),
             elsewhere: Cell::new(false),
+            theirs: Cell::new(false),
+            uploaded: RefCell::default(),
+            uploaded_earlier,
+            uploaded_error,
+            awaited: RefCell::default(),
         }
     }
 
-    fn reset(&self, agent: &ChatAgent) -> u64 {
-        self.relay_only.set(agent.relay_only());
+    fn reset(&self, agent: &ChatAgent, uploaded: Option<String>) -> u64 {
+        // An uploaded session also has what was typed at its computer.
+        self.relay_only
+            .set(agent.relay_only() && uploaded.is_none());
         // Direct messages are the conversation only without a Cloud copy.
         self.direct.set(match &agent.place {
             ChatPlace::Elsewhere(remote) => remote.session_id.is_none(),
             _ => false,
         });
         clear(&self.messages);
-        clear(&self.pending);
+        self.clear_pending();
         self.ids.borrow_mut().clear();
         self.relay_seen.borrow_mut().clear();
         self.drawn_texts.borrow_mut().clear();
@@ -177,6 +198,10 @@ impl Thread {
         self.showing.set(0);
         self.earlier.set_visible(false);
         self.remember(agent.key());
+        *self.uploaded.borrow_mut() = uploaded.map(uploaded::Uploaded::new);
+        self.uploaded_earlier.set_visible(false);
+        self.uploaded_error.set_visible(false);
+        self.theirs.set(!agent.is_yours());
         self.elsewhere
             .set(matches!(agent.place, ChatPlace::Elsewhere(_)));
         self.skip_lead.set(agent.is_skip_lead());
@@ -226,12 +251,14 @@ impl Thread {
         note.set_xalign(1.0);
         bubble.append(&note);
         self.pending.append(&bubble);
+        self.awaited.borrow_mut().push(body.trim().to_string());
         self.placeholder.set_visible(false);
         self.scroll_to_latest();
     }
 
     pub fn clear_pending(&self) {
         clear(&self.pending);
+        self.awaited.borrow_mut().clear();
     }
 
     /// A failed send leaves nothing for the agent to work on.
@@ -239,13 +266,16 @@ impl Thread {
         self.working.set_visible(false);
     }
 
-    /// Draws `entries`; returns whether a message waiting at the end has
-    /// arrived in the session as its own turn.
     /// Keeps what was read for the agent shown and starts keeping for the
     /// agent with `key`.
     fn remember(&self, key: String) {
         let previous = self.shown.replace(key);
-        let kept = std::mem::take(&mut *self.kept.borrow_mut());
+        let mut kept = std::mem::take(&mut *self.kept.borrow_mut());
+        if self.shows_uploaded() {
+            // The core answers with the session at once; only your messages
+            // are drawn before it does.
+            kept.retain(|entry| entry.id.starts_with(CHAT_DIRECT));
+        }
         if previous.is_empty() || kept.is_empty() {
             return;
         }
@@ -268,7 +298,21 @@ impl Thread {
         self.remembered.borrow_mut().remove(key)
     }
 
+    /// Draws `entries`; returns whether a message waiting at the end has
+    /// arrived in the session as its own turn.
     fn append(&self, entries: Vec<LocalTranscriptEntry>, source: &str, person: &str) -> bool {
+        self.showing.set(self.showing.get() + entries.len());
+        self.append_since(entries, source, person, &HashSet::new())
+    }
+
+    /// Draws `entries`, of which those in `before` were read earlier.
+    fn append_since(
+        &self,
+        entries: Vec<LocalTranscriptEntry>,
+        source: &str,
+        person: &str,
+        before: &HashSet<String>,
+    ) -> bool {
         {
             let mut kept = self.kept.borrow_mut();
             kept.extend(entries.iter().cloned());
@@ -283,7 +327,8 @@ impl Thread {
             let Some(turn) = self.turn(entry, source, person) else {
                 continue;
             };
-            user_turn |= turn.from_person;
+            user_turn |=
+                turn.from_person && !before.contains(&turn.entry.id) && self.awaits(&turn.entry);
             last = Some(chat_turn_open(&turn.entry));
             self.draw(&turn, source);
         }
@@ -312,9 +357,15 @@ impl Thread {
             return None;
         }
         let from_person = entry.role == "user" && entry.kind == "text";
-        if entry.id.starts_with(DIRECT) {
+        if entry.id.starts_with(CHAT_DIRECT) {
             return self.direct_turn(entry, source, person);
         }
+        let uploaded = self.is_uploaded(&entry);
+        let person = if uploaded && self.theirs.get() {
+            CHAT_THEIR_USER
+        } else {
+            person
+        };
         if !from_person {
             if let Some(turn) = self.relay_line(&entry, person) {
                 return turn;
@@ -336,12 +387,12 @@ impl Thread {
         // A pasted image is a path on this computer: only your own message
         // draws one. Text relayed from someone else could name any file
         // here; theirs come through the saved attachments instead.
-        let (body, mut images) = if chat_is_relayed(&entry.text) {
+        let (body, mut images) = if uploaded || chat_is_relayed(&entry.text) {
             (body, Vec::new())
         } else {
             chat_pasted_images(&body)
         };
-        let (body, attached) = chat_attached_images(&body, &attachments_dir());
+        let (body, attached) = self.attached(&entry, body);
         images.extend(attached);
         // A turn that is only an attached image is still a turn.
         if body.trim().is_empty() && images.is_empty() && entry.image_path.is_none() {
@@ -412,7 +463,7 @@ impl Thread {
                 .sender
                 .as_ref()
                 .map_or_else(|| person.to_string(), |sender| format!("@{sender}"));
-            let (body, images) = chat_attached_images(&incoming.body, &attachments_dir());
+            let (body, images) = self.attached(entry, incoming.body.clone());
             (
                 format!("in:{}", incoming.body.trim()),
                 Turn {

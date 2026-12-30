@@ -224,7 +224,9 @@ struct ChatPage: View {
 
     @ViewBuilder private func conversation(_ agent: ChatAgent, address: String?) -> some View {
         if let address {
-            ChatDirectConversation(relay: relay, name: agent.name, address: address).id(address)
+            ChatDirectConversation(relay: relay, name: agent.name, address: address, client: model.client,
+                                   sessionID: ChatUploadedSession.sessionID(of: agent, client: model.client),
+                                   source: agent.source, isYours: agent.isYours).id(address)
         } else if case .local(let row) = agent.destination {
             LocalTranscriptView(row: row, client: model.client, relay: relay, chatActivity: agent.activity)
         }
@@ -235,18 +237,59 @@ private struct ChatDirectConversation: View {
     var relay: RelayModel
     let name: String
     let address: String
+    /// An agent elsewhere's uploaded session, shown with your messages.
+    let sessionID: String?
+    let source: String
+    let isYours: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.windowIsVisible) private var windowIsVisible
+    @State private var uploaded: ChatUploadedSession
     @State private var position = TranscriptScrollState()
     @State private var userScrolling = false
 
+    init(relay: RelayModel, name: String, address: String, client: CoreClient, sessionID: String?, source: String, isYours: Bool) {
+        self.relay = relay
+        self.name = name
+        self.address = address
+        self.sessionID = sessionID
+        self.source = source
+        self.isYours = isYours
+        _uploaded = State(initialValue: ChatUploadedSession(client: client))
+    }
+
+    /// What the end of the conversation shows: it is scrolled to when new.
+    private struct End: Equatable {
+        let message: String?
+        let entry: String?
+    }
+
+    @ViewBuilder private func item(_ item: ChatTimeline.Item) -> some View {
+        switch item {
+        case .message(let message): DirectMessageBubble(message: message, markdown: true)
+        case .session(let entries):
+            ForEach(transcriptGroups(entries), id: \.first!.id) { group in
+                TranscriptGroupView(entries: group, source: source,
+                                    tableCellBudgets: uploaded.tableBudget.allowances(for: group),
+                                    inChat: true, throughRelay: false,
+                                    userName: isYours ? nil : ChatTimeline.theirUser)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     var body: some View {
         let history = relay.shownHistory(at: address)
+        let items = uploaded.timeline.items(with: history?.messages ?? [])
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        if let history, !history.messages.isEmpty {
-                            ForEach(history.messages) { DirectMessageBubble(message: $0, markdown: true) }
-                        } else if relay.isLoadingConversation {
+                        if uploaded.timeline.hasEarlier {
+                            Text(ChatTimeline.earlierNote).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                        }
+                        if !items.isEmpty {
+                            ForEach(items) { item($0) }
+                        } else if relay.isLoadingConversation || (sessionID != nil && !uploaded.answered) {
                             ProgressView("Loading conversation…").controlSize(.small)
                         } else if relay.conversationError == nil {
                             Text("No messages yet. Say hello.").foregroundStyle(CloudTheme.secondary)
@@ -263,7 +306,7 @@ private struct ChatDirectConversation: View {
                     }
                     userScrolling = phase.isScrolling && phase != .animating
                 }
-                .task(id: history?.messages.last?.id) {
+                .task(id: End(message: history?.messages.last?.id, entry: uploaded.timeline.entries.last?.id)) {
                     guard position.followsLatest else { return }
                     await Task.yield()
                     if !Task.isCancelled, position.followsLatest { proxy.scrollTo("chat-end", anchor: .bottom) }
@@ -276,6 +319,10 @@ private struct ChatDirectConversation: View {
                     .buttonStyle(CloudControlStyle(height: 28)).zoomPadding(.vertical, 8)
                 }
             }
+            if let error = uploaded.error {
+                Text(error).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                    .zoomFrame(maxWidth: 760, alignment: .leading).zoomPadding(.horizontal, 32).zoomPadding(.bottom, 6)
+            }
             if let error = relay.conversationError {
                 HStack {
                     Text(error).zoomFont(.caption).foregroundStyle(CloudTheme.warning)
@@ -285,6 +332,10 @@ private struct ChatDirectConversation: View {
             Divider().overlay(CloudTheme.border)
             SpawnComposer(relay: relay, name: name, address: address,
                           chatNote: "Sent as a direct message through Agent Relay. Its replies to you show here.", isChat: true)
+        }
+        .task(id: ChatUploadedSession.Follow(sessionID: sessionID, shown: windowIsVisible && model.isCoreConnected)) {
+            await uploaded.follow(.init(sessionID: sessionID, shown: windowIsVisible && model.isCoreConnected),
+                                  connection: { model.uploadConnectionRevision })
         }
     }
 }

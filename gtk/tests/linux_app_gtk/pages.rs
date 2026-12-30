@@ -1943,6 +1943,129 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
     );
 }
 
+/// An agent on another computer shows its uploaded session with your direct
+/// messages, follows it as the core answers, says when it cannot be read
+/// without hiding the messages, and never opens a file it names.
+fn chat_follows_an_agent_elsewheres_uploaded_session(runtime: &tokio::runtime::Runtime) {
+    let secret = tempfile::NamedTempFile::with_suffix(".png").unwrap();
+    let case = Case::new(runtime);
+    let mut agents = roster();
+    for agent in agents["agents"].as_array_mut().unwrap() {
+        if agent["name"] == "remote" || agent["name"] == "bos" {
+            agent["session_id"] = json!(format!("s-{}", agent["name"].as_str().unwrap()));
+        }
+    }
+    case.answer("roster.list", agents);
+    case.answer(
+        "messages.history",
+        json!({"identity": "ada", "messages": [
+            {"id": "250563339907735552", "sender": "ada", "sender_id": null, "sender_address": null,
+             "text": "Ship it", "created_at": "2026-11-27T10:00:01Z", "thread_id": null, "mine": true},
+            {"id": "250563339907735560", "sender": "remote", "sender_id": null, "sender_address": "remote@laptop",
+             "text": "Shipped by message", "created_at": "2026-11-27T10:00:09Z", "thread_id": null, "mine": false},
+        ]}),
+    );
+    // 2026-11-27T10:00:00Z.
+    let at = |seconds: i64| 1_795_773_600_000 + seconds * 1_000;
+    let entry = move |id: &str, role: &str, text: &str, seconds: i64| {
+        json!({"id": id, "role": role, "kind": "text", "text": text, "timestamp_ms": at(seconds),
+               "truncated": false, "image_path": null})
+    };
+    let framed = "[via Agent Relay — from @ada (ada@desk) to @remote · message 250563339907735552 · ref 1a]\n\nShip it\n[end of Agent Relay message · ref 1a]";
+    let pasted = format!("[Image: source: {}]", secret.path().display());
+    let first = vec![
+        entry("e4", "assistant", "On it now", 4),
+        entry("e3", "user", framed, 3),
+        entry("e2", "user", &pasted, 2),
+        entry("e1", "user", "Typed at the laptop", 0),
+    ];
+    let mut second = first.clone();
+    second.insert(0, entry("e5", "assistant", "Live from the laptop", 12));
+    let wrote = Arc::new(Notify::new());
+    let refused = Arc::new(Notify::new());
+    let (writes, refuses) = (wrote.clone(), refused.clone());
+    case.answer(
+        "sessions.cloud_transcript.follow",
+        Answer::with(move |params| {
+            let (first, second) = (first.clone(), second.clone());
+            let (writes, refuses) = (writes.clone(), refuses.clone());
+            async move {
+                if params["session_id"] != "s-remote" {
+                    return Err(RpcError::new(ErrorKind::NotFound, "No such session."));
+                }
+                match params["after"].as_str() {
+                    None => Ok(json!({"revision": "1", "live": true,
+                                      "page": {"entries": first, "next_cursor": "older"}})),
+                    Some("1") => {
+                        writes.notified().await;
+                        Ok(json!({"revision": "2", "live": true,
+                                  "page": {"entries": second, "next_cursor": "older"}}))
+                    }
+                    _ => {
+                        refuses.notified().await;
+                        Err(RpcError::new(ErrorKind::CloudRefused, "It is private now."))
+                    }
+                }
+            }
+        }),
+    );
+    case.sign_in();
+    let shell = case.app.shell().unwrap();
+    case.app
+        .show_chat_page(Some("elsewhere:remote@laptop"));
+    let page = &shell.pages.chat;
+    let messages = &page.thread.messages;
+    let at_index = |shown: &[String], text: &str| {
+        let found: Vec<usize> = (0..shown.len()).filter(|&at| shown[at] == text).collect();
+        assert_eq!(found.len(), 1, "{text} shows once: {shown:?}");
+        found[0]
+    };
+    case.pump(|_| {
+        let shown = labels(messages);
+        shown.contains(&"On it now".into()) && shown.contains(&"Shipped by message".into())
+    });
+    let shown = labels(messages);
+    let order = ["Typed at the laptop", "Ship it", "On it now", "Shipped by message"]
+        .map(|text| at_index(&shown, text));
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{shown:?}");
+    at_index(&shown, "[Image on the other computer]");
+    assert!(!shown.iter().any(|label| label.contains(&pasted)), "{shown:?}");
+    let mut pictures = 0;
+    walk(messages.upcast_ref(), &mut |widget| {
+        pictures += usize::from(widget.has_css_class("chat-inline-image"));
+    });
+    assert_eq!(pictures, 0, "no file here is opened for it");
+    assert!(labels(&page.root).contains(&"Earlier parts of this session aren’t shown here.".into()));
+
+    // It wrote more: shown without waiting for the follow timer.
+    let kept = messages.first_child().unwrap();
+    wrote.notify_one();
+    let asked = Instant::now();
+    case.pump(|_| labels(messages).contains(&"Live from the laptop".into()));
+    assert!(asked.elapsed() < Duration::from_secs(1), "{:?}", asked.elapsed());
+    assert_eq!(messages.first_child().unwrap(), kept, "the rest is not drawn again");
+
+    // Cloud refuses it: the session goes, with the reason, and your
+    // messages stay.
+    refused.notify_one();
+    case.pump(|_| !labels(messages).contains(&"Live from the laptop".into()));
+    let shown = labels(messages);
+    assert!(shown.contains(&"Ship it".into()) && shown.contains(&"Shipped by message".into()));
+    assert!(labels(&page.root)
+        .iter()
+        .any(|label| label.starts_with("Couldn’t read this agent’s session")
+            && label.ends_with("It is private now.")));
+
+    // Someone else's agent whose session is not there: the same.
+    case.app.show_chat_page(Some("elsewhere:bos@cloud"));
+    case.pump(|_| {
+        labels(messages).contains(&"Shipped by message".into())
+            && labels(&page.root)
+                .iter()
+                .any(|label| label.ends_with("No such session."))
+    });
+}
+
 /// A screenshot posted over Agent Relay reaches a local agent as a line
 /// naming the file the core saved, and so does one another agent sends it.
 /// Chat draws each picture under its message, not the line, and the
@@ -3597,6 +3720,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "groups_collapse_and_local_conversations_open",
         groups_collapse_and_local_conversations_open,
+    ),
+    (
+        "chat_follows_an_agent_elsewheres_uploaded_session",
+        chat_follows_an_agent_elsewheres_uploaded_session,
     ),
     (
         "chat_draws_an_image_posted_over_relay",

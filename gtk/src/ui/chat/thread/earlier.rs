@@ -31,7 +31,13 @@ impl Thread {
         // A fresh read is the whole conversation: it replaces what was
         // remembered, whose entries are already drawn and not drawn again.
         self.kept.borrow_mut().clear();
-        self.draw_newest(all, SHOWN.max(self.showing.get()), source, person);
+        self.draw_newest(
+            all,
+            SHOWN.max(self.showing.get()),
+            source,
+            person,
+            &HashSet::new(),
+        );
     }
 
     /// Draws `count` more entries above those drawn.
@@ -39,18 +45,23 @@ impl Thread {
         let all = std::mem::take(&mut *self.kept.borrow_mut());
         let count = self.showing.get() + SHOWN;
         self.clear_drawn();
-        self.draw_newest(all, count, source, person);
+        // Nothing drawn again is new.
+        let before = all.iter().map(|entry| entry.id.clone()).collect();
+        self.draw_newest(all, count, source, person, &before);
     }
 
     /// Draws the newest `count` of `all`, keeping all of it for the
-    /// conversation's next opening and for the button.
-    fn draw_newest(
+    /// conversation's next opening and for the button. `before` are the
+    /// entries read earlier; returns whether a message waiting at the end
+    /// arrived with the others.
+    pub(super) fn draw_newest(
         &self,
         mut all: Vec<LocalTranscriptEntry>,
         count: usize,
         source: &str,
         person: &str,
-    ) {
+        before: &HashSet<String>,
+    ) -> bool {
         let newest = all.split_off(all.len().saturating_sub(count));
         self.earlier.set_visible(!all.is_empty());
         self.showing.set(newest.len());
@@ -60,11 +71,11 @@ impl Thread {
         *kept = all;
         kept.extend(drawn_before);
         drop(kept);
-        self.append(newest, source, person);
+        self.append_since(newest, source, person, before)
     }
 
     /// Forgets what is drawn, keeping what was read.
-    fn clear_drawn(&self) {
+    pub(super) fn clear_drawn(&self) {
         clear(&self.messages);
         self.ids.borrow_mut().clear();
         self.relay_seen.borrow_mut().clear();

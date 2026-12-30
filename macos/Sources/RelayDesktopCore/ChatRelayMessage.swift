@@ -5,6 +5,8 @@ import Foundation
 public struct ChatRelayMessage {
     public let label: String
     public let body: String
+    /// The relay's id for the message, when its frame carries one.
+    public let messageID: String?
 
     public init?(_ text: String, throughRelay: Bool) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -12,6 +14,7 @@ public struct ChatRelayMessage {
             if !throughRelay { return nil }
             label = "⇄ Agent Relay"
             body = text
+            messageID = nil
             return
         }
 
@@ -19,8 +22,9 @@ public struct ChatRelayMessage {
         let header = lines[0]
         // A typed or quoted frame without a message identifier should not
         // claim that a separate person or agent sent it.
-        let messageID = header.range(of: #" message [0-9]{6,}"#, options: .regularExpression)
-        let sender = messageID.flatMap { _ in
+        let identified = header.range(of: #" message [0-9]{6,}"#, options: .regularExpression)
+        messageID = identified.map { String(header[$0].drop { !$0.isNumber }) }
+        let sender = identified.flatMap { _ in
             header.components(separatedBy: "from @").dropFirst().first?
                 .prefix { !$0.isWhitespace && $0 != "]" }
         }
