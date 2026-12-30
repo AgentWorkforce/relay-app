@@ -111,11 +111,55 @@ Relay. The helper adds one `send_relay_message` tool under this installation's
 Other MCP servers and Claude preferences are preserved. Uninstall removes only
 this installation's recognized helper entry. Linux has no native Chat helper.
 
+### The Agent Relay plugin in Claude
+
+Choosing **Claude Desktop Chat** (in onboarding or Settings › Providers)
+installs the local helper automatically. The hosted Agent Relay tools in Chat
+come from the canonical plugin in the `AgentWorkforce/skills` marketplace, and
+Agent Relay cannot add that one for the person:
+
+- Claude saves Chat plugins to the person's claude.ai account, not to this
+  computer. Claude documents no API, local file, CLI or deep link that adds
+  one to an individual account, so Agent Relay does not write Claude's stores
+  and does not substitute a Claude Code-only install.
+- On a Team or Enterprise plan, an organization Owner can sync
+  `AgentWorkforce/skills` and set the plugin to **Installed by default**. That
+  is the only documented fully automatic route.
+- Everyone else adds it once. As soon as Claude Desktop Chat is ticked or
+  chosen, macOS and GTK show the same short handoff: open Claude's Plugins
+  page (`https://claude.ai/customize/plugins`, opened only when the person
+  clicks **Continue in Claude**), choose **Add marketplace**, enter
+  `AgentWorkforce/skills` and turn on **Sync automatically**, add the plugin,
+  then select **Connect** and sign in to the named Agent Relay site. Updates
+  then come from the marketplace.
+
+The plugin is chosen only from the signed-in (or built-in) Agent Relay site,
+never from input:
+
+| Agent Relay site | Plugin | Shown as |
+|---|---|---|
+| `https://agentrelay.com` | `agent-relay-sessions` | Agent Relay |
+| `https://app.agentrelay.com` or `https://api.public.agentrelay.com` | `agent-relay-sessions-aws` | Agent Relay — AWS production |
+| any other site, including staging and custom ones | none | "There's no Claude plugin for this Agent Relay site" |
+
+Agent Relay cannot read whether the plugin was added, so it never reports it
+as added; the step stays visible while Claude Desktop Chat is chosen. A
+background refresh or repair never opens a browser. To remove the plugin,
+remove it on Claude's Plugins page; removing the whole marketplace also
+removes every other plugin it provided. Removing Claude Desktop Chat in Agent
+Relay removes only the local helper entry.
+
 A native send returns **pending** before any effect. Core consumes the queued
 call, reads only eligible registered native CSEs with the current provider login,
 and requires one complete, unambiguous native tool-result witness. It then uses
 the public Core's normal outbound pipeline and pushes a completion to the same
-Chat. Evidence checks have a 30-second lifetime and a 16-candidate ceiling. An
+Chat. Evidence checks have a 30-second lifetime and a 16-candidate ceiling. Native
+events follow provider pagination within eight pages, 4096 events and 16 MiB
+per Chat. Reads check account, cancellation, peer lifetime and deadline before
+each page. A complete read must also contain the native provider sequence from
+one without gaps or repeated sequence numbers. A terminal cursor alone cannot
+prove a missing prefix or event was read. An over-limit candidate prevents a
+unique-source conclusion. An
 incomplete read, missing authority or unknown dispatch result must never choose
 another sender or automatically repeat a send. The current prototype needs
 acceptance coverage for this entire orchestration, not only its components.
