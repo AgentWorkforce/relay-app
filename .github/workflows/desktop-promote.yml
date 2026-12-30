@@ -56,8 +56,8 @@ jobs:
     runs-on: ${{ vars.DEPLOY_LINUX_RUNNER || 'ubuntu-latest' }}
     # A profile's candidate publishes to its environment's RELEASES_REPOSITORY
     # with a token minted from its releases App secrets (or its RELEASES_TOKEN);
-    # the default profile runs under no environment.
-    environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
+    # default publication requires the protected publisher-default environment.
+    environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || 'publisher-default' }}
     timeout-minutes: 10
     outputs:
       feed-retained: ${{ steps.confirm-envelope.outputs.retained }}
@@ -131,8 +131,8 @@ jobs:
       # minted here for the releases repository alone, over the long-lived
       # RELEASES_TOKEN: a profile sets DESKTOP_RELEASES_APP_ID and
       # DESKTOP_RELEASES_APP_PRIVATE_KEY in its environment; the default
-      # profile sets RELEASES_APP_ID and RELEASES_APP_PRIVATE_KEY as repository
-      # secrets (an App installed on the organisation with access limited to
+      # profile sets DEFAULT_RELEASES_APP_ID and DEFAULT_RELEASES_APP_PRIVATE_KEY in publisher-default
+      # environment secrets (an App installed on the organisation with access limited to
       # the releases repository, Contents read/write and Metadata read). The
       # names differ on purpose: an environment secret shadows a repository
       # secret of the same name but cannot hide one, so a profile selects its
@@ -143,7 +143,7 @@ jobs:
       # to "true" (compared case-insensitively, as GitHub expressions do) in
       # its environment; that App must be installed on the profile's
       # releases repository. The default profile never uses it.
-      # RELEASES_TOKEN remains the fallback when no App is selected.
+      # Only named profiles retain the RELEASES_TOKEN fallback when no App is selected.
       # A cloud feed publishes with its publisher token instead: it needs
       # no App, no RELEASES_TOKEN and no releases repository, unless it sets
       # PULL_RELEASES_REPOSITORY (the pull model, docs/enterprise-distribution.md):
@@ -153,7 +153,7 @@ jobs:
         id: releases-app
         if: env.RELEASE_FEED != 'cloud' || env.PULL_RELEASES_REPOSITORY != ''
         env:
-          HAS_APP: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY != '') || (inputs.profile == '' && secrets.RELEASES_APP_ID != '' && secrets.RELEASES_APP_PRIVATE_KEY != '') }}
+          HAS_APP: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY != '') || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_ID != '' && secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY != '') }}
           # Only a profile, only with its own pair unset, only on explicit opt-in.
           USE_ORG_PUSHER: ${{ inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID == '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY == '' && secrets.DESKTOP_RELEASES_USE_ORG_PUSHER == 'true' && secrets.GH_APP_PUSHER_ID != '' && secrets.GH_APP_PUSHER_PRIVATE_KEY != '' }}
         run: |
@@ -185,8 +185,8 @@ jobs:
         continue-on-error: ${{ env.RELEASE_FEED == 'cloud' }}
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
-          app-id: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID) || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true' && secrets.GH_APP_PUSHER_ID) || (inputs.profile == '' && secrets.RELEASES_APP_ID) || '' }}
-          private-key: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY) || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true' && secrets.GH_APP_PUSHER_PRIVATE_KEY) || (inputs.profile == '' && secrets.RELEASES_APP_PRIVATE_KEY) || '' }}
+          app-id: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID) || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true' && secrets.GH_APP_PUSHER_ID) || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_ID) || '' }}
+          private-key: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY) || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true' && secrets.GH_APP_PUSHER_PRIVATE_KEY) || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY) || '' }}
           owner: ${{ env.RELEASES_OWNER }}
           repositories: ${{ env.RELEASES_NAME }}
           permission-contents: write
@@ -255,18 +255,18 @@ jobs:
         id: version
         if: env.RELEASE_FEED != 'cloud'
         env:
-          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || (inputs.profile != '' && secrets.RELEASES_TOKEN) || '' }}
           APP_TOKEN: ${{ steps.releases-token.outputs.token != '' }}
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            pair="RELEASES_APP_ID + RELEASES_APP_PRIVATE_KEY"
+            pair="DEFAULT_RELEASES_APP_ID + DEFAULT_RELEASES_APP_PRIVATE_KEY"
             alternative=""
             if [ -n "$PROFILE" ]; then
               pair="DESKTOP_RELEASES_APP_ID + DESKTOP_RELEASES_APP_PRIVATE_KEY"
-              alternative=", or DESKTOP_RELEASES_USE_ORG_PUSHER=true (the organisation's pusher App, installed there),"
+              alternative=", or DESKTOP_RELEASES_USE_ORG_PUSHER=true (the organisation's pusher App, installed there), or RELEASES_TOKEN"
             fi
-            echo "Missing publishing credentials. Set $pair (a GitHub App installed on the releases repository with Contents: read and write)$alternative or RELEASES_TOKEN"
+            echo "Missing publishing credentials. Set $pair (a GitHub App installed on the releases repository with Contents: read and write)$alternative"
             exit 1
           fi
           # An installation token's repository response may carry no
@@ -289,7 +289,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
           POLICY_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || (inputs.profile != '' && secrets.RELEASES_TOKEN) || '' }}
           TITLE: ${{ steps.version.outputs.title }}
         run: |
           set -euo pipefail
@@ -321,7 +321,7 @@ jobs:
       - name: Check pull repository access
         if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
         env:
-          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || (inputs.profile != '' && secrets.RELEASES_TOKEN) || '' }}
           APP_TOKEN: ${{ steps.releases-token.outputs.token != '' }}
         run: |
           set -euo pipefail
@@ -462,7 +462,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
           POLICY_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || (inputs.profile != '' && secrets.RELEASES_TOKEN) || '' }}
           BUNDLE_PATH: ${{ steps.pull-attest.outputs.bundle-path }}
         run: |
           set -euo pipefail

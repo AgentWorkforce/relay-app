@@ -492,20 +492,19 @@ and reopening Agent Relay.
 
 ## Repository secrets and variables
 
-Configure these Actions secrets in the repository where builds run. Public
-releases require five signing/notarization secrets plus publishing credentials
-for the releases repository: the releases GitHub App's `RELEASES_APP_ID` and
-`RELEASES_APP_PRIVATE_KEY` (preferred; repository secrets, for the default
-profile), or `RELEASES_TOKEN`;
-local builds and PR CI can still use ad-hoc signing. No secrets belong in the public
-distribution repository.
+Default publication requires a dedicated GitHub App in the protected
+`publisher-default` environment. Keep both credentials out of repository
+and organization secrets. Only the publishing jobs should use this environment.
+The default has no personal token fallback. Public builds also require the
+signing and notarization credentials below. Local builds and PR CI can
+use ad-hoc signing. Keep secrets out of the distribution repository.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `RELEASES_APP_ID` | secret | The default profile's: the ID of the GitHub App that publishes releases. The publish and promote jobs mint a short-lived installation token from it, scoped to `AgentWorkforce/relay-desktop-releases` alone. |
-| `RELEASES_APP_PRIVATE_KEY` | secret | A private key (`.pem`) of that App. |
-| `DESKTOP_RELEASES_APP_ID`, `DESKTOP_RELEASES_APP_PRIVATE_KEY` | environment secrets | A site profile's own App pair, set in its environment (`desktop-live`, `desktop-p1`, ...) and read only by that profile's builds. The names differ from the repository's on purpose: an environment secret shadows a repository secret of the same name but cannot hide one, so a profile could otherwise run the default App against its own releases repository. |
-| `RELEASES_TOKEN` | secret | Fallback, per scope, when the selected App pair is unset: a fine-grained token restricted to `AgentWorkforce/relay-desktop-releases`, with Contents read/write. |
+| `DEFAULT_RELEASES_APP_ID` | environment secret | the ID of the GitHub App that publishes releases. The publish and promote jobs mint a short-lived installation token from it, scoped to `AgentWorkforce/relay-desktop-releases` alone. |
+| `DEFAULT_RELEASES_APP_PRIVATE_KEY` | environment secret | A private key (`.pem`) of that App. |
+| `DESKTOP_RELEASES_APP_ID`, `DESKTOP_RELEASES_APP_PRIVATE_KEY` | environment secrets | A named profile's own publishing App. |
+| `RELEASES_TOKEN` | environment secret | Optional named profile fallback limited to its own destination. |
 | `CSC_LINK` | secret | Developer ID Application certificate and private key, as a base64-encoded `.p12` (the same format as Pear). The signing identity is selected from the certificate. |
 | `CSC_KEY_PASSWORD` | secret | Password for that `.p12`. |
 | `APPLE_API_KEY_BASE64` | secret | App Store Connect API key as a base64-encoded `.p8`. |
@@ -521,31 +520,25 @@ The publishing token is passed only to the publish and promote jobs; the default
 make it public before the first release. A beta tag such as `v2026.10.2-beta.1`
 does not replace the stable `/releases/latest` download.
 
-The App is the preferred credential: each job mints an installation token that
-expires within an hour and is revoked when the job ends, instead of a long-lived
-token. Create a GitHub App owned by the organisation with the repository
-permissions **Contents: Read and write** and **Metadata: Read-only** (and no
-others, no webhook), install it on the organisation with **Only select
-repositories** limited to the releases repository, generate a private key, and
-store the App's ID and the key without putting their values in a command line
-or transcript:
-```sh
-gh secret set RELEASES_APP_ID
-gh secret set RELEASES_APP_PRIVATE_KEY < path/to/app.private-key.pem
-```
+### Default publisher cutover
 
-A site profile's environment (`desktop-<id>`, such as `desktop-live` or
-`desktop-p1`) holds its own pair under different names, for an App installed on
-its own releases repository:
-`DESKTOP_RELEASES_APP_ID` and `DESKTOP_RELEASES_APP_PRIVATE_KEY`. The names
-must differ from the repository's: an environment secret shadows a repository
-secret of the same name but cannot hide one, so a profile that reused
-`RELEASES_APP_ID` would inherit the default's App. When a job finds no App
-secrets for its scope it falls back to that scope's `RELEASES_TOKEN`; to use a fine-grained token instead, create it
-in GitHub and store it the same way:
-```sh
-gh secret set RELEASES_TOKEN
-```
+Keep publication on hold during the transition. Configure required review
+on `publisher-default` before provisioning credentials. Review the exact
+workflow revision, source, destination, exclusion policy and run attempt.
+Reject historical revisions and unreviewed callers, including bridge jobs.
+Restrict the dedicated installation to the distribution repository with
+Contents read/write and Metadata read. Each publishing job mints its own token.
+
+Before enabling publication, revoke prior default access at the destination,
+including legacy tokens, installation access and any shared pusher access.
+Check queued jobs, outstanding tokens and active uploads. Verify the old
+identities have no write permission and the new installation has access
+only to the intended repository. Use a controlled test destination for
+write tests. Keep named profile releases held until separately verified.
+
+Changing this workflow cannot revoke earlier credentials. If verification
+fails, keep the environment closed and reconcile drafts, tags and receipts
+before retrying. Never restore a legacy writer as a fallback.
 
 The tag is created against the distribution repo’s `main`, not the source
 commit. Release notes must describe the shipped app; source PR notes are not

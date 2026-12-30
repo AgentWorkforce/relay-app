@@ -173,25 +173,25 @@ esac
     def test_releases_app_pair_is_selected_by_profile_in_publish_and_promote(self):
         # An environment secret shadows a repository secret of the same name
         # but cannot hide one: a profile uses DESKTOP_RELEASES_APP_* and the
-        # default RELEASES_APP_*, never the other's, and each credential use
+        # default DEFAULT_RELEASES_APP_*, never the other's, and each credential use
         # prefers the minted App token over RELEASES_TOKEN.
         has_app = ("HAS_APP: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID != ''"
                    " && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY != '') || (inputs.profile == ''"
-                   " && secrets.RELEASES_APP_ID != '' && secrets.RELEASES_APP_PRIVATE_KEY != '') }}")
+                   " && secrets.DEFAULT_RELEASES_APP_ID != '' && secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY != '') }}")
         app_id = ("app-id: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID)"
-                  " || (inputs.profile == '' && secrets.RELEASES_APP_ID) || '' }}")
+                  " || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_ID) || '' }}")
         key = ("private-key: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY)"
-               " || (inputs.profile == '' && secrets.RELEASES_APP_PRIVATE_KEY) || '' }}")
+               " || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY) || '' }}")
         # Promote alone lets a profile without its own pair opt into the
         # organisation's pusher App (test_promote_profile_opts_into_the_org_pusher_app).
         promote_app_id = ("app-id: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_ID)"
                           " || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true'"
-                          " && secrets.GH_APP_PUSHER_ID) || (inputs.profile == '' && secrets.RELEASES_APP_ID) || '' }}")
+                          " && secrets.GH_APP_PUSHER_ID) || (inputs.profile == '' && secrets.DEFAULT_RELEASES_APP_ID) || '' }}")
         promote_key = ("private-key: ${{ (inputs.profile != '' && secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY)"
                        " || (inputs.profile != '' && steps.releases-app.outputs.use_org_pusher == 'true'"
                        " && secrets.GH_APP_PUSHER_PRIVATE_KEY) || (inputs.profile == ''"
-                       " && secrets.RELEASES_APP_PRIVATE_KEY) || '' }}")
-        credential = '${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}'
+                       " && secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY) || '' }}")
+        credential = "${{ steps.releases-token.outputs.token || (inputs.profile != '' && secrets.RELEASES_TOKEN) || '' }}"
         # (The promote workflow's bridge job reads only its bridge
         # environment's DESKTOP_RELEASES_APP_* pair: test_release_workflow_cloud.py.)
         promote = self.promote.replace(block(self.promote, 'bridge:', 2), '')
@@ -200,13 +200,16 @@ esac
                 # The opt-in also reads that the profile's own pair is unset.
                 ('promote', promote, block(self.promote, 'promote:', 2), (has_app, promote_app_id, promote_key), 3)):
             with self.subTest(workflow=name):
+                self.assertNotIn('secrets.RELEASES_APP_', text)
+                self.assertEqual(text.count("'publisher-default'"), 1)
+                self.assertIn("'publisher-default'", job)
                 for expression in expressions:
                     self.assertEqual(text.count(expression), 1)
                     self.assertIn(expression, job)
                 # No other use of either pair's names.
                 for secret in ('RELEASES_APP_ID', 'RELEASES_APP_PRIVATE_KEY'):
                     uses = re.findall(r'secrets\.(\w*' + secret + ')', text)
-                    self.assertEqual(sorted(uses), sorted([secret] * 2 + ['DESKTOP_' + secret] * profile_reads))
+                    self.assertEqual(sorted(uses), sorted(["DEFAULT_" + secret] * 2 + ['DESKTOP_' + secret] * profile_reads))
                 mint = block(job, '- name: Mint a releases repository token', 6)
                 if name == 'release':
                     # Preparation never publishes: it skips the token and the access check.
@@ -289,7 +292,7 @@ esac
             return ('true' if value else 'false') if isinstance(value, bool) else value
 
         own = {'secrets.DESKTOP_RELEASES_APP_ID': 'own-id', 'secrets.DESKTOP_RELEASES_APP_PRIVATE_KEY': 'own-key'}
-        default = {'secrets.RELEASES_APP_ID': 'default-id', 'secrets.RELEASES_APP_PRIVATE_KEY': 'default-key'}
+        default = {'secrets.DEFAULT_RELEASES_APP_ID': 'default-id', 'secrets.DEFAULT_RELEASES_APP_PRIVATE_KEY': 'default-key'}
         pusher = {'secrets.GH_APP_PUSHER_ID': 'pusher-id', 'secrets.GH_APP_PUSHER_PRIVATE_KEY': 'pusher-key'}
         for profile, has_own, has_default, has_pusher, flag in itertools.product(
                 ('', 'q7m2k9'), (False, True), (False, True), (False, True), ('', 'true', 'TRUE', 'True', 'yes', '1')):
@@ -1682,11 +1685,14 @@ cat "$CI_FIXTURE"
         for job in ('version', 'release-core', 'build', 'build-linux', 'compile-windows-x64',
                     'compile-windows-arm64', 'package-windows-x64', 'package-windows-arm64', 'publish'):
             text = block(self.workflow, job + ':', 2)
-            self.assertIn('    ' + (signing if job.startswith('package-windows-') else expression), text, job)
+            expected = signing if job.startswith('package-windows-') else expression
+            if job == 'publish':
+                expected = expression.replace("|| '' }}", "|| (github.event_name != 'workflow_run' && !inputs.prepare-only && 'publisher-default') || '' }}")
+            self.assertIn('    ' + expected, text, job)
             self.assertIn('uses: ./.github/actions/site-profile', text, job)
         for job in ('ci-status', 'pre-release', 'build-windows', 'changelog'):
             self.assertNotIn('environment:', block(self.workflow, job + ':', 2), job)
-        self.assertEqual(self.workflow.count(expression), 7)
+        self.assertEqual(self.workflow.count(expression), 6)
         self.assertEqual(self.workflow.count(signing), 2)
         # The input exists, is optional and empty by default; workflow_run
         # and tag pushes carry no inputs, so they are the default profile's.
