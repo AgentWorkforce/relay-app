@@ -1407,16 +1407,19 @@ class ManifestCapTests(FeedHarness):
         # The budget depends on the profile, version, channel, assets and
         # limit, never on the notes, so a rerun declares the same notes, and
         # capped notes cap to themselves under it.
-        notes = unreleased_notes() * 8
+        line = "- Keep the signed release notes unchanged on a retry.\n"
+        notes = line * 8
         for version in (REHEARSAL, LONGEST):
             with self.subTest(version=version):
-                assets = measure(version)["assets"]
+                assets = declared(package_names(version, f"Desktop-{HOSTED}"), HOSTED, version)
                 first, size = feed.fit_notes(lambda _: None, HOSTED, version, "beta", notes, assets, LIMIT)
                 again, size_again = feed.fit_notes(lambda _: None, HOSTED, version, "beta", notes, assets, LIMIT)
                 self.assertEqual((first, size), (again, size_again))
                 self.assertEqual(feed.fit_notes(lambda _: None, HOSTED, version, "beta", first, assets, LIMIT),
                                  (first, size))
-                self.assertTrue(first and notes.startswith(first) and first.endswith("\n"))
+                # Five 55-byte lines fit under the 300-byte cap.
+                self.assertEqual(first, line * 5)
+                self.assertLessEqual(feed.notes_size(first), 300)
                 self.assertLessEqual(size, LIMIT)
 
     def test_the_enterprise_profiles_publish_declares_the_19_assets_and_capped_notes(self):
