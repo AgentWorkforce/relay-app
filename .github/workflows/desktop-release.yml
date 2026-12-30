@@ -326,6 +326,7 @@ jobs:
           CI_RUN_ID: ${{ inputs.ci-run-id || github.event.workflow_run.id }}
           TAG_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          PREPARE_ONLY: ${{ github.event_name == 'workflow_run' || inputs.prepare-only }}
           INPUT_CHANNEL: ${{ github.event_name == 'workflow_run' && 'stable' || inputs.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -340,6 +341,15 @@ jobs:
               requested="${TAG_NAME#desktop-}"
               requested="${requested#v}"
               case "$requested" in *-beta.*) channel=beta ;; *) channel=stable ;; esac
+            fi
+            # Re-running all jobs reads a new listing. An earlier attempt may
+            # have published before losing its envelope or artifact receipt.
+            # Only an explicit, fixed version may go through allocation again.
+            if [[ "$PREPARE_ONLY" != true && "${GITHUB_RUN_ATTEMPT:-}" != 1 ]]; then
+              if [[ -z "${requested#v}" || ( "$channel" == beta && "$requested" != *-beta.* ) ]]; then
+                echo "::error::Cloud rerun could allocate a second version. Reconcile the prior feed and receipt before a new dispatch."
+                exit 1
+              fi
             fi
             python3 scripts/test_release_version.py
             if [ "${UNLISTED_CANDIDATE:-}" = true ]; then
@@ -2143,8 +2153,9 @@ jobs:
       # the set without install-macos.sh and the macOS probe bundles fits,
       # those three are left out and reported in the step summary),
       # upload each, then publish. Stable is published as latest; beta is
-      # not. A failed upload or publish leaves the feed's draft unpublished
-      # and this job red; a rerun resumes the same draft. The bridge follows
+      # not. A failed job may leave a draft or a published release without
+      # a retained receipt. Reconcile the feed before retrying. A rerun
+      # cannot allocate a replacement version. The bridge follows
       # the proposed Cloud contract (relay-control docs/desktop-feed.md), and
       # the token reaches this step's environment only.
       - name: Publish to the cloud feed

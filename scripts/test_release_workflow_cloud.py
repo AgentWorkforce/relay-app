@@ -102,7 +102,7 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertIn('if [ "${RELEASE_FEED:-}" = cloud ]; then args+=(--feed cloud); fi',
                       block(self.publish, '- name: Prepare verified release candidate', 6))
 
-    def resolve(self, root, listing, version, channel='stable', unlisted='false'):
+    def resolve(self, root, listing, version, channel='stable', unlisted='false', *, attempt='1', prepare=False):
         resolve = block(self.version, '- name: Resolve', 6)
         if listing is None:
             (root / 'feed-listing.json').unlink(missing_ok=True)
@@ -110,7 +110,8 @@ class CloudWorkflowTests(unittest.TestCase):
             (root / 'feed-listing.json').write_text(json.dumps(listing))
         (root / 'output').write_text('')
         env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], RELEASE_FEED='cloud',
-                   UNLISTED_CANDIDATE=unlisted,
+                   UNLISTED_CANDIDATE=unlisted, GITHUB_RUN_ATTEMPT=attempt,
+                   PREPARE_ONLY='true' if prepare or unlisted == 'true' else 'false',
                    EVENT_NAME='workflow_dispatch', TAG_NAME='', INPUT_VERSION=version, INPUT_CHANNEL=channel,
                    RELEASES_REPOSITORY='', SOURCE_SHA='a' * 40, CI_RUN_ID='', GITHUB_OUTPUT=str(root / 'output'),
                    PROFILE='x7k2q', ASSET_PREFIX='Desktop-x7k2q', GITHUB_STEP_SUMMARY=str(root / 'summary'))
@@ -198,6 +199,37 @@ class CloudWorkflowTests(unittest.TestCase):
                 result, output = self.resolve(root, listing, version)
                 self.assertNotEqual(result.returncode, 0, version)
                 self.assertNotIn('version=', output)
+
+    def test_cloud_rerun_cannot_allocate_again_after_losing_publication_receipt(self):
+        resolve = block(self.version, '- name: Resolve', 6)
+        self.assertIn("PREPARE_ONLY: ${{ github.event_name == 'workflow_run' || inputs.prepare-only }}", resolve)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.resolve_root(root)
+            for requested, channel in [('', 'stable'), ('', 'beta'), ('v', 'stable'),
+                                       ('2026.3.2', 'beta'), ('v2026.3.2', 'beta')]:
+                with self.subTest(requested=requested, channel=channel):
+                    first, output = self.resolve(root, {'versions': []}, requested, channel)
+                    self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+                    published = re.search(r'^version=(.+)$', output, re.M)[1]
+                    # Feed write succeeded, then receipt retention failed.
+                    listing = {'versions': [{'version': published, 'state': 'published', 'channel': channel}]}
+                    for attempt in ('2', '3', ''):
+                        retry, output = self.resolve(root, listing, requested, channel, attempt=attempt)
+                        self.assertNotEqual(retry.returncode, 0)
+                        self.assertIn('Reconcile the prior feed', retry.stdout)
+                        self.assertNotIn('version=', output)
+            # Preparing bytes does not publish. Fixed versions still use collision checks.
+            for version, channel, prepare in [('', 'stable', True), ('2026.3.2', 'stable', False),
+                                              ('2026.3.2-beta.1', 'beta', False)]:
+                retry, output = self.resolve(root, {'versions': []}, version, channel, attempt='2', prepare=prepare)
+                self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+                self.assertIn('version=', output)
+                if not prepare:
+                    retry, output = self.resolve(root, {'versions': [{'version': version}]},
+                                                 version, channel, attempt='2')
+                    self.assertNotEqual(retry.returncode, 0)
+                    self.assertNotIn('version=', output)
 
     def test_promote_gates_the_bridge_to_its_own_environment(self):
         inputs = block(block(self.promote, 'on:', 0), 'workflow_dispatch:', 2)
