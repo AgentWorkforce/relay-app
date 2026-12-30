@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 mod antigravity;
 mod claude_hook;
 mod claude_chat;
+pub mod claude_plugin;
 mod codex;
 mod codex_header_helper;
 mod codex_homes;

@@ -149,7 +149,8 @@ service-callers-dev-attest = []
 # post-quantum X25519MLKEM768 key exchange first.
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "759b16dceb207463be5ad677f5cb04e20fc1229d", default-features = false }
+# #2610: reviewed native direct-text dispatch; no socket identity override.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "a533a365c3eb29a84bd43c870fd714121898b10a", default-features = false }
 # Reviewed native Claude Chat history sources from relayhistory#655, including
 # equal-timestamp cache exclusions. Both crates share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "a2477886e553cf4735514609edd71620fc61a422", features = ["opencode-backup", "git-hooks", "fs-events"] }
