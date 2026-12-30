@@ -68,6 +68,8 @@ const SOURCES: &[(&str, &[&str], &[SessionActivityState], &str)] = &[
     ("antigravity", HISTORY, ALL, "conversation_summaries.db run status and each running conversation's steps table, while its language server lives. Idle trails the end of a turn by up to about a minute."),
     ("copilot", TARGET, TURN, "events.jsonl turn and tool events. No prompt waiting for the person is recorded."),
     ("openclaw", NEITHER, NONE, "Whether a run is active is the local Gateway's answer, which the core holds; nothing is read from its database."),
+    ("claude-cowork", NEITHER, NONE, NO_STORE),
+    ("aside", NEITHER, NONE, NO_STORE),
     ("qwen-code", NEITHER, NONE, NO_STORE),
     ("kimi", NEITHER, NONE, NO_STORE),
     ("cline", NEITHER, NONE, NO_STORE),

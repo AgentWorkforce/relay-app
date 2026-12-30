@@ -788,7 +788,7 @@ fn sqlite_query(
 ) -> Option<Vec<Map<String, Value>>> {
     use rusqlite::types::ValueRef;
     let mut statement = connection.prepare(query).ok()?;
-    let names: Vec<String> = statement.column_names().iter().map(|n| n.to_string()).collect();
+    let names: Vec<String> = statement.column_names().map(|n| n.to_string()).collect();
     let mut rows = statement.query(params).ok()?;
     let mut found = Vec::new();
     while found.len() < limit {

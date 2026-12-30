@@ -142,7 +142,7 @@ import RelayDesktopCore
         XCTAssertNil(state().summary)
     }
 
-    func testActiveAntigravityChatShowsActiveInsteadOfFinished() {
+    func testRunningAntigravityChatShowsRunningInsteadOfFinished() {
         let defaults = UserDefaults(suiteName: "session-row-state-ag-\(UUID())")!
         let model = AppModel(manageSystemServices: false, defaults: defaults)
         let relay = RelayModel(client: CoreClient(socketPath: "/tmp/session-row-state-ag-unused.sock"))
@@ -155,8 +155,10 @@ import RelayDesktopCore
                                 target: Target(id: uuid, kind: .antigravity), title: "Fixing Antigravity Conversation Display")
         let rows = LocalSessionRow.merge(uploads: [upload], sessions: [live])
         XCTAssertEqual(rows.count, 1)
+        model.applySessionLive([SessionLiveActivity(state: .running, target: live.target)])
         let state = SessionRowIndex(model: model, relay: relay).state(for: rows[0])
-        XCTAssertEqual(state.activityStatus, "Active")
+        XCTAssertEqual(state.statusLabel, "Running")
+        XCTAssertEqual(state.attention, .working)
         XCTAssertEqual(state.row.project, "agentworkforce")
     }
 
