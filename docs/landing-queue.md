@@ -15,8 +15,9 @@ instead of a chain of waiting systemd units.
 
 After the independent review and blocker checks, copy the original review
 base, reviewed head, round reference and final squash message from the
-maintainer's records. Include all release trailers. Never infer a declaration
-from the title. Check author holds before enqueueing. The round reference is
+maintainer's records. Include all release and co-author
+trailers from the source commits. Never infer a declaration from the title.
+Check author holds before enqueueing. The round reference is
 a label supplied by the lead and carries no authority.
 
 ```sh
@@ -28,8 +29,9 @@ python3 scripts/landing-queue.py run --follow
 
 Repeat enqueue for each reviewed change. Use `status` for the saved queue,
 or `run` for one pass. During a long check you can enqueue another change
-or withdraw one. The consumer checks only the first entry. Every minute it
-rechecks the remote pins and waits for the checked commit to reach main.
+or withdraw one. The consumer checks only the first entry. CI blocks that consumer.
+It rechecks remote pins when CI returns, then waits 60 seconds between
+passes while watching for the checked commit to reach main.
 A moved main invalidates the build and triggers fresh composition and CI.
 An author push, ambiguous base, merge commit in the topic, or changed flows
 requires maintainer attention. Flow changes retain their separate admission.

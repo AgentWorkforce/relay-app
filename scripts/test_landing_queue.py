@@ -14,6 +14,7 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("landing", Path(__file__).with_name("landing-queue.py"))
 q = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(q)
+validate_origin = q.validate_origin
 LOG = "## Unreleased\n\n- old\n\n## v1\n\n- released\n"
 
 
@@ -140,6 +141,111 @@ echo "head: $1  clone: temp"
         self.add()
         with self.assertRaisesRegex(ValueError, "drop a release"):
             self.call("run")
+
+    def note(self, message, source="Feature", bullet="- new"):
+        q.git("checkout", "-q", "main")
+        head = self.commit("review/note", q.LOG, LOG.replace("- old", bullet + "\n- old"), source)
+        Path("message").write_text(message)
+        self.add(head, "review/note")
+        return self.call("run")
+
+    def test_source_trailer_after_divider_cannot_disappear(self):
+        with self.assertRaisesRegex(ValueError, "drop a release"):
+            self.note("Feature\n", "Feature\n\nBody.\n---\nMore body.\n\nBeta-only: demo")
+
+    def test_trailer_before_divider_and_prose_does_not_declare_note(self):
+        with self.assertRaisesRegex(ValueError, "new note"):
+            self.note("Feature\n\nStable: yes\n---\nThis is later prose.\n")
+
+    def test_unicode_separator_cannot_create_a_trailer(self):
+        self.assertFalse(q.declarations("Feature\n\nOther: prose\u2028Stable: yes\n"))
+
+    def test_final_trailer_after_divider_and_exact_message(self):
+        message = "Feature\n\n---\n\nStable: yes\n"
+        item = self.note(message)
+        self.assertEqual(item["state"], "checked")
+        raw = subprocess.check_output(["git", "cat-file", "commit", item["candidate"]])
+        self.assertEqual(raw.split(b"\n\n", 1)[1], message.encode())
+
+    def test_repeated_bullet_needs_declaration(self):
+        with self.assertRaisesRegex(ValueError, "new note"):
+            self.note("Feature\n", bullet="- released")
+
+    def test_moving_existing_bullet_is_not_new(self):
+        self.assertFalse(q.bullets("- b\n- a\n") - q.bullets("- a\n- b\n"))
+
+    def test_uppercase_beta_value_is_not_a_declaration(self):
+        with self.assertRaisesRegex(ValueError, "new note"):
+            self.note("Feature\n\nBeta-only: Example\n")
+
+    def test_trailer_names_and_stable_yes_ignore_case(self):
+        self.assertEqual(self.note("Feature\n\nsTaBle: YES\n", "Feature\n\nStable: yes")["state"], "checked")
+
+    def test_graduation_sha_and_coauthor_are_preserved(self):
+        trailers = ["Beta-graduated: demo", "Stable: " + self.base,
+                    "Co-Authored-By: Test <co@example.org>"]
+        source = "Feature\n\n" + "\n".join(trailers)
+        head = self.commit("review/demo", "file", "more", source)
+        for missing in trailers:
+            with self.subTest(missing=missing):
+                message = "Feature\n\nStable: yes\n" + "\n".join(t for t in trailers if t != missing)
+                with self.assertRaisesRegex(ValueError, "drop a release"):
+                    q.compose(dict(base=self.base, head=head, message=message), self.base)
+        self.assertEqual(self.note(source + "\n", source)["state"], "checked")
+
+    def test_origin_must_match_for_fetch_and_push(self):
+        with self.assertRaisesRegex(ValueError, "single relay-app"):
+            validate_origin()
+        q.git("remote", "set-url", "origin", "https://github.com/AgentWorkforce/relay-app.git")
+        validate_origin()
+        q.git("remote", "set-url", "--push", "origin", "https://example.org/other.git")
+        with self.assertRaisesRegex(ValueError, "single relay-app"):
+            validate_origin()
+
+    def test_wrong_base(self):
+        self.base = self.advance()
+        with self.assertRaisesRegex(ValueError, "review base"):
+            self.add()
+
+    def test_shallow_history(self):
+        self.add()
+        Path(".git/shallow").write_text(self.base + "\n")
+        with self.assertRaisesRegex(ValueError, "full history"):
+            self.call("run")
+
+    def test_nonlinear_topic(self):
+        q.git("checkout", "-q", "main")
+        self.commit("review/side", "side", "change")
+        q.git("checkout", "-q", "review/demo")
+        q.git("merge", "--no-edit", "review/side")
+        q.git("push", "-q", "origin", "review/demo")
+        self.add(q.git("rev-parse", "HEAD"))
+        with self.assertRaisesRegex(ValueError, "nonlinear"):
+            self.call("run")
+
+    def test_enqueue_during_ci(self):
+        self.add()
+        q.git("checkout", "-q", "main")
+        second = self.commit("review/b", "second", "b")
+
+        def enqueue(_):
+            self.add(second, "review/b")
+            return "checked"
+
+        with patch.object(q, "gate", side_effect=enqueue):
+            self.call("run")
+        self.assertEqual([(r["head"], r["state"]) for r in self.call("status")],
+                         [(self.head, "checked"), (second, "queued")])
+
+    def test_restart_with_persisted_checking(self):
+        self.add()
+        self.driver("exit 75")
+        item = self.call("run")
+        q.save([dict(item, state="checking")])
+        with self.assertRaisesRegex(ValueError, "held"):
+            self.call("run")
+        self.assertEqual(self.call("status")[0]["state"], "checking")
+        self.assertEqual(Path("../runs").read_text().splitlines(), [item["candidate"]])
 
     def test_deferred_is_not_a_pass(self):
         self.add()
