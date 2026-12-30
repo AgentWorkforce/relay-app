@@ -1,12 +1,16 @@
+use super::protocol::{MAX_BODY, MAX_TEXT};
 use super::*;
 use crate::claude_chat_identity::evidence::{inspect, Expected};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct FakeHost {
-    scope: Mutex<Option<Scope>>,
-    pending: Mutex<Vec<Pending>>,
-    retired: Mutex<Vec<[u8; 32]>>,
+    scope: Arc<Mutex<Option<Scope>>>,
+    pending: Arc<Mutex<Vec<Pending>>>,
+    retired: Arc<Mutex<Vec<[u8; 32]>>>,
+    reject_pending: Arc<Mutex<bool>>,
+    statuses: Arc<Mutex<Vec<(Incarnation, [u8; 32], Scope, Value)>>>,
 }
 impl Host for FakeHost {
     fn scope(&self) -> Option<Scope> {
@@ -15,8 +19,21 @@ impl Host for FakeHost {
     fn server(&self) -> String {
         "agent-relay-native".into()
     }
-    fn pending(&self, pending: Pending) {
+    fn pending(&self, pending: Pending) -> bool {
+        if *self.reject_pending.lock().unwrap() {
+            return false;
+        }
         self.pending.lock().unwrap().push(pending);
+        true
+    }
+    fn call_status(&self, peer: Incarnation, digest: [u8; 32]) -> Option<Value> {
+        let current = self.scope.lock().unwrap().clone()?;
+        self.statuses
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(p, d, scope, _)| *p == peer && *d == digest && *scope == current)
+            .map(|(_, _, _, result)| result.clone())
     }
     fn retired(&self, digest: [u8; 32]) {
         self.retired.lock().unwrap().push(digest);
@@ -47,7 +64,7 @@ fn setup() -> (Transport, Arc<FakeHost>, Arc<Registry>) {
     *host.scope.lock().unwrap() = Some(scope());
     let registry = Arc::new(Registry::default());
     (
-        Transport::new(registry.clone(), host.clone()),
+        Transport::new(registry.as_ref(), host.as_ref().clone()),
         host,
         registry,
     )
@@ -79,7 +96,7 @@ fn send(id: i64, arguments: Value) -> Value {
 }
 
 #[test]
-fn lists_exactly_one_send_tool_without_identity_fields() {
+fn lists_send_and_read_only_status_tools_without_identity_fields() {
     let (t, _, _) = setup();
     let p = peer(10);
     assert_eq!(
@@ -90,7 +107,9 @@ fn lists_exactly_one_send_tool_without_identity_fields() {
     init(&t, p);
     let r = post(&t, p, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap();
     let tools = r["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[1]["name"], STATUS_TOOL);
+    assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
     assert_eq!(tools[0]["name"], TOOL);
     let props = tools[0]["inputSchema"]["properties"].as_object().unwrap();
     let mut keys: Vec<_> = props.keys().cloned().collect();
@@ -406,4 +425,294 @@ fn unknown_methods_and_bad_ids_get_protocol_errors() {
     assert_eq!(r["error"]["code"], -32600);
     let r = post(&t, p, json!({"jsonrpc":"2.0","id":2,"method":"ping"})).unwrap();
     assert_eq!(r["result"], json!({}));
+}
+
+fn post_at(t: &Transport, p: Incarnation, request: Value, now: Instant) -> Option<Value> {
+    t.handle(
+        p,
+        &serde_json::to_vec(&json!({"request":request})).unwrap(),
+        now,
+    )
+    .unwrap()
+}
+
+#[test]
+fn unknown_cancellation_is_retained_before_a_call_can_reserve() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    init(&t, p);
+    post(
+        &t,
+        p,
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":41}}),
+    );
+    assert!(t
+        .reserve_call(p, &send(41, json!({"to":"p","text":"x"})), Instant::now())
+        .is_err());
+    assert!(host.pending.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancellation_during_the_reserved_profile_gap_prevents_late_admission() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let request = send(42, json!({"to":"p","text":"x"}));
+    let admission = t.reserve_call(p, &request, Instant::now()).ok().unwrap();
+    let guard = admission.guard();
+    std::thread::scope(|threads| {
+        let (ready, barrier) = std::sync::mpsc::channel();
+        let transport = &t;
+        threads.spawn(move || {
+            post(transport, p, json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":42}}));
+            ready.send(()).unwrap();
+        });
+        barrier
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(!guard.is_current(Instant::now()));
+        let body = serde_json::to_vec(&json!({"request":request})).unwrap();
+        assert_eq!(
+            t.handle_reserved(p, &body, Instant::now(), admission)
+                .unwrap()
+                .unwrap()["error"]["code"],
+            -32000
+        );
+    });
+    assert!(host.pending.lock().unwrap().is_empty());
+}
+
+#[test]
+fn dropped_admissions_cancel_and_ids_are_not_reused_after_rotation() {
+    let (t, _, registry) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let first = t
+        .reserve_call(p, &send(1, json!({"to":"p","text":"x"})), Instant::now())
+        .ok()
+        .unwrap();
+    let id = first.reservation_id();
+    let guard = first.guard();
+    drop(first);
+    assert!(!guard.is_current(Instant::now()));
+    registry.invalidate();
+    let next = t
+        .reserve_call(p, &send(2, json!({"to":"p","text":"x"})), Instant::now())
+        .ok()
+        .unwrap();
+    assert!(next.reservation_id() > id);
+}
+
+#[test]
+fn historical_expired_links_never_evict_a_live_cancellation_handle() {
+    let (t, host, registry) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let start = Instant::now();
+    for index in 0..64 {
+        let at = start + std::time::Duration::from_secs(index * 31);
+        assert!(post_at(
+            &t,
+            p,
+            send(index as i64 + 1, json!({"to":"p","text":"old"})),
+            at
+        )
+        .unwrap()
+        .get("result")
+        .is_some());
+    }
+    host.pending.lock().unwrap().clear();
+    let now = start + std::time::Duration::from_secs(64 * 31);
+    let mut taken = Vec::new();
+    for index in 0..MAX_ACTIVE {
+        post_at(
+            &t,
+            p,
+            send(100 + index as i64, json!({"to":"p","text":"live"})),
+            now,
+        );
+        let pending = host.pending.lock().unwrap().pop().unwrap();
+        taken.push(
+            registry
+                .take_for_verification(&pending.digest, pending.connection, &scope(), now)
+                .unwrap(),
+        );
+    }
+    assert_eq!(t.connections.lock().unwrap()[&p].links.len(), MAX_ACTIVE);
+    for index in 0..MAX_ACTIVE {
+        assert!(taken[index].completion_is_current(&scope(), now));
+        post_at(
+            &t,
+            p,
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":100 + index}}),
+            now,
+        );
+        assert!(!taken[index].completion_is_current(&scope(), now));
+    }
+}
+
+#[test]
+fn consumed_links_remain_cancelable_past_thirty_seconds() {
+    let (t, host, registry) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let now = Instant::now();
+    post_at(&t, p, send(1, json!({"to":"p","text":"x"})), now);
+    let pending = host.pending.lock().unwrap().pop().unwrap();
+    let taken = registry
+        .take_for_verification(&pending.digest, pending.connection, &scope(), now)
+        .unwrap();
+    let after = now + std::time::Duration::from_secs(31);
+    post_at(&t, p, send(2, json!({"to":"p","text":"y"})), after);
+    assert!(taken.completion_is_current(&scope(), after));
+    post_at(
+        &t,
+        p,
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}),
+        after,
+    );
+    assert!(!taken.completion_is_current(&scope(), after));
+}
+
+#[test]
+fn cancel_ledger_overflow_fences_the_incarnation_instead_of_forgetting() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let request = send(1, json!({"to":"p","text":"x"}));
+    let admission = t.reserve_call(p, &request, Instant::now()).ok().unwrap();
+    let guard = admission.guard();
+    for id in 100..100 + MAX_LINKS {
+        post(
+            &t,
+            p,
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}}),
+        );
+    }
+    assert!(!guard.is_current(Instant::now()));
+    assert!(matches!(
+        t.initialize(p, &json!(0), &json!({})),
+        Err(Refusal::Capacity)
+    ));
+    assert!(host.pending.lock().unwrap().is_empty());
+    assert!(t
+        .handle_reserved(
+            p,
+            &serde_json::to_vec(&json!({"request":request})).unwrap(),
+            Instant::now(),
+            admission
+        )
+        .unwrap()
+        .unwrap()
+        .get("error")
+        .is_some());
+}
+
+#[test]
+fn a_host_that_cannot_register_work_returns_no_orphan_pending_result() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    init(&t, p);
+    *host.reject_pending.lock().unwrap() = true;
+    assert!(post(&t, p, send(1, json!({"to":"p","text":"x"})))
+        .unwrap()
+        .get("error")
+        .is_some());
+    assert!(host.pending.lock().unwrap().is_empty());
+    *host.reject_pending.lock().unwrap() = false;
+    assert!(post(&t, p, send(2, json!({"to":"p","text":"y"})))
+        .unwrap()
+        .get("result")
+        .is_some());
+}
+
+#[test]
+fn status_is_strictly_read_only_and_bound_to_the_current_host_scope() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    init(&t, p);
+    let r = post(&t, p, send(1, json!({"to":"p","text":"x"}))).unwrap();
+    let correlation = r["result"]["structuredContent"]["agent_relay_native_call"]["correlation_id"]
+        .as_str()
+        .unwrap();
+    let digest = host.pending.lock().unwrap()[0].digest;
+    assert_eq!(correlation.len(), 64);
+    host.statuses.lock().unwrap().push((
+        p,
+        digest,
+        scope(),
+        json!({"content":[],"structuredContent":{"state":"completed"}}),
+    ));
+    let lookup = |id: Value, args: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":STATUS_TOOL,"arguments":args}});
+    for args in [
+        json!({"correlation_id":"0".repeat(63)}),
+        json!({"correlation_id":"g".repeat(64)}),
+        json!({"correlation_id":correlation,"from":"forged"}),
+    ] {
+        assert_eq!(
+            post(&t, p, lookup(json!(2), args)).unwrap()["error"]["code"],
+            -32602
+        );
+    }
+    assert_eq!(
+        post(
+            &t,
+            p,
+            lookup(json!(3), json!({"correlation_id":correlation}))
+        )
+        .unwrap()["result"]["structuredContent"]["state"],
+        "completed"
+    );
+    let other = peer(20);
+    init(&t, other);
+    assert!(post(
+        &t,
+        other,
+        lookup(json!(4), json!({"correlation_id":correlation}))
+    )
+    .unwrap()
+    .get("error")
+    .is_some());
+    host.scope
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .provider_generation += 1;
+    assert!(post(
+        &t,
+        p,
+        lookup(json!(5), json!({"correlation_id":correlation}))
+    )
+    .unwrap()
+    .get("error")
+    .is_some());
+    assert_eq!(
+        host.pending.lock().unwrap().len(),
+        1,
+        "status must never queue or repeat a send"
+    );
+}
+
+#[test]
+fn controls_before_initialization_are_not_lost_to_late_workers() {
+    let (t, host, _) = setup();
+    let p = peer(10);
+    post(
+        &t,
+        p,
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":12}}),
+    );
+    init(&t, p);
+    assert!(post(&t, p, send(12, json!({"to":"p","text":"x"})))
+        .unwrap()
+        .get("error")
+        .is_some());
+    let closing = peer(20);
+    t.close(closing);
+    assert!(matches!(
+        t.initialize(closing, &json!(0), &json!({})),
+        Err(Refusal::Capacity)
+    ));
+    assert!(host.pending.lock().unwrap().is_empty());
 }

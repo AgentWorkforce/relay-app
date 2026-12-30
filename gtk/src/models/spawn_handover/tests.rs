@@ -17,7 +17,6 @@ fn session(kind: SessionKind, spawn: Option<SessionSpawn>) -> LocalSession {
         live: true,
         running: Some(true),
         holder: None,
-        work_status: None,
         updated_at_ms: None,
         host: None,
         work_status: None,

@@ -71,10 +71,13 @@ An arbitrary same-UID MCP peer or possession of a receipt alone is insufficient.
 Before dispatch, the implementation must enforce all of these:
 
 - Generate at least 32 random bytes in the core, bind them to the exact queued
-  call and transport connection, and keep pending state in memory for at most
-  30 seconds. Consume a candidate before its final verification attempt.
+  call and transport connection before awaiting the provider profile, and keep
+  send admission valid for at most 30 seconds. Cancellation and close traffic
+  bypass request capacity. Consume a candidate before its final verification
+  attempt, retaining its cancellation fence through completion.
 - Fence the selected Relay origin, user, workspace and account generation, the
-  Claude provider account/organization, native registration and transport peer.
+  Claude provider account/organization, the original native registration and
+  active alias/token identity, and transport peer.
   Recheck every fence immediately before the side effect.
 - Inspect only the authorized registered native Chat sources. An incomplete
   read cannot produce a negative or unique-source conclusion. A receipt found
@@ -153,16 +156,41 @@ A native send returns **pending** before any effect. Core consumes the queued
 call, reads only eligible registered native CSEs with the current provider login,
 and requires one complete, unambiguous native tool-result witness. It then uses
 the public Core's normal outbound pipeline and pushes a completion to the same
-Chat. Evidence checks have a 30-second lifetime and a 16-candidate ceiling. Native
-events follow provider pagination within eight pages, 4096 events and 16 MiB
-per Chat. Reads check account, cancellation, peer lifetime and deadline before
-each page. A complete read must also contain the native provider sequence from
-one without gaps or repeated sequence numbers. A terminal cursor alone cannot
-prove a missing prefix or event was read. An over-limit candidate prevents a
-unique-source conclusion. An
-incomplete read, missing authority or unknown dispatch result must never choose
-another sender or automatically repeat a send. The current prototype needs
-acceptance coverage for this entire orchestration, not only its components.
+Chat. Evidence checks have a 30-second lifetime and a 16-candidate ceiling.
+Registration identity is captured before profile acquisition and compared again
+before each sender admission; a replacement cannot inherit a pending call.
+Provider discovery, credential reads, journal writes and CLI injection run on
+bounded blocking workers, outside the registration store mutex. Native events
+follow provider pagination within eight pages, 4096 events and 16 MiB per Chat.
+Reads check account, cancellation, peer lifetime and deadline before each page.
+A complete read must contain the native provider sequence from one without gaps
+or repeated sequence numbers. A terminal cursor alone cannot prove a missing
+prefix or event was read. An over-limit candidate prevents a unique-source
+conclusion. Incomplete evidence or missing authority never chooses another sender.
+
+The pending result includes a correlation ID. `get_relay_call_status` accepts
+that ID as a read-only lookup, after checking the verified helper and current
+Relay/provider scope. It reports a terminal no-dispatch result when verification
+fails or expires, without guessing which Chat should receive a push. It neither
+creates sender authority nor retries a send. The lookup is scoped to the full
+provider credential fingerprint; after credential rotation it may be unavailable
+until the original scope is restored.
+
+A private completion journal records the dispatch barrier and known outcome
+before attempting its notice. Known results remain recoverable independently of
+the 30-second admission window. Notices include the correlation ID and native
+`tool_use_id`, `request_id` and `call_id`, so concurrent calls can complete out of
+order. Completion has a separate ten-minute fence and still requires the same
+account, provider, original registration and live helper. Only a notice outcome
+certifying that nothing was submitted may retry, with backoff and eight attempts
+at most. Uncertain acceptance is retained without repeating the notice or the
+original Relay send. Restart recovery preserves known outcomes and marks an
+interrupted dispatch unconfirmed; it never automatically replays an action.
+After Core/helper reset, reopen Claude Desktop to initialize a fresh connection;
+look up a retained result rather than repeating an ambiguous pending action.
+
+Acceptance coverage is still required for this entire orchestration, beyond its
+component regressions and the earlier QA round trip.
 
 Required live acceptance remains: A and B share a helper, each receives a distinct
 peer message and replies with its own exact Relay address and parent; neither can
