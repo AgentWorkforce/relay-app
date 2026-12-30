@@ -19,6 +19,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
 
+- **macOS and Linux: removing Agent Relay from Codex leaves another Agent Relay build's setup alone.** With a site's own build and Agent Relay on one computer, uninstalling the Codex setup in one, or no longer sharing a Codex home, could also sign out and remove the other's.
+- **macOS and Linux: Codex tool limits survive an update of a site's own build.** Tools you disabled for Agent Relay in Codex, and approvals you changed, could be lost when the setup moved to its new name. Limits left behind by an earlier update are picked up again.
+
 ## v2026.12.27
 
 - **macOS, Linux and Windows: link a Claude Chat Relay inbox to a shared cloud chat.** In **Claude Code → Sharing → Claude Chat inboxes…**, choose the inbox Claude joined and the chat that should receive its messages. New messages arrive through a push connection without inbox polling. Existing sharing and incoming-message settings apply. You can unlink an inbox while sharing is off. A temporary refusal known to have sent nothing can retry after a short delay; an unconfirmed send stays pending. Chats that become ready reconnect automatically while other inboxes stay connected. Sites that have not added inbox routing report it as unavailable.

@@ -303,6 +303,104 @@ fn profile_and_agent_relay_keep_their_own_entries(coexists: bool) {
     assert!(app.claude_hook_configured());
 }
 
+/// Uninstalling Codex from one build, or unsharing a home, takes out only
+/// that build's entry: the other's stays, and Codex is not asked to sign it
+/// out. The other build's address is a known one, so only its helper tells.
+/// Unix: only there is the helper a private wrapper, which names no socket.
+#[cfg(unix)]
+#[test]
+fn removing_one_builds_codex_entry_keeps_the_other_builds() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "remove");
+    // No `codex` to run: a removal that needs a sign-out leaves the file.
+    let without_codex = |mut app: Installer| {
+        app.codex.executable = None;
+        app
+    };
+    let production = without_codex(installer(home));
+    let app = without_codex(profile_installer(home, &config, true));
+    probe(home);
+    let b = binding();
+    let staging = Binding {
+        site_url: "https://staging.agentrelay.com".into(),
+        ..binding()
+    };
+    fs::create_dir_all(&app.codex.home).unwrap();
+    let servers = || -> Vec<String> {
+        let doc: toml_edit::DocumentMut = fs::read_to_string(app.codex.home.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        doc["mcp_servers"]
+            .as_table_like()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
+    };
+    for (removed, removed_binding, kept, kept_binding, name) in [
+        (&production, Some(&b), &app, &staging, SERVER),
+        (&production, None, &app, &staging, SERVER),
+        (&app, Some(&staging), &production, &b, NAME),
+        (&app, None, &production, &b, NAME),
+    ] {
+        for (build, own) in [
+            (kept, kept_binding),
+            (removed, removed_binding.unwrap_or(&b)),
+        ] {
+            build.select(vec!["codex".into()], Some(own), None).unwrap();
+            assert!(build.refresh(Some(own)).is_empty());
+        }
+        assert_eq!(servers().len(), 2);
+        removed
+            .manage("codex", "uninstall", removed_binding, None)
+            .unwrap();
+        assert_eq!(servers(), [name]);
+        assert!(
+            kept.proof(
+                "codex",
+                kept_binding.endpoint().as_deref(),
+                kept.helper.command(kept_binding).as_deref()
+            )
+            .1,
+            "the other build's entry still works"
+        );
+    }
+}
+
+/// A `config.toml` copied from another Codex home still names that home's
+/// wrapper: uninstalling takes the copied entry out, and only this build's.
+#[cfg(unix)]
+#[test]
+fn uninstalling_takes_out_an_entry_copied_from_another_codex_home() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "copied");
+    let mut production = installer(home);
+    production.codex.executable = None;
+    let app = profile_installer(home, &config, true);
+    probe(home);
+    let b = binding();
+    fs::create_dir_all(&app.codex.home).unwrap();
+    for build in [&production, &app] {
+        build.select(vec!["codex".into()], Some(&b), None).unwrap();
+        assert!(build.refresh(Some(&b)).is_empty());
+    }
+    let file = app.codex.home.join("config.toml");
+    let copied = fs::read_to_string(&file).unwrap().replace(
+        &*app.codex.home.to_string_lossy(),
+        &*home.join(".codex-before").to_string_lossy(),
+    );
+    fs::write(&file, copied).unwrap();
+    production
+        .manage("codex", "uninstall", Some(&b), None)
+        .unwrap();
+    let doc: toml_edit::DocumentMut = fs::read_to_string(&file).unwrap().parse().unwrap();
+    assert!(doc["mcp_servers"].get(NAME).is_none(), "{doc}");
+    assert!(doc["mcp_servers"].get(SERVER).is_some(), "{doc}");
+}
+
 #[test]
 fn a_dotted_profile_installs_the_server_its_codex_join_hook_recognizes() {
     use agent_relay_node::relay::codex::stop_hook::is_join_tool;
