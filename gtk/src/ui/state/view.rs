@@ -121,6 +121,8 @@ impl State {
     /// shell and its last useful snapshot until the replacement answers.
     pub fn connection_interrupted(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.clear_coordination_settings();
+        self.checking_account_health = false;
         self.reading_requests = false;
         self.refreshing_uploader = false;
         self.refreshing_sessions = false;
@@ -230,6 +232,16 @@ impl State {
         // Rebuilding the signed-in shell lands where a fresh launch does.
         self.page = Section::Mine.home();
         self.page_error = None;
+    }
+
+    pub(in crate::ui) fn clear_coordination_settings(&mut self) {
+        self.coordination_advisories = None;
+        self.coordination_advisories_wanted.clear();
+        self.coordination_advisories_error = None;
+        self.coordination_notifications = None;
+        self.coordination_notifications_wanted.clear();
+        self.coordination_notifications_error = None;
+        self.coordination_notification_status = None;
     }
 }
 

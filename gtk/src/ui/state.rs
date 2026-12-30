@@ -369,9 +369,17 @@ pub struct State {
     /// asked for while it answers.
     pub coordination_advisories: Option<bool>,
     pub coordination_advisories_wanted: PendingValue<bool>,
+    pub coordination_advisories_error: Option<String>,
     pub coordination_notifications: Option<bool>,
     pub coordination_notifications_wanted: PendingValue<bool>,
+    pub coordination_notifications_error: Option<String>,
     pub coordination_notification_status: Option<String>,
+    /// The event connection has delivered the current account's snapshot.
+    pub coordination_ready: bool,
+    /// The RPC owns this lock even after its account's visible choice is cleared.
+    pub coordination_write_in_flight: bool,
+    /// A read that crosses the start or settlement of a save is stale.
+    pub(super) coordination_read_revision: u64,
     /// The Skip panel: whether it is on, the page shown and its
     /// conversations (`ui/skip_panel.rs`).
     pub skip: crate::models::SkipPanelData,
@@ -902,6 +910,15 @@ mod tests {
         state.reading_requests = true;
         state.spawn_cap.draft = Some("12".into());
         state.spawn_node_name.draft = Some("studio-mac".into());
+        state.coordination_advisories = Some(true);
+        state.coordination_advisories_wanted.begin(false);
+        state.coordination_advisories_error = Some("Previous advisories error".into());
+        state.coordination_notifications = Some(false);
+        state.coordination_notifications_wanted.begin(true);
+        state.coordination_notifications_error = Some("Previous notifications error".into());
+        state.coordination_notification_status = Some("Previous account".into());
+        state.coordination_write_in_flight = true;
+        state.settings_error = Some("Provider settings failed".into());
         let edit = state.session_titles.entry("codex:a".into()).or_default();
         edit.supported = Some(true);
         edit.begin("Private title draft");
@@ -928,5 +945,17 @@ mod tests {
         assert!(!state.reading_requests);
         assert_eq!(state.spawn_cap, Default::default());
         assert_eq!(state.spawn_node_name, Default::default());
+        assert_eq!(state.coordination_advisories, None);
+        assert!(!state.coordination_advisories_wanted.is_pending());
+        assert_eq!(state.coordination_advisories_error, None);
+        assert_eq!(state.coordination_notifications, None);
+        assert!(!state.coordination_notifications_wanted.is_pending());
+        assert_eq!(state.coordination_notifications_error, None);
+        assert_eq!(state.coordination_notification_status, None);
+        assert!(state.coordination_write_in_flight);
+        assert_eq!(
+            state.settings_error.as_deref(),
+            Some("Provider settings failed")
+        );
     }
 }

@@ -15,6 +15,7 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
+- **Linux and Windows: Coordination settings reload after a reconnect or account switch.** The app clears the displayed settings and errors, then reloads them once the current account is confirmed. Late refresh replies leave recent saves intact.
 
 - **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
 

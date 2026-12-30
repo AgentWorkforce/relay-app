@@ -1,6 +1,7 @@
 //! Changes to the app's core and workspace connections.
 
 use super::*;
+use crate::ui::coordination_advisories::COORDINATION_STATUS_READ;
 
 impl App {
     pub(super) fn connect_link(&self, link: PendingConnect) {
@@ -74,15 +75,36 @@ impl App {
         self.refresh_claude_delivery();
     }
 
-    /// A direct signed-in account switch can leave the view Connected.
-    /// Retire its chats and in-flight replies before drawing the new one.
-    pub(super) fn retire_connected_account_view_if_needed(&self, retire: bool) {
-        if retire
-            && self.view() == Some(View::Connected)
-            && self.with_state(State::account_connected)
-        {
-            self.retire_connected_account_view();
+    /// A direct account switch replaces the shell. Discovering a workspace
+    /// for the same person or reconnecting can keep the shell and refresh coordination.
+    pub(super) fn reconcile_connected_account_view(
+        &self,
+        retire: bool,
+        refresh_coordination: bool,
+    ) {
+        if self.view() != Some(View::Connected) || !self.with_state(State::account_connected) {
+            return;
         }
+        if retire {
+            self.retire_connected_account_view();
+        } else if refresh_coordination {
+            self.reset_coordination_view();
+            self.load_coordination_advisories();
+        }
+    }
+
+    /// Start the account's coordination read without waiting for a read
+    /// made before sign-in or before its workspace was known.
+    pub(super) fn reset_coordination_view(&self) {
+        self.update_state(State::clear_coordination_settings);
+        self.inner
+            .in_flight
+            .borrow_mut()
+            .remove(COORDINATION_STATUS_READ);
+        self.inner
+            .rerun
+            .borrow_mut()
+            .remove(COORDINATION_STATUS_READ);
     }
 
     /// The event connection came up or went down.
@@ -99,6 +121,7 @@ impl App {
                 state.stale_core = stale;
                 return (false, resumed);
             }
+            state.coordination_ready = false;
             state.connection_interrupted();
             if claude_interrupted {
                 state.claude_delivery_error = Some(CoreError::interrupted().message);
