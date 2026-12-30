@@ -4655,41 +4655,7 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
         case.app
             .with_state(|state| state.coordination_notification_status.clone())
     };
-    // The labels of the urgent-notifications row's text column, in order,
-    // and whether each is on screen: the smallest box holding both the
-    // row's title and its detail.
-    let row = || -> Vec<(String, bool)> {
-        let column = case.app.shell().unwrap().settings.column.clone();
-        let mut title = None;
-        walk(column.upcast_ref(), &mut |item| {
-            if let Some(label) = item.downcast_ref::<gtk::Label>() {
-                if label.text() == COORDINATION_NOTIFICATIONS_TITLE {
-                    title = Some(label.clone());
-                }
-            }
-        });
-        let lines = |widget: &gtk::Widget| {
-            let mut found = Vec::new();
-            walk(widget, &mut |item| {
-                if let Some(label) = item.downcast_ref::<gtk::Label>() {
-                    found.push((label.text().to_string(), label.is_mapped()));
-                }
-            });
-            found
-        };
-        let mut parent = title.and_then(|title| title.parent());
-        while let Some(widget) = parent {
-            let found = lines(&widget);
-            if found
-                .iter()
-                .any(|(text, _)| text == COORDINATION_NOTIFICATIONS_DETAIL)
-            {
-                return found;
-            }
-            parent = widget.parent();
-        }
-        Vec::new()
-    };
+    let row = || coordination_notifications_row(&case);
     let expected: Vec<(String, bool)> = [
         COORDINATION_NOTIFICATIONS_TITLE,
         COORDINATION_NOTIFICATIONS_DETAIL,
@@ -4932,6 +4898,194 @@ fn a_display_report_answered_after_sign_out_changes_no_status(runtime: &tokio::r
     assert!(shown.contains(&SECOND.to_string()), "{shown:?}");
     assert!(!shown.contains(&LATE.to_string()), "{shown:?}");
     assert!(!shown.contains(&FIRST.to_string()), "{shown:?}");
+}
+
+/// The labels of the urgent-notifications row's text column in Settings,
+/// in order, and whether each is on screen: the smallest box holding both
+/// the row's title and its detail.
+fn coordination_notifications_row(case: &Case) -> Vec<(String, bool)> {
+    use agent_relay_app::models::{
+        COORDINATION_NOTIFICATIONS_DETAIL, COORDINATION_NOTIFICATIONS_TITLE,
+    };
+    let column = case.app.shell().unwrap().settings.column.clone();
+    let mut title = None;
+    walk(column.upcast_ref(), &mut |item| {
+        if let Some(label) = item.downcast_ref::<gtk::Label>() {
+            if label.text() == COORDINATION_NOTIFICATIONS_TITLE {
+                title = Some(label.clone());
+            }
+        }
+    });
+    let lines = |widget: &gtk::Widget| {
+        let mut found = Vec::new();
+        walk(widget, &mut |item| {
+            if let Some(label) = item.downcast_ref::<gtk::Label>() {
+                found.push((label.text().to_string(), label.is_mapped()));
+            }
+        });
+        found
+    };
+    let mut parent = title.and_then(|title| title.parent());
+    while let Some(widget) = parent {
+        let found = lines(&widget);
+        if found
+            .iter()
+            .any(|(text, _)| text == COORDINATION_NOTIFICATIONS_DETAIL)
+        {
+            return found;
+        }
+        parent = widget.parent();
+    }
+    Vec::new()
+}
+
+/// Opening Settings reads the status again when the app already holds one:
+/// the row shows what it held at once, and then what the core says now.
+fn settings_reads_the_coordination_status_again_when_it_holds_one(
+    runtime: &tokio::runtime::Runtime,
+) {
+    use agent_relay_app::models::{
+        COORDINATION_NOTIFICATIONS_DETAIL, COORDINATION_NOTIFICATIONS_TITLE,
+    };
+    const BEFORE: &str = "Waiting for validated priority-one advisories.";
+    const AFTER: &str = "Your workspace does not provide urgent alerts yet.";
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    // What the core did with the status read it held.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Seen {
+        Held,
+        Answered,
+    }
+    let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
+    // 0: status reads are answered as they come. 1: each is held.
+    let holding = Arc::new(AtomicUsize::new(0));
+    // 0 until a held read has been answered: status reads answer BEFORE
+    // up to then and AFTER from then on. The core refuses every report, so
+    // a line the app holds can only have come from a status read.
+    let changed = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
+    let case = Case::with(runtime, |core| {
+        let (before, after) = (state(BEFORE), state(AFTER));
+        let (log, holding, now, release) = (
+            seen.clone(),
+            holding.clone(),
+            changed.clone(),
+            release.clone(),
+        );
+        core.answer(
+            STATUS,
+            Answer::with(move |_| {
+                let held = holding.load(Ordering::SeqCst) == 1;
+                if held {
+                    log.lock().unwrap().push(Seen::Held);
+                }
+                let (log, now, release) = (log.clone(), now.clone(), release.clone());
+                let (before, after) = (before.clone(), after.clone());
+                async move {
+                    if held {
+                        release.notified().await;
+                        now.store(1, Ordering::SeqCst);
+                        log.lock().unwrap().push(Seen::Answered);
+                    }
+                    Ok(if now.load(Ordering::SeqCst) == 1 {
+                        after
+                    } else {
+                        before
+                    })
+                }
+            }),
+        );
+        core.answer(DISPLAY, fail(ErrorKind::Internal, "The core is busy."));
+    });
+    let seen = || seen.lock().unwrap().clone();
+    let reading = || case.app.in_flight().contains("coordination_advisories");
+    let held_line = || {
+        case.app
+            .with_state(|state| state.coordination_notification_status.clone())
+    };
+    let row = |line: &str| -> Vec<(String, bool)> {
+        [
+            COORDINATION_NOTIFICATIONS_TITLE,
+            COORDINATION_NOTIFICATIONS_DETAIL,
+            line,
+        ]
+        .iter()
+        .map(|line| (line.to_string(), true))
+        .collect()
+    };
+    let texts = || -> Vec<String> {
+        coordination_notifications_row(&case)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect()
+    };
+    // Every wait ends after ten seconds and says which step it was.
+    let wait = |step: &str, until: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !until() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {step}; held {:?}, the core {:?}",
+                held_line(),
+                seen()
+            );
+            dispatch_one();
+        }
+    };
+
+    case.sign_in();
+    // Settings shows the line the app holds, with no read under way.
+    case.app.go(Page::Settings(Pane::Relay));
+    wait("Settings to show the first line", &|| {
+        !reading() && coordination_notifications_row(&case) == row(BEFORE)
+    });
+    // Away from Settings the app still holds it.
+    case.app.go(Page::Sessions);
+    wait("the reads leaving Settings started to end", &|| !reading());
+    assert_eq!(held_line().as_deref(), Some(BEFORE));
+    assert!(case
+        .app
+        .with_state(|state| state.coordination_advisories.is_some()));
+    // The core holds each status read from here. None is in flight, and
+    // opening Settings starts one before it returns, held state or not.
+    holding.store(1, Ordering::SeqCst);
+    assert!(!reading());
+    case.app.go(Page::Settings(Pane::Relay));
+    assert!(
+        reading(),
+        "opening Settings reads the status again when one is held"
+    );
+    // Before the main loop runs again, the row already reads what the app
+    // held.
+    assert_eq!(
+        texts(),
+        [
+            COORDINATION_NOTIFICATIONS_TITLE,
+            COORDINATION_NOTIFICATIONS_DETAIL,
+            BEFORE
+        ]
+    );
+    wait("the core to see that read", &|| {
+        seen().contains(&Seen::Held)
+    });
+    // While the core holds the read, that row is on screen.
+    wait("Settings to show the held line", &|| {
+        coordination_notifications_row(&case) == row(BEFORE)
+    });
+    assert!(!seen().contains(&Seen::Answered));
+    // The core's line changes as it answers.
+    holding.store(0, Ordering::SeqCst);
+    release.notify_one();
+    wait("Settings to show the core's new line", &|| {
+        seen().contains(&Seen::Answered) && coordination_notifications_row(&case) == row(AFTER)
+    });
+    assert_eq!(held_line().as_deref(), Some(AFTER));
+    assert!(
+        !case.called(DISPLAY).is_empty(),
+        "the app reported, and each report was refused"
+    );
 }
 
 /// The display report repeats on the poll every 30 s on any page, shown
@@ -6808,6 +6962,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "coordination_notification_status_is_its_own_line",
         coordination_notification_status_is_its_own_line,
+    ),
+    (
+        "settings_reads_the_coordination_status_again_when_it_holds_one",
+        settings_reads_the_coordination_status_again_when_it_holds_one,
     ),
     (
         "a_display_report_answered_after_sign_out_changes_no_status",
