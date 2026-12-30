@@ -33,7 +33,7 @@ struct SessionEvent: Identifiable, Hashable, Codable, Sendable {
     /// megabytes; the row shows its start and says it was cut.
     static let maximumStoredContent = 16_000
 
-    let key: Key
+    fileprivate(set) var key: Key
     let ts: Date?
     let kind: String
     let type: String
@@ -78,6 +78,9 @@ struct SessionEventPage: Equatable, Sendable {
     let events: [SessionEvent]
     /// The cursor for the next page in the requested order; nil on the last.
     let nextCursor: String?
+    /// The body had no readable `nextCursor`, not even null: it does not say
+    /// whether older events exist.
+    var cursorMissing = false
 
     enum DecodeError: Error, Equatable {
         /// Cloud answered for another session.
@@ -93,13 +96,15 @@ struct SessionEventPage: Equatable, Sendable {
     static func decode(_ data: Data, sessionID: String) throws -> SessionEventPage {
         guard let body = try? JSONDecoder().decode(Body.self, from: data) else { throw DecodeError.malformed }
         guard body.sessionId == sessionID else { throw DecodeError.wrongSession }
-        return SessionEventPage(sessionID: sessionID, events: body.events.compactMap(\.event), nextCursor: body.nextCursor)
+        return SessionEventPage(sessionID: sessionID, events: body.events.compactMap(\.event), nextCursor: body.nextCursor,
+                                cursorMissing: body.cursorMissing)
     }
 
     private struct Body: Decodable {
         let sessionId: String
         let events: [LenientEvent]
         let nextCursor: String?
+        let cursorMissing: Bool
 
         enum CodingKeys: String, CodingKey { case sessionId, events, nextCursor }
         init(from decoder: Decoder) throws {
@@ -107,12 +112,15 @@ struct SessionEventPage: Equatable, Sendable {
             sessionId = try container.decode(String.self, forKey: .sessionId)
             events = try container.decode([LenientEvent].self, forKey: .events)
             let cursor = try? container.decodeIfPresent(String.self, forKey: .nextCursor)
-            nextCursor = (cursor ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+            let next = (cursor ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+            let saysNull = (try? container.decodeNil(forKey: .nextCursor)) ?? false
+            nextCursor = next
+            cursorMissing = next == nil && !saysNull
         }
     }
 
     /// Never fails to decode, so one odd event cannot drop its page.
-    private struct LenientEvent: Decodable {
+    struct LenientEvent: Decodable {
         let event: SessionEvent?
 
         private struct AnyKey: CodingKey {
@@ -344,8 +352,14 @@ struct SessionEventStore: Equatable, Sendable {
     /// The cursor for the next older page; nil before the first page and
     /// after a lost cursor.
     private(set) var olderCursor: String?
-    /// The oldest page has been read.
+    /// The server confirmed that nothing is older than what is held: a page
+    /// with events, or an older page, whose `nextCursor` is null. An empty
+    /// newest page (a new session, or one not indexed yet) confirms nothing.
     private(set) var reachedStart = false
+    /// A newest page confirmed the start (or a snapshot restored it), so a
+    /// later one that starts at the same event but has a cursor shows that
+    /// older history arrived since.
+    private var startSaidByNewestPage = false
     /// A newest page has been read (or restored from a snapshot).
     private(set) var loaded = false
     /// Failed reads in a row; a success resets it.
@@ -367,6 +381,17 @@ struct SessionEventStore: Equatable, Sendable {
     /// ends when the store is dropped and is not part of the snapshot.
     private(set) var unavailable = false
     private var keys: Set<SessionEvent.Key> = []
+    /// The server's `Retry-After` on the last failed read (429 or 503): no
+    /// read of this session before then. A success clears it.
+    private(set) var retryAt: Date?
+    /// Counts the live stream's changes, so a page asked for before a change
+    /// does not undo it.
+    private(set) var liveSequence = 0
+    /// The change that last delivered each event.
+    private var liveTouched: [SessionEvent.Key: Int] = [:]
+    /// Events the stream removed, by the change that did: a page served from
+    /// a slower index does not bring them back. A resync's page settles them.
+    private var liveRemoved: [SessionEvent.Key: Int] = [:]
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
     private var pagedBackCap: Int?
@@ -391,10 +416,11 @@ struct SessionEventStore: Equatable, Sendable {
     init(snapshot: SessionEventSnapshot) {
         sessionID = snapshot.sessionID
         olderCursor = snapshot.olderCursor
-        reachedStart = snapshot.reachedStart
+        reachedStart = snapshot.reachedStart && !snapshot.events.isEmpty
+        startSaidByNewestPage = reachedStart
         loaded = true
         // A trimmed snapshot has no cursor: older paging restarts from the newest page.
-        restarting = snapshot.olderCursor == nil && !snapshot.reachedStart
+        restarting = snapshot.olderCursor == nil && !reachedStart
         rewalking = restarting
         merge(snapshot.events)
     }
@@ -404,44 +430,73 @@ struct SessionEventStore: Equatable, Sendable {
     }
 
     var newest: SessionEvent? { events.last }
-    var hasOlder: Bool { loaded && !reachedStart && !unavailable }
+    /// Older history may exist. With nothing held and no cursor there is
+    /// nothing to be older than; the next newest page says.
+    var hasOlder: Bool { loaded && !reachedStart && !unavailable && (olderCursor != nil || !events.isEmpty) }
 
     /// The request that reads the next older page: the newest page again
     /// when the cursor was lost, nil when the start was reached or the
     /// session is unavailable.
     var olderRequest: SessionEventsRequest.Spec? {
-        guard loaded, !reachedStart, !unavailable else { return nil }
+        guard hasOlder else { return nil }
         guard let olderCursor, !restarting else { return SessionEventsRequest.newest }
         return .init(order: .desc, limit: SessionEventsRequest.pageLimit, cursor: olderCursor)
     }
 
     /// Merges a page read with `spec`. A newest page sets the older cursor
     /// the first time, after a restart, and when it shares no event with
-    /// what is held (a gap: older pages are read again and merge in).
+    /// what is held (a gap: older pages are read again and merge in), while
+    /// the start is not known, and when it shows that older history arrived.
+    /// `liveSequence`: the store's when the page was asked for; what the live
+    /// stream changed since then stands. `resync`: the page replaces what is
+    /// held in the time it covers, so events the server no longer has go.
     /// Returns whether anything a snapshot holds changed.
     @discardableResult
-    mutating func apply(_ page: SessionEventPage, for spec: SessionEventsRequest.Spec) -> Bool {
+    mutating func apply(_ page: SessionEventPage, for spec: SessionEventsRequest.Spec,
+                        liveSequence askedAt: Int? = nil, resync: Bool = false) -> Bool {
         guard page.sessionID == sessionID else { return false }
+        let asked = askedAt ?? liveSequence
         failures = 0
+        retryAt = nil
         unknownNotImplemented = 0
         let before = (olderCursor, reachedStart)
+        let pageOldest = page.events.min(by: Self.ordered)
+        let saysStart = page.nextCursor == nil && !page.cursorMissing && (spec.cursor != nil || !page.events.isEmpty)
         if spec.cursor == nil {
-            let overlaps = page.events.contains { keys.contains($0.key) }
-            if !loaded || restarting || (!overlaps && !events.isEmpty && !page.events.isEmpty) {
+            let overlaps = page.events.contains { heldKey(for: $0.key) != nil }
+            let startUnknown = olderCursor == nil && !reachedStart
+            var olderArrived = false
+            if reachedStart, startSaidByNewestPage, page.nextCursor != nil, let pageOldest, let oldest = events.first {
+                olderArrived = !Self.ordered(oldest, pageOldest)
+            }
+            let gap = !overlaps && !events.isEmpty && !page.events.isEmpty
+            if !loaded || restarting || startUnknown || olderArrived || gap {
                 olderCursor = page.nextCursor
-                reachedStart = page.nextCursor == nil
+                reachedStart = saysStart
+                startSaidByNewestPage = saysStart
+                // More history than was thought: the chat loads it.
+                if olderArrived { olderAutoLoadStopped = false }
             }
             loaded = true
             restarting = false
         }
+        var merged = false
+        if resync, spec.cursor == nil {
+            merged = dropMissing(from: page, oldest: pageOldest, whole: saysStart, asked: asked)
+        }
         let countBefore = events.count
-        var merged = merge(page.events)
-        if let next = page.nextCursor, let oldest = page.events.min(by: Self.ordered), keys.contains(oldest.key) {
+        let current = page.events.filter { event in
+            let key = heldKey(for: event.key) ?? event.key
+            return liveTouched[key, default: 0] <= asked && liveRemoved[key] == nil
+        }
+        if merge(current) { merged = true }
+        if let next = page.nextCursor, let oldest = pageOldest, keys.contains(oldest.key) {
             pageCursors[oldest.key] = PageCursor(cursor: next, oldest: oldest)
         }
         if spec.cursor != nil {
             olderCursor = page.nextCursor
-            reachedStart = page.nextCursor == nil
+            reachedStart = saysStart
+            startSaidByNewestPage = false
             // From the first older read on, a poll trims nothing they load.
             pagedBackCap = max(Self.pagedBackLimit, events.count, pagedBackCap ?? 0)
             if events.count > countBefore {
@@ -458,12 +513,101 @@ struct SessionEventStore: Equatable, Sendable {
         return merged || before.0 != olderCursor || before.1 != reachedStart
     }
 
+    /// Applies what the live stream delivered: new and revised events merge by
+    /// key, removed ones go. Paging does not move. An event older than what is
+    /// held is left to its page while older pages remain, so no gap shows.
+    /// Returns whether anything a snapshot holds changed.
+    @discardableResult
+    mutating func applyLive(_ delta: SessionLiveDelta) -> Bool {
+        let floor = reachedStart ? nil : events.lazy.compactMap(\.ts).first
+        let incoming = delta.events.filter { event in
+            guard let floor, let ts = event.ts, ts < floor else { return true }
+            return heldKey(for: event.key) != nil
+        }
+        // Counted without a visible change too: a page asked for earlier may
+        // hold an older revision.
+        if !incoming.isEmpty || !delta.removed.isEmpty { liveSequence += 1 }
+        var changed = merge(incoming)
+        for event in incoming {
+            let key = heldKey(for: event.key) ?? event.key
+            liveTouched[key] = liveSequence
+            liveRemoved[key] = nil
+            liveRemoved[event.key] = nil
+        }
+        for key in delta.removed {
+            liveRemoved[key] = liveSequence
+            guard let held = heldKey(for: key) else { continue }
+            liveRemoved[held] = liveSequence
+            drop([held])
+            changed = true
+        }
+        if trimToCap() { changed = true }
+        return changed
+    }
+
+    /// Whether the stream names these events by other ids than the held ones:
+    /// none is held, but one says the same thing at the same time as a held
+    /// event. `/events` can be answered by a backend that numbers events its
+    /// own way; merging both would show every event twice.
+    func namesEventsDifferently(_ incoming: [SessionEvent]) -> Bool {
+        guard !incoming.contains(where: { heldKey(for: $0.key) != nil }) else { return false }
+        var contents: [Date: Set<String>] = [:]
+        for event in events where !event.content.isEmpty {
+            if let ts = event.ts { contents[ts, default: []].insert(event.content) }
+        }
+        return incoming.contains { event in
+            guard let ts = event.ts else { return false }
+            return contents[ts]?.contains(event.content) == true
+        }
+    }
+
+    /// For a resync: drops the held events in the time `page` covers that it
+    /// does not have, except what the stream delivered after it was asked for.
+    private mutating func dropMissing(from page: SessionEventPage, oldest: SessionEvent?, whole: Bool, asked: Int) -> Bool {
+        liveRemoved = liveRemoved.filter { $0.value > asked }
+        guard let oldest else { return false }
+        let present = Set(page.events.map { heldKey(for: $0.key) ?? $0.key })
+        // Strictly newer: the page may have ended among events of one time.
+        let start = oldest.ts ?? .distantPast
+        let gone = Set(events.filter { event in
+            (whole || (event.ts ?? .distantPast) > start) && !present.contains(event.key)
+                && liveTouched[event.key, default: 0] <= asked
+        }.map(\.key))
+        guard !gone.isEmpty else { return false }
+        drop(gone)
+        return true
+    }
+
+    private mutating func drop(_ gone: Set<SessionEvent.Key>) {
+        keys.subtract(gone)
+        events.removeAll { gone.contains($0.key) }
+        for key in gone {
+            liveTouched[key] = nil
+            pageCursors[key] = nil
+        }
+    }
+
+    /// The key `key`'s event is held under. An event read without a machine
+    /// id is the same event as the one that names its machine.
+    private func heldKey(for key: SessionEvent.Key) -> SessionEvent.Key? {
+        if keys.contains(key) { return key }
+        if key.machineID.isEmpty {
+            return events.last { $0.key.eventID == key.eventID && $0.key.kind == key.kind && $0.key.source == key.source }?.key
+        }
+        var unnamed = key
+        unnamed.machineID = ""
+        return keys.contains(unnamed) ? unnamed : nil
+    }
+
     /// Records a failed read. A lost cursor restarts paging from the newest
     /// page; a final 501, or the third unknown 501 in a row, makes the store
     /// final; a transient 501 is retried like a 500. What is held stays.
-    /// `older`: the read was for older history.
-    mutating func failed(status: Int?, code: String, reason: String = "", older: Bool = false) {
+    /// `older`: the read was for older history. `retryAfter`: the server's
+    /// `Retry-After` in seconds, kept for a 429 or 503.
+    mutating func failed(status: Int?, code: String, reason: String = "", older: Bool = false,
+                         retryAfter: Int? = nil, now: Date = Date()) {
         failures += 1
+        retryAt = RetryAfter.wait(status: status, seconds: retryAfter).map { now.addingTimeInterval($0) }
         if older { olderAutoLoadStopped = true }
         if status == 501, SessionEventsRequest.notImplemented(code: code, reason: reason) == .unknown {
             unknownNotImplemented += 1
@@ -490,6 +634,9 @@ struct SessionEventStore: Equatable, Sendable {
         keys = []
         olderCursor = nil
         reachedStart = false
+        startSaidByNewestPage = false
+        liveTouched = [:]
+        liveRemoved = [:]
         loaded = false
         restarting = false
         restarts = 0
@@ -510,6 +657,7 @@ struct SessionEventStore: Equatable, Sendable {
         for event in dropped { keys.remove(event.key) }
         events.removeFirst(dropped.count)
         pageCursors = pageCursors.filter { keys.contains($0.key) }
+        liveTouched = liveTouched.filter { keys.contains($0.key) }
         let resume = pageCursors.values.min { Self.ordered($0.oldest, $1.oldest) }
         olderCursor = resume?.cursor
         restarting = resume == nil
@@ -520,13 +668,18 @@ struct SessionEventStore: Equatable, Sendable {
 
     @discardableResult
     private mutating func merge(_ incoming: [SessionEvent]) -> Bool {
+        guard !incoming.isEmpty else { return false }
         var changed = false
-        for event in incoming {
-            if keys.contains(event.key) {
-                guard let index = events.firstIndex(where: { $0.key == event.key }), events[index] != event else { continue }
+        var positions = Dictionary(uniqueKeysWithValues: events.indices.map { (events[$0].key, $0) })
+        for var event in incoming {
+            // The held row keeps its key, so it stays the same row on screen.
+            if let held = heldKey(for: event.key) { event.key = held }
+            if let index = positions[event.key] {
+                guard events[index] != event else { continue }
                 events[index] = event
             } else {
                 keys.insert(event.key)
+                positions[event.key] = events.count
                 events.append(event)
             }
             changed = true
@@ -573,10 +726,16 @@ enum SessionEventPolling {
     /// row double it, up to 2 minutes, never below the base. A failed read
     /// in the no-timer tier is retried every 5 minutes until one succeeds.
     /// After an unknown 501 (`unknownNotImplemented` > 0) the wait is at
-    /// least 2 minutes. An unavailable session has no timer.
+    /// least 2 minutes. An unavailable session has no timer. `retryAt`, from
+    /// the server's `Retry-After`, is the earliest next read in any tier.
     static func interval(newestEventAt newest: Date?, chatActivityAt chat: Date? = nil, now: Date, failures: Int,
-                         unavailable: Bool = false, unknownNotImplemented: Int = 0) -> TimeInterval? {
+                         unavailable: Bool = false, unknownNotImplemented: Int = 0, retryAt: Date? = nil) -> TimeInterval? {
         guard !unavailable else { return nil }
+        if let asked = retryAt?.timeIntervalSince(now), asked > 0 {
+            let usual = interval(newestEventAt: newest, chatActivityAt: chat, now: now, failures: failures,
+                                 unknownNotImplemented: unknownNotImplemented)
+            return max(asked, usual ?? 0)
+        }
         let tier = baseInterval(reference: [newest, chat].compactMap { $0 }.max(), now: now)
         let retry: TimeInterval? = failures > 0 || unknownNotImplemented > 0 ? dormantInterval : nil
         guard let base = tier ?? retry else { return nil }

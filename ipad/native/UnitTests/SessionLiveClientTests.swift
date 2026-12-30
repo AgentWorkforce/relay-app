@@ -1,0 +1,171 @@
+import XCTest
+@testable import AgentRelayiPad
+
+/// The live stream through the client, with stand-ins for Cloud's routes.
+@MainActor
+final class SessionLiveClientTests: XCTestCase {
+    private let agent = RelayAgent(relay: ["name": "builder", "status": "active",
+                                           "metadata": ["session_id": "s1", "source": "relay-desktop"]])
+
+    private func event(_ id: String, at seconds: TimeInterval) -> SessionEvent {
+        SessionEvent(key: .init(source: "codex", machineID: "m", kind: "assistant", eventID: id),
+                     ts: Date(timeIntervalSince1970: 1_790_000_000 + seconds), kind: "assistant",
+                     actorRole: "assistant", content: "synthetic \(id)")
+    }
+
+    private func page(_ ids: [Int], next: String? = "c") -> SessionEventPage {
+        SessionEventPage(sessionID: "s1", events: ids.map { event("e\($0)", at: TimeInterval($0)) }, nextCursor: next)
+    }
+
+    /// Streams the test feeds, one per open.
+    @MainActor
+    private final class Streams {
+        var opened: [(source: String, cursor: String?)] = []
+        var live: [AsyncThrowingStream<SessionLiveFrame, Error>.Continuation] = []
+        var refusal: SessionLiveRefusal?
+
+        func open(_ source: String, _ cursor: String?) throws -> SessionLiveStream {
+            opened.append((source, cursor))
+            if let refusal { throw refusal }
+            let (stream, continuation) = AsyncThrowingStream<SessionLiveFrame, Error>.makeStream()
+            live.append(continuation)
+            return SessionLiveStream(frames: stream)
+        }
+    }
+
+    private func until(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) async {
+        for _ in 0..<500 {
+            if done() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("timed out: \(what)", file: file, line: line)
+    }
+
+    private func ids(_ client: RelayClient) -> [String] { client.sessionEvents["s1"]?.events.map(\.key.eventID) ?? [] }
+
+    func testStreamedEventsAppearWithoutAPollAndPollsResumeWhenItDrops() async {
+        let streams = Streams()
+        let spy = SpySessionEventSnapshots()
+        var reads = 0
+        let client = RelayClient(sessionEventSnapshots: spy, sessionEventFetch: { _, _ in
+            reads += 1
+            return self.page([1, 2])
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(client.sessionLiveSource(for: agent), "codex", "the source the events name")
+        XCTAssertFalse(client.sessionIsLive(for: agent))
+
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("the stream opens") { streams.live.count == 1 }
+        XCTAssertEqual(streams.opened.first?.source, "codex")
+        XCTAssertNil(streams.opened.first?.cursor)
+        streams.live[0].yield(.ready(sessionID: "s1"))
+        await until("live") { client.sessionIsLive(for: self.agent) }
+        streams.live[0].yield(.events(.init(events: [event("e3", at: 3), event("e2", at: 2)]), cursor: "c1"))
+        await until("the event shows") { self.ids(client) == ["e1", "e2", "e3"] }
+        XCTAssertEqual(reads, 1, "no poll brought it")
+
+        streams.live[0].finish(throwing: URLError(.networkConnectionLost))
+        await until("polling again") { !client.sessionIsLive(for: self.agent) }
+        await until("reopened from the cursor") { streams.opened.count == 2 }
+        XCTAssertEqual(streams.opened.last?.cursor, "c1")
+
+        following.cancel()
+        await following.value
+        XCTAssertFalse(client.sessionIsLive(for: agent))
+        XCTAssertEqual(spy.saved.last?.events.count, 3, "what streamed is on disk once the chat closes")
+    }
+
+    func testAServerWithoutAStreamLeavesPollingAloneAndIsNotAskedAgain() async {
+        let streams = Streams()
+        streams.refusal = .init(status: 501)
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in self.page([1]) },
+                                 sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        await client.followSessionLive(for: agent)
+        await client.followSessionLive(for: agent)
+        XCTAssertEqual(streams.opened.count, 1)
+        XCTAssertFalse(client.sessionIsLive(for: agent))
+        XCTAssertNotNil(client.sessionEventPollDelay(for: agent, chatActivityAt: Date()))
+        XCTAssertEqual(ids(client), ["e1"])
+    }
+
+    func testARateLimitedReadWaitsItsRetryAfter() async {
+        var reads = 0
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            reads += 1
+            throw RelayAPIError(message: "slow down", status: 429, retryAfterSeconds: 90)
+        })
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(reads, 1)
+        await client.refreshSessionEvents(for: agent)
+        await client.loadOlderSessionEvents(for: agent)
+        XCTAssertEqual(reads, 1, "no read before the server's time")
+        XCTAssertGreaterThan(client.sessionEventReadWait(for: agent), 80)
+        XCTAssertGreaterThan(client.sessionEventPollDelay(for: agent, chatActivityAt: Date()) ?? 0, 80)
+        XCTAssertEqual(client.sessionEventReadWait(for: agent, now: Date().addingTimeInterval(91)), 0)
+    }
+
+    func testAWorkspaceSwitchStopsTheStream() async {
+        let streams = Streams()
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in self.page([1]) },
+                                 sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("the stream opens") { streams.live.count == 1 }
+        streams.live[0].yield(.ready(sessionID: "s1"))
+        await until("live") { client.sessionIsLive(for: self.agent) }
+        client.advanceSessionGeneration()
+        XCTAssertFalse(client.sessionIsLive(for: agent))
+        streams.live[0].yield(.events(.init(events: [event("e9", at: 9)]), cursor: "c1"))
+        streams.live[0].finish()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(client.sessionEvents["s1"], "nothing of the old account comes back")
+        following.cancel()
+        await following.value
+    }
+
+    // MARK: Transport
+
+    func testTheTransportReadsFramesAndRefusals() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LiveURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let request = URLRequest(url: try XCTUnwrap(URL(string: "https://live.test/live")))
+
+        LiveURLProtocol.answer = (200, ["Content-Type": "text/event-stream; charset=utf-8"],
+                                  "event: ready\ndata: {\"sessionId\":\"s1\"}\n\n: keep-alive\n\nevent: end\ndata: {\"reason\":\"renew\"}\n\n")
+        var frames: [SessionLiveFrame] = []
+        for try await frame in try await SessionLiveStream.open(request, session: session).frames { frames.append(frame) }
+        XCTAssertEqual(frames, [.ready(sessionID: "s1"), .end(reason: "renew", cursor: nil)])
+
+        for (status, headers, expected) in [(429, ["Retry-After": "9"], SessionLiveRefusal(status: 429, retryAfter: 9)),
+                                            (503, ["Retry-After": "5"], SessionLiveRefusal(status: 503, retryAfter: 5)),
+                                            (501, [:], SessionLiveRefusal(status: 501)),
+                                            (200, ["Content-Type": "text/html"], SessionLiveRefusal(status: 502))] {
+            LiveURLProtocol.answer = (status, headers, "{}")
+            do {
+                _ = try await SessionLiveStream.open(request, session: session)
+                XCTFail("opened on \(status)")
+            } catch {
+                XCTAssertEqual(error as? SessionLiveRefusal, expected)
+            }
+        }
+    }
+}
+
+private final class LiveURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var answer: (status: Int, headers: [String: String], body: String) = (200, [:], "")
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "live.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let answer = Self.answer
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

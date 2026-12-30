@@ -522,9 +522,32 @@ private enum SecureStore {
     /// set it. With it set, every agent with a session id can load events.
     typealias SessionEventFetch = @MainActor (_ sessionID: String, _ spec: SessionEventsRequest.Spec) async throws -> SessionEventPage
     private let sessionEventFetch: SessionEventFetch?
+    /// Opens a session's live stream instead of Cloud; unit tests set it.
+    typealias SessionLiveOpen = @MainActor (_ sessionID: String, _ source: String, _ cursor: String?) async throws -> SessionLiveStream
+    private let sessionLiveOpen: SessionLiveOpen?
+    /// Sessions whose live stream is open; their chat does not poll. A
+    /// stream that renews stays here until a reopen fails.
+    @Published private(set) var sessionLiveConnected: Set<String> = []
+    /// Each followed session's stream state, its cursor included, kept while
+    /// the chat is closed or the app is in the background.
+    private var sessionLiveFollowers: [String: SessionLiveFollower] = [:]
+    /// The run that follows each session now; an older run changes nothing.
+    private var sessionLiveRuns: [String: UUID] = [:]
+    /// When the server last said a session has no live stream.
+    private var sessionLiveUnsupported: [String: Date] = [:]
+    /// How long that answer stands before opening the chat asks again.
+    static let sessionLiveUnsupportedLifetime: TimeInterval = 10 * 60
+    /// When the newest page that last landed was asked for.
+    private var sessionEventBaseAt: [String: Date] = [:]
+    /// Disk writes of streamed events, at most one per session every
+    /// `sessionLiveSaveDelay`: a snapshot is written whole.
+    private var sessionLiveSaves: [String: Task<Void, Never>] = [:]
+    private static let sessionLiveSaveDelay: TimeInterval = 5
 
-    init(sessionEventSnapshots: SessionEventSnapshotStore? = nil, sessionEventFetch: SessionEventFetch? = nil) {
+    init(sessionEventSnapshots: SessionEventSnapshotStore? = nil, sessionEventFetch: SessionEventFetch? = nil,
+         sessionLiveOpen: SessionLiveOpen? = nil) {
         self.sessionEventFetch = sessionEventFetch
+        self.sessionLiveOpen = sessionLiveOpen
         #if DEBUG
         let fixture = RelayUITestFixture.enabled
         #else
@@ -737,8 +760,7 @@ private enum SecureStore {
             guard !(200..<300).contains(http.statusCode) else { return json }
             let problem = object(json["error"])
             let (code, reason) = RelayErrorBody.identifiers(in: json)
-            let headerDelay = http.value(forHTTPHeaderField: "Retry-After")
-                .flatMap(Int.init).map { max($0, 0) }
+            let headerDelay = RetryAfter.seconds(http.value(forHTTPHeaderField: "Retry-After"))
             let retryDelay = headerDelay ?? min(2 << attempt, 10)
             if http.statusCode == 503, code == "database_overloaded",
                headerDelay.map({ $0 <= 10 }) ?? true,
@@ -2569,15 +2591,18 @@ private enum SecureStore {
         let store = sessionEvents[agent.sessionID]
         return SessionEventPolling.interval(newestEventAt: store?.newest?.ts, chatActivityAt: chatActivityAt, now: now,
                                             failures: store?.failures ?? 0, unavailable: store?.unavailable ?? false,
-                                            unknownNotImplemented: store?.unknownNotImplemented ?? 0)
+                                            unknownNotImplemented: store?.unknownNotImplemented ?? 0,
+                                            retryAt: store?.retryAt)
     }
 
     /// How long to wait before the next newest-page read of `agent`'s
-    /// session keeps reads `SessionEventPolling.minimumSpacing` apart; 0 when
-    /// it can read now.
+    /// session keeps reads `SessionEventPolling.minimumSpacing` apart and
+    /// after the server's `Retry-After`; 0 when it can read now.
     func sessionEventReadWait(for agent: RelayAgent, now: Date = Date()) -> TimeInterval {
-        guard let last = sessionEventLastRead[agent.sessionID] else { return 0 }
-        return max(0, SessionEventPolling.minimumSpacing - now.timeIntervalSince(last))
+        let id = agent.sessionID
+        let spacing = sessionEventLastRead[id].map { SessionEventPolling.minimumSpacing - now.timeIntervalSince($0) } ?? 0
+        let asked = sessionEvents[id]?.retryAt?.timeIntervalSince(now) ?? 0
+        return max(0, spacing, asked)
     }
 
     /// Reads the session's newest page and merges it. One read runs per
@@ -2599,7 +2624,7 @@ private enum SecureStore {
         }
     }
 
-    private func readSessionEvents(_ id: String, available: Bool, older: Bool,
+    private func readSessionEvents(_ id: String, available: Bool, older: Bool, resync: Bool = false,
                                    request: @escaping (SessionEventStore) -> SessionEventsRequest.Spec?) async {
         guard available, !id.isEmpty else { return }
         // Wait for a read already running for this session: one in flight.
@@ -2609,6 +2634,8 @@ private enum SecureStore {
         }
         // The server's answer was final: no read until the store is dropped.
         if sessionEvents[id]?.unavailable == true { return }
+        // The server asked for a pause; every read of the session waits it out.
+        if let retryAt = sessionEvents[id]?.retryAt, retryAt > Date() { return }
         let generation = sessionEventsGeneration
         let workspaceID = cloudWorkspaceID
         let cacheWorkspace = workspaceID ?? ""
@@ -2629,32 +2656,216 @@ private enum SecureStore {
                 }
             }
             guard let store = self.sessionEvents[id], !store.unavailable, let spec = request(store) else { return }
-            if !older { self.sessionEventLastRead[id] = Date() }
+            let askedAt = Date()
+            if !older { self.sessionEventLastRead[id] = askedAt }
             do {
                 let page = try await self.fetchSessionEventPage(id, workspaceID: workspaceID, spec: spec)
                 guard self.sessionEventsGeneration == generation else { return }
                 guard var updated = self.sessionEvents[id] else { return }
-                let changed = updated.apply(page, for: spec)
+                let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: resync)
+                if spec.cursor == nil { self.sessionEventBaseAt[id] = askedAt }
                 // An unchanged poll publishes nothing, so the open chat is not re-rendered.
                 if updated != self.sessionEvents[id] { self.sessionEvents[id] = updated }
-                if changed { self.sessionEventSnapshots.save(updated.snapshot, workspaceID: cacheWorkspace) }
+                if changed {
+                    self.dropSessionLiveSave(id)
+                    self.sessionEventSnapshots.save(updated.snapshot, workspaceID: cacheWorkspace)
+                }
             } catch {
                 guard self.sessionEventsGeneration == generation else { return }
                 let failure = error as? RelayAPIError
                 self.sessionEvents[id]?.failed(status: failure?.status, code: failure?.code ?? "",
-                                               reason: failure?.reason ?? "", older: older)
+                                               reason: failure?.reason ?? "", older: older,
+                                               retryAfter: failure?.retryAfterSeconds)
                 if SessionEventsRequest.accessRevoked(status: failure?.status) {
                     // This account may no longer read it: off the screen and the disk.
+                    self.dropSessionLiveSave(id)
                     self.sessionEvents[id]?.forgetEvents()
+                    self.sessionEventBaseAt[id] = nil
+                    // A resumed stream would not send again what was forgotten.
+                    self.sessionLiveFollowers[id] = nil
+                    self.sessionLiveRuns[id] = nil
+                    self.sessionLiveConnected.remove(id)
                     self.sessionEventSnapshots.remove(workspaceID: cacheWorkspace, sessionID: id)
                 } else if SessionEventsRequest.sessionGone(status: failure?.status) {
                     // Gone from the server: forget the cached copy, keep what is shown.
+                    self.dropSessionLiveSave(id)
                     self.sessionEventSnapshots.remove(workspaceID: cacheWorkspace, sessionID: id)
                 }
             }
         }
         sessionEventReads[id] = SessionEventRead(token: token, task: read)
         await read.value
+    }
+
+    /// The harness name to follow `agent`'s live stream with: the stored
+    /// source when the summary list or an event read so far names it, else
+    /// the harness its records state. Nil: no stream, only polling.
+    func sessionLiveSource(for agent: RelayAgent) -> String? {
+        guard sessionEventsAvailable(for: agent) else { return nil }
+        if sessionLiveOpen == nil {
+            // Stand-in reads and offline fixtures have no stream unless a test gives one.
+            if sessionEventFetch != nil { return nil }
+            #if DEBUG
+            if RelayUITestFixture.enabled || SessionLogFixture.enabled || NativeFullSessionFixture.enabled { return nil }
+            #endif
+        }
+        let id = agent.sessionID
+        return SessionLiveRequest.usableSource(sessionSources[id])
+            ?? SessionLiveRequest.usableSource(sessionEvents[id]?.newest?.key.source)
+            ?? SessionLiveRequest.usableSource(summarySource(for: agent))
+    }
+
+    /// Whether `agent`'s session is live: its chat need not poll.
+    func sessionIsLive(for agent: RelayAgent) -> Bool { sessionLiveConnected.contains(agent.sessionID) }
+
+    /// Follows `agent`'s session live until the calling task is cancelled or
+    /// the server has no stream for it: new events merge into
+    /// `sessionEvents` as they arrive. The chat polls whenever
+    /// `sessionIsLive(for:)` is false.
+    func followSessionLive(for agent: RelayAgent) async {
+        let id = agent.sessionID
+        guard !Task.isCancelled, let source = sessionLiveSource(for: agent), sessionEvents[id]?.unavailable != true else { return }
+        if let refused = sessionLiveUnsupported[id] {
+            guard Date().timeIntervalSince(refused) >= Self.sessionLiveUnsupportedLifetime else { return }
+            sessionLiveUnsupported[id] = nil
+            sessionLiveFollowers[id] = nil
+        }
+        // A run of this session that was cancelled but has not ended keeps
+        // its own follower: two runs never share a cursor.
+        if sessionLiveRuns[id] != nil { sessionLiveFollowers[id] = nil }
+        let follower = sessionLiveFollowers[id] ?? SessionLiveFollower(sessionID: id)
+        sessionLiveFollowers[id] = follower
+        let run = UUID()
+        sessionLiveRuns[id] = run
+        let generation = sessionEventsGeneration
+        let workspaceID = cloudWorkspaceID
+        let isCurrent: @MainActor () -> Bool = { self.sessionLiveRuns[id] == run && self.sessionEventsGeneration == generation }
+        let outcome = await follower.run(.init(
+            open: { cursor in
+                guard isCurrent() else { throw CancellationError() }
+                return try await self.openSessionLive(id, workspaceID: workspaceID, source: source, cursor: cursor)
+            },
+            baseIsFresh: { self.sessionLiveBaseIsFresh(id) },
+            loadBase: { resync in await self.loadSessionLiveBase(for: agent, resync: resync, isCurrent: isCurrent) },
+            baseRetryDelay: { self.sessionEventPollDelay(for: agent) ?? SessionEventPolling.maximumBackoff },
+            apply: { delta, opening in
+                guard isCurrent() else { return true }
+                return self.applySessionLive(delta, id: id, opening: opening, workspaceID: workspaceID)
+            },
+            connected: { connected in
+                guard isCurrent(), self.sessionLiveConnected.contains(id) != connected else { return }
+                if connected { self.sessionLiveConnected.insert(id) } else { self.sessionLiveConnected.remove(id) }
+            }))
+        guard isCurrent() else { return }
+        sessionLiveRuns[id] = nil
+        if sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
+        if outcome == .unsupported { sessionLiveUnsupported[id] = Date() }
+        // What streamed since the last write, before the app may be suspended.
+        if sessionLiveSaves[id] != nil { saveSessionLive(id, workspaceID: workspaceID) }
+    }
+
+    private func sessionLiveBaseIsFresh(_ id: String) -> Bool {
+        guard sessionEvents[id]?.loaded == true, let at = sessionEventBaseAt[id] else { return false }
+        return Date().timeIntervalSince(at) < SessionLiveFollower.baseLifetime
+    }
+
+    /// Reads the newest page for the stream to build on, or again for a
+    /// resync, at the polls' spacing. Joins a read already running, except
+    /// for a resync, which needs one asked for after it.
+    private func loadSessionLiveBase(for agent: RelayAgent, resync: Bool, isCurrent: @MainActor () -> Bool) async -> Bool {
+        let id = agent.sessionID
+        let asked = Date()
+        if !resync, let running = sessionEventReads[id] {
+            await running.task.value
+            if isCurrent(), sessionLiveBaseIsFresh(id) { return true }
+        }
+        let wait = sessionEventReadWait(for: agent)
+        if wait > 0 {
+            // A long pause (Retry-After) is not live.
+            if wait > SessionEventPolling.minimumSpacing, sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
+            try? await Task.sleep(for: .seconds(wait))
+            if !resync, isCurrent(), sessionLiveBaseIsFresh(id) { return true }
+        }
+        guard !Task.isCancelled, isCurrent() else { return false }
+        await readSessionEvents(id, available: sessionEventsAvailable(for: agent), older: false, resync: resync) { _ in
+            SessionEventsRequest.newest
+        }
+        guard isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id] else { return false }
+        return !resync || at >= asked
+    }
+
+    /// Merges what the stream delivered. False when its ids are not the held
+    /// events' ids (see `SessionEventStore.namesEventsDifferently`).
+    private func applySessionLive(_ delta: SessionLiveDelta, id: String, opening: Bool, workspaceID: String?) -> Bool {
+        guard var updated = sessionEvents[id] else { return true }
+        if opening, updated.namesEventsDifferently(delta.events) { return false }
+        let changed = updated.applyLive(delta)
+        // Published for a visible change only, unless a page is on its way:
+        // then the store must know what the stream sent after it was asked for.
+        if changed || sessionEventReads[id] != nil { sessionEvents[id] = updated }
+        if changed { scheduleSessionLiveSave(id, workspaceID: workspaceID) }
+        return true
+    }
+
+    private func scheduleSessionLiveSave(_ id: String, workspaceID: String?) {
+        guard sessionLiveSaves[id] == nil else { return }
+        sessionLiveSaves[id] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.sessionLiveSaveDelay))
+            guard !Task.isCancelled else { return }
+            self?.saveSessionLive(id, workspaceID: workspaceID)
+        }
+    }
+
+    private func saveSessionLive(_ id: String, workspaceID: String?) {
+        dropSessionLiveSave(id)
+        guard let store = sessionEvents[id], store.loaded else { return }
+        sessionEventSnapshots.save(store.snapshot, workspaceID: workspaceID ?? "")
+    }
+
+    private func dropSessionLiveSave(_ id: String) {
+        sessionLiveSaves.removeValue(forKey: id)?.cancel()
+    }
+
+    /// Opens the stream as the current Cloud account; a 401 refreshes the
+    /// credential once, as every Cloud read does.
+    private func openSessionLive(_ id: String, workspaceID: String?, source: String, cursor: String?) async throws -> SessionLiveStream {
+        if let sessionLiveOpen { return try await sessionLiveOpen(id, source, cursor) }
+        guard let workspaceID,
+              let path = SessionLiveRequest.path(workspaceID: workspaceID, sessionID: id, source: source, cursor: cursor),
+              let url = URL(string: cloud + path) else { throw SessionLiveRefusal(status: 400) }
+        let generation = sessionEventsGeneration
+        func checkScope() throws {
+            try Task.checkCancellation()
+            guard generation == sessionEventsGeneration, workspaceID == cloudWorkspaceID else { throw CancellationError() }
+        }
+        func open(_ token: String) async throws -> SessionLiveStream {
+            // The timeout is for silence: the server may take 15 seconds to
+            // answer, then sends a keep-alive at least every 10.
+            var request = try RelayRequestSpec(url: url, token: token, method: "GET", body: nil, timeout: 25).urlRequest()
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let stream = try await SessionLiveStream.open(request)
+            do { try checkScope() } catch {
+                stream.cancel()
+                throw error
+            }
+            return stream
+        }
+        try checkScope()
+        let access: String
+        if !cloudTokenNeedsRefresh(), let stored = SecureStore.read("cloudAccessToken") {
+            access = stored
+        } else {
+            access = try await refreshCloudToken()
+        }
+        try checkScope()
+        do { return try await open(access) }
+        catch let refusal as SessionLiveRefusal where refusal.status == 401 {
+            try checkScope()
+            let renewed = try await refreshCloudToken()
+            try checkScope()
+            return try await open(renewed)
+        }
     }
 
     private func fetchSessionEventPage(_ id: String, workspaceID: String?,
@@ -2735,6 +2946,13 @@ private enum SecureStore {
         sessionEventReads.values.forEach { $0.task.cancel() }
         sessionEventReads = [:]
         sessionEventLastRead = [:]
+        sessionEventBaseAt = [:]
+        sessionLiveSaves.values.forEach { $0.cancel() }
+        sessionLiveSaves = [:]
+        sessionLiveFollowers = [:]
+        sessionLiveRuns = [:]
+        sessionLiveUnsupported = [:]
+        if !sessionLiveConnected.isEmpty { sessionLiveConnected = [] }
         sessionEvents = [:]
         sessionEventDiagnostics = [:]
         sessionEventSnapshots.removeAll()

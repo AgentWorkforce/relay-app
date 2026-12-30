@@ -1,0 +1,452 @@
+import XCTest
+@testable import AgentRelayiPad
+
+private let base = Date(timeIntervalSince1970: 1_790_000_000)
+
+private func event(_ id: String, at seconds: TimeInterval, content: String? = nil, machine: String = "m1",
+                   source: String = "codex") -> SessionEvent {
+    SessionEvent(key: .init(source: source, machineID: machine, kind: "assistant", eventID: id),
+                 ts: base.addingTimeInterval(seconds), kind: "assistant", actorRole: "assistant", content: content ?? "text \(id)")
+}
+
+private func page(_ events: [SessionEvent], next: String?, cursorMissing: Bool = false) -> SessionEventPage {
+    SessionEventPage(sessionID: "s1", events: events, nextCursor: next, cursorMissing: cursorMissing)
+}
+
+private func ids(_ store: SessionEventStore) -> [String] { store.events.map(\.key.eventID) }
+
+/// The stream's wire format, request and waits.
+final class SessionLiveProtocolTests: XCTestCase {
+    private func frames(_ text: String) throws -> [SessionLiveFrame] {
+        var parser = SessionLiveParser()
+        return try text.utf8.compactMap { try parser.push($0) }
+    }
+
+    func testParsesFramesInEveryLineEnding() throws {
+        let text = ": keep-alive\n\nevent: ready\ndata: {\"sessionId\":\"s1\",\"source\":\"codex\",\"complete\":true}\n\n"
+            + "event: events\ndata: {\"events\":[{\"eventId\":\"e1\",\"kind\":\"assistant\",\"machineId\":\"m1\",\"source\":\"codex\","
+            + "\"ts\":\"2026-11-20T10:00:00.123Z\",\"content\":\"héllo\"}],\n"
+            + "data: \"removed\":[{\"machineId\":\"m1\",\"source\":\"codex\",\"kind\":\"assistant\",\"eventId\":\"e0\"},{\"kind\":\"x\"}],\"cursor\":\"c1\"}\n\n"
+            + "event:end\ndata:{\"reason\":\"renew\",\"cursor\":\"c2\"}\n\n"
+        for ending in ["\n", "\r\n", "\r"] {
+            let parsed = try frames(text.replacingOccurrences(of: "\n", with: ending))
+            XCTAssertEqual(parsed.count, 3)
+            XCTAssertEqual(parsed.first, .ready(sessionID: "s1"))
+            guard case .events(let delta, let cursor) = parsed[1] else { return XCTFail("no events frame") }
+            XCTAssertEqual(cursor, "c1")
+            XCTAssertEqual(delta.events.map(\.key), [.init(source: "codex", machineID: "m1", kind: "assistant", eventID: "e1")])
+            XCTAssertEqual(delta.events.first?.content, "héllo")
+            XCTAssertEqual(delta.removed, [.init(source: "codex", machineID: "m1", kind: "assistant", eventID: "e0")])
+            XCTAssertEqual(parsed.last, .end(reason: "renew", cursor: "c2"))
+        }
+    }
+
+    func testUnknownAndUnfinishedMessagesAreIgnoredAndBadOnesThrow() throws {
+        XCTAssertEqual(try frames("event: later\ndata: not json\n\ndata: {}\n\nevent: ready\n\nevent: ready\ndata: {}\n"), [])
+        XCTAssertEqual(try frames("event: resync\ndata: {\"reason\":\"live_busy\"}\n\n"), [.resync(reason: "live_busy")])
+        for bad in ["event: events\ndata: {\"events\":\n\n", "event: events\ndata: {}\n\n", "event: ready\ndata: []\n\n"] {
+            XCTAssertThrowsError(try frames(bad))
+        }
+    }
+
+    func testLiveRequestPath() {
+        let ws = "9F1C2D3E-4B5A-4C6D-8E7F-901234567890"
+        XCTAssertEqual(SessionLiveRequest.path(workspaceID: ws, sessionID: "s 1/x", source: "codex", cursor: nil),
+                       "/workspaces/9f1c2d3e-4b5a-4c6d-8e7f-901234567890/reflex/sessions/s%201%2Fx/live?source=codex")
+        XCTAssertEqual(SessionLiveRequest.path(workspaceID: ws, sessionID: "s1", source: "claude", cursor: "a+b/c="),
+                       "/workspaces/9f1c2d3e-4b5a-4c6d-8e7f-901234567890/reflex/sessions/s1/live?source=claude&cursor=a%2Bb%2Fc%3D")
+        for source in ["", "../x", "a b", "-codex", "codex\n", String(repeating: "a", count: 65)] {
+            XCTAssertNil(SessionLiveRequest.path(workspaceID: ws, sessionID: "s1", source: source, cursor: nil), source)
+        }
+        XCTAssertNil(SessionLiveRequest.path(workspaceID: "nope", sessionID: "s1", source: "codex", cursor: nil))
+        XCTAssertNil(SessionLiveRequest.path(workspaceID: ws, sessionID: "..", source: "codex", cursor: nil))
+    }
+
+    func testRetryAfterReadsSecondsAndDates() {
+        XCTAssertEqual(RetryAfter.seconds("7"), 7)
+        XCTAssertEqual(RetryAfter.seconds(" 7 "), 7)
+        XCTAssertEqual(RetryAfter.seconds("-3"), 0)
+        XCTAssertNil(RetryAfter.seconds(nil))
+        XCTAssertNil(RetryAfter.seconds("soon"))
+        let now = Date(timeIntervalSince1970: 784_111_777) // Sun, 06 Nov 1994 08:49:37 GMT
+        XCTAssertEqual(RetryAfter.seconds("Sun, 06 Nov 1994 08:50:07 GMT", now: now), 30)
+        XCTAssertEqual(RetryAfter.seconds("Sun, 06 Nov 1994 08:49:00 GMT", now: now), 0, "a past date is no wait")
+        XCTAssertEqual(RetryAfter.wait(status: 429, seconds: 40), 40)
+        XCTAssertEqual(RetryAfter.wait(status: 503, seconds: 99_999), RetryAfter.maximum)
+        XCTAssertNil(RetryAfter.wait(status: 500, seconds: 40))
+        XCTAssertNil(RetryAfter.wait(status: 429, seconds: nil))
+    }
+
+    func testRefusalsHonorRetryAfterAndBackOffPastIt() {
+        for status in [429, 503] {
+            var policy = SessionLivePolicy()
+            XCTAssertEqual(policy.refused(.init(status: status, retryAfter: 12)), .wait(12), "\(status)")
+            XCTAssertEqual(policy.refused(.init(status: status, retryAfter: 1)), .wait(2), "the backoff is longer: \(status)")
+        }
+        var policy = SessionLivePolicy()
+        XCTAssertEqual(policy.refused(.init(status: 503)), .wait(5), "the contract's wait when none is named")
+        let waits = (0..<7).map { _ in policy.disconnected() }
+        XCTAssertEqual(waits, [2, 4, 8, 16, 30, 30, 30])
+        policy.ready()
+        XCTAssertEqual(policy.disconnected(), 1, "an open stream resets the backoff")
+    }
+
+    func testRefusalsThatEndFollowing() {
+        for status in [400, 403, 501] {
+            var policy = SessionLivePolicy()
+            XCTAssertEqual(policy.refused(.init(status: status)), .unsupported)
+        }
+        var signedOut = SessionLivePolicy()
+        XCTAssertEqual(signedOut.refused(.init(status: 401)), .signedOut)
+        // A server without the route: given up after a few tries.
+        var absent = SessionLivePolicy()
+        for _ in 1..<SessionLivePolicy.unopenedLimit { XCTAssertNotEqual(absent.refused(.init(status: 404)), .unsupported) }
+        XCTAssertEqual(absent.refused(.init(status: 404)), .unsupported)
+        // Once a stream has opened, a 404 is retried for good; so is a busy server.
+        var opened = SessionLivePolicy()
+        opened.ready()
+        for _ in 0..<20 { XCTAssertNotEqual(opened.refused(.init(status: 404)), .unsupported) }
+        var busy = SessionLivePolicy()
+        for _ in 0..<20 { XCTAssertNotEqual(busy.refused(.init(status: 503)), .unsupported) }
+        // A 409 with a cursor means the cursor is lost; without one it is a wait.
+        var lost = SessionLivePolicy()
+        XCTAssertEqual(lost.refused(.init(status: 409, retryAfter: 2)), .wait(2))
+        lost.advanced(to: "c1", changed: true)
+        XCTAssertEqual(lost.refused(.init(status: 409)), .resync)
+        XCTAssertNil(lost.cursor)
+        XCTAssertTrue(lost.owesResync)
+    }
+}
+
+/// What the event store does with streamed events and the pages beside them.
+final class SessionLiveStoreTests: XCTestCase {
+    private func store(_ events: [SessionEvent], next: String?) -> SessionEventStore {
+        var store = SessionEventStore(sessionID: "s1")
+        store.apply(page(events, next: next), for: SessionEventsRequest.newest)
+        return store
+    }
+
+    // MARK: The start of history
+
+    func testAnEmptyNewSessionDoesNotReachTheStart() throws {
+        var store = store([], next: nil)
+        XCTAssertTrue(store.loaded)
+        XCTAssertFalse(store.reachedStart, "an empty page says nothing about the start")
+        XCTAssertFalse(store.snapshot.reachedStart)
+        XCTAssertFalse(store.hasOlder, "nothing to load before the first event")
+        // The session's history arrives, longer than one page.
+        store.apply(page([event("8", at: 80), event("9", at: 90)], next: "c1"), for: SessionEventsRequest.newest)
+        XCTAssertFalse(store.reachedStart)
+        XCTAssertTrue(store.hasOlder)
+        XCTAssertEqual(store.olderRequest?.cursor, "c1")
+        store.apply(page([event("1", at: 10)], next: nil), for: try XCTUnwrap(store.olderRequest))
+        XCTAssertTrue(store.reachedStart)
+        XCTAssertEqual(ids(store), ["1", "8", "9"])
+    }
+
+    func testStreamedEventsInAnEmptySessionLeaveTheStartUnknown() {
+        var store = store([], next: nil)
+        store.applyLive(.init(events: [event("9", at: 90)]))
+        XCTAssertFalse(store.reachedStart)
+        XCTAssertEqual(store.olderRequest, SessionEventsRequest.newest, "the newest page finds where older history is")
+        // That page overlaps the streamed event and still sets the cursor.
+        store.apply(page([event("8", at: 80), event("9", at: 90)], next: "c1"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.olderRequest?.cursor, "c1")
+        // Or it confirms the start.
+        var short = self.store([], next: nil)
+        short.applyLive(.init(events: [event("9", at: 90)]))
+        short.apply(page([event("9", at: 90)], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertTrue(short.reachedStart)
+    }
+
+    func testABodyWithoutANextCursorDoesNotConfirmTheStart() throws {
+        func decoded(_ cursor: String) throws -> SessionEventPage {
+            try SessionEventPage.decode(Data(#"{"sessionId":"s1"\#(cursor),"events":[{"eventId":"e1","ts":"2026-11-20T10:00:00Z"}]}"#.utf8),
+                                        sessionID: "s1")
+        }
+        for (cursor, reached) in [(#","nextCursor":null"#, true), ("", false), (#","nextCursor":7"#, false), (#","nextCursor":"""#, false)] {
+            var store = SessionEventStore(sessionID: "s1")
+            store.apply(try decoded(cursor), for: SessionEventsRequest.newest)
+            XCTAssertEqual(store.reachedStart, reached, cursor)
+        }
+    }
+
+    func testOlderHistoryThatArrivesLaterReopensPaging() {
+        var store = store([event("5", at: 50), event("6", at: 60)], next: nil)
+        XCTAssertTrue(store.reachedStart)
+        // The same page now has older events behind it.
+        store.apply(page([event("5", at: 50), event("6", at: 60)], next: "older"), for: SessionEventsRequest.newest)
+        XCTAssertFalse(store.reachedStart)
+        XCTAssertEqual(store.olderRequest?.cursor, "older")
+    }
+
+    func testAGrowingSessionAndAFullLastPageKeepTheStart() throws {
+        // The newest page moved on past the held start: nothing arrived below it.
+        var growing = store([event("1", at: 10), event("2", at: 20)], next: nil)
+        growing.apply(page([event("2", at: 20), event("3", at: 30)], next: "c"), for: SessionEventsRequest.newest)
+        XCTAssertTrue(growing.reachedStart)
+        // A page that is exactly full names a cursor with nothing behind it;
+        // once followed, later polls do not reopen paging.
+        var full = store([event("1", at: 10), event("2", at: 20)], next: "c")
+        full.apply(page([], next: nil), for: try XCTUnwrap(full.olderRequest))
+        XCTAssertTrue(full.reachedStart)
+        full.apply(page([event("1", at: 10), event("2", at: 20)], next: "c"), for: SessionEventsRequest.newest)
+        XCTAssertTrue(full.reachedStart)
+    }
+
+    func testACachedEmptyStartIsNotTrusted() {
+        let store = SessionEventStore(snapshot: .init(sessionID: "s1", events: [], olderCursor: nil, reachedStart: true))
+        XCTAssertFalse(store.reachedStart)
+    }
+
+    // MARK: Merging
+
+    func testStreamAndPollsMergeByEventIDInOrder() {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: "c1")
+        // The stream opens by sending recent events again, with new ones.
+        XCTAssertTrue(store.applyLive(.init(events: [event("4", at: 40), event("2", at: 20), event("3", at: 30)])))
+        XCTAssertEqual(ids(store), ["1", "2", "3", "4"])
+        XCTAssertFalse(store.applyLive(.init(events: [event("4", at: 40)])), "sent twice, held once")
+        // A poll after the stream dropped repeats them and adds one.
+        store.apply(page([event("5", at: 50), event("4", at: 40), event("3", at: 30)], next: "c9"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(store), ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(store.olderCursor, "c1", "paging stays where it was")
+        // A revision replaces its event.
+        XCTAssertTrue(store.applyLive(.init(events: [event("3", at: 30, content: "edited")])))
+        XCTAssertEqual(store.events[2].content, "edited")
+        XCTAssertEqual(store.events.count, 5)
+    }
+
+    func testAnEventWithoutAMachineIsTheSameEvent() {
+        var store = store([event("1", at: 10, machine: "")], next: nil)
+        let row = store.events[0].id
+        XCTAssertTrue(store.applyLive(.init(events: [event("2", at: 20, machine: "m1")])))
+        XCTAssertEqual(store.events.count, 2)
+        XCTAssertTrue(store.applyLive(.init(events: [event("1", at: 10, content: "edited", machine: "m1")])))
+        XCTAssertEqual(store.events.count, 2)
+        XCTAssertEqual(store.events[0].content, "edited")
+        XCTAssertEqual(store.events[0].id, row, "the row on screen stays the same row")
+        store.apply(page([event("2", at: 20, machine: "")], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.events.count, 2)
+    }
+
+    func testAPageAskedForBeforeAStreamedChangeDoesNotUndoIt() {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: "c1")
+        let asked = store.liveSequence
+        store.applyLive(.init(events: [event("2", at: 20, content: "new")], removed: [event("1", at: 10).key]))
+        store.apply(page([event("1", at: 10), event("2", at: 20)], next: "c1"), for: SessionEventsRequest.newest, liveSequence: asked)
+        XCTAssertEqual(ids(store), ["2"])
+        XCTAssertEqual(store.events[0].content, "new")
+        // A page asked for later revises it, but does not bring back what was removed.
+        store.apply(page([event("1", at: 10), event("2", at: 20, content: "newer")], next: "c1"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(store), ["2"])
+        XCTAssertEqual(store.events[0].content, "newer")
+    }
+
+    func testAnEventBelowWhatIsHeldIsLeftToItsPage() throws {
+        var store = store([event("8", at: 80), event("9", at: 90)], next: "c1")
+        XCTAssertFalse(store.applyLive(.init(events: [event("3", at: 30)])))
+        XCTAssertEqual(ids(store), ["8", "9"], "no gap shows")
+        store.apply(page([event("3", at: 30), event("4", at: 40)], next: nil), for: try XCTUnwrap(store.olderRequest))
+        XCTAssertEqual(ids(store), ["3", "4", "8", "9"])
+        // With the start held, an older event has no page to come in.
+        XCTAssertTrue(store.applyLive(.init(events: [event("2", at: 20)])))
+        XCTAssertEqual(ids(store), ["2", "3", "4", "8", "9"])
+    }
+
+    func testAResyncPageReplacesTheTimeItCovers() {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: "c1")
+        store.applyLive(.init(events: [event("3", at: 30), event("4", at: 40)]))
+        let asked = store.liveSequence
+        store.applyLive(.init(events: [event("5", at: 50)]))
+        XCTAssertTrue(store.apply(page([event("2", at: 20), event("4", at: 40)], next: "c2"), for: SessionEventsRequest.newest,
+                                  liveSequence: asked, resync: true))
+        XCTAssertEqual(ids(store), ["1", "2", "4", "5"], "3 is gone; 1 is older than the page, 5 newer than the request")
+        // An ordinary poll never drops what a page lacks.
+        store.apply(page([event("5", at: 50), event("2", at: 20)], next: "c2"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(store), ["1", "2", "4", "5"])
+    }
+
+    func testStreamedEventsRespectTheLiveCap() {
+        var store = store([event("0", at: 0)], next: "c1")
+        let many = (1...SessionEventStore.liveLimit + 50).map { event("e\($0)", at: TimeInterval($0)) }
+        store.applyLive(.init(events: many))
+        XCTAssertEqual(store.events.count, SessionEventStore.liveLimit)
+        XCTAssertEqual(store.events.last?.key.eventID, "e\(SessionEventStore.liveLimit + 50)")
+        XCTAssertTrue(store.hasOlder)
+    }
+
+    func testIDsFromAnotherBackendAreRecognized() {
+        let held = store([event("1", at: 10), event("2", at: 20)], next: nil)
+        XCTAssertTrue(held.namesEventsDifferently([event("x1", at: 10, content: "text 1")]))
+        XCTAssertFalse(held.namesEventsDifferently([event("1", at: 10), event("x", at: 20, content: "text 2")]),
+                       "one shared id shows the ids are the same kind")
+        XCTAssertFalse(held.namesEventsDifferently([event("3", at: 30)]))
+    }
+
+    // MARK: Retry-After on polls
+
+    func testAPollHonorsRetryAfterOn429And503() {
+        for status in [429, 503] {
+            var store = store([event("1", at: 0)], next: nil)
+            store.failed(status: status, code: "", retryAfter: 40, now: base)
+            XCTAssertEqual(store.retryAt, base.addingTimeInterval(40))
+            func delay(_ after: TimeInterval) -> TimeInterval? {
+                SessionEventPolling.interval(newestEventAt: base, now: base.addingTimeInterval(after), failures: store.failures,
+                                             retryAt: store.retryAt)
+            }
+            XCTAssertEqual(delay(0), 40, "\(status)")
+            XCTAssertEqual(delay(39), 10, "the usual backoff once it is longer")
+            store.apply(page([event("1", at: 0)], next: nil), for: SessionEventsRequest.newest)
+            XCTAssertNil(store.retryAt)
+        }
+        var other = store([event("1", at: 0)], next: nil)
+        other.failed(status: 500, code: "", retryAfter: 40, now: base)
+        XCTAssertNil(other.retryAt)
+        // An old session has no timer, but a pause still ends in a read.
+        XCTAssertEqual(SessionEventPolling.interval(newestEventAt: base.addingTimeInterval(-30 * 86_400), now: base, failures: 0,
+                                                    retryAt: base.addingTimeInterval(40)), 40)
+        XCTAssertNil(SessionEventPolling.interval(newestEventAt: base, now: base, failures: 1, unavailable: true,
+                                                  retryAt: base.addingTimeInterval(40)))
+    }
+}
+
+/// Following a stream: renewal, fallback, backoff and resync.
+@MainActor
+final class SessionLiveFollowerTests: XCTestCase {
+    /// Stands in for Cloud and the chat. Each open takes the next script
+    /// step; after the last, the run is cancelled.
+    @MainActor
+    private final class Script {
+        enum Step {
+            case frames([SessionLiveFrame], fails: Bool = false)
+            case refused(SessionLiveRefusal)
+            case offline
+        }
+        var steps: [Step]
+        var log: [String] = []
+        var fresh = true
+        var baseLands = true
+        var accepts = true
+        var clock = base
+        var isConnected = false
+        var task: Task<SessionLiveFollower.Outcome, Never>?
+
+        init(_ steps: [Step]) { self.steps = steps }
+
+        func hooks() -> SessionLiveFollower.Hooks {
+            .init(open: { cursor in
+                guard !self.steps.isEmpty else {
+                    self.task?.cancel()
+                    throw CancellationError()
+                }
+                self.log.append("open \(cursor ?? "-")")
+                self.clock += 5
+                switch self.steps.removeFirst() {
+                case .refused(let refusal): throw refusal
+                case .offline: throw URLError(.notConnectedToInternet)
+                case .frames(let frames, let fails):
+                    return SessionLiveStream(frames: AsyncThrowingStream { continuation in
+                        frames.forEach { continuation.yield($0) }
+                        continuation.finish(throwing: fails ? URLError(.networkConnectionLost) : nil)
+                    })
+                }
+            }, baseIsFresh: { self.fresh }, loadBase: { resync in
+                self.log.append(resync ? "resync read" : "read")
+                if self.baseLands { self.fresh = true }
+                defer { self.baseLands = true }
+                return self.baseLands
+            }, baseRetryDelay: { 10 }, apply: { delta, opening in
+                self.log.append("apply \(delta.events.map(\.key.eventID).joined(separator: ","))\(opening ? " opening" : "")")
+                return self.accepts
+            }, connected: { connected in
+                if connected != self.isConnected { self.log.append(connected ? "live" : "polling") }
+                self.isConnected = connected
+            }, sleep: { self.log.append("wait \(Int($0))") }, now: { self.clock })
+        }
+
+        func run(_ follower: SessionLiveFollower = SessionLiveFollower(sessionID: "s1")) async -> SessionLiveFollower.Outcome {
+            let task = Task { await follower.run(self.hooks()) }
+            self.task = task
+            return await task.value
+        }
+    }
+
+    private let ready = SessionLiveFrame.ready(sessionID: "s1")
+    private func events(_ id: String, _ cursor: String?) -> SessionLiveFrame { .events(.init(events: [event(id, at: 1)]), cursor: cursor) }
+
+    func testARenewedStreamResumesAtOnceAndStaysLive() async {
+        let script = Script([
+            .frames([ready, events("1", nil), events("2", "c1"), events("3", "c2"), .end(reason: "renew", cursor: "c3")]),
+            .frames([ready, events("4", "c4"), .end(reason: "renew", cursor: nil)]),
+        ])
+        let outcome = await script.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(script.log, ["open -", "live", "apply 1 opening", "apply 2 opening", "apply 3", "open c3", "apply 4"])
+    }
+
+    func testADroppedStreamFallsBackToPollingAndResumesFromItsCursor() async {
+        let script = Script([.frames([ready, events("1", "c1")], fails: true), .offline, .offline,
+                             .frames([ready, events("2", "c2")]), .offline])
+        _ = await script.run()
+        XCTAssertEqual(script.log, ["open -", "live", "apply 1 opening", "polling", "wait 1", "open c1", "wait 2", "open c1", "wait 4",
+                                    "open c1", "live", "apply 2", "polling", "wait 1", "open c2", "wait 2"])
+    }
+
+    func testABusyStreamWaitsItsRetryAfterWhileTheChatPolls() async {
+        let script = Script([.refused(.init(status: 429, retryAfter: 20)), .refused(.init(status: 503, retryAfter: 7)), .frames([ready])])
+        _ = await script.run()
+        XCTAssertEqual(script.log.prefix(6), ["open -", "wait 20", "open -", "wait 7", "open -", "live"])
+    }
+
+    func testAResyncReadsThePageAgainAndOpensWithoutTheCursor() async {
+        let script = Script([.frames([ready, events("1", "c1"), .resync(reason: "x")]), .frames([ready, events("2", "c2")]),
+                             .refused(.init(status: 409)), .frames([ready])])
+        _ = await script.run()
+        XCTAssertEqual(script.log.prefix(12), ["open -", "live", "apply 1 opening", "resync read", "open -", "apply 2 opening", "polling",
+                                               "wait 1", "open c2", "resync read", "open -", "live"])
+    }
+
+    func testAFailedResyncReadIsOwedUntilItLands() async {
+        let script = Script([.frames([ready, .resync(reason: "x")]), .frames([ready])])
+        script.baseLands = false
+        _ = await script.run()
+        XCTAssertEqual(script.log.prefix(7), ["open -", "live", "resync read", "polling", "wait 10", "resync read", "open -"])
+    }
+
+    func testAStreamThatOnlyResyncsBacksOffAndLetsTheChatPoll() async {
+        let resync = Script.Step.frames([ready, .resync(reason: "live_busy")])
+        let script = Script([resync, resync, resync])
+        _ = await script.run()
+        XCTAssertEqual(script.log.prefix(11), ["open -", "live", "resync read", "open -", "polling", "wait 2", "resync read", "open -", "live",
+                                               "polling", "wait 4"])
+    }
+
+    func testAStaleBaseIsReadBeforeAStreamWithoutACursor() async {
+        let script = Script([.frames([ready])])
+        script.fresh = false
+        _ = await script.run()
+        XCTAssertEqual(script.log.prefix(3), ["read", "open -", "live"])
+        // With a cursor the stream continues where it was: nothing to read.
+        let follower = SessionLiveFollower(sessionID: "s1")
+        _ = await Script([.frames([ready, events("1", "c1")])]).run(follower)
+        let later = Script([.frames([ready])])
+        later.fresh = false
+        _ = await later.run(follower)
+        XCTAssertEqual(later.log.prefix(2), ["open c1", "live"])
+    }
+
+    func testFollowingEndsWhereThereIsNoStream() async {
+        for step in [Script.Step.refused(.init(status: 501)), .frames([.ready(sessionID: "another")])] {
+            let script = Script([step, .frames([ready])])
+            let outcome = await script.run()
+            XCTAssertEqual(outcome, .unsupported)
+            XCTAssertEqual(script.steps.count, 1, "not opened again")
+            XCTAssertFalse(script.isConnected)
+        }
+        let foreign = Script([.frames([ready, events("1", "c1")]), .frames([ready])])
+        foreign.accepts = false
+        let outcome = await foreign.run()
+        XCTAssertEqual(outcome, .unsupported)
+    }
+}

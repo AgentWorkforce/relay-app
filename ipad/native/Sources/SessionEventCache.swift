@@ -9,7 +9,9 @@ import Foundation
 /// a session's file when the server says the session is gone.
 final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendable {
     /// Bumped when the file format changes; a file in another version is deleted.
-    static let formatVersion = 1
+    /// 2: version 1 could say the start was reached for a session first read
+    /// while it was empty, which hid the history that arrived later.
+    static let formatVersion = 2
     /// The newest events kept for one session.
     static let defaultEventsPerSession = 1_000
     /// The largest file kept for one session; older events go first.

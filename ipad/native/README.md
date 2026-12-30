@@ -26,6 +26,20 @@ photos and older Cloud servers fall back to the person's initials. Agent artwork
 is unchanged. This is an iPhone/iPad client integration; the macOS and Linux clients
 already have their own Cloud people/avatar flow and are unaffected.
 
+## Session history
+
+An open agent chat reads its session's newest page from
+`GET /workspaces/:ws/reflex/sessions/:id/events`, then follows
+`GET /workspaces/:ws/reflex/sessions/:id/live?source=<harness>`, a server-sent
+event stream, so new activity shows as it is stored. The two merge by event key.
+While the stream is open the chat does not poll. When it is refused or drops,
+the chat polls as before (5 s, 15 s, 60 s, then 5 minutes by age) and the stream
+reopens from its last cursor with a backoff of 1 to 30 seconds. A server without
+the route leaves polling alone; the app asks again when the chat is opened 10
+minutes later. Both honor `Retry-After` on a 429 or 503. The start of history is
+reached only when a page with events, or an older page, has a null `nextCursor`;
+an empty new session does not count.
+
 ## Install
 
 The App Store Connect listing is **Agent Relay Code** (`com.agentworkforce.relayipad`). Its Home Screen label is **Agent Relay**. The same TestFlight invitation works on iPhone and iPad.
