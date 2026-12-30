@@ -259,6 +259,14 @@ impl ClaudeLogin {
     }
 }
 
+// Native Chat verification reuses the selected login without exposing its token.
+impl crate::claude_chat_identity::provider::Login for ClaudeLogin {
+    fn authorize(&self, request: ureq::Request) -> ureq::Request {
+        request.set("Authorization", &format!("Bearer {}", self.token))
+    }
+    fn fingerprint(&self) -> [u8; 32] { self.token_digest() }
+}
+
 /// Why there is no Claude login to read with.
 #[derive(Debug, PartialEq)]
 pub(crate) enum NoLogin {
