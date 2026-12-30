@@ -21,6 +21,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: Agent Relay's messaging connections offer a post-quantum key exchange.** The connections that carry messages and workspace calls now offer the hybrid X25519MLKEM768 key exchange first, and use the earlier one when the server does not support it. Session uploads and usage reports connect as before.
 
+- **macOS and Linux: Antigravity chats that run the same Relay command at once are told apart.** Agent Relay now puts a short ticket before a command that may call Relay, so chats that start the same command at the same moment, or leave it in the background, each act under their own name instead of being refused. It needs Antigravity's hooks turned on in **Settings → Providers**. Antigravity's permission prompt shows the longer command, and a rule for one exact command may ask again. On Windows, such chats can still be refused.
+
 ## v2026.12.27
 
 - **macOS, Linux and Windows: link a Claude Chat Relay inbox to a shared cloud chat.** In **Claude Code → Sharing → Claude Chat inboxes…**, choose the inbox Claude joined and the chat that should receive its messages. New messages arrive through a push connection without inbox polling. Existing sharing and incoming-message settings apply. You can unlink an inbox while sharing is off. A temporary refusal known to have sent nothing can retry after a short delay; an unconfirmed send stays pending. Chats that become ready reconnect automatically while other inboxes stay connected. Sites that have not added inbox routing report it as unavailable.
