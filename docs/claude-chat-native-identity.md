@@ -181,10 +181,12 @@ before attempting its notice. Known results remain recoverable independently of
 the 30-second admission window. Notices include the correlation ID and native
 `tool_use_id`, `request_id` and `call_id`, so concurrent calls can complete out of
 order. Completion has a separate ten-minute fence and still requires the same
-account, provider, original registration and live helper. Only a notice outcome
-certifying that nothing was submitted may retry, with backoff and eight attempts
-at most. Uncertain acceptance is retained without repeating the notice or the
-original Relay send. Restart recovery preserves known outcomes and marks an
+account, provider, original registration and live helper. The pinned Claude CLI
+adapter cannot certify non-submission: even its `Retry` outcome can mean a turn
+was accepted but its CLI receipt was lost. Native completion notices therefore
+never retry automatically. Ambiguous outcomes remain in doubt and available
+through status recovery, without repeating the notice or original Relay send.
+Restart recovery preserves known outcomes and marks an
 interrupted dispatch unconfirmed; it never automatically replays an action.
 After Core/helper reset, reopen Claude Desktop to initialize a fresh connection;
 look up a retained result rather than repeating an ambiguous pending action.

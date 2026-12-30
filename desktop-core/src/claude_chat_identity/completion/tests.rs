@@ -58,7 +58,7 @@ fn result_crossing_verification_deadline_is_durable_and_correlated() {
     let journal = Journal::open(root.path()).unwrap();
     let value = journal.status([1; 32], &scope(), START + 32_000).unwrap();
     assert_eq!(value["result"], result(1));
-    assert_eq!(value["notice"]["state"], "ready");
+    assert_eq!(value["notice"]["state"], "in_doubt");
 }
 
 #[test]
@@ -187,42 +187,35 @@ fn supervised_interruption_settles_each_barrier_without_losing_known_results() {
 }
 
 #[test]
-fn notice_retry_requires_certified_non_submission_and_backoff_and_never_resends_relay() {
+fn native_notice_retry_is_uncertain_and_never_reopens_original_send() {
     let root = tempfile::tempdir().unwrap();
     let journal = Journal::open(root.path()).unwrap();
     prepared(&journal, 1);
     let attempt = journal.begin_notice([1; 32], START + 3).unwrap();
     assert!(attempt.text().contains(&correlation_id(&[1; 32])));
     assert!(attempt.text().contains("tool-1"));
-    let first_key = attempt.key().to_owned();
     journal
         .settle_notice(
             attempt,
-            &InjectOutcome::Retry("not submitted".into()),
+            &InjectOutcome::Retry("not a trustworthy no-send certificate".into()),
             START + 4,
         )
         .unwrap();
     assert!(matches!(
         journal.begin_notice([1; 32], START + 5),
-        Err(Error::Backoff)
+        Err(Error::State)
+    ));
+    assert!(matches!(
+        journal.begin_notice([1; 32], START + 60_000),
+        Err(Error::State)
     ));
     assert_eq!(
         journal.begin_dispatch([1; 32], &witness(1), START + 5),
         Err(Error::State)
     );
-    let attempt = journal.begin_notice([1; 32], START + 1_004).unwrap();
-    assert_ne!(attempt.key(), first_key);
-    journal
-        .settle_notice(attempt, &InjectOutcome::Delivered, START + 1_005)
-        .unwrap();
-    assert!(matches!(
-        journal.begin_notice([1; 32], START + 2_000),
-        Err(Error::State)
-    ));
-    assert_eq!(
-        journal.status([1; 32], &scope(), START + 2_000).unwrap()["notice"]["state"],
-        "delivered"
-    );
+    let status = journal.status([1; 32], &scope(), START + 60_000).unwrap();
+    assert_eq!(status["notice"]["state"], "in_doubt");
+    assert_eq!(status["result"], result(1));
 }
 
 #[test]
@@ -489,28 +482,63 @@ fn failed_durable_barrier_blocks_all_later_effect_barriers_until_recovery() {
 }
 
 #[test]
-fn certified_notice_retries_are_bounded_and_expiration_keeps_known_send_result_readable() {
+fn recovered_ready_and_legacy_retry_never_authorize_completion_replay() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = Journal::open(root.path()).unwrap();
+    for number in [1, 2, 3] {
+        prepared(&journal, number);
+    }
+    journal
+        .change(|state| {
+            let legacy = record_mut(state, &[2; 32])?;
+            legacy.notice = Notice::Retry {
+                not_before_ms: START + 4,
+            };
+            legacy.attempts = MAX_NOTICE_ATTEMPTS;
+            // Legacy Ready with an earlier attempt must also never be replayed.
+            record_mut(state, &[3; 32])?.attempts = 1;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        journal.begin_notice([2; 32], START + 60_000),
+        Err(Error::State)
+    ));
+    assert!(matches!(
+        journal.begin_notice([3; 32], START + 60_000),
+        Err(Error::State)
+    ));
+    drop(journal);
+    let journal = Journal::open(root.path()).unwrap();
+    for number in [1, 2, 3] {
+        assert!(matches!(
+            journal.begin_notice([number; 32], START + 60_000),
+            Err(Error::State)
+        ));
+        assert_eq!(
+            journal.begin_dispatch([number; 32], &witness(number), START + 60_000),
+            Err(Error::State)
+        );
+        let value = journal
+            .status([number; 32], &scope(), START + 60_000)
+            .unwrap();
+        assert_eq!(value["notice"]["state"], "in_doubt");
+        assert_eq!(value["result"], result(number));
+    }
+    // Zero attempted notices is a valid recovery-only uncertain state on later opens.
+    drop(journal);
+    let journal = Journal::open(root.path()).unwrap();
+    assert_eq!(
+        journal.status([1; 32], &scope(), START + 60_001).unwrap()["notice"]["attempts"],
+        0
+    );
+}
+
+#[test]
+fn expired_notice_retains_known_result_for_status_without_reopening_send() {
     let root = tempfile::tempdir().unwrap();
     let journal = Journal::open(root.path()).unwrap();
     prepared(&journal, 1);
-    for number in 0..MAX_NOTICE_ATTEMPTS {
-        let now_ms = START + 3 + u64::from(number) * RETRY_MS;
-        let attempt = journal.begin_notice([1; 32], now_ms).unwrap();
-        journal
-            .settle_notice(
-                attempt,
-                &InjectOutcome::Retry("certainly not sent".into()),
-                now_ms,
-            )
-            .unwrap();
-    }
-    assert!(matches!(
-        journal.begin_notice(
-            [1; 32],
-            START + 3 + u64::from(MAX_NOTICE_ATTEMPTS) * RETRY_MS
-        ),
-        Err(Error::Capacity)
-    ));
     assert!(matches!(
         journal.begin_notice([1; 32], START + RETAIN_MS + 3),
         Err(Error::Expired)
@@ -526,6 +554,8 @@ fn certified_notice_retries_are_bounded_and_expiration_keeps_known_send_result_r
         Err(Error::State)
     );
 }
+
+mod adapter;
 
 #[cfg(unix)]
 #[test]

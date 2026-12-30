@@ -64,7 +64,12 @@ impl Journal {
                 }
                 _ => {}
             }
-            if record.notice == Notice::Attempting {
+            // A recovered journal provides status, never authority to replay a
+            // completion. Legacy Retry may hide an accepted provider turn.
+            if matches!(
+                record.notice,
+                Notice::Ready | Notice::Retry { .. } | Notice::Attempting
+            ) {
                 record.notice = Notice::InDoubt;
             }
         }
@@ -168,11 +173,9 @@ fn completed(record: &Record) -> bool {
 
 fn valid_notice_attempts(record: &Record) -> bool {
     match record.notice {
-        Notice::Attempting
-        | Notice::Retry { .. }
-        | Notice::Delivered
-        | Notice::Refused
-        | Notice::InDoubt => record.attempts > 0,
+        Notice::Attempting | Notice::Retry { .. } | Notice::Delivered | Notice::Refused => {
+            record.attempts > 0
+        }
         _ => true,
     }
 }

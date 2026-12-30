@@ -17,8 +17,8 @@ use storage::save;
 
 const VERIFY_MS: u64 = 30_000;
 const RETAIN_MS: u64 = 10 * 60_000;
-const RETRY_MS: u64 = 1_000;
 const MAX_RECORDS: usize = 256;
+// Read compatibility for journals written before native notices became single-attempt.
 const MAX_NOTICE_ATTEMPTS: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +30,6 @@ pub(crate) enum Error {
     ScopeMismatch,
     State,
     Expired,
-    Backoff,
 }
 
 impl std::fmt::Display for Error {
@@ -43,7 +42,6 @@ impl std::fmt::Display for Error {
             Self::ScopeMismatch => "Native call unavailable.",
             Self::State => "Native call transition unavailable.",
             Self::Expired => "Native call completion expired.",
-            Self::Backoff => "Native call notice retry is not ready.",
         })
     }
 }
@@ -100,6 +98,7 @@ enum Notice {
     None,
     Ready,
     Attempting,
+    // Legacy serialized state only; never grants another notice attempt.
     Retry { not_before_ms: u64 },
     Delivered,
     Refused,
@@ -276,14 +275,10 @@ impl Journal {
             if now_ms > record.retain_until_ms {
                 return Err(Error::Expired);
             }
-            match record.notice {
-                Notice::Ready => {}
-                Notice::Retry { not_before_ms } if now_ms >= not_before_ms => {}
-                Notice::Retry { .. } => return Err(Error::Backoff),
-                _ => return Err(Error::State),
-            }
-            if record.attempts >= MAX_NOTICE_ATTEMPTS {
-                return Err(Error::Capacity);
+            // The pinned Claude adapter's Retry includes lost acceptance receipts.
+            // It supplies no trustworthy non-submission certificate: one attempt only.
+            if record.notice != Notice::Ready || record.attempts != 0 {
+                return Err(Error::State);
             }
             record.attempts += 1;
             record.notice = Notice::Attempting;
@@ -302,7 +297,7 @@ impl Journal {
         &self,
         attempt: NoticeAttempt,
         outcome: &InjectOutcome,
-        now_ms: u64,
+        _now_ms: u64,
     ) -> Result<(), Error> {
         if attempt.incarnation != self.incarnation {
             return Err(Error::State);
@@ -317,12 +312,9 @@ impl Journal {
             }
             record.notice = match outcome {
                 InjectOutcome::Delivered => Notice::Delivered,
-                InjectOutcome::Retry(_) => Notice::Retry {
-                    not_before_ms: now_ms.saturating_add(RETRY_MS),
-                },
                 InjectOutcome::Refused(_) => Notice::Refused,
-                // Only Retry certifies non-submission. Accepted/Waiting outcomes
-                // have no completion-observer contract here; never repeat them.
+                // Claude's Retry does not certify non-submission. Neither it nor
+                // queue/unknown outcomes authorize another completion turn.
                 _ => Notice::InDoubt,
             };
             Ok(())

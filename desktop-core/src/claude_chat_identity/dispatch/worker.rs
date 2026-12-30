@@ -235,27 +235,22 @@ impl Runtime {
         session: &DiscoveredSession,
     ) {
         use agent_relay_node::relay::inject::InjectOutcome;
-        loop {
-            if proof.completion_session(core).is_err() {
-                return;
-            }
-            let Ok(attempt) = journal.begin_notice(digest, now_ms()) else {
-                return;
-            };
-            // The durable notice barrier precedes injection. Only Retry certifies
-            // non-submission; uncertain acceptance never repeats notice or send.
-            let outcome = if proof.completion_session(core).is_ok() {
-                core.plugins
-                    .injector
-                    .inject(&session.target, attempt.key(), attempt.text())
-            } else {
-                InjectOutcome::Refused("native authority changed".into())
-            };
-            let retry = matches!(outcome, InjectOutcome::Retry(_));
-            if journal.settle_notice(attempt, &outcome, now_ms()).is_err() || !retry {
-                return;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+        if proof.completion_session(core).is_err() {
+            return;
         }
+        let Ok(attempt) = journal.begin_notice(digest, now_ms()) else {
+            return;
+        };
+        // This pinned Claude adapter does not certify non-submission: even its
+        // Retry variant can mean an accepted turn with a lost CLI receipt.
+        // Retain every uncertain outcome for read-only recovery, without replay.
+        let outcome = if proof.completion_session(core).is_ok() {
+            core.plugins
+                .injector
+                .inject(&session.target, attempt.key(), attempt.text())
+        } else {
+            InjectOutcome::Refused("native authority changed".into())
+        };
+        let _ = journal.settle_notice(attempt, &outcome, now_ms());
     }
 }
