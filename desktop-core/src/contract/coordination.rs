@@ -1,5 +1,7 @@
 //! Turn-end coordination advisories: the setting the apps show
 //! ([`crate::coordination_advisories`]).
+//! The core binds each settings write to its current sign-in when it
+//! receives the request. The wire request carries the device preference.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
