@@ -103,7 +103,7 @@ reviews of the same change are not the process.
      review.
    - Only a blocker finding (something that must not ship) gets a re-review,
      and it covers just the fix.
-4. **Landing.** `layered-relay-app` squashes the change onto `main` when
+4. **Landing.** [Optional landing queue](landing-queue.md). `layered-relay-app` squashes the change onto `main` when
    all three hold:
    - the change's one review round has reported. A refused or unfinished
      round is not a report; reconcile the refusal or escalate it to the
