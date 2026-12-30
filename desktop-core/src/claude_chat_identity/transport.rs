@@ -14,12 +14,21 @@
 //! No model-supplied identity, sender or address override is accepted.
 use super::{
     peer::Incarnation,
-    registry::{Call, Connection, Registry, Scope},
+    registry::{Call, Connection, Registry, Reservation, Scope},
 };
-use serde_json::{json, Map, Value};
+use serde_json::Value;
+
+mod protocol;
+pub(crate) use protocol::arguments;
+#[cfg(test)]
+pub(crate) use protocol::tool;
+use protocol::{error, result, rpc_id};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Instant,
 };
 
@@ -27,14 +36,11 @@ use std::{
 pub(crate) const ROUTE: &str = "/claude-chat/mcp";
 /// The single tool this transport exposes.
 pub(crate) const TOOL: &str = "send_relay_message";
-/// The MCP versions this transport speaks, newest first.
-const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
-const MAX_BODY: usize = 1 << 20;
-const MAX_TEXT: usize = 32 << 10;
-const MAX_ID: usize = 256;
+pub(crate) const STATUS_TOOL: &str = "get_relay_call_status";
 /// Each connection remembers at most this many request-id → receipt links
 /// for cancellation; the registry itself caps pending calls per connection.
 const MAX_LINKS: usize = 64;
+const MAX_ACTIVE: usize = 8;
 /// Bounded number of live helper connections.
 const MAX_CONNECTIONS: usize = 32;
 
@@ -53,7 +59,12 @@ pub(crate) trait Host: Send + Sync {
     /// A call was queued. The verifier may begin bounded authenticated reads
     /// for this receipt. It must not execute anything before a witness, and
     /// must take the call from the registry (which consumes it) first.
-    fn pending(&self, pending: Pending);
+    fn pending(&self, pending: Pending) -> bool;
+    /// Read-only recovery. The host checks its retained record's current stable
+    /// account/provider scope; a digest is never send or sender authority.
+    fn call_status(&self, _peer: Incarnation, _digest: [u8; 32]) -> Option<Value> {
+        None
+    }
     /// The native caller cancelled the call or its connection closed. The
     /// registry entry is already retired; this is informational.
     fn retired(&self, digest: [u8; 32]);
@@ -62,6 +73,7 @@ pub(crate) trait Host: Send + Sync {
 /// Handed to the core verifier. Deliberately not Debug/Clone/Serialize: the
 /// receipt itself is never included, only its digest.
 pub(crate) struct Pending {
+    pub reservation_id: u64,
     pub digest: [u8; 32],
     pub connection: Connection,
     pub scope: Scope,
@@ -78,209 +90,179 @@ pub(crate) enum Refusal {
     Capacity,
 }
 
+/// A single-use ticket created before provider/profile work starts. Dropping
+/// it on any early return cancels its fence without losing the request-id link.
+pub(crate) struct Admission {
+    reservation_id: u64,
+    peer: Incarnation,
+    key: String,
+    arguments: Value,
+    connection: Connection,
+    reservation: Reservation,
+    started_at: Instant,
+    armed: bool,
+}
+impl Admission {
+    pub fn guard(&self) -> Reservation {
+        self.reservation.clone()
+    }
+    pub fn is_current(&self, now: Instant) -> bool {
+        self.reservation.is_current(now)
+    }
+    pub fn reservation_id(&self) -> u64 {
+        self.reservation_id
+    }
+}
+impl Drop for Admission {
+    fn drop(&mut self) {
+        if self.armed {
+            self.reservation.cancel();
+        }
+    }
+}
+
+struct Link {
+    reservation: Reservation,
+    digest: Option<[u8; 32]>,
+    issued: bool,
+}
+impl Link {
+    fn deadline(&self) -> Instant {
+        self.reservation.retention_deadline()
+    }
+    fn live(&self, now: Instant) -> bool {
+        self.reservation.retained(now)
+    }
+}
 struct Conn {
     connection: Connection,
     initialized: bool,
-    /// JSON-RPC request id → receipt digest.
-    links: HashMap<String, [u8; 32]>,
+    /// Includes pre-admission cancellation tombstones. Never evict live links.
+    links: HashMap<String, Link>,
+}
+impl Conn {
+    fn new() -> Self {
+        Self {
+            connection: Connection::new(),
+            initialized: false,
+            links: HashMap::new(),
+        }
+    }
 }
 
 pub(crate) struct Transport {
-    registry: Arc<Registry>,
+    registry: Registry,
     host: Arc<dyn Host>,
     connections: Mutex<HashMap<Incarnation, Conn>>,
-}
-
-fn rpc_id(id: &Value) -> Option<String> {
-    match id {
-        Value::String(s) if !s.is_empty() && s.len() <= 128 => Some(format!("s:{s}")),
-        Value::Number(n) if n.is_i64() || n.is_u64() => Some(format!("n:{n}")),
-        _ => None,
-    }
-}
-
-fn error(id: &Value, code: i32, message: &'static str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-}
-
-fn result(id: &Value, result: Value) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"result":result})
-}
-
-fn bounded(value: &Value, max: usize) -> bool {
-    value
-        .as_str()
-        .is_some_and(|s| !s.trim().is_empty() && s.len() <= max && !s.contains('\0'))
-}
-
-/// Exactly `{to, text, reply_to?}` with bounded strings. Any other key,
-/// including anything resembling an identity, sender, session, address
-/// override or receipt, refuses the call. The returned object is the exact
-/// argument object Claude sent, which provider evidence must match verbatim.
-pub(crate) fn arguments(value: &Value) -> Option<Value> {
-    let object: &Map<String, Value> = value.as_object()?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "to" | "text" | "reply_to"))
-        || !bounded(object.get("to")?, MAX_ID)
-        || !bounded(object.get("text")?, MAX_TEXT)
-        || object.get("reply_to").is_some_and(|r| !bounded(r, MAX_ID))
-    {
-        return None;
-    }
-    Some(value.clone())
-}
-
-pub(crate) fn tool() -> Value {
-    json!({
-        "name": TOOL,
-        "description": "Send a text message on Agent Relay as this Claude Chat's own verified agent. The result is pending until Agent Relay verifies which Chat made the call; nothing is sent before that. Do not repeat a pending call.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "to": {"type": "string", "description": "Recipient agent name or address.", "maxLength": MAX_ID},
-                "text": {"type": "string", "description": "Message text.", "maxLength": MAX_TEXT},
-                "reply_to": {"type": "string", "description": "Optional message ID this replies to.", "maxLength": MAX_ID}
-            },
-            "required": ["to", "text"],
-            "additionalProperties": false
-        },
-        "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true}
-    })
+    next_reservation: AtomicU64,
 }
 
 impl Transport {
-    pub fn new(registry: Arc<Registry>, host: Arc<dyn Host>) -> Self {
+    pub fn new(registry: &Registry, host: impl Host + 'static) -> Self {
         Self {
-            registry,
-            host,
+            registry: registry.clone(),
+            host: Arc::new(host),
             connections: Mutex::new(HashMap::new()),
+            next_reservation: AtomicU64::new(1),
         }
     }
 
-    /// One posted helper envelope from a peer `peer.rs` verified for this
-    /// request. `{"request": <frame>}` answers `Some(response)` (or `None`
-    /// for a notification); `{"closed": true}` retires the connection.
     pub fn handle(
         &self,
         peer: Incarnation,
         body: &[u8],
         now: Instant,
     ) -> Result<Option<Value>, Refusal> {
-        if body.len() > MAX_BODY {
-            return Err(Refusal::InvalidEnvelope);
-        }
-        let envelope: Value = serde_json::from_slice(body).map_err(|_| Refusal::InvalidEnvelope)?;
-        let object = envelope.as_object().ok_or(Refusal::InvalidEnvelope)?;
-        // The helper's binding is checked by the route against Core's own
-        // selection before this call; it is never an identity here.
-        if object
-            .keys()
-            .any(|key| !matches!(key.as_str(), "binding" | "request" | "closed"))
-        {
-            return Err(Refusal::InvalidEnvelope);
-        }
-        match (object.get("request"), object.get("closed")) {
-            (None, Some(Value::Bool(true))) => {
-                self.close(peer);
-                Ok(None)
-            }
-            (Some(request), None) if request.is_object() => Ok(self.frame(peer, request, now)?),
-            _ => Err(Refusal::InvalidEnvelope),
-        }
+        self.handle_inner(peer, body, now, None)
     }
 
-    fn frame(
+    pub fn handle_reserved(
+        &self,
+        peer: Incarnation,
+        body: &[u8],
+        now: Instant,
+        admission: Admission,
+    ) -> Result<Option<Value>, Refusal> {
+        self.handle_inner(peer, body, now, Some(admission))
+    }
+
+    /// Reserve before asynchronous profile acquisition. Failure is already a
+    /// JSON-RPC response and must not start provider reads.
+    pub fn reserve_call(
         &self,
         peer: Incarnation,
         request: &Value,
         now: Instant,
-    ) -> Result<Option<Value>, Refusal> {
-        let method = request["method"].as_str().unwrap_or_default();
-        let notification = request.get("id").is_none();
+    ) -> Result<Admission, Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
-        if request["jsonrpc"] != "2.0" || method.is_empty() {
-            return Ok((!notification).then(|| error(&id, -32600, "Invalid MCP request.")));
+        let key = rpc_id(&id)
+            .ok_or_else(|| error(&Value::Null, -32600, "Invalid MCP request identifier."))?;
+        if request["jsonrpc"] != "2.0" || request["method"] != "tools/call" {
+            return Err(error(&id, -32600, "Invalid MCP request."));
         }
-        if notification {
-            // Every other notification (initialized, progress, roots) is
-            // accepted and ignored.
-            if method == "notifications/cancelled" {
-                self.cancel(peer, &request["params"]["requestId"]);
-            }
-            return Ok(None);
+        if request["params"]["name"] != TOOL {
+            return Err(error(&id, -32602, "Unknown tool."));
         }
-        if rpc_id(&id).is_none() {
-            return Ok(Some(error(
-                &Value::Null,
-                -32600,
-                "Invalid MCP request identifier.",
-            )));
+        let arguments = arguments(&request["params"]["arguments"])
+            .ok_or_else(|| error(&id, -32602, "Invalid send_relay_message arguments."))?;
+        let mut connections = self
+            .connections
+            .lock()
+            .map_err(|_| error(&id, -32000, PENDING_REFUSED))?;
+        let conn = connections
+            .get_mut(&peer)
+            .filter(|c| c.initialized && c.connection.is_open())
+            .ok_or_else(|| error(&id, -32002, "MCP session is not initialized."))?;
+        self.prune(conn, now);
+        if conn.links.contains_key(&key)
+            || conn.links.len() >= MAX_LINKS
+            || conn.links.values().filter(|link| link.live(now)).count() >= MAX_ACTIVE
+        {
+            return Err(error(&id, -32000, PENDING_REFUSED));
         }
-        Ok(Some(match method {
-            "initialize" => self.initialize(peer, &id, &request["params"])?,
-            "ping" => result(&id, json!({})),
-            "tools/list" => match self.initialized(peer) {
-                true => result(&id, json!({"tools":[tool()]})),
-                false => error(&id, -32002, "MCP session is not initialized."),
-            },
-            "tools/call" => self.call(peer, &id, &request["params"], now),
-            "resources/list" => result(&id, json!({"resources":[]})),
-            "prompts/list" => result(&id, json!({"prompts":[]})),
-            _ => error(&id, -32601, "Method not found."),
-        }))
-    }
-
-    fn initialize(&self, peer: Incarnation, id: &Value, params: &Value) -> Result<Value, Refusal> {
-        let requested = params["protocolVersion"].as_str().unwrap_or_default();
-        let version = VERSIONS
-            .iter()
-            .find(|v| **v == requested)
-            .unwrap_or(&VERSIONS[0]);
-        let mut connections = self.connections.lock().map_err(|_| Refusal::Capacity)?;
-        if !connections.contains_key(&peer) && connections.len() >= MAX_CONNECTIONS {
-            return Err(Refusal::Capacity);
-        }
-        // A repeated initialize from the same incarnation keeps the same
-        // connection; nothing in the request can choose another one.
-        connections
-            .entry(peer)
-            .or_insert_with(|| Conn {
-                connection: Connection::new(),
-                initialized: false,
-                links: HashMap::new(),
+        let reservation_id = self
+            .next_reservation
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |next| {
+                next.checked_add(1)
             })
-            .initialized = true;
-        Ok(result(
-            id,
-            json!({
-                "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "agent-relay-native-chat", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Agent Relay messaging for this Claude Chat. Every send returns pending first; nothing is sent until Agent Relay verifies which Chat made the call. Never repeat a pending call."
-            }),
-        ))
-    }
-
-    fn initialized(&self, peer: Incarnation) -> bool {
-        self.connections.lock().is_ok_and(|c| {
-            c.get(&peer)
-                .is_some_and(|c| c.initialized && c.connection.is_open())
+            .map_err(|_| error(&id, -32000, PENDING_REFUSED))?;
+        let reservation = self.registry.reserve(conn.connection.clone(), now);
+        conn.links.insert(
+            key.clone(),
+            Link {
+                reservation: reservation.clone(),
+                digest: None,
+                issued: false,
+            },
+        );
+        Ok(Admission {
+            reservation_id,
+            peer,
+            key,
+            arguments,
+            connection: conn.connection.clone(),
+            reservation,
+            started_at: now,
+            armed: true,
         })
     }
 
-    fn call(&self, peer: Incarnation, id: &Value, params: &Value, now: Instant) -> Value {
-        let Some(key) = rpc_id(id) else {
-            return error(id, -32600, "Invalid MCP request identifier.");
-        };
-        if params["name"] != TOOL {
-            return error(id, -32602, "Unknown tool.");
+    fn call_reserved(
+        &self,
+        peer: Incarnation,
+        id: &Value,
+        params: &Value,
+        now: Instant,
+        mut admission: Admission,
+    ) -> Value {
+        if peer != admission.peer
+            || rpc_id(id).as_ref() != Some(&admission.key)
+            || params["name"] != TOOL
+            || arguments(&params["arguments"]).as_ref() != Some(&admission.arguments)
+            || !admission.is_current(now)
+        {
+            return error(id, -32000, PENDING_REFUSED);
         }
-        // `_meta` and any other parameter are ignored as authority; only the
-        // exact arguments object is queued.
-        let Some(arguments) = arguments(&params["arguments"]) else {
-            return error(id, -32602, "Invalid send_relay_message arguments.");
-        };
         let Some(scope) = self.host.scope() else {
             return error(id, -32000, PENDING_REFUSED);
         };
@@ -292,20 +274,23 @@ impl Transport {
         let Ok(mut connections) = self.connections.lock() else {
             return error(id, -32000, PENDING_REFUSED);
         };
-        let Some(conn) = connections
-            .get_mut(&peer)
-            .filter(|c| c.initialized && c.connection.is_open())
-        else {
+        let Some(conn) = connections.get_mut(&peer).filter(|c| {
+            c.initialized && c.connection.is_open() && c.connection == admission.connection
+        }) else {
             return error(id, -32002, "MCP session is not initialized.");
         };
-        if conn.links.contains_key(&key) {
+        let Some(link) = conn
+            .links
+            .get_mut(&admission.key)
+            .filter(|link| !link.issued && link.reservation.same_handle(&admission.reservation))
+        else {
             return error(id, -32000, PENDING_REFUSED);
-        }
-        let issued = match self.registry.issue(
-            conn.connection.clone(),
+        };
+        let issued = match self.registry.issue_reserved(
+            &admission.reservation,
             Call {
                 native_tool: native_tool.clone(),
-                arguments,
+                arguments: admission.arguments.clone(),
                 scope: scope.clone(),
             },
             now,
@@ -313,64 +298,109 @@ impl Transport {
             Ok(issued) => issued,
             Err(_) => return error(id, -32000, PENDING_REFUSED),
         };
-        if conn.links.len() >= MAX_LINKS {
-            // Oldest links only serve cancellation; the registry keeps its
-            // own TTL. Dropping a link never retires or extends a call.
-            if let Some(oldest) = conn.links.keys().next().cloned() {
-                conn.links.remove(&oldest);
-            }
-        }
-        conn.links.insert(key, issued.digest);
-        let connection = conn.connection.clone();
+        link.digest = Some(issued.digest);
+        link.issued = true;
+        admission.armed = false;
         drop(connections);
-        self.host.pending(Pending {
+        if !self.host.pending(Pending {
+            reservation_id: admission.reservation_id,
             digest: issued.digest,
-            connection,
+            connection: admission.connection.clone(),
             scope,
             native_tool,
             peer,
-            issued_at: now,
-        });
+            issued_at: admission.started_at,
+        }) {
+            self.registry.cancel(&issued.digest);
+            return error(id, -32000, PENDING_REFUSED);
+        }
         result(id, issued.result())
     }
 
-    /// `notifications/cancelled`: retire the call through the registry's
-    /// shared cancellation handle, so a call a verifier already took
-    /// (`Taken`) is retired too and can no longer pass `is_current`.
-    /// A cancel for an unknown id is ignored.
-    fn cancel(&self, peer: Incarnation, request_id: &Value) {
+    fn prune(&self, conn: &mut Conn, now: Instant) {
+        // Expired queued links and completed/cancelled issued links are safe
+        // to remove. Consumed live links keep their full completion lifetime.
+        conn.links.retain(|_, link| {
+            let remove = now >= link.deadline() || (link.issued && !link.reservation.retained(now));
+            if remove {
+                if let Some(digest) = link.digest {
+                    self.registry.cancel(&digest);
+                }
+            }
+            !remove
+        });
+    }
+
+    fn cancel(&self, peer: Incarnation, request_id: &Value, now: Instant) {
         let Some(key) = rpc_id(request_id) else {
             return;
         };
-        let Some(digest) = self
-            .connections
-            .lock()
-            .ok()
-            .and_then(|mut c| c.get_mut(&peer)?.links.remove(&key))
-        else {
-            return;
-        };
-        self.registry.cancel(&digest);
-        self.host.retired(digest);
-    }
-
-    /// Helper EOF or an incarnation that no longer exists: every queued call
-    /// on that connection is retired and its `Connection` fence closes.
-    pub fn close(&self, peer: Incarnation) {
-        let removed = self
-            .connections
-            .lock()
-            .ok()
-            .and_then(|mut c| c.remove(&peer));
-        if let Some(conn) = removed {
-            self.registry.connection_closed(conn.connection);
-            for digest in conn.links.into_values() {
-                self.host.retired(digest);
+        let mut retired = Vec::new();
+        if let Ok(mut connections) = self.connections.lock() {
+            if !connections.contains_key(&peer) && connections.len() < MAX_CONNECTIONS {
+                connections.insert(peer, Conn::new());
             }
+            if let Some(conn) = connections
+                .get_mut(&peer)
+                .filter(|c| c.connection.is_open())
+            {
+                self.prune(conn, now);
+                if let Some(link) = conn.links.get_mut(&key) {
+                    link.reservation.cancel();
+                    if let Some(digest) = link.digest.take() {
+                        self.registry.cancel(&digest);
+                        retired.push(digest);
+                    }
+                } else if conn.links.len() < MAX_LINKS {
+                    let reservation = self.registry.reserve(conn.connection.clone(), now);
+                    reservation.cancel();
+                    conn.links.insert(
+                        key,
+                        Link {
+                            reservation,
+                            digest: None,
+                            issued: false,
+                        },
+                    );
+                } else {
+                    // Never forget an overflow cancellation and later admit
+                    // that id. Fence this incarnation until the helper exits.
+                    self.registry.connection_closed(conn.connection.clone());
+                    conn.initialized = false;
+                    retired.extend(conn.links.drain().filter_map(|(_, link)| link.digest));
+                }
+            }
+        }
+        for digest in retired {
+            self.host.retired(digest);
         }
     }
 
-    /// Retire every connection whose helper incarnation is no longer live.
+    pub fn close(&self, peer: Incarnation) {
+        let retired = self
+            .connections
+            .lock()
+            .ok()
+            .and_then(|mut c| {
+                if !c.contains_key(&peer) && c.len() < MAX_CONNECTIONS {
+                    c.insert(peer, Conn::new());
+                }
+                let conn = c.get_mut(&peer)?;
+                self.registry.connection_closed(conn.connection.clone());
+                conn.initialized = false;
+                Some(
+                    conn.links
+                        .drain()
+                        .filter_map(|(_, link)| link.digest)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
+        for digest in retired {
+            self.host.retired(digest);
+        }
+    }
+
     pub fn retain_live(&self, live: impl Fn(&Incarnation) -> bool) {
         let gone: Vec<Incarnation> = self
             .connections
@@ -379,10 +409,12 @@ impl Transport {
             .unwrap_or_default();
         for peer in gone {
             self.close(peer);
+            if let Ok(mut connections) = self.connections.lock() {
+                connections.remove(&peer);
+            }
         }
     }
 
-    /// Sign-out, provider/account change or generation rotation.
     pub fn invalidate(&self) {
         let all: Vec<Incarnation> = self
             .connections

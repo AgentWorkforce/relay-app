@@ -10,6 +10,8 @@
 //! cancellation and one-use dispatch state. It creates no identity, credential,
 //! attestation or sender override; sending uses an existing native registration.
 
+mod authority;
+mod completion;
 mod dispatch;
 mod evidence;
 mod peer;

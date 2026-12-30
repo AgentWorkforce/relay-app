@@ -8,15 +8,17 @@
 //! own Core), or the default installation's pointer when the installer wrote
 //! none; nothing in an MCP request can name one. At end of
 //! input it tells Core the connection closed, which retires every queued
-//! call of this helper incarnation. Framing (1 MiB lines, 8 in flight,
-//! batches refused) is `copilot_dispatch::stdio`'s.
+//! call of this helper incarnation. Framing is local: 1 MiB lines, eight
+//! request workers, and inline control notifications even at request capacity.
 use super::transport::ROUTE;
-use crate::copilot_dispatch::stdio::{binding_with, serve_with, Dispatch};
+use crate::copilot_dispatch::stdio::binding_with;
 use crate::mcp_settings::Binding;
 use agent_relay_node::relay::cli::{session_hook_socket, socket_response};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Queuing is local and immediate; nothing waits on the provider here.
@@ -54,23 +56,120 @@ fn closed(binding: &Binding) -> Vec<u8> {
     serde_json::to_vec(&json!({"binding":binding,"closed":true})).unwrap_or_default()
 }
 
-/// Serve `input` until it ends, posting through `post`, then report close.
+const FRAME: u64 = 1 << 20;
+const MAX_IN_FLIGHT: usize = 8;
+
+fn frame(input: &mut impl BufRead) -> Result<Option<Option<Value>>, ()> {
+    let mut line = String::new();
+    if input.take(FRAME + 1).read_line(&mut line).map_err(|_| ())? == 0 {
+        return Ok(None);
+    }
+    if line.len() as u64 > FRAME || !line.ends_with('\n') {
+        return Err(());
+    }
+    Ok(Some(serde_json::from_str(&line).ok()))
+}
+
+fn identifier(request: &Value) -> Option<String> {
+    match request.get("id")? {
+        Value::String(s) if !s.is_empty() && s.len() <= 128 => Some(format!("s:{s}")),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Some(format!("n:{n}")),
+        _ => None,
+    }
+}
+
+fn error(id: &Value, code: i32, message: &'static str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
+    serde_json::to_writer(&mut *output, value).map_err(|_| ())?;
+    output
+        .write_all(b"\n")
+        .and_then(|()| output.flush())
+        .map_err(|_| ())
+}
+
+/// Request capacity never consumes the reader's control path. Notifications
+/// are forwarded synchronously, in input order, without allocating a worker.
+/// EOF/framing failure closes Core's fence before waiting for blocked workers.
 pub(crate) fn serve(
-    input: impl std::io::BufRead,
-    output: impl std::io::Write + Send + 'static,
+    mut input: impl BufRead,
+    output: impl Write + Send + 'static,
     binding: Binding,
     post: Arc<dyn Fn(&[u8]) -> Result<(u16, Vec<u8>), ()> + Send + Sync>,
 ) -> Result<(), ()> {
-    let forward = post.clone();
-    let framed = binding.clone();
-    let dispatch: Dispatch = Arc::new(move |request: &Value| {
-        let answer = forward(&envelope(&framed, request));
-        reply(&request["id"], answer)
-    });
-    let served = serve_with(input, output, dispatch, true);
-    // Always tell Core, even after a framing error: queued work must not
-    // outlive the transport that issued it.
+    let output = Arc::new(Mutex::new(output));
+    let active = Arc::new(Mutex::new(BTreeSet::new()));
+    let mut workers = Vec::<std::thread::JoinHandle<()>>::new();
+    let served = (|| {
+        while let Some(request) = frame(&mut input)? {
+            let Some(request) = request else {
+                write(
+                    &mut *output.lock().map_err(|_| ())?,
+                    &error(&Value::Null, -32700, "Invalid MCP JSON."),
+                )?;
+                continue;
+            };
+            if !request.is_object() {
+                write(
+                    &mut *output.lock().map_err(|_| ())?,
+                    &error(
+                        &Value::Null,
+                        -32600,
+                        "Batched or non-object MCP requests are not supported.",
+                    ),
+                )?;
+                continue;
+            }
+            if request.get("id").is_none() {
+                let _ = post(&envelope(&binding, &request));
+                continue;
+            }
+            let Some(id) = identifier(&request) else {
+                write(
+                    &mut *output.lock().map_err(|_| ())?,
+                    &error(&Value::Null, -32600, "Invalid MCP request identifier."),
+                )?;
+                continue;
+            };
+            let mut live = active.lock().map_err(|_| ())?;
+            if live.len() >= MAX_IN_FLIGHT || !live.insert(id.clone()) {
+                drop(live);
+                write(
+                    &mut *output.lock().map_err(|_| ())?,
+                    &error(
+                        &request["id"],
+                        -32000,
+                        "MCP request capacity or duplicate identifier.",
+                    ),
+                )?;
+                continue;
+            }
+            drop(live);
+            workers.retain(|worker| !worker.is_finished());
+            let (output, active, post, binding) = (
+                output.clone(),
+                active.clone(),
+                post.clone(),
+                binding.clone(),
+            );
+            workers.push(std::thread::spawn(move || {
+                let response = reply(&request["id"], post(&envelope(&binding, &request)));
+                if let Ok(mut output) = output.lock() {
+                    let _ = write(&mut *output, &response);
+                }
+                if let Ok(mut active) = active.lock() {
+                    active.remove(&id);
+                }
+            }));
+        }
+        Ok(())
+    })();
     let _ = post(&closed(&binding));
+    for worker in workers {
+        let _ = worker.join();
+    }
     served
 }
 

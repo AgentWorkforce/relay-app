@@ -186,6 +186,40 @@ pub(crate) fn verify_chain(
     windows: bool,
 ) -> Result<Verified, Refusal> {
     let table = table.uncached().unwrap_or(table);
+    let (helper, executable, installed) = verify_helper(table, expected, pid, uid)?;
+    let chain = RuntimeChain {
+        table,
+        signatures,
+        expected,
+        installed: &installed,
+        uid,
+    };
+    let (launcher, runtime, runtime_exe) = chain.parent(&helper, windows)?;
+    if !signatures.claude_desktop(&runtime_exe) || !signatures.claude_desktop_live(runtime.pid) {
+        return Err(Refusal::RuntimeUnverified);
+    }
+    let verified = Verified {
+        helper,
+        launcher,
+        runtime,
+    };
+    // Nothing changed while the slow signature checks ran, and the kernel
+    // still names the same executables.
+    if !verified.still_live(table)
+        || table.executable(pid).as_deref() != Some(executable.as_path())
+        || table.executable(runtime.pid).as_deref() != Some(runtime_exe.as_path())
+    {
+        return Err(Refusal::PeerChanged);
+    }
+    Ok(verified)
+}
+
+fn verify_helper(
+    table: &dyn ProcessTable,
+    expected: &Expected,
+    pid: i32,
+    uid: u32,
+) -> Result<(ProcessInfo, PathBuf, PathBuf), Refusal> {
     // 1. The exact installed helper, exact arguments, this user.
     let helper = table
         .process(pid)
@@ -201,43 +235,35 @@ pub(crate) fn verify_chain(
     {
         return Err(Refusal::PeerUnavailable);
     }
-    // 2. Its parent: Claude Desktop itself, or on macOS its `disclaimer`
-    //    launcher from the same bundle, whose parent is Claude Desktop.
-    let parent = table
-        .process(helper.parent)
-        .filter(|p| p.uid == uid && p.pid > 1)
-        .ok_or(Refusal::RuntimeUnverified)?;
-    let parent_exe = table
-        .executable(parent.pid)
-        .ok_or(Refusal::RuntimeUnverified)?;
-    let (launcher, runtime, runtime_exe) =
+    Ok((helper, executable, installed))
+}
+
+struct RuntimeChain<'a> {
+    table: &'a dyn ProcessTable,
+    signatures: &'a dyn Signatures,
+    expected: &'a Expected,
+    installed: &'a Path,
+    uid: u32,
+}
+
+impl RuntimeChain<'_> {
+    fn parent(
+        &self,
+        helper: &ProcessInfo,
+        windows: bool,
+    ) -> Result<(Option<ProcessInfo>, ProcessInfo, PathBuf), Refusal> {
+        let Self { table, uid, .. } = *self;
+        // 2. Its parent: Claude Desktop itself, or on macOS its `disclaimer`
+        //    launcher from the same bundle, whose parent is Claude Desktop.
+        let parent = table
+            .process(helper.parent)
+            .filter(|p| p.uid == uid && p.pid > 1)
+            .ok_or(Refusal::RuntimeUnverified)?;
+        let parent_exe = table
+            .executable(parent.pid)
+            .ok_or(Refusal::RuntimeUnverified)?;
         if !windows && bundle_of(&parent_exe, &["Contents", "Helpers", "disclaimer"]).is_some() {
-            let bundle = bundle_of(&parent_exe, &["Contents", "Helpers", "disclaimer"])
-                .ok_or(Refusal::RuntimeUnverified)?;
-            let launched = table.arguments(parent.pid);
-            let command = launched_command(&launched).ok_or(Refusal::RuntimeUnverified)?;
-            // The launched command must be this helper with the same arguments.
-            let (program, rest) = command.split_first().ok_or(Refusal::RuntimeUnverified)?;
-            if !same_file(Path::new(program), &installed)
-                || rest != expected.arguments.as_slice()
-                || !signatures.claude_launcher(&parent_exe)
-                || !signatures.claude_launcher_live(parent.pid)
-            {
-                return Err(Refusal::RuntimeUnverified);
-            }
-            let runtime = table
-                .process(parent.parent)
-                .filter(|p| p.uid == uid && p.pid > 1)
-                .ok_or(Refusal::RuntimeUnverified)?;
-            let runtime_exe = table
-                .executable(runtime.pid)
-                .ok_or(Refusal::RuntimeUnverified)?;
-            if bundle_of(&runtime_exe, &["Contents", "MacOS", "Claude"]).as_deref()
-                != Some(bundle.as_path())
-            {
-                return Err(Refusal::RuntimeUnverified);
-            }
-            (Some(parent), runtime, runtime_exe)
+            self.launched(parent, parent_exe)
         } else {
             let shaped = if windows {
                 parent_exe
@@ -250,25 +276,49 @@ pub(crate) fn verify_chain(
             if !shaped {
                 return Err(Refusal::RuntimeUnverified);
             }
-            (None, parent, parent_exe)
-        };
-    if !signatures.claude_desktop(&runtime_exe) || !signatures.claude_desktop_live(runtime.pid) {
-        return Err(Refusal::RuntimeUnverified);
+            Ok((None, parent, parent_exe))
+        }
     }
-    let verified = Verified {
-        helper,
-        launcher,
-        runtime,
-    };
-    // 3. Nothing changed while the (slow) signature checks ran, and the
-    //    kernel still names the same executables.
-    if !verified.still_live(table)
-        || table.executable(pid).as_deref() != Some(executable.as_path())
-        || table.executable(runtime.pid).as_deref() != Some(runtime_exe.as_path())
-    {
-        return Err(Refusal::PeerChanged);
+
+    fn launched(
+        &self,
+        parent: ProcessInfo,
+        parent_exe: PathBuf,
+    ) -> Result<(Option<ProcessInfo>, ProcessInfo, PathBuf), Refusal> {
+        let Self {
+            table,
+            signatures,
+            expected,
+            installed,
+            uid,
+        } = *self;
+        let bundle = bundle_of(&parent_exe, &["Contents", "Helpers", "disclaimer"])
+            .ok_or(Refusal::RuntimeUnverified)?;
+        let launched = table.arguments(parent.pid);
+        let command = launched_command(&launched).ok_or(Refusal::RuntimeUnverified)?;
+        // The launched command must be this helper with the same arguments.
+        let (program, rest) = command.split_first().ok_or(Refusal::RuntimeUnverified)?;
+        if !same_file(Path::new(program), installed)
+            || rest != expected.arguments.as_slice()
+            || !signatures.claude_launcher(&parent_exe)
+            || !signatures.claude_launcher_live(parent.pid)
+        {
+            return Err(Refusal::RuntimeUnverified);
+        }
+        let runtime = table
+            .process(parent.parent)
+            .filter(|p| p.uid == uid && p.pid > 1)
+            .ok_or(Refusal::RuntimeUnverified)?;
+        let runtime_exe = table
+            .executable(runtime.pid)
+            .ok_or(Refusal::RuntimeUnverified)?;
+        if bundle_of(&runtime_exe, &["Contents", "MacOS", "Claude"]).as_deref()
+            != Some(bundle.as_path())
+        {
+            return Err(Refusal::RuntimeUnverified);
+        }
+        Ok((Some(parent), runtime, runtime_exe))
     }
-    Ok(verified)
 }
 
 /// The system's code-signature proofs.

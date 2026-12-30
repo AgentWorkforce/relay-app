@@ -27,7 +27,7 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/account.rs" = 1598
+"src/account.rs" = 1546
 "src/cloud_chat.rs" = 1295
 "src/contractor_access.rs" = 916
 "src/history/cloud.rs" = 802
@@ -272,7 +272,7 @@ rust_roots = ["src"]
 
 [baseline.pub_wrapper]
 "src/account.rs::Account::attach" = 1
-"src/account.rs::Account::new" = 1
+"src/account/construct.rs::Account::new" = 1
 "src/account/plugin.rs::Account::into_plugin" = 1
 "src/claude_attestation.rs::KeySlot::get" = 1
 "src/cloud_chat.rs::call" = 1

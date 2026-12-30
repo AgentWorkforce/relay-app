@@ -205,16 +205,14 @@ impl Reader {
     /// cloud sessions turned on AND the default `~/.claude` folder shared,
     /// in this process's environment.
     pub fn new() -> Self {
-        Self::consented(Arc::new(
-            agent_relay_node::relay::claude_dirs::cloud_sessions_shared_here,
-        ))
+        Self::consented(agent_relay_node::relay::claude_dirs::cloud_sessions_shared_here)
     }
 
     /// The production reader with Core's own consent check, for example
     /// `claude_dirs::cloud_sessions_shared` over Core's configured env and
     /// home. The host stays fixed.
-    pub fn consented(shared: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
-        Self::with(API.to_owned(), shared)
+    pub fn consented(shared: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self::with(API.to_owned(), Arc::new(shared))
     }
 
     fn with(base: String, opted_in: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
@@ -341,27 +339,9 @@ impl Reader {
             if count > MAX_EVENTS - total {
                 return Err(Refusal::Limit);
             }
-            let events = event_bytes(&bytes).ok_or(Refusal::Invalid)?;
-            if count > 0 {
-                if total > 0 {
-                    joined.push(b',');
-                }
-                joined.extend_from_slice(events);
-            }
+            append_page(&mut joined, &bytes, count, total)?;
             for event in value["data"].as_array().ok_or(Refusal::Invalid)? {
-                let sequence = event
-                    .get("sequence_num")
-                    .and_then(|value| {
-                        value.as_u64().or_else(|| {
-                            value
-                                .as_str()
-                                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                                .and_then(|s| s.parse::<u64>().ok())
-                        })
-                    })
-                    .filter(|sequence| *sequence > 0)
-                    .ok_or(Refusal::Invalid)?;
-                duplicate_sequence |= !sequences.insert(sequence);
+                duplicate_sequence |= !sequences.insert(event_sequence(event)?);
             }
             total += count;
             match next {
@@ -413,6 +393,37 @@ impl Reader {
             Err(refusal) => Err(Refusal::Evidence(refusal)),
         }
     }
+}
+
+fn append_page(
+    joined: &mut Vec<u8>,
+    bytes: &[u8],
+    count: usize,
+    total: usize,
+) -> Result<(), Refusal> {
+    let events = event_bytes(bytes).ok_or(Refusal::Invalid)?;
+    if count > 0 {
+        if total > 0 {
+            joined.push(b',');
+        }
+        joined.extend_from_slice(events);
+    }
+    Ok(())
+}
+
+fn event_sequence(event: &Value) -> Result<u64, Refusal> {
+    event
+        .get("sequence_num")
+        .and_then(|value| {
+            value.as_u64().or_else(|| {
+                value
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
+        })
+        .filter(|sequence| *sequence > 0)
+        .ok_or(Refusal::Invalid)
 }
 
 /// The receipt must be located in exactly one of the registered native

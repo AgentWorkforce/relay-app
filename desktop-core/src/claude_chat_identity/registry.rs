@@ -1,5 +1,5 @@
-//! Memory-only pending calls. A receipt locates a queued call; it never names
-//! or authorizes a native sender. Verification consumes the entry first.
+//! Memory-only pending calls and their admission/completion cancellation fences.
+//! A receipt locates work; it never names or authorizes a native sender.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,6 +13,7 @@ use std::{
 };
 
 const TTL: Duration = Duration::from_secs(30);
+const COMPLETION_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_PENDING: usize = 256;
 const MAX_PER_CONNECTION: usize = 8;
 const MAX_CALL_BYTES: usize = 128 << 10;
@@ -37,7 +38,53 @@ impl PartialEq for Connection {
 }
 impl Eq for Connection {}
 
-/// Captured from the authenticated selected app/provider, not MCP arguments.
+/// Captured before asynchronous profile acquisition. Clones share cancellation,
+/// account rotation and connection teardown; cloning never extends either TTL.
+#[derive(Clone)]
+pub(crate) struct Reservation {
+    connection: Connection,
+    deadline: Instant,
+    completion_deadline: Instant,
+    epoch: Arc<AtomicU64>,
+    generation: u64,
+    cancelled: Arc<AtomicBool>,
+    consumed: Arc<AtomicBool>,
+    issued: Arc<AtomicBool>,
+}
+
+impl Reservation {
+    fn live(&self) -> bool {
+        self.connection.is_open()
+            && self.epoch.load(Ordering::SeqCst) == self.generation
+            && !self.is_cancelled()
+    }
+    pub fn is_current(&self, now: Instant) -> bool {
+        self.live() && now < self.deadline
+    }
+    pub fn completion_is_current(&self, now: Instant) -> bool {
+        self.live() && now < self.completion_deadline
+    }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+    pub fn same_handle(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+    pub fn retention_deadline(&self) -> Instant {
+        if self.consumed.load(Ordering::SeqCst) {
+            self.completion_deadline
+        } else {
+            self.deadline
+        }
+    }
+    pub fn retained(&self, now: Instant) -> bool {
+        self.live() && now < self.retention_deadline()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub site: String,
@@ -54,39 +101,41 @@ pub(crate) struct Call {
     pub scope: Scope,
 }
 
-/// The consumed call retains its teardown/expiry fence during verification.
-/// Its consumer must check this again immediately before an external effect.
+/// Consuming the call preserves the same fence for admission and completion.
 pub(crate) struct Taken {
     pub call: Call,
-    connection: Connection,
-    deadline: Instant,
-    epoch: Arc<AtomicU64>,
-    generation: u64,
-    cancelled: Arc<AtomicBool>,
+    reservation: Reservation,
 }
 
 impl Taken {
     pub fn is_current(&self, scope: &Scope, now: Instant) -> bool {
-        self.connection.is_open()
-            && now < self.deadline
-            && self.call.scope == *scope
-            && self.epoch.load(Ordering::SeqCst) == self.generation
-            && !self.cancelled.load(Ordering::SeqCst)
+        self.call.scope == *scope && self.reservation.is_current(now)
+    }
+    /// A known send result may be delivered after the admission deadline, but
+    /// never after cancellation, teardown, scope/epoch change or completion TTL.
+    pub fn completion_is_current(&self, scope: &Scope, now: Instant) -> bool {
+        self.call.scope == *scope && self.reservation.completion_is_current(now)
     }
 }
 
 struct Entry {
-    connection: Connection,
     call: Option<Call>,
-    deadline: Instant,
     bytes: usize,
-    generation: u64,
-    cancelled: Arc<AtomicBool>,
+    reservation: Reservation,
+}
+impl Entry {
+    fn retained(&self, now: Instant) -> bool {
+        if self.call.is_some() {
+            self.reservation.is_current(now)
+        } else {
+            self.reservation.completion_is_current(now)
+        }
+    }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Registry {
-    entries: Mutex<HashMap<[u8; 32], Entry>>,
+    entries: Arc<Mutex<HashMap<[u8; 32], Entry>>>,
     epoch: Arc<AtomicU64>,
 }
 
@@ -99,7 +148,6 @@ pub(crate) enum Refusal {
 }
 
 /// Only this result exposes the fresh receipt, for one native MCP response.
-/// Deliberately not Debug, Serialize, or Clone.
 pub(crate) struct Issued {
     pub receipt: String,
     pub digest: [u8; 32],
@@ -107,18 +155,42 @@ pub(crate) struct Issued {
 
 impl Issued {
     pub fn result(&self) -> Value {
+        let correlation_id: String = self.digest.iter().map(|b| format!("{b:02x}")).collect();
         json!({
-            "content":[{"type":"text","text":"Pending native thread verification. No action has run. Do not repeat this call while pending."}],
-            "structuredContent":{"agent_relay_native_call":{"v":1,"state":"pending","receipt":self.receipt}},
+            "content":[{"type":"text","text":format!("Pending native thread verification. No action has run. Do not repeat this call while pending. Correlation ID: {correlation_id}. Use get_relay_call_status with that correlation_id to recover its result.")}],
+            "structuredContent":{"agent_relay_native_call":{"v":1,"state":"pending","receipt":self.receipt,"correlation_id":correlation_id}},
             "isError":false
         })
     }
 }
 
 impl Registry {
+    pub fn reserve(&self, connection: Connection, now: Instant) -> Reservation {
+        Reservation {
+            connection,
+            deadline: now + TTL,
+            completion_deadline: now + COMPLETION_TTL,
+            epoch: self.epoch.clone(),
+            generation: self.epoch.load(Ordering::SeqCst),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            consumed: Arc::new(AtomicBool::new(false)),
+            issued: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[cfg(test)]
     pub fn issue(
         &self,
         connection: Connection,
+        call: Call,
+        now: Instant,
+    ) -> Result<Issued, Refusal> {
+        self.issue_reserved(&self.reserve(connection, now), call, now)
+    }
+
+    pub fn issue_reserved(
+        &self,
+        reservation: &Reservation,
         call: Call,
         now: Instant,
     ) -> Result<Issued, Refusal> {
@@ -141,14 +213,17 @@ impl Registry {
             return Err(Refusal::InvalidCall);
         }
         let mut entries = self.entries.lock().map_err(|_| Refusal::Unavailable)?;
-        if !connection.is_open() {
+        if !Arc::ptr_eq(&reservation.epoch, &self.epoch)
+            || !reservation.is_current(now)
+            || reservation.issued.load(Ordering::SeqCst)
+        {
             return Err(Refusal::UnknownOrStale);
         }
-        entries.retain(|_, entry| now < entry.deadline);
+        entries.retain(|_, entry| entry.retained(now));
         if entries.len() >= MAX_PENDING
             || entries
                 .values()
-                .filter(|entry| entry.connection == connection)
+                .filter(|entry| entry.reservation.connection == reservation.connection)
                 .count()
                 >= MAX_PER_CONNECTION
             || entries.values().map(|entry| entry.bytes).sum::<usize>() + bytes > MAX_TOTAL_BYTES
@@ -162,23 +237,20 @@ impl Registry {
         if entries.contains_key(&digest) {
             return Err(Refusal::Unavailable);
         }
+        reservation.issued.store(true, Ordering::SeqCst);
         entries.insert(
             digest,
             Entry {
-                connection,
                 call: Some(call),
-                deadline: now + TTL,
                 bytes,
-                generation: self.epoch.load(Ordering::SeqCst),
-                cancelled: Arc::new(AtomicBool::new(false)),
+                reservation: reservation.clone(),
             },
         );
         Ok(Issued { receipt, digest })
     }
 
-    /// Take once, BEFORE inspecting native evidence. Success is only the
-    /// original immutable call, not a verified actor. A failed scope or peer
-    /// check consumes the attempt too and gives the same non-enumerating class.
+    /// Take once before inspecting evidence. Even a failed verification consumes
+    /// the call. Its cancellation entry remains until explicit completion/expiry.
     pub fn take_for_verification(
         &self,
         digest: &[u8; 32],
@@ -188,56 +260,43 @@ impl Registry {
     ) -> Result<Taken, Refusal> {
         let mut entries = self.entries.lock().map_err(|_| Refusal::Unavailable)?;
         let entry = entries.get_mut(digest).ok_or(Refusal::UnknownOrStale)?;
-        // Retain only a bounded cancellation handle after consuming the call.
-        // A second verifier cannot take it, and cancellation can still retire
-        // an already-consumed call before its side effect.
         let call = entry.call.take().ok_or(Refusal::UnknownOrStale)?;
         entry.bytes = 0;
-        if now >= entry.deadline
-            || !connection.is_open()
-            || entry.connection != connection
+        if entry.reservation.connection != connection
             || call.scope != *scope
-            || entry.generation != self.epoch.load(Ordering::SeqCst)
-            || entry.cancelled.load(Ordering::SeqCst)
+            || !entry.reservation.is_current(now)
         {
-            entry.cancelled.store(true, Ordering::SeqCst);
+            entry.reservation.cancel();
             return Err(Refusal::UnknownOrStale);
         }
+        entry.reservation.consumed.store(true, Ordering::SeqCst);
         Ok(Taken {
             call,
-            connection: entry.connection.clone(),
-            deadline: entry.deadline,
-            epoch: self.epoch.clone(),
-            generation: entry.generation,
-            cancelled: entry.cancelled.clone(),
+            reservation: entry.reservation.clone(),
         })
     }
 
-    /// A native cancellation also retires a call already being verified.
     pub fn cancel(&self, digest: &[u8; 32]) {
         if let Ok(mut entries) = self.entries.lock() {
-            if let Some(entry) = entries.get_mut(digest) {
-                entry.cancelled.store(true, Ordering::SeqCst);
-                entry.call.take();
-                entry.bytes = 0;
+            if let Some(entry) = entries.remove(digest) {
+                entry.reservation.cancel();
             }
         }
     }
 
+    /// The terminal result is retained elsewhere before releasing this handle.
+    pub fn complete(&self, digest: &[u8; 32]) {
+        self.cancel(digest);
+    }
+
     pub fn connection_closed(&self, connection: Connection) {
+        connection.0.store(true, Ordering::SeqCst);
         if let Ok(mut entries) = self.entries.lock() {
-            connection.0.store(true, Ordering::SeqCst);
-            entries.retain(|_, entry| entry.connection != connection);
-        } else {
-            connection.0.store(true, Ordering::SeqCst);
+            entries.retain(|_, entry| entry.reservation.connection != connection);
         }
     }
 
-    /// Sign-out, provider change and generation rotation retire all work.
     pub fn invalidate(&self) {
-        // Also retire already-consumed calls whose verification is in flight.
-        // Increment under the registry lock so a new issue cannot inherit the
-        // old epoch while this invalidation is removing queued work.
         match self.entries.lock() {
             Ok(mut entries) => {
                 self.epoch.fetch_add(1, Ordering::SeqCst);
@@ -429,5 +488,110 @@ mod tests {
             Err(Refusal::UnknownOrStale)
         ));
         assert!(registry.issue(Connection::new(), call(), now).is_ok());
+    }
+
+    #[test]
+    fn cancellation_before_admission_survives_the_profile_gap() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let reservation = registry.reserve(Connection::new(), now);
+        let guard = reservation.clone();
+        guard.cancel();
+        assert!(matches!(
+            registry.issue_reserved(&reservation, call(), now),
+            Err(Refusal::UnknownOrStale)
+        ));
+        assert!(registry.entries.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn profile_work_never_refreshes_the_original_admission_deadline() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let connection = Connection::new();
+        let reservation = registry.reserve(connection.clone(), now);
+        let issued = registry
+            .issue_reserved(&reservation, call(), now + TTL - Duration::from_secs(1))
+            .unwrap();
+        assert!(matches!(
+            registry.take_for_verification(&issued.digest, connection, &scope(), now + TTL),
+            Err(Refusal::UnknownOrStale)
+        ));
+    }
+
+    #[test]
+    fn consumed_calls_keep_cancellation_after_admission_ttl_and_new_issues() {
+        for retire in 0..4 {
+            let registry = Registry::default();
+            let now = Instant::now();
+            let connection = Connection::new();
+            let issued = registry.issue(connection.clone(), call(), now).unwrap();
+            let taken = registry
+                .take_for_verification(&issued.digest, connection.clone(), &scope(), now)
+                .unwrap();
+            let after = now + TTL + Duration::from_secs(1);
+            assert!(!taken.is_current(&scope(), after));
+            assert!(taken.completion_is_current(&scope(), after));
+            registry.issue(connection.clone(), call(), after).unwrap();
+            match retire {
+                0 => registry.cancel(&issued.digest),
+                1 => registry.complete(&issued.digest),
+                2 => registry.connection_closed(connection),
+                _ => registry.invalidate(),
+            }
+            assert!(!taken.completion_is_current(&scope(), after));
+        }
+    }
+
+    #[test]
+    fn completion_is_separately_bounded_and_scope_fenced() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let connection = Connection::new();
+        let issued = registry.issue(connection.clone(), call(), now).unwrap();
+        let taken = registry
+            .take_for_verification(&issued.digest, connection, &scope(), now)
+            .unwrap();
+        assert!(
+            taken.completion_is_current(&scope(), now + COMPLETION_TTL - Duration::from_secs(1))
+        );
+        assert!(!taken.completion_is_current(&scope(), now + COMPLETION_TTL));
+        let mut other = scope();
+        other.provider_generation += 1;
+        assert!(!taken.completion_is_current(&other, now + TTL));
+    }
+
+    #[test]
+    fn reservations_are_bound_to_the_registry_epoch_and_owner() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let reservation = registry.reserve(Connection::new(), now);
+        assert!(matches!(
+            Registry::default().issue_reserved(&reservation, call(), now),
+            Err(Refusal::UnknownOrStale)
+        ));
+        registry.invalidate();
+        assert!(matches!(
+            registry.issue_reserved(&reservation, call(), now),
+            Err(Refusal::UnknownOrStale)
+        ));
+    }
+
+    #[test]
+    fn a_cloned_consent_guard_cannot_mint_a_second_call() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let connection = Connection::new();
+        let reservation = registry.reserve(connection.clone(), now);
+        let consent = reservation.clone();
+        let issued = registry.issue_reserved(&reservation, call(), now).unwrap();
+        assert!(matches!(
+            registry.issue_reserved(&consent, call(), now),
+            Err(Refusal::UnknownOrStale)
+        ));
+        assert!(registry
+            .take_for_verification(&issued.digest, connection, &scope(), now)
+            .unwrap()
+            .is_current(&scope(), now));
     }
 }

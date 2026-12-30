@@ -172,6 +172,15 @@ impl App {
         words.append(&title);
         let account = self.with_state(|state| state.account());
         words.append(&text(provider_onboarding_detail(tool, &account), &["settings-row-detail"]).wrapped());
+        self.tool_setup_words(&words, tool, ui, action);
+        if let Some(handoff) = handoff {
+            words.append(&handoff);
+        }
+        row.append(&words);
+        row
+    }
+
+    fn tool_setup_words(&self, words: &gtk::Box, tool: &ToolIntegration, ui: &ToolsUi, action: OnboardingAction) {
         if let Some(setup) = self.cloud_setup_button(&tool.id) {
             setup.set_halign(gtk::Align::Start);
             setup.set_sensitive(!ui.busy && !ui.loading);
@@ -194,11 +203,6 @@ impl App {
                 words.append(&connections);
             }
         }
-        if let Some(handoff) = handoff {
-            words.append(&handoff);
-        }
-        row.append(&words);
-        row
     }
 
     fn sync_chooser_choices(&self) {
