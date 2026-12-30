@@ -4621,6 +4621,63 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     );
 }
 
+/// A display report's answer belongs to the account view that sent it:
+/// one that arrives after the account left changes nothing, as on the Mac.
+fn a_display_report_answered_after_sign_out_changes_no_status(runtime: &tokio::runtime::Runtime) {
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    const MINE: &str = "Waiting for validated priority-one advisories.";
+    const THEIRS: &str = "Your workspace does not provide urgent alerts yet.";
+    let state = |on: bool, line: &str| json!({"enabled": true, "notifications_enabled": on, "notification_status": line});
+    let case = Case::with(runtime, |core| {
+        core.answer(STATUS, state(true, MINE));
+        core.answer(DISPLAY, state(true, MINE));
+    });
+    case.sign_in();
+    let coordination = |case: &Case| {
+        case.app.with_state(|state| {
+            (
+                state.coordination_advisories,
+                state.coordination_notifications,
+                state.coordination_notification_status.clone(),
+            )
+        })
+    };
+    case.pump(|case| coordination(case).2.as_deref() == Some(MINE));
+    case.settle();
+    // The next report is held in the core until the account has left.
+    let release = Arc::new(Notify::new());
+    {
+        let (release, late) = (release.clone(), state(false, THEIRS));
+        case.answer(
+            DISPLAY,
+            Answer::with(move |_| {
+                let (release, late) = (release.clone(), late.clone());
+                async move {
+                    release.notified().await;
+                    Ok(late)
+                }
+            }),
+        );
+    }
+    let sent = case.called(DISPLAY).len();
+    case.app.go(Page::Settings(Pane::Relay));
+    // The read's answer sends the report from the main loop, so the loop
+    // runs until the core has it.
+    case.pump(|case| case.called(DISPLAY).len() > sent);
+    case.app.confirm_logout();
+    case.set_state(fake_core::snapshot(json!({})));
+    case.pump(|case| case.app.view() == Some(View::SignIn));
+    let before = coordination(&case);
+    release.notify_waiters();
+    release.notify_one();
+    case.settle();
+    case.settle();
+    assert_eq!(coordination(&case), before);
+    assert_ne!(coordination(&case).2.as_deref(), Some(THEIRS));
+    assert_ne!(coordination(&case).1, Some(false));
+}
+
 /// The display report repeats on the poll every 30 s on any page, shown
 /// or hidden: the core asks for an urgent system notification only while
 /// an app reported in the last 150 s.
@@ -6495,6 +6552,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "coordination_notification_status_is_its_own_line",
         coordination_notification_status_is_its_own_line,
+    ),
+    (
+        "a_display_report_answered_after_sign_out_changes_no_status",
+        a_display_report_answered_after_sign_out_changes_no_status,
     ),
     (
         "coordination_notification_display_repeats_off_settings",
