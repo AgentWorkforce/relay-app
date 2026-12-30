@@ -347,6 +347,8 @@ final class AppModel {
     private(set) var coordinationNotifications: Bool?
     private(set) var coordinationNotificationStatus: String?
     private(set) var isCoordinationNotificationsPending = false
+    /// Coordination answers belong to the workspace and person that sent them.
+    @ObservationIgnored private var coordinationRevision: UInt64 = 0
     var launchAtLogin = false
     private(set) var loginItemNeedsApproval = false
     /// Quitting leaves the core running unless the person turned this off;
@@ -1564,6 +1566,7 @@ final class AppModel {
                 // Answers from the retired core must not put its errors or
                 // stale data back into the freshly connected account view.
                 invalidateUploadConnection()
+                resetCoordinationState()
                 connectionRefresh?.cancel()
                 isWorking = false
                 workDescription = nil
@@ -1662,8 +1665,20 @@ final class AppModel {
         if beforeAccount?.authCheckedAt != snapshot.account.authCheckedAt { accountHealthError = nil }
         core = snapshot
         let after = phase
+        let identityChanged = beforeAccount?.workspaceId != snapshot.account.workspaceId
+            || beforeAccount?.person?.id != snapshot.account.person?.id
+        let enteredAccount = after == .attached && before != .attached
+        let leftAccount = after == .signedOut && before != .signedOut
+        if identityChanged || enteredAccount || leftAccount {
+            resetCoordinationState()
+            // The initial connection loads coordination with the other settings.
+            if after == .attached, beforeAccount != nil, isCoreConnected {
+                let revision = coordinationRevision
+                Task { await loadCoordinationState(revision: revision) }
+            }
+        }
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        if identityChanged || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1696,15 +1711,15 @@ final class AppModel {
             page = .sessions
             showMainWindow()
         }
-        if after == .attached && before != .attached {
+        if enteredAccount {
             invalidateUploadConnection()
             connectionRefresh = Task { await refreshUploader() }
         }
-        if after == .signedOut && before != .signedOut && before != .launching {
+        if leftAccount && before != .launching {
             resetUploader()
             showMainWindow()
         }
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id {
+        if identityChanged {
             relay.accountChanged()
         }
     }
@@ -1762,12 +1777,17 @@ final class AppModel {
     /// 150 s, so this runs on connect, every 60 s and after the answer.
     private func reportNotificationDisplay() async {
         guard notificationsAvailable else { return }
+        let revision = coordinationRevision
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        let permission = NotificationPermission(authorization: settings.authorizationStatus)
-        let revision = connectionRevision
+        guard revision == coordinationRevision else { return }
+        await reportNotificationDisplay(permission: NotificationPermission(authorization: settings.authorizationStatus))
+    }
+
+    func reportNotificationDisplay(permission: NotificationPermission) async {
+        let revision = coordinationRevision
         guard let state = try? await client.coordinationAdvisoriesNotificationsDisplay(
             CoordinationNotificationsDisplayParams(permission: permission)
-        ), revision == connectionRevision, !isCoordinationAdvisoriesPending, !isCoordinationNotificationsPending else { return }
+        ), revision == coordinationRevision, !isCoordinationTogglePending else { return }
         applyCoordinationState(state)
     }
 
@@ -2892,30 +2912,48 @@ final class AppModel {
 
     func loadSettings() async {
         let revision = connectionRevision
+        let coordinationRevisionAtStart = coordinationRevision
         if let loaded = try? await client.settingsGet(), revision == connectionRevision { confirmedSettings = loaded }
-        if !isCoordinationAdvisoriesPending, !isCoordinationNotificationsPending,
-           let state = try? await client.coordinationAdvisoriesStatus(),
-           revision == connectionRevision, !isCoordinationAdvisoriesPending, !isCoordinationNotificationsPending {
-            applyCoordinationState(state)
-        }
+        await loadCoordinationState(revision: coordinationRevisionAtStart)
+    }
+
+    private func loadCoordinationState(revision: UInt64) async {
+        guard revision == coordinationRevision, !isCoordinationTogglePending,
+              let state = try? await client.coordinationAdvisoriesStatus(),
+              revision == coordinationRevision, !isCoordinationTogglePending else { return }
+        applyCoordinationState(state)
+    }
+
+    private var isCoordinationTogglePending: Bool {
+        isCoordinationAdvisoriesPending || isCoordinationNotificationsPending
+    }
+
+    private func resetCoordinationState() {
+        coordinationRevision &+= 1
+        coordinationAdvisories = nil
+        coordinationNotifications = nil
+        coordinationNotificationStatus = nil
+        isCoordinationAdvisoriesPending = false
+        isCoordinationNotificationsPending = false
+        settingErrors[CoordinationAdvisoriesCopy.settingKey] = nil
+        settingErrors[CoordinationAdvisoriesCopy.notificationsKey] = nil
     }
 
     /// Turns the turn-end advisories on or off. The choice shows at once; a
     /// failure reverts it and keeps the core's sentence in `settingErrors`.
     func setCoordinationAdvisories(_ enabled: Bool) async {
-        guard let previous = coordinationAdvisories, previous != enabled,
-              !isCoordinationAdvisoriesPending, !isCoordinationNotificationsPending else { return }
-        let revision = connectionRevision
+        guard let previous = coordinationAdvisories, previous != enabled, !isCoordinationTogglePending else { return }
+        let revision = coordinationRevision
         settingErrors[CoordinationAdvisoriesCopy.settingKey] = nil
         coordinationAdvisories = enabled
         isCoordinationAdvisoriesPending = true
-        defer { isCoordinationAdvisoriesPending = false }
+        defer { if revision == coordinationRevision { isCoordinationAdvisoriesPending = false } }
         do {
             let state = try await client.coordinationAdvisoriesSet(CoordinationAdvisoriesParams(enabled: enabled))
-            guard revision == connectionRevision else { return }
+            guard revision == coordinationRevision else { return }
             applyCoordinationState(state)
         } catch {
-            guard revision == connectionRevision else { return }
+            guard revision == coordinationRevision else { return }
             coordinationAdvisories = previous
             settingErrors[CoordinationAdvisoriesCopy.settingKey] = error.localizedDescription
         }
@@ -2928,19 +2966,18 @@ final class AppModel {
     }
 
     func setCoordinationNotifications(_ enabled: Bool) async {
-        guard let previous = coordinationNotifications, previous != enabled,
-              !isCoordinationNotificationsPending, !isCoordinationAdvisoriesPending else { return }
-        let revision = connectionRevision
+        guard let previous = coordinationNotifications, previous != enabled, !isCoordinationTogglePending else { return }
+        let revision = coordinationRevision
         settingErrors[CoordinationAdvisoriesCopy.notificationsKey] = nil
         coordinationNotifications = enabled
         isCoordinationNotificationsPending = true
-        defer { isCoordinationNotificationsPending = false }
+        defer { if revision == coordinationRevision { isCoordinationNotificationsPending = false } }
         do {
             let state = try await client.coordinationAdvisoriesNotificationsSet(CoordinationAdvisoriesParams(enabled: enabled))
-            guard revision == connectionRevision else { return }
+            guard revision == coordinationRevision else { return }
             applyCoordinationState(state)
         } catch {
-            guard revision == connectionRevision else { return }
+            guard revision == coordinationRevision else { return }
             coordinationNotifications = previous
             settingErrors[CoordinationAdvisoriesCopy.notificationsKey] = error.localizedDescription
         }

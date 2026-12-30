@@ -5572,6 +5572,163 @@ final class AppModelTests: XCTestCase {
 
     // MARK: Changes shown before the core confirms them
 
+    func testCoordinationWorkspaceSwitchDiscardsOldStatusAndDisplayReplies() async {
+        let oldStatus = DispatchSemaphore(value: 0)
+        let oldDisplay = DispatchSemaphore(value: 0)
+        let newStatus = DispatchSemaphore(value: 0)
+        let oldStatusStarted = Locked(false)
+        defer {
+            oldStatus.signal()
+            oldDisplay.signal()
+            newStatus.signal()
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in Self.coordinationState(status: "Original workspace") }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.coordinationNotificationStatus == "Original workspace" }
+        XCTAssertTrue(ready)
+
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in
+            oldStatusStarted.value = true
+            oldStatus.wait()
+            return Self.coordinationState(enabled: false, notifications: false, status: "Old status")
+        }
+        core.on(CoreMethod.coordinationAdvisoriesNotificationsDisplay) { _ in
+            oldDisplay.wait()
+            return Self.coordinationState(enabled: false, notifications: false, status: "Old display")
+        }
+        let status = Task { await model.loadSettings() }
+        let display = Task { await model.reportNotificationDisplay(permission: .allowed) }
+        let requestsSent = await eventually {
+            oldStatusStarted.value
+                && self.core.callCount(CoreMethod.coordinationAdvisoriesNotificationsDisplay) == 1
+        }
+        guard requestsSent else { return XCTFail("Expected both old workspace requests to be in flight") }
+
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in
+            newStatus.wait()
+            return Self.coordinationState(status: "Current workspace")
+        }
+        var account = FakeCore.signedIn
+        account["workspace_id"] = "workspace-b"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: account))
+        let switched = await eventually { model.workspaceID == "workspace-b" }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(model.phase, .attached)
+        XCTAssertTrue(model.isCoreConnected)
+        XCTAssertNil(model.coordinationAdvisories)
+        XCTAssertNil(model.coordinationNotifications)
+        XCTAssertNil(model.coordinationNotificationStatus)
+
+        oldStatus.signal()
+        await status.value
+        XCTAssertNil(model.coordinationNotificationStatus, "The old status cannot fill the new workspace cache")
+        newStatus.signal()
+        let refreshed = await eventually { model.coordinationNotificationStatus == "Current workspace" }
+        XCTAssertTrue(refreshed)
+        oldDisplay.signal()
+        await display.value
+        XCTAssertEqual(model.coordinationAdvisories, true)
+        XCTAssertEqual(model.coordinationNotifications, true)
+        XCTAssertEqual(model.coordinationNotificationStatus, "Current workspace")
+    }
+
+    func testCoordinationPersonSwitchRetiresAnOldToggleWithoutClearingTheNewOne() async {
+        let oldToggle = DispatchSemaphore(value: 0)
+        let newToggle = DispatchSemaphore(value: 0)
+        let oldToggleStarted = Locked(false)
+        defer {
+            oldToggle.signal()
+            newToggle.signal()
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in Self.coordinationState(status: "Original person") }
+        core.on(CoreMethod.coordinationAdvisoriesNotificationsSet) { _ in
+            oldToggleStarted.value = true
+            oldToggle.wait()
+            throw FakeCore.Failure(kind: "io", message: "The previous person's choice could not be saved.")
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.coordinationNotificationStatus == "Original person" }
+        XCTAssertTrue(ready)
+
+        let oldWrite = Task { await model.setCoordinationNotifications(false) }
+        let oldPending = await eventually { oldToggleStarted.value }
+        guard oldPending else { return XCTFail("Expected the old person's toggle to be in flight") }
+        XCTAssertTrue(model.isCoordinationNotificationsPending)
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in Self.coordinationState(status: "Current person") }
+        var account = FakeCore.signedIn
+        account["person"] = ["id": "user_2", "name": "Bea", "email": "bea@example.com"]
+        core.setStatus(FakeCore.snapshot(revision: 3, account: account))
+        let switched = await eventually {
+            model.accountID == "user_2" && model.coordinationNotificationStatus == "Current person"
+        }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(model.phase, .attached)
+        XCTAssertFalse(model.isCoordinationNotificationsPending)
+
+        core.on(CoreMethod.coordinationAdvisoriesNotificationsSet) { _ in
+            newToggle.wait()
+            return Self.coordinationState(notifications: false, status: "Notifications off")
+        }
+        let newWrite = Task { await model.setCoordinationNotifications(false) }
+        let newPending = await eventually { self.core.callCount(CoreMethod.coordinationAdvisoriesNotificationsSet) == 2 }
+        guard newPending else { return XCTFail("Expected the current person's toggle to be in flight") }
+        core.on(CoreMethod.coordinationAdvisoriesNotificationsDisplay) { _ in
+            Self.coordinationState(status: "Display while pending")
+        }
+        await model.reportNotificationDisplay(permission: .allowed)
+        oldToggle.signal()
+        await oldWrite.value
+        XCTAssertTrue(model.isCoordinationNotificationsPending)
+        XCTAssertEqual(model.coordinationNotifications, false)
+        XCTAssertEqual(model.coordinationNotificationStatus, "Current person")
+        XCTAssertNil(model.settingErrors[CoordinationAdvisoriesCopy.notificationsKey])
+
+        newToggle.signal()
+        await newWrite.value
+        XCTAssertFalse(model.isCoordinationNotificationsPending)
+        XCTAssertEqual(model.coordinationNotifications, false)
+        XCTAssertEqual(model.coordinationNotificationStatus, "Notifications off")
+    }
+
+    func testCoordinationDisplayReplyDoesNotReplacePendingAdvisoriesChoice() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on(CoreMethod.coordinationAdvisoriesStatus) { _ in Self.coordinationState(status: "Before the toggle") }
+        core.on(CoreMethod.coordinationAdvisoriesSet) { _ in
+            gate.wait()
+            return Self.coordinationState(enabled: false, status: "Advisories off")
+        }
+        core.on(CoreMethod.coordinationAdvisoriesNotificationsDisplay) { _ in
+            Self.coordinationState(notifications: false, status: "Display while pending")
+        }
+        let model = model()
+        await model.loadSettings()
+        let change = Task { await model.setCoordinationAdvisories(false) }
+        let pending = await eventually { model.isCoordinationAdvisoriesPending }
+        XCTAssertTrue(pending)
+
+        await model.reportNotificationDisplay(permission: .allowed)
+        XCTAssertEqual(core.callCount(CoreMethod.coordinationAdvisoriesNotificationsDisplay), 1)
+        XCTAssertEqual(model.coordinationAdvisories, false)
+        XCTAssertEqual(model.coordinationNotifications, true)
+        XCTAssertEqual(model.coordinationNotificationStatus, "Before the toggle")
+        gate.signal()
+        await change.value
+        XCTAssertFalse(model.isCoordinationAdvisoriesPending)
+        XCTAssertEqual(model.coordinationNotificationStatus, "Advisories off")
+    }
+
+    nonisolated private static func coordinationState(enabled: Bool = true, notifications: Bool = true,
+                                                      status: String) -> [String: Any] {
+        ["enabled": enabled, "notifications_enabled": notifications, "notification_status": status]
+    }
+
     func testTheUploadPolicyMovesAtOnceAndFallsBackWhenTheChangeFails() async {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
