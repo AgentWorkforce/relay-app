@@ -125,6 +125,7 @@ public enum SessionHost {
 extension SessionKind {
     public var label: String {
         switch self {
+        case .external: return "External"
         case .codex: return "Codex"
         case .claudeTerminal: return "Claude Code"
         case .claudeCloud: return "Claude app"
@@ -156,6 +157,7 @@ extension SessionKind {
     /// The icon and history source name.
     public var source: String {
         switch self {
+        case .external: return "external"
         case .codex: return "codex"
         case .claudeTerminal, .claudeCloud: return "claude"
         case .grok, .grokOpen: return "grok"
@@ -217,7 +219,7 @@ extension Target {
         // Every route names a session by its harness's own id.
         case .codex, .claudeTerminal, .grok, .grokOpen, .opencode, .opencodeOpen, .museOpen, .devin, .copilot, .cursorCli, .antigravity:
             return "\(kind.source):\(id)"
-        case .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .unknown: return nil
+        case .external, .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .unknown: return nil
         }
     }
 }
