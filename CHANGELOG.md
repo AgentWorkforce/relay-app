@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: Claude Desktop Chat uses the same current sign-in as history capture.** An old credentials file with an empty or expired token no longer blocks the current Claude Code Keychain sign-in from verifying a native Chat reply. Explicit credential-file selections and failed reads still refuse; no credentials are rewritten.
+
 - **macOS and Windows: reply on Relay from each Claude Desktop Chat.** Choose **Claude Desktop Chat** in Providers and reopen Claude Desktop. Each registered Chat sends text messages as its own Relay agent; pending calls receive their completion in the same Chat. Claude cloud-session sharing and a matching Claude account sign-in are required. Native Chat setup is unavailable on Linux.
 - **macOS and Windows: connect Claude Chat with less setup.** Selecting Claude Desktop Chat installs its local helper and shows the matching Cloud or AWS plugin. **Continue in Claude** opens Claude’s Plugins page; setup instructions and a copyable marketplace address are available if Agent Relay is missing. Claude still asks each person to connect their account; organization owners can install the plugin by default.
 
