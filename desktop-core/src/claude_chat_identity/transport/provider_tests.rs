@@ -608,10 +608,8 @@ fn consent_withdrawn_between_pages_stops_the_next_request() {
     let s = paged(chain(vec![events(RECEIPT), filler(1)]), move |_| {
         withdraw.store(false, Ordering::SeqCst)
     });
-    let reader = Reader::with(
-        s.base.clone(),
-        Arc::new(move || consent.load(Ordering::SeqCst)),
-    );
+    let mut reader = Reader::for_test(s.base.clone(), true);
+    reader.opted_in = Arc::new(move || consent.load(Ordering::SeqCst));
     let login = FakeLogin::new();
     let account = reader.profile(&login).unwrap();
     let args = arguments();
