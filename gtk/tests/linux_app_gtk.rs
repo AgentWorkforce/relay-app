@@ -4622,19 +4622,67 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
 }
 
 /// A display report's answer belongs to the account view that sent it:
-/// one that arrives after the account left changes nothing, as on the Mac.
+/// one that arrives after that account left changes nothing in the next
+/// account's view, as on the Mac.
 fn a_display_report_answered_after_sign_out_changes_no_status(runtime: &tokio::runtime::Runtime) {
     const STATUS: &str = "coordination_advisories.status";
     const DISPLAY: &str = "coordination_advisories.notifications.display";
-    const MINE: &str = "Waiting for validated priority-one advisories.";
-    const THEIRS: &str = "Your workspace does not provide urgent alerts yet.";
+    const FIRST: &str = "Waiting for validated priority-one advisories.";
+    const LATE: &str = "Your workspace does not provide urgent alerts yet.";
+    const SECOND: &str = "Urgent system notifications are paused.";
+    // What the core did with the report it held for the first account.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Seen {
+        Held,
+        Answered,
+    }
+    let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
+    // 0: the first account's answers. 1: the next report is held, and is
+    // answered LATE with the switch off. 2: the second account's answers.
+    let phase = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
     let state = |on: bool, line: &str| json!({"enabled": true, "notifications_enabled": on, "notification_status": line});
     let case = Case::with(runtime, |core| {
-        core.answer(STATUS, state(true, MINE));
-        core.answer(DISPLAY, state(true, MINE));
+        let (first, second) = (state(true, FIRST), state(true, SECOND));
+        let now = phase.clone();
+        core.answer(
+            STATUS,
+            Answer::with(move |_| {
+                let answer = if now.load(Ordering::SeqCst) == 2 {
+                    second.clone()
+                } else {
+                    first.clone()
+                };
+                async move { Ok(answer) }
+            }),
+        );
+        let (first, late, second) = (state(true, FIRST), state(false, LATE), state(true, SECOND));
+        let (now, log, release) = (phase.clone(), seen.clone(), release.clone());
+        core.answer(
+            DISPLAY,
+            Answer::with(move |_| {
+                let phase = now.load(Ordering::SeqCst);
+                let (first, late, second) = (first.clone(), late.clone(), second.clone());
+                let (log, release) = (log.clone(), release.clone());
+                if phase == 1 {
+                    log.lock().unwrap().push(Seen::Held);
+                }
+                async move {
+                    match phase {
+                        0 => Ok(first),
+                        1 => {
+                            release.notified().await;
+                            log.lock().unwrap().push(Seen::Answered);
+                            Ok(late)
+                        }
+                        _ => Ok(second),
+                    }
+                }
+            }),
+        );
     });
-    case.sign_in();
-    let coordination = |case: &Case| {
+    let seen = || seen.lock().unwrap().clone();
+    let coordination = || {
         case.app.with_state(|state| {
             (
                 state.coordination_advisories,
@@ -4643,39 +4691,79 @@ fn a_display_report_answered_after_sign_out_changes_no_status(runtime: &tokio::r
             )
         })
     };
-    case.pump(|case| coordination(case).2.as_deref() == Some(MINE));
-    case.settle();
-    // The next report is held in the core until the account has left.
-    let release = Arc::new(Notify::new());
-    {
-        let (release, late) = (release.clone(), state(false, THEIRS));
-        case.answer(
-            DISPLAY,
-            Answer::with(move |_| {
-                let (release, late) = (release.clone(), late.clone());
-                async move {
-                    release.notified().await;
-                    Ok(late)
-                }
-            }),
-        );
-    }
-    let sent = case.called(DISPLAY).len();
+    let reading = || case.app.in_flight().contains("coordination_advisories");
+    // Every wait ends after ten seconds and says which step it was. The
+    // late answer's line and switch must not show at any turn of the loop.
+    let wait = |step: &str, until: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let held = coordination();
+            assert_ne!(held.2.as_deref(), Some(LATE), "while waiting for {step}");
+            assert_ne!(held.1, Some(false), "while waiting for {step}");
+            if until() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {step}; held {held:?}, the core {:?}",
+                seen()
+            );
+            dispatch_one();
+        }
+    };
+
+    // The first account, with its own line held and no read under way.
+    case.sign_in();
+    wait("the first account's line", &|| {
+        !reading() && coordination().2.as_deref() == Some(FIRST)
+    });
+    // Its next report is held in the core.
+    phase.store(1, Ordering::SeqCst);
     case.app.go(Page::Settings(Pane::Relay));
-    // The read's answer sends the report from the main loop, so the loop
-    // runs until the core has it.
-    case.pump(|case| case.called(DISPLAY).len() > sent);
+    wait("the core to hold the first account's report", &|| {
+        seen().contains(&Seen::Held)
+    });
+    // That account leaves and the next one signs in and opens Settings.
+    phase.store(2, Ordering::SeqCst);
     case.app.confirm_logout();
     case.set_state(fake_core::snapshot(json!({})));
-    case.pump(|case| case.app.view() == Some(View::SignIn));
-    let before = coordination(&case);
+    wait("the sign-in page", &|| {
+        case.app.view() == Some(View::SignIn)
+    });
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Relay));
+    wait("the second account's line in Settings", &|| {
+        !reading()
+            && coordination() == (Some(true), Some(true), Some(SECOND.to_string()))
+            && case.settings_labels().contains(&SECOND.to_string())
+    });
+    // Only now is the first account's report answered. The app has handled
+    // that answer once two reads started after it have come back: each is
+    // a full trip to the core and back through the same main loop, and
+    // neither touches the coordination state.
     release.notify_waiters();
     release.notify_one();
-    case.settle();
-    case.settle();
-    assert_eq!(coordination(&case), before);
-    assert_ne!(coordination(&case).2.as_deref(), Some(THEIRS));
-    assert_ne!(coordination(&case).1, Some(false));
+    wait("the core to answer the held report", &|| {
+        seen().contains(&Seen::Answered)
+    });
+    for trip in 1..=2 {
+        assert!(!case.app.in_flight().contains("agents"));
+        let before = case.called("agents.list").len();
+        case.app.refresh_agents();
+        assert!(case.app.in_flight().contains("agents"));
+        wait(&format!("read {trip} after the late answer"), &|| {
+            !case.app.in_flight().contains("agents") && case.called("agents.list").len() > before
+        });
+    }
+    // The second account's view is as it was.
+    assert_eq!(
+        coordination(),
+        (Some(true), Some(true), Some(SECOND.to_string()))
+    );
+    let shown = case.settings_labels();
+    assert!(shown.contains(&SECOND.to_string()), "{shown:?}");
+    assert!(!shown.contains(&LATE.to_string()), "{shown:?}");
+    assert!(!shown.contains(&FIRST.to_string()), "{shown:?}");
 }
 
 /// The display report repeats on the poll every 30 s on any page, shown
