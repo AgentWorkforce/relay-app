@@ -56,6 +56,22 @@ fn closed(binding: &Binding) -> Vec<u8> {
     serde_json::to_vec(&json!({"binding":binding,"closed":true})).unwrap_or_default()
 }
 
+/// Control traffic must be acknowledged explicitly. Losing cancellation or
+/// close cannot leave a live helper authorizing already queued work.
+fn control_ack(answer: Result<(u16, Vec<u8>), ()>) -> Result<(), ()> {
+    let (status, bytes) = answer?;
+    if status != 200 || bytes.len() > MAX_RESPONSE {
+        return Err(());
+    }
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    let object = value.as_object().ok_or(())?;
+    if object.get("ok") == Some(&Value::Bool(true)) && object.get("data") == Some(&Value::Null) {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
 const FRAME: u64 = 1 << 20;
 const MAX_IN_FLIGHT: usize = 8;
 
@@ -90,30 +106,48 @@ fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
         .map_err(|_| ())
 }
 
-/// Request capacity never consumes the reader's control path. Notifications
-/// are forwarded synchronously, in input order, without allocating a worker.
-/// EOF/framing failure closes Core's fence before waiting for blocked workers.
-pub(crate) fn serve(
-    mut input: impl BufRead,
-    output: impl Write + Send + 'static,
+type Post = Arc<dyn Fn(&[u8]) -> Result<(u16, Vec<u8>), ()> + Send + Sync>;
+
+#[derive(Clone, Copy)]
+enum FrameFailure {
+    Input,
+    Control,
+}
+impl From<()> for FrameFailure {
+    fn from(_: ()) -> Self {
+        Self::Input
+    }
+}
+
+struct Forwarding<W> {
+    output: Arc<Mutex<W>>,
+    active: Arc<Mutex<BTreeSet<String>>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
     binding: Binding,
-    post: Arc<dyn Fn(&[u8]) -> Result<(u16, Vec<u8>), ()> + Send + Sync>,
-) -> Result<(), ()> {
-    let output = Arc::new(Mutex::new(output));
-    let active = Arc::new(Mutex::new(BTreeSet::new()));
-    let mut workers = Vec::<std::thread::JoinHandle<()>>::new();
-    let served = (|| {
+    post: Post,
+}
+impl<W: Write + Send + 'static> Forwarding<W> {
+    fn control(&self, request: &Value) -> Result<bool, FrameFailure> {
+        if request.get("id").is_some() {
+            return Ok(false);
+        }
+        control_ack((self.post)(&envelope(&self.binding, request)))
+            .map_err(|_| FrameFailure::Control)?;
+        Ok(true)
+    }
+
+    fn frames(&mut self, mut input: impl BufRead) -> Result<(), FrameFailure> {
         while let Some(request) = frame(&mut input)? {
             let Some(request) = request else {
                 write(
-                    &mut *output.lock().map_err(|_| ())?,
+                    &mut *self.output.lock().map_err(|_| ())?,
                     &error(&Value::Null, -32700, "Invalid MCP JSON."),
                 )?;
                 continue;
             };
             if !request.is_object() {
                 write(
-                    &mut *output.lock().map_err(|_| ())?,
+                    &mut *self.output.lock().map_err(|_| ())?,
                     &error(
                         &Value::Null,
                         -32600,
@@ -122,22 +156,21 @@ pub(crate) fn serve(
                 )?;
                 continue;
             }
-            if request.get("id").is_none() {
-                let _ = post(&envelope(&binding, &request));
+            if self.control(&request)? {
                 continue;
             }
             let Some(id) = identifier(&request) else {
                 write(
-                    &mut *output.lock().map_err(|_| ())?,
+                    &mut *self.output.lock().map_err(|_| ())?,
                     &error(&Value::Null, -32600, "Invalid MCP request identifier."),
                 )?;
                 continue;
             };
-            let mut live = active.lock().map_err(|_| ())?;
+            let mut live = self.active.lock().map_err(|_| ())?;
             if live.len() >= MAX_IN_FLIGHT || !live.insert(id.clone()) {
                 drop(live);
                 write(
-                    &mut *output.lock().map_err(|_| ())?,
+                    &mut *self.output.lock().map_err(|_| ())?,
                     &error(
                         &request["id"],
                         -32000,
@@ -147,14 +180,14 @@ pub(crate) fn serve(
                 continue;
             }
             drop(live);
-            workers.retain(|worker| !worker.is_finished());
+            self.workers.retain(|worker| !worker.is_finished());
             let (output, active, post, binding) = (
-                output.clone(),
-                active.clone(),
-                post.clone(),
-                binding.clone(),
+                self.output.clone(),
+                self.active.clone(),
+                self.post.clone(),
+                self.binding.clone(),
             );
-            workers.push(std::thread::spawn(move || {
+            self.workers.push(std::thread::spawn(move || {
                 let response = reply(&request["id"], post(&envelope(&binding, &request)));
                 if let Ok(mut output) = output.lock() {
                     let _ = write(&mut *output, &response);
@@ -165,12 +198,41 @@ pub(crate) fn serve(
             }));
         }
         Ok(())
-    })();
-    let _ = post(&closed(&binding));
-    for worker in workers {
+    }
+}
+
+/// Request capacity never consumes the reader's control path. Notifications
+/// are forwarded synchronously, in input order, without allocating a worker.
+/// EOF/framing failure closes Core's fence before waiting for blocked workers.
+/// A failed control ACK returns without joining, so main exits the helper and
+/// Core's peer-liveness checks retire its pending work.
+pub(crate) fn serve(
+    input: impl BufRead,
+    output: impl Write + Send + 'static,
+    binding: Binding,
+    post: Post,
+) -> Result<(), ()> {
+    let mut forwarding = Forwarding {
+        output: Arc::new(Mutex::new(output)),
+        active: Arc::new(Mutex::new(BTreeSet::new())),
+        workers: Vec::new(),
+        binding,
+        post,
+    };
+    let served = forwarding.frames(input);
+    // Do not spend another socket timeout on close after losing a control ACK,
+    // or wait on workers that may be blocked writing to Claude's closed stdout.
+    if matches!(served, Err(FrameFailure::Control)) {
+        return Err(());
+    }
+    let acknowledged = control_ack((forwarding.post)(&closed(&forwarding.binding)));
+    if served.is_err() || acknowledged.is_err() {
+        return Err(());
+    }
+    for worker in forwarding.workers {
         let _ = worker.join();
     }
-    served
+    Ok(())
 }
 
 /// The installer's binding, build and the socket to post to: its explicit

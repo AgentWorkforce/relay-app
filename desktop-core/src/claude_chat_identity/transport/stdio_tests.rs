@@ -146,6 +146,50 @@ fn core_failures_become_one_static_refusal_with_no_core_text() {
 }
 
 #[test]
+fn control_and_close_require_an_explicit_bounded_null_ack() {
+    let failures = [
+        Err(()),
+        Ok((409, br#"{"ok":true,"data":null}"#.to_vec())),
+        Ok((200, b"not json".to_vec())),
+        Ok((200, br#"{"ok":false,"data":null}"#.to_vec())),
+        Ok((200, br#"{"ok":true}"#.to_vec())),
+        Ok((200, br#"{"ok":true,"data":{}}"#.to_vec())),
+        Ok((200, b"null".to_vec())),
+        Ok((200, vec![b' '; MAX_RESPONSE + 1])),
+    ];
+    for failure in failures {
+        assert!(control_ack(failure.clone()).is_err());
+        for notification in [false, true] {
+            let posted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = posted.clone();
+            let answer = failure.clone();
+            let post = Arc::new(move |_: &[u8]| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                answer.clone()
+            });
+            let input = if notification {
+                &b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"[..]
+            } else {
+                &b""[..]
+            };
+            assert!(serve(
+                std::io::Cursor::new(input),
+                Output(Arc::default()),
+                binding(),
+                post
+            )
+            .is_err());
+            assert_eq!(
+                posted.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "failed control must stop later frames and skip another close timeout"
+            );
+        }
+    }
+    assert!(control_ack(ok(Value::Null)).is_ok());
+}
+
+#[test]
 fn credential_or_unknown_arguments_refuse_the_command_line() {
     for args in [
         vec![
@@ -353,4 +397,81 @@ fn ninth_cancellation_and_eof_reach_core_while_eight_requests_are_blocked() {
         1,
         "request capacity must never drop cancellation"
     );
+}
+
+fn failed_control_does_not_join_blocked_workers(cancel: bool) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (started, observed) = std::sync::mpsc::channel();
+    let (finished, finished_observed) = std::sync::mpsc::channel();
+    let (returned, result) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let controls = Arc::new(AtomicUsize::new(0));
+    let blocked = release.clone();
+    let counted = controls.clone();
+    let post = Arc::new(move |body: &[u8]| {
+        let envelope: Value = serde_json::from_slice(body).unwrap();
+        let request = &envelope["request"];
+        if envelope["closed"] == true || request.get("id").is_none() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            return Err(());
+        }
+        started.send(()).unwrap();
+        let mut ready = blocked.0.lock().unwrap();
+        while !*ready {
+            ready = blocked.1.wait(ready).unwrap();
+        }
+        finished.send(()).unwrap();
+        ok(json!({"jsonrpc":"2.0","id":request["id"],"result":{}}))
+    });
+    let mut frames = Vec::new();
+    for id in 0..MAX_IN_FLIGHT {
+        frames.extend(
+            serde_json::to_vec(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call"})).unwrap(),
+        );
+        frames.push(b'\n');
+    }
+    let control_offset = frames.len() as u64;
+    if cancel {
+        frames.extend(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":0}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
+    }
+    let input = SaturatedInput {
+        input: std::io::Cursor::new(frames),
+        control_offset,
+        started: observed,
+        gated: false,
+    };
+    let worker = std::thread::spawn(move || {
+        let served = serve(input, Output(Arc::default()), binding(), post);
+        returned.send(served).unwrap();
+    });
+    let returned_before_release = result.recv_timeout(Duration::from_secs(5));
+    // Release even on regression, before assertions or joining the serve thread.
+    *release.0.lock().unwrap() = true;
+    release.1.notify_all();
+    worker.join().unwrap();
+    for _ in 0..MAX_IN_FLIGHT {
+        finished_observed
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    }
+    assert_eq!(
+        returned_before_release,
+        Ok(Err(())),
+        "failed control must exit the helper without joining blocked workers"
+    );
+    assert_eq!(
+        controls.load(Ordering::SeqCst),
+        1,
+        "no later frame or close may delay failure"
+    );
+}
+
+#[test]
+fn failed_ninth_cancellation_exits_before_blocked_workers_complete() {
+    failed_control_does_not_join_blocked_workers(true);
+}
+
+#[test]
+fn failed_eof_close_exits_before_blocked_workers_complete() {
+    failed_control_does_not_join_blocked_workers(false);
 }
