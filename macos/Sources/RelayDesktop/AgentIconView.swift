@@ -22,7 +22,7 @@ struct AgentIconView: View {
         case "claude-cloud": return "Claude cloud"
         case "codex": return "Codex"
         case "copilot": return "GitHub Copilot"
-        case "claude": return "Claude"
+        case "claude", "claude-chat": return "Claude"
         case "claude-code", "claude_code", "claudecode": return "Claude Code"
         case "grok", "xai": return "Grok"
         case "grok-bot": return "Grok Bot"
@@ -69,7 +69,7 @@ struct AgentIconView: View {
             return Brand(red: 0.25, green: 0.57, blue: 1.0, shape: .circle)
         case "grok", "xai":
             return Brand(red: 0, green: 0, blue: 0, shape: .circle)
-        case "claude":
+        case "claude", "claude-chat":
             return Brand(red: 217.0 / 255, green: 119.0 / 255, blue: 87.0 / 255, shape: .roundedSquare)
         default:
             return nil
