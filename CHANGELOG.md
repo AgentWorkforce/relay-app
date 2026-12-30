@@ -14,6 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: reply on Relay from each Claude Desktop Chat.** Choose **Claude Desktop Chat** in Providers and reopen Claude Desktop. Each registered Chat sends text messages as its own Relay agent; pending calls receive their completion in the same Chat. Claude cloud-session sharing and a matching Claude account sign-in are required. Native Chat setup is unavailable on Linux.
+- **macOS and Windows: connect Claude Chat with less setup.** Selecting Claude Desktop Chat installs its local helper and shows the matching Cloud or AWS plugin. **Continue in Claude** opens Claude’s Plugins page; setup instructions and a copyable marketplace address are available if Agent Relay is missing. Claude still asks each person to connect their account; organization owners can install the plugin by default.
+
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
 - **Linux and Windows: Coordination settings reload after a reconnect or account switch.** The app clears the displayed settings and errors, then reloads them once the current account is confirmed. Late refresh replies leave recent saves intact.
 
