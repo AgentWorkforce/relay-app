@@ -4567,6 +4567,11 @@ fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runti
 /// The urgent-notifications status is its own line under the unchanged
 /// detail, as on the Mac; the app reports what the OS lets it show
 /// (`unknown` on Linux) and takes the core's answer when it differs.
+///
+/// Connecting reads the status and reports the display as well, so the
+/// test fences that off: the core holds the status read Settings makes
+/// until what connecting started has ended, and only then starts
+/// answering the report with the line the test waits for.
 fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Runtime) {
     use agent_relay_app::models::{
         COORDINATION_NOTIFICATIONS_DETAIL, COORDINATION_NOTIFICATIONS_TITLE,
@@ -4576,48 +4581,176 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     const AT_CONNECT: &str = "Urgent system notifications are paused.";
     const STATUS: &str = "coordination_advisories.status";
     const DISPLAY: &str = "coordination_advisories.notifications.display";
+    // What the core saw, in order: a status read arriving, held or not, a
+    // status read answered, and a report arriving with the line it got.
+    #[derive(Clone, Debug, PartialEq)]
+    enum Seen {
+        Status { held: bool },
+        StatusAnswered { held: bool },
+        Display(&'static str),
+    }
+    let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
+    // 1 while the core holds status reads; 1 once reports answer LEGACY.
+    let holding = Arc::new(AtomicUsize::new(0));
+    let settings = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
     let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
     let case = Case::with(runtime, |core| {
-        core.answer(STATUS, state(IDLE));
-        core.answer(DISPLAY, state(AT_CONNECT));
+        let (log, holding, release, idle) =
+            (seen.clone(), holding.clone(), release.clone(), state(IDLE));
+        core.answer(
+            STATUS,
+            Answer::with(move |_| {
+                let held = holding.load(Ordering::SeqCst) == 1;
+                log.lock().unwrap().push(Seen::Status { held });
+                let (log, release, idle) = (log.clone(), release.clone(), idle.clone());
+                async move {
+                    if held {
+                        release.notified().await;
+                    }
+                    log.lock().unwrap().push(Seen::StatusAnswered { held });
+                    Ok(idle)
+                }
+            }),
+        );
+        let (log, settings) = (seen.clone(), settings.clone());
+        let (first, later) = (state(AT_CONNECT), state(LEGACY));
+        core.answer(
+            DISPLAY,
+            Answer::with(move |_| {
+                let (line, answer) = if settings.load(Ordering::SeqCst) == 1 {
+                    (LEGACY, later.clone())
+                } else {
+                    (AT_CONNECT, first.clone())
+                };
+                log.lock().unwrap().push(Seen::Display(line));
+                async move { Ok(answer) }
+            }),
+        );
     });
-    case.sign_in();
-    // Connecting reads the status and reports the display too. Let that end
-    // with its own answer shown, and with no call of either still to come,
-    // so that what follows can only be Settings' own read and report.
-    let calls = |case: &Case| (case.called(STATUS).len(), case.called(DISPLAY).len());
-    let line = |case: &Case| {
+    let seen = || seen.lock().unwrap().clone();
+    // Every wait ends: a pump that never comes true fails after ten
+    // seconds and says which step it was.
+    let wait = |step: &str, until: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !until() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {step}; the core saw {:?}",
+                seen()
+            );
+            dispatch_one();
+        }
+    };
+    let held_line = || {
         case.app
             .with_state(|state| state.coordination_notification_status.clone())
     };
-    case.pump(|case| line(case).as_deref() == Some(AT_CONNECT));
-    let before = loop {
-        let before = calls(&case);
-        case.settle();
-        if calls(&case) == before && line(&case).as_deref() == Some(AT_CONNECT) {
-            break before;
+    // The labels of the urgent-notifications row's text column, in order,
+    // and whether each is on screen: the smallest box holding both the
+    // row's title and its detail.
+    let row = || -> Vec<(String, bool)> {
+        let column = case.app.shell().unwrap().settings.column.clone();
+        let mut title = None;
+        walk(column.upcast_ref(), &mut |item| {
+            if let Some(label) = item.downcast_ref::<gtk::Label>() {
+                if label.text() == COORDINATION_NOTIFICATIONS_TITLE {
+                    title = Some(label.clone());
+                }
+            }
+        });
+        let lines = |widget: &gtk::Widget| {
+            let mut found = Vec::new();
+            walk(widget, &mut |item| {
+                if let Some(label) = item.downcast_ref::<gtk::Label>() {
+                    found.push((label.text().to_string(), label.is_mapped()));
+                }
+            });
+            found
+        };
+        let mut parent = title.and_then(|title| title.parent());
+        while let Some(widget) = parent {
+            let found = lines(&widget);
+            if found
+                .iter()
+                .any(|(text, _)| text == COORDINATION_NOTIFICATIONS_DETAIL)
+            {
+                return found;
+            }
+            parent = widget.parent();
         }
+        Vec::new()
     };
-    // From here the report answers with a line no earlier answer carried.
-    case.answer(DISPLAY, state(LEGACY));
+    let expected: Vec<(String, bool)> = [
+        COORDINATION_NOTIFICATIONS_TITLE,
+        COORDINATION_NOTIFICATIONS_DETAIL,
+        LEGACY,
+    ]
+    .iter()
+    .map(|line| (line.to_string(), true))
+    .collect();
+
+    case.sign_in();
+    // Connecting ends with its own report's line held and no status read
+    // on its way or waiting to run again. A read stays in flight until its
+    // answer has been applied, and applying it is what sends the report.
+    wait("connecting's status read and report to end", &|| {
+        !case.app.in_flight().contains("coordination_advisories")
+            && held_line().as_deref() == Some(AT_CONNECT)
+    });
+    // From here the core holds each status read. None is in flight, and
+    // opening Settings starts one before it returns: that read is Settings'
+    // own, and a read asked for while it is in flight waits for its answer.
+    holding.store(1, Ordering::SeqCst);
+    let before = seen();
+    assert!(!case.app.in_flight().contains("coordination_advisories"));
     case.app.go(Page::Settings(Pane::Relay));
-    case.pump(|case| case.settings_labels().contains(&LEGACY.to_string()));
+    assert!(
+        case.app.in_flight().contains("coordination_advisories"),
+        "opening Settings starts a status read"
+    );
+    wait("the core to see Settings' status read", &|| {
+        seen()[before.len()..].contains(&Seen::Status { held: true })
+    });
+    // No status answer can send a report while that read is held, so this
+    // only lets a report connecting had already sent arrive and be applied.
+    case.settle();
+    assert_eq!(held_line().as_deref(), Some(AT_CONNECT));
+    assert!(
+        !seen().contains(&Seen::Display(LEGACY)),
+        "no report has had the Settings line yet: {:?}",
+        seen()
+    );
+    // Reports answer LEGACY from now on, and Settings' read is answered.
+    settings.store(1, Ordering::SeqCst);
+    holding.store(0, Ordering::SeqCst);
+    release.notify_waiters();
+    release.notify_one();
+    wait("the report Settings sends to be shown", &|| {
+        row() == expected
+    });
     case.settle();
     // Each status answer shows IDLE until the display report it sends has
     // answered. Settling can end between the two, so wait for the report's
     // answer to be the one shown.
-    case.pump(|case| {
-        let shown = case.settings_labels();
-        shown.contains(&LEGACY.to_string()) && !shown.contains(&IDLE.to_string())
-    });
-    let after = calls(&case);
+    wait("the report's line to stay shown", &|| row() == expected);
+    // The row reads title, detail, status, each on screen and nothing else:
+    // the status is its own label, after the detail, in this row.
+    assert_eq!(row(), expected);
+    // In the core's order: Settings' held read was answered, and a report
+    // that got LEGACY arrived after that answer.
+    let order = seen();
+    let answered = order
+        .iter()
+        .position(|event| event == &Seen::StatusAnswered { held: true })
+        .unwrap_or_else(|| panic!("the held read was answered: {order:?}"));
+    let reported = order
+        .iter()
+        .position(|event| event == &Seen::Display(LEGACY))
+        .unwrap_or_else(|| panic!("a report got LEGACY: {order:?}"));
     assert!(
-        after.0 > before.0,
-        "Settings read the status: {before:?} {after:?}"
-    );
-    assert!(
-        after.1 > before.1,
-        "and reported the display: {before:?} {after:?}"
+        answered < reported,
+        "the report follows the status answer: {order:?}"
     );
     let shown = case.settings_labels();
     for line in [
