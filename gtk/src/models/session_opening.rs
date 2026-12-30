@@ -252,6 +252,7 @@ mod tests {
             live: true,
             running: Some(true),
             holder,
+            work_status: None,
             updated_at_ms: None,
             host: None,
             registration: None,

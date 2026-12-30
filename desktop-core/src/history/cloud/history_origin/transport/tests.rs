@@ -24,9 +24,13 @@ pub(super) fn config(trust_test_ca: bool) -> Arc<rustls::ClientConfig> {
         roots.add(CertificateDer::from(CA.to_vec())).unwrap();
     }
     Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
     )
 }
 
@@ -49,13 +53,17 @@ pub(super) fn server() -> (SocketAddr, thread::JoinHandle<bool>) {
         tcp.set_nonblocking(false).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         tcp.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
-        let tls = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from(CERT.to_vec())],
-                PrivatePkcs8KeyDer::from(KEY.to_vec()).into(),
-            )
-            .unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(CERT.to_vec())],
+            PrivatePkcs8KeyDer::from(KEY.to_vec()).into(),
+        )
+        .unwrap();
         let mut stream =
             rustls::StreamOwned::new(rustls::ServerConnection::new(Arc::new(tls)).unwrap(), tcp);
         let mut request = Vec::new();

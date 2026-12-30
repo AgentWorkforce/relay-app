@@ -17,9 +17,13 @@ fn trusted() -> Arc<rustls::ClientConfig> {
 
 fn tls(roots: rustls::RootCertStore) -> Arc<rustls::ClientConfig> {
     Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
     )
 }
 
@@ -51,18 +55,22 @@ fn read_request(stream: &mut impl Read) -> Option<String> {
 
 fn server(response: String) -> (SocketAddr, thread::JoinHandle<bool>) {
     let config = Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![rustls::pki_types::CertificateDer::from(
-                    include_bytes!("testdata/localhost.der").to_vec(),
-                )],
-                rustls::pki_types::PrivatePkcs8KeyDer::from(
-                    include_bytes!("testdata/localhost-key.der").to_vec(),
-                )
-                .into(),
+        rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![rustls::pki_types::CertificateDer::from(
+                include_bytes!("testdata/localhost.der").to_vec(),
+            )],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(
+                include_bytes!("testdata/localhost-key.der").to_vec(),
             )
-            .unwrap(),
+            .into(),
+        )
+        .unwrap(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
