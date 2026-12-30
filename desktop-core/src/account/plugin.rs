@@ -3,6 +3,7 @@
 use super::*;
 use crate::contract::method;
 use crate::contract::platform::LoginItemState;
+use crate::coordination_advisories::{self, Advisories, Preference};
 use agent_relay_node::relay::client::WorkspaceInfo;
 use agent_relay_node::relay::contract::{answer, Done, MethodSpec};
 use agent_relay_node::relay::daemon::{AccountPlugin, CallContext, MethodExtension};
@@ -253,7 +254,8 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = login_item_call(core, method, raw.clone()).await {
                 return Some(answer);
             }
-            if let Some(answer) = coordination_call(&self.0, method, raw.clone()).await {
+            if let Some(answer) = coordination_advisories::call(&self.0, method, raw.clone()).await
+            {
                 return Some(answer);
             }
             crate::account_methods::account_call(core, &self.0, method, raw).await
@@ -291,68 +293,53 @@ async fn login_item_call(
     }
 }
 
-/// `coordination_advisories.status`, `.set`, `.notifications.set` and
-/// `.notifications.display`.
-async fn coordination_call(
-    account: &Arc<Account>,
-    method: &str,
-    raw: Value,
-) -> Option<Result<Value, RpcError>> {
-    use agent_relay_node::relay::protocol::ErrorKind;
-    let advisories = account.coordination_advisories.get().cloned();
-    let unavailable = || {
-        RpcError::new(
-            ErrorKind::Refused,
-            "Coordination advisories are not available in this build.",
-        )
-    };
-    match method {
-        method::CoordinationAdvisoriesStatus::NAME => Some(
-            answer::<method::CoordinationAdvisoriesStatus, _>(raw, |_| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                Ok(advisories.report())
-            })
-            .await,
-        ),
-        method::CoordinationAdvisoriesSet::NAME => Some(
-            answer::<method::CoordinationAdvisoriesSet, _>(raw, |request| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                let saved = tokio::task::spawn_blocking(move || {
-                    advisories.set_enabled(request.enabled)?;
-                    Ok::<_, String>(advisories.report())
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    Err("The coordination advisories setting could not be saved.".into())
-                });
-                saved.map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        method::CoordinationNotificationsSet::NAME => Some(
-            answer::<method::CoordinationNotificationsSet, _>(raw, |request| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                tokio::task::spawn_blocking(move || {
-                    advisories.set_notifications_enabled(request.enabled)?;
-                    Ok::<_, String>(advisories.report())
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    Err("The urgent notification setting could not be saved.".into())
-                })
-                .map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        method::CoordinationNotificationsDisplay::NAME => Some(
-            answer::<method::CoordinationNotificationsDisplay, _>(raw, |request| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                advisories.report_display(request.permission);
-                Ok(advisories.report())
-            })
-            .await,
-        ),
-        _ => None,
+struct CoordinationPrincipal {
+    account: Option<CloudAccount>,
+    // Signed-out callers can also edit these device settings. Pin their
+    // generation so an intervening sign-in and sign-out invalidates a write.
+    attempt_id: u64,
+}
+
+impl CoordinationPrincipal {
+    fn capture(account: &Account) -> Self {
+        let attempt = account.attempt.lock().unwrap_or_else(|p| p.into_inner());
+        Self {
+            account: account.account(),
+            attempt_id: attempt.id,
+        }
+    }
+
+    fn commit_guard<'a>(
+        &self,
+        account: &'a Account,
+    ) -> Result<std::sync::MutexGuard<'a, Attempt>, String> {
+        // Sign-in, cancellation and the start of sign-out advance the
+        // attempt under this lock. Keep it through the settings file write.
+        let attempt = account.attempt.lock().unwrap_or_else(|p| p.into_inner());
+        if attempt.id != self.attempt_id || account.account() != self.account {
+            return Err(
+                "The Agent Relay account changed before this setting could be saved.".into(),
+            );
+        }
+        Ok(attempt)
+    }
+}
+
+impl Account {
+    pub(crate) async fn write_coordination_preference(
+        self: &Arc<Self>,
+        advisories: Arc<Advisories>,
+        preference: Preference,
+    ) -> Result<crate::contract::coordination::CoordinationAdvisoriesState, RpcError> {
+        let expected = CoordinationPrincipal::capture(self);
+        let account = self.clone();
+        tokio::task::spawn_blocking(move || {
+            advisories.set_preference(preference, || expected.commit_guard(&account))?;
+            Ok::<_, String>(advisories.report())
+        })
+        .await
+        .unwrap_or_else(|_| Err(preference.save_failed().into()))
+        .map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
     }
 }
 
@@ -596,6 +583,97 @@ mod tests {
         assert_eq!(claims("com.agentrelay.desktop.skip"), Some(shared));
     }
     use agent_relay_node::relay::{daemon::Config, paths::CorePaths, sessions::NoSessions};
+
+    #[test]
+    fn queued_coordination_writes_cannot_replace_the_next_accounts_choices() {
+        use std::future::{poll_fn, Future};
+        use std::task::Poll;
+        use tokio::sync::oneshot;
+
+        // Keep both RPC writes queued until the next account has saved.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().to_path_buf();
+            let app_data_dir = home.join("app-data");
+            let config = Config {
+                paths: CorePaths::for_socket(home.join("core.sock")).unwrap(),
+                home: home.clone(),
+                app_data_dir: app_data_dir.clone(),
+                env: Default::default(),
+                version: "test".into(),
+                host_name: "test".into(),
+                rediscover_every: Duration::from_secs(3600),
+                push_timing: Default::default(),
+                delivery_timing: Default::default(),
+            };
+            let account = Arc::new(Account::new(
+                &config.env,
+                &app_data_dir,
+                Arc::new(Uploader::new(Arc::new(
+                    crate::history::uploader::ProcessRunner::new(home.join("no-probe")),
+                ))),
+            ));
+            account.register_coordination_advisories(&config, &mut Default::default());
+            let advisories = account.coordination_advisories.get().unwrap();
+            let attach = |user: &str| {
+                let mut attempt = account.attempt.lock().unwrap();
+                attempt.id += 1;
+                account.uploader.attach(Install::from_json(&json!({
+                    "site_url": "https://relay.example", "workspace_id": "workspace", "account_id": user,
+                })));
+            };
+            attach("alice");
+
+            let (ready, started) = oneshot::channel();
+            let (release, wait) = oneshot::channel();
+            let worker = tokio::task::spawn_blocking(move || {
+                ready.send(()).unwrap();
+                let _ = wait.blocking_recv();
+            });
+            started.await.unwrap();
+            let mut notes = std::pin::pin!(coordination_advisories::call(
+                &account,
+                method::CoordinationAdvisoriesSet::NAME,
+                json!({"enabled": false}),
+            ));
+            let mut notifications = std::pin::pin!(coordination_advisories::call(
+                &account,
+                method::CoordinationNotificationsSet::NAME,
+                json!({"enabled": false}),
+            ));
+            poll_fn(|cx| {
+                assert!(notes.as_mut().poll(cx).is_pending());
+                assert!(notifications.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+
+            attach("bob");
+            let bob = CoordinationPrincipal::capture(&account);
+            for preference in [Preference::Notes(true), Preference::Notifications(true)] {
+                advisories
+                    .set_preference(preference, || bob.commit_guard(&account))
+                    .unwrap();
+            }
+            let path = app_data_dir.join("coordination-advisories.json");
+            let saved = std::fs::read(&path).unwrap();
+            release.send(()).unwrap();
+            worker.await.unwrap();
+
+            for response in [notes.await, notifications.await] {
+                let error = response.unwrap().unwrap_err();
+                assert_eq!(error.data.kind, ErrorKind::StoreFailed);
+                assert!(error.message.contains("account changed"));
+            }
+            assert_eq!(std::fs::read(path).unwrap(), saved);
+            assert!(advisories.enabled());
+            assert!(advisories.notifications_enabled());
+        });
+    }
 
     /// The wiring the core runs: a site profile build's helper and hook both
     /// name its own sockets, under its own entry name.

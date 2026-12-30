@@ -35,9 +35,13 @@
 //! The setting (`coordination_advisories`, [`SETTING`]) is off by default and
 //! kept in this build's data folder. The apps read and change it with
 //! `coordination_advisories.status` and `coordination_advisories.set`.
-use crate::contract::coordination::NotificationPermission;
+use crate::account::Account;
+use crate::contract::coordination::{CoordinationAdvisoriesState, NotificationPermission};
+use crate::contract::method;
 use agent_relay_node::relay::cloud_session::{segment, CloudAccess, CloudError};
+use agent_relay_node::relay::contract::answer;
 use agent_relay_node::relay::daemon::{Core, TurnEndAdvisories, TurnEndAdvisory};
+use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use agent_relay_node::relay::store::{SessionKind, Target};
 use agent_relay_node::relay::turn_end_advisories::{reach, Reach};
 use agent_relay_node::relay::workspace::Secret;
@@ -302,6 +306,81 @@ pub struct Advisories {
     display: Mutex<Option<(NotificationPermission, Instant)>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Preference {
+    Notes(bool),
+    Notifications(bool),
+}
+
+impl Preference {
+    pub(crate) fn save_failed(self) -> &'static str {
+        match self {
+            Self::Notes(_) => "The coordination advisories setting could not be saved.",
+            Self::Notifications(_) => "The urgent notification setting could not be saved.",
+        }
+    }
+}
+
+/// `coordination_advisories.status`, `.set`, `.notifications.set` and
+/// `.notifications.display`.
+pub(crate) async fn call(
+    account: &Arc<Account>,
+    name: &str,
+    raw: Value,
+) -> Option<Result<Value, RpcError>> {
+    let advisories = || {
+        account
+            .coordination_advisories
+            .get()
+            .cloned()
+            .ok_or_else(|| {
+                RpcError::new(
+                    ErrorKind::Refused,
+                    "Coordination advisories are not available in this build.",
+                )
+            })
+    };
+    Some(match name {
+        method::CoordinationAdvisoriesStatus::NAME => {
+            answer::<method::CoordinationAdvisoriesStatus, _>(raw, |_| async {
+                Ok(advisories()?.report())
+            })
+            .await
+        }
+        method::CoordinationAdvisoriesSet::NAME => {
+            answer::<method::CoordinationAdvisoriesSet, _>(raw, |request| async move {
+                account
+                    .write_coordination_preference(
+                        advisories()?,
+                        Preference::Notes(request.enabled),
+                    )
+                    .await
+            })
+            .await
+        }
+        method::CoordinationNotificationsSet::NAME => {
+            answer::<method::CoordinationNotificationsSet, _>(raw, |request| async move {
+                account
+                    .write_coordination_preference(
+                        advisories()?,
+                        Preference::Notifications(request.enabled),
+                    )
+                    .await
+            })
+            .await
+        }
+        method::CoordinationNotificationsDisplay::NAME => {
+            answer::<method::CoordinationNotificationsDisplay, _>(raw, |request| async move {
+                let advisories = advisories()?;
+                advisories.report_display(request.permission);
+                Ok(advisories.report())
+            })
+            .await
+        }
+        _ => return None,
+    })
+}
+
 impl Advisories {
     pub(crate) fn new(
         app_data_dir: &Path,
@@ -335,7 +414,7 @@ impl Advisories {
         self.notifications_enabled.load(Ordering::SeqCst)
     }
 
-    pub fn report(&self) -> crate::contract::coordination::CoordinationAdvisoriesState {
+    pub fn report(&self) -> CoordinationAdvisoriesState {
         let receipt_fault = self.state().receipt_fault.clone();
         let notification_status = if !self.enabled() {
             "Coordination notes are off.".into()
@@ -346,7 +425,7 @@ impl Advisories {
         } else {
             self.notification_status()
         };
-        crate::contract::coordination::CoordinationAdvisoriesState {
+        CoordinationAdvisoriesState {
             enabled: self.enabled(),
             notifications_enabled: self.notifications_enabled(),
             notification_status,
@@ -354,48 +433,75 @@ impl Advisories {
     }
 
     pub fn set_notifications_enabled(&self, enabled: bool) -> Result<(), String> {
-        let _one = self.setting.lock().unwrap_or_else(|p| p.into_inner());
-        if enabled && !self.enabled() {
-            return Err("Turn on coordination notes before urgent system alerts.".into());
-        }
-        settings::save_choices(&self.app_data_dir, self.enabled(), enabled)?;
-        self.notifications_enabled.store(enabled, Ordering::SeqCst);
-        self.reset_urgent_status();
-        // Enabling a new notification preference must wait for a fresh
-        // server eligibility decision, rather than using an older cache.
-        if enabled {
-            for rows in self.state().waiting.values_mut() {
-                for row in rows {
-                    row.notify_eligible = false;
-                }
-            }
-        }
-        Ok(())
+        self.set_preference(Preference::Notifications(enabled), || Ok(()))
     }
 
     /// Saves the setting; off forgets everything waiting, so nothing is
     /// handed out after.
     pub fn set_enabled(&self, enabled: bool) -> Result<(), String> {
-        self.set_enabled_with(enabled, |directory, enabled| {
-            settings::save_choices(directory, enabled, self.notifications_enabled())
+        self.set_preference(Preference::Notes(enabled), || Ok(()))
+    }
+
+    /// Acquire the account fence after the settings lock, and hold it across
+    /// persistence only. Cache readers can take the account lock themselves.
+    pub(crate) fn set_preference<G>(
+        &self,
+        preference: Preference,
+        acquire_commit_guard: impl FnOnce() -> Result<G, String>,
+    ) -> Result<(), String> {
+        self.set_preference_with(preference, |notes, notifications| {
+            let _commit = acquire_commit_guard()?;
+            settings::save_choices(&self.app_data_dir, notes, notifications)
         })
     }
 
     /// [`Advisories::set_enabled`], saving with `save`.
+    #[cfg(test)]
     fn set_enabled_with(
         &self,
         enabled: bool,
         save: impl FnOnce(&Path, bool) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.set_preference_with(Preference::Notes(enabled), |notes, _| {
+            save(&self.app_data_dir, notes)
+        })
+    }
+
+    fn set_preference_with(
+        &self,
+        preference: Preference,
+        save: impl FnOnce(bool, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         let _one = self.setting.lock().unwrap_or_else(|p| p.into_inner());
-        save(&self.app_data_dir, enabled)?;
-        let mut state = self.state();
-        self.enabled.store(enabled, Ordering::SeqCst);
-        if !enabled {
-            state.clear();
+        match preference {
+            Preference::Notes(enabled) => {
+                save(enabled, self.notifications_enabled())?;
+                let mut state = self.state();
+                self.enabled.store(enabled, Ordering::SeqCst);
+                if !enabled {
+                    state.clear();
+                }
+                drop(state);
+                self.reset_urgent_status();
+            }
+            Preference::Notifications(enabled) => {
+                let notes = self.enabled();
+                if enabled && !notes {
+                    return Err("Turn on coordination notes before urgent system alerts.".into());
+                }
+                save(notes, enabled)?;
+                self.notifications_enabled.store(enabled, Ordering::SeqCst);
+                self.reset_urgent_status();
+                // Enabling asks for a fresh server eligibility decision.
+                if enabled {
+                    for rows in self.state().waiting.values_mut() {
+                        for row in rows {
+                            row.notify_eligible = false;
+                        }
+                    }
+                }
+            }
         }
-        drop(state);
-        self.reset_urgent_status();
         Ok(())
     }
 
