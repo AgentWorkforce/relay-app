@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Serial maintainer queue. Prepare and check one squash. Never write main."""
 import argparse
+from collections import Counter
 import fcntl
 import json
 import os
@@ -50,9 +51,20 @@ def pins(item):
 
 
 def declarations(text):
-    trailers = git("interpret-trailers", "--parse", data=text)
-    return {line for line in trailers.splitlines()
-            if re.match(r"(?i)^(stable|beta-only|beta-graduated):", line)}
+    trailers = git("interpret-trailers", "--parse", "--no-divider", data=text)
+    result = set()
+    for line in trailers.split("\n"):
+        name, _, value = line.partition(":")
+        name, value = name.lower(), value.strip(" ")
+        if name in ("stable", "beta-only", "beta-graduated", "co-authored-by"):
+            if name == "stable" and value.lower() == "yes":
+                value = "yes"
+            result.add((name, value))
+    return result
+
+
+def bullets(text):
+    return Counter(line for line in text.split("\n") if re.match(r"^[-*] \S", line))
 
 
 def compose_notes(base, head, main):
@@ -89,10 +101,7 @@ def compose(item, main):
     declared = declarations(item["message"])
     for commit in git("rev-list", base + ".." + head).splitlines():
         require(declarations(git("show", "-s", "--format=%B", commit) + "\n") <= declared,
-                "squash would drop a release declaration")
-    if any(re.match(r"^[-*] \S", line) for line in set(notes[1].splitlines()) - set(notes[0].splitlines())):
-        require(any(re.fullmatch(r"(?i)(stable: yes|beta-(only|graduated): [a-z0-9-]+)", d)
-                    for d in declared), "new note needs a release declaration")
+                "squash would drop a release declaration or co-author")
     merge = subprocess.run(["git", "--no-replace-objects", "merge-tree", "--write-tree",
                             "--name-only", "-z", main, head], stdout=subprocess.PIPE)
     parts = merge.stdout.split(b"\0")
@@ -114,6 +123,12 @@ def compose(item, main):
                 git("read-tree", tree, env=env)
                 git("update-index", "--cacheinfo", "100644", blob, LOG, env=env)
                 tree = git("write-tree", env=env)
+    # Compare the actual squash with its parent, including any proposed resolution.
+    final_notes = subprocess.check_output(["git", "--no-replace-objects", "show", f"{tree}:{LOG}"]).decode()
+    if bullets(final_notes) - bullets(notes[2]):
+        require(("stable", "yes") in declared or
+                any(name in ("beta-only", "beta-graduated") and re.fullmatch("[a-z0-9-]+", value)
+                    for name, value in declared), "new note needs a release declaration")
     require(tree != git("rev-parse", main + "^{tree}"), "empty or already applied")
     name, email, date = git("show", "-s", "--format=%an%x00%ae%x00%aI", head).split("\0")
     env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=date)
