@@ -231,7 +231,15 @@ impl Reader {
 
     #[cfg(test)]
     pub(crate) fn for_test(base: String, opted_in: bool) -> Self {
-        Self::with(base, Arc::new(move || opted_in))
+        let mut reader = Self::with(base, Arc::new(move || opted_in));
+        // Synthetic loopback reads must not leave the process through a CI
+        // runner's environment proxy. Production keeps its configured proxy.
+        reader.agent = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(TIMEOUT)
+            .try_proxy_from_env(false)
+            .build();
+        reader
     }
 
     fn get(
