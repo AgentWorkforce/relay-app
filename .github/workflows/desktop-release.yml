@@ -353,16 +353,16 @@ jobs:
             fi
             python3 scripts/test_release_version.py
             if [ "${UNLISTED_CANDIDATE:-}" = true ]; then
-              python3 scripts/release-notes.py "$requested" --allocate --feed cloud --as-given \
-                --channel "$channel" > resolved-version.txt
+              python3 scripts/release-notes.py --allocate --feed cloud --as-given \
+                --channel "$channel" -- "$requested" > resolved-version.txt
               notes_args+=(--feed cloud)
               echo 'unlisted=true' >> "$GITHUB_OUTPUT"
               given="v$(sed -n 's/^version=//p' resolved-version.txt) was taken as given and not checked against the cloud feed; Desktop Promote checks the feed and refuses it if the feed already holds it."
               echo "::warning::$given"
               echo "$given" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             else
-              python3 scripts/release-notes.py "$requested" --allocate --feed cloud \
-                --feed-listing feed-listing.json --channel "$channel" > resolved-version.txt
+              python3 scripts/release-notes.py --allocate --feed cloud \
+                --feed-listing feed-listing.json --channel "$channel" -- "$requested" > resolved-version.txt
               notes_args+=(--feed cloud --feed-listing feed-listing.json)
             fi
           else
@@ -2154,8 +2154,9 @@ jobs:
       # those three are left out and reported in the step summary),
       # upload each, then publish. Stable is published as latest; beta is
       # not. A failed job may leave a draft or a published release without
-      # a retained receipt. Reconcile the feed before retrying. A rerun
-      # cannot allocate a replacement version. The bridge follows
+      # a retained receipt. Reconcile the feed before retrying. Resolve
+      # refuses automatic version allocation on direct publish reruns.
+      # The bridge follows
       # the proposed Cloud contract (relay-control docs/desktop-feed.md), and
       # the token reaches this step's environment only.
       - name: Publish to the cloud feed

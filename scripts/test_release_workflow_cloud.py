@@ -214,7 +214,7 @@ class CloudWorkflowTests(unittest.TestCase):
                     published = re.search(r'^version=(.+)$', output, re.M)[1]
                     # Feed write succeeded, then receipt retention failed.
                     listing = {'versions': [{'version': published, 'state': 'published', 'channel': channel}]}
-                    for attempt in ('2', '3', ''):
+                    for attempt in ('2', '3', '', 'invalid'):
                         retry, output = self.resolve(root, listing, requested, channel, attempt=attempt)
                         self.assertNotEqual(retry.returncode, 0)
                         self.assertIn('Reconcile the prior feed', retry.stdout)
@@ -230,6 +230,20 @@ class CloudWorkflowTests(unittest.TestCase):
                                                  version, channel, attempt='2')
                     self.assertNotEqual(retry.returncode, 0)
                     self.assertNotIn('version=', output)
+
+    def test_cloud_allocator_treats_option_shaped_versions_as_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.resolve_root(root)
+            for version, channel in [('--allocate', 'stable'), ('--repository=x-beta.1', 'beta'),
+                                     ('--', 'stable')]:
+                for attempt, unlisted in itertools.product(('1', '2'), ('true', 'false')):
+                    with self.subTest(version=version, attempt=attempt, unlisted=unlisted):
+                        listing = None if unlisted == 'true' else {'versions': []}
+                        result, output = self.resolve(root, listing, version, channel,
+                                                      unlisted=unlisted, attempt=attempt)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertNotIn('version=', output)
 
     def test_promote_gates_the_bridge_to_its_own_environment(self):
         inputs = block(block(self.promote, 'on:', 0), 'workflow_dispatch:', 2)
