@@ -188,7 +188,7 @@ public struct LocalSessionRow: Identifiable, Equatable {
 }
 
 public enum LocalSessionGrouping: String, CaseIterable, Identifiable, Codable {
-    case none = "None", harness = "Harness", project = "Project", status = "Status", week = "Week"
+    case none = "None", workGroup = "Work group", harness = "Harness", project = "Project", status = "Status", week = "Week"
     public var id: String { rawValue }
 
     /// Cloud groups weeks from Monday in UTC, independent of the machine timezone.
@@ -211,6 +211,8 @@ public enum LocalSessionSortColumn: String, CaseIterable, Codable {
 
     case harness = "Harness", model = "Model", reasoning = "Reasoning"
     case created = "Created", directory = "Directory", sessionID = "Session ID"
+    /// Needs you, then working, idle and finished; the most recent first in each.
+    case attention = "Needs attention"
 
     public var startsAscending: Bool { ![Self.updated, .created, .relay, .upload].contains(self) }
 }
@@ -219,6 +221,10 @@ public struct LocalSessionSort: Equatable, Codable {
     public private(set) var column: LocalSessionSortColumn = .updated
     public private(set) var ascending = false
     public init() {}
+    public init(column: LocalSessionSortColumn, ascending: Bool? = nil) {
+        self.column = column
+        self.ascending = ascending ?? column.startsAscending
+    }
 
     /// Idle headers show the current order; hovered headers preview the click.
     public func headerDirection(for column: LocalSessionSortColumn, previewNext: Bool) -> Bool? {
@@ -232,7 +238,8 @@ public struct LocalSessionSort: Equatable, Codable {
     }
 
     public func sorted(_ rows: [LocalSessionRow], status: (LocalSessionRow) -> String?,
-                       onRelay: (LocalSessionRow) -> Bool?, uploadEnabled: (LocalSessionRow) -> Bool?) -> [LocalSessionRow] {
+                       onRelay: (LocalSessionRow) -> Bool?, uploadEnabled: (LocalSessionRow) -> Bool?,
+                       attention: (LocalSessionRow) -> SessionAttention? = { _ in nil }) -> [LocalSessionRow] {
         // Missing values stay last in either direction. Identity is a stable
         // tie-breaker so refreshes and new pages cannot shuffle equal values.
         func compare<T: Comparable>(_ lhs: T?, _ rhs: T?) -> Int {
@@ -261,6 +268,13 @@ public struct LocalSessionSort: Equatable, Codable {
             case .sessionID: order = compare(left.sessionID.lowercased(), right.sessionID.lowercased())
             case .relay: order = compare(onRelay(left).map { $0 ? 1 : 0 }, onRelay(right).map { $0 ? 1 : 0 })
             case .upload: order = compare(uploadEnabled(left).map { $0 ? 1 : 0 }, uploadEnabled(right).map { $0 ? 1 : 0 })
+            case .attention:
+                let urgency = compare(attention(left), attention(right))
+                // The latest activity leads within a state, in either direction.
+                if urgency == 0, left.updatedAt != right.updatedAt {
+                    return (left.updatedAt ?? .distantPast) > (right.updatedAt ?? .distantPast)
+                }
+                order = urgency
             }
             return order == 0 ? left.id < right.id : order < 0
         }

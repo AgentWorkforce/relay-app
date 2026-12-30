@@ -32,8 +32,8 @@ import Vision
             view = candidate.superview
         }
         let titles = try XCTUnwrap(menu).items.map(\.title)
-        XCTAssertTrue(titles.contains("Open session"), titles.description)
-        XCTAssertTrue(titles.contains("Hide session"), titles.description)
+        XCTAssertTrue(titles.contains("Open in"), titles.description)
+        XCTAssertTrue(titles.contains("Hide in Agent Relay"), titles.description)
     }
 
     func testGroupCheckboxOnlyChangesItsOwnRows() async throws {

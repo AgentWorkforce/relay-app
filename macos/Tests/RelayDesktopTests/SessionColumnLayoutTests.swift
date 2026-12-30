@@ -54,7 +54,7 @@ import XCTest
             request.recognitionLevel = .accurate
             try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
             let words = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-            for label in ["Group by", "None", "Show hidden", "Messages", "Directory", "Session ID", "Model", "Reasoning", "Created", "Reset to default", "Done"] {
+            for label in ["Group by", "None", "Sort by", "Finished sessions", "Hidden sessions", "Detail pane", "Messages", "Directory", "Session ID", "Model", "Reasoning", "Created", "Reset to default", "Done"] {
                 XCTAssertTrue(words.contains(label), "Missing or clipped: \(label): \(words)")
             }
             if let directory = ProcessInfo.processInfo.environment["SESSION_COLUMNS_PREVIEW"] {

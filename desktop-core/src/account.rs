@@ -1821,6 +1821,9 @@ pub fn with_account(
         .filter(|_| choices.command_line_copy);
     account.launch_at_login_after_sign_in = !headless;
     plugin::session_locations(config, &mut plugins, &mut account);
+    plugins.extensions.push(Arc::new(crate::session_activity::SessionActivityMethods::new(
+        plugin::session_location_config(config).map(|(local, _)| local),
+    )));
     plugins.spawn_callers = Some(account.service_callers.plugin());
     let telemetry = Telemetry::production(telemetry_config);
     account.telemetry = Some(telemetry.clone());

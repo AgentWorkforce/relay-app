@@ -5,6 +5,10 @@ struct SessionColumnSettings: View {
     @Binding var layout: SessionColumnLayout
     @Binding var grouping: LocalSessionGrouping
     @Binding var showHidden: Bool
+    var sort: Binding<LocalSessionSort> = .constant(LocalSessionSort())
+    var showFinished: Binding<Bool> = .constant(true)
+    var showDetails: Binding<Bool> = .constant(false)
+    var sortColumns: [LocalSessionSortColumn] = LocalSessionSortColumn.allCases
     @State private var isPresented = false
     @State private var window: NSWindow?
     var body: some View {
@@ -15,10 +19,12 @@ struct SessionColumnSettings: View {
                 .accessibilityHidden(true)
         }
             .buttonStyle(NavButtonStyle(kind: .icon))
-            .help("Table display").accessibilityLabel("Table display")
+            .help("View options").accessibilityLabel("View options")
             .background(WindowReader { window = $0 })
             .popover(isPresented: $isPresented) {
-                SessionColumnEditor(layout: $layout, grouping: $grouping, showHidden: $showHidden, close: { isPresented = false }, resetWindow: {
+                SessionColumnEditor(layout: $layout, grouping: $grouping, showHidden: $showHidden,
+                                    sort: sort, showFinished: showFinished, showDetails: showDetails,
+                                    sortColumns: sortColumns, close: { isPresented = false }, resetWindow: {
                     guard let window, !window.styleMask.contains(.fullScreen) else { return }
                     let size = SessionColumnLayout.defaultWindowSize
                     let available = window.screen?.visibleFrame.size ?? size
@@ -33,6 +39,10 @@ struct SessionColumnEditor: View {
     @Binding var layout: SessionColumnLayout
     @Binding var grouping: LocalSessionGrouping
     @Binding var showHidden: Bool
+    var sort: Binding<LocalSessionSort> = .constant(LocalSessionSort())
+    var showFinished: Binding<Bool> = .constant(true)
+    var showDetails: Binding<Bool> = .constant(false)
+    var sortColumns: [LocalSessionSortColumn] = LocalSessionSortColumn.allCases
     let close: () -> Void
     var resetWindow: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,7 +80,28 @@ struct SessionColumnEditor: View {
                             options: LocalSessionGrouping.allCases.map { ($0, $0.rawValue) })
                     .accessibilityLabel("Group sessions")
             }
-            Toggle("Show hidden", isOn: $showHidden).toggleStyle(.checkbox)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Sort by").zoomFont(.caption, weight: .medium)
+                HStack(spacing: 8) {
+                    CloudSelect(title: "Sort by", selection: Binding(
+                        get: { sort.wrappedValue.column },
+                        set: { sort.wrappedValue = LocalSessionSort(column: $0) }),
+                        options: sortColumns.map { ($0, $0.rawValue) })
+                        .accessibilityLabel("Sort sessions")
+                    let ascending = sort.wrappedValue.ascending
+                    Button { sort.wrappedValue = LocalSessionSort(column: sort.wrappedValue.column, ascending: !ascending) } label: {
+                        Image(systemName: ascending ? "arrow.up" : "arrow.down").zoomFrame(width: 28, height: 28)
+                    }
+                    .help(ascending ? "Ascending. Click to sort descending" : "Descending. Click to sort ascending")
+                    .accessibilityLabel("Sort direction").accessibilityValue(ascending ? "Ascending" : "Descending")
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Show").zoomFont(.caption, weight: .medium)
+                Toggle("Finished sessions", isOn: showFinished).toggleStyle(.checkbox)
+                Toggle("Hidden sessions", isOn: $showHidden).toggleStyle(.checkbox)
+                Toggle("Detail pane", isOn: showDetails).toggleStyle(.checkbox)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 Text("\(layout.visible.count) of \(layout.order.count) columns shown").zoomFont(.caption)
                 VStack(spacing: rowSpacing) {

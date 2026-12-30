@@ -383,3 +383,76 @@ fn archive_snapshot_keys_share_the_exact_serialized_page_budget() {
     }
     assert_eq!(total, 200);
 }
+
+/// The session ids a page holds, in order.
+fn ids(index: &Index, query: &SessionQueryParams) -> Vec<String> {
+    page(index, query)
+        .sessions
+        .into_iter()
+        .map(|r| r.session_id)
+        .collect()
+}
+
+#[test]
+fn activity_states_alone_decide_status_and_is_active() {
+    use crate::session_activity::SessionActivityState::*;
+    let mut index = Index::new().unwrap();
+    for id in 0..4 {
+        index.put(row(id, "history")).unwrap();
+    }
+    // Both run and can take a message: the session list calls both active.
+    let locals = vec![local(0, "at-its-prompt"), local(1, "mid-turn")];
+    let states = |states: &[(usize, crate::session_activity::SessionActivityState)]| {
+        SessionQueryPresentation {
+            // What an agent says of itself on the relay is not consulted.
+            idle_names: vec!["mid-turn".into()],
+            activity_states: Some(
+                states
+                    .iter()
+                    .map(|(id, state)| (format!("codex:rw_{id:06}"), *state))
+                    .collect(),
+            ),
+            ..Default::default()
+        }
+    };
+    let named = |ids: &[usize]| -> Vec<String> {
+        ids.iter().map(|id| format!("rw_{id:06}")).collect()
+    };
+    // Row 2 has no running session: its harness's store reports a turn.
+    let first = states(&[(0, Idle), (1, Tool), (2, WaitingForYou)]);
+    index
+        .live(locals.clone(), Default::default(), first.clone())
+        .unwrap();
+    let mut active = request("is:active");
+    active.ascending = true;
+    active.presentation = Some(first.clone());
+    assert_eq!(ids(&index, &active), named(&[1, 2]));
+    let mut inactive = request("is:inactive");
+    inactive.ascending = true;
+    inactive.presentation = Some(first.clone());
+    assert_eq!(ids(&index, &inactive), named(&[0, 3]));
+    // Without the states the same rows are judged from the session list.
+    let mut listed = request("is:active");
+    listed.ascending = true;
+    assert_eq!(ids(&index, &listed), named(&[0, 1]));
+
+    let mut by_status = request("");
+    by_status.sort = "status".into();
+    by_status.ascending = true;
+    by_status.presentation = Some(first.clone());
+    assert_eq!(ids(&index, &by_status), named(&[1, 2, 3, 0]), "active, finished, idle");
+
+    // The same states again rewrite nothing; a turn ending rewrites its row.
+    let revision = index.revision;
+    index
+        .live(locals.clone(), Default::default(), first)
+        .unwrap();
+    assert_eq!(index.revision, revision);
+    let next = states(&[(0, Idle), (1, Idle), (2, Thinking)]);
+    index
+        .live(locals, Default::default(), next.clone())
+        .unwrap();
+    assert_ne!(index.revision, revision);
+    active.presentation = Some(next);
+    assert_eq!(ids(&index, &active), named(&[2]));
+}

@@ -16,6 +16,7 @@ impl<'a> RowFacts<'a> {
         row: &'a LocalSessionRow,
         state: Option<SessionUploadState>,
         now_ms: i64,
+        active: Option<bool>,
     ) -> Self {
         // Discovery can lead the catalog; absence alone is not an upload failure.
         let state = state
@@ -39,10 +40,12 @@ impl<'a> RowFacts<'a> {
             agent
         )
         .to_lowercase();
-        let active = row
-            .relay
-            .as_ref()
-            .is_some_and(|s| session_is_active(s, now_ms));
+        // What `sessions.activity` says, when the caller has it.
+        let active = active.unwrap_or_else(|| {
+            row.relay
+                .as_ref()
+                .is_some_and(|s| session_is_active(s, now_ms))
+        });
         RowFacts {
             row,
             state,

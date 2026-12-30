@@ -213,7 +213,10 @@ public struct LocalSessionQuery {
         return nil
     }
 
-    public func matches(_ row: LocalSessionRow, uploadState: SessionUploadState? = nil) -> Bool {
+    /// `active` is whether the row is active as the core's reading of its
+    /// session says (`is:active`): a turn under way, or running. Without
+    /// it the session list is judged, which is what the menu's counts use.
+    public func matches(_ row: LocalSessionRow, uploadState: SessionUploadState? = nil, active: Bool? = nil) -> Bool {
         guard oppositeSelectionError == nil else { return false }
         // Discovery can lead the catalog; absence alone is not an upload failure.
         let state = uploadState ?? row.upload.map { SessionUploadState(session: $0, status: nil) } ?? .discovering
@@ -237,8 +240,8 @@ public struct LocalSessionQuery {
                 else { match = filter.map { $0.value != value || $0.matches(agentNames) } ?? true }
             case "is":
                 switch value {
-                case "active": match = row.relay?.isActive(nowMs: nowMs) == true
-                case "inactive": match = row.relay?.isActive(nowMs: nowMs) != true
+                case "active": match = active ?? (row.relay?.isActive(nowMs: nowMs) == true)
+                case "inactive": match = !(active ?? (row.relay?.isActive(nowMs: nowMs) == true))
                 case "on-relay": match = row.relay?.registration != nil
                 case "off-relay": match = row.relay?.registration == nil
                 default: match = false

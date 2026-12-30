@@ -162,15 +162,17 @@ fn matches_row(
     request: &SessionQueryParams,
     status: Option<&crate::history::session_model::StatusView>,
 ) -> bool {
-    query.matches(
+    let key = row.key();
+    query.matches_as(
         row,
-        if request.preparing(&row.key()) {
+        if request.preparing(&key) {
             Some(crate::history::session_model::SessionUploadState::Preparing)
         } else {
             row.upload
                 .as_ref()
                 .map(|s| crate::history::session_model::SessionUploadState::of(s, status))
         },
+        request.active(&key),
     )
 }
 

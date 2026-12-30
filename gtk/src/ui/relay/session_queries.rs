@@ -113,6 +113,20 @@ impl App {
             // core's page must be read again when one does.
             let now = chrono::Utc::now().timestamp_millis();
             crate::models::activity_revision(&state.local_sessions, now).hash(&mut hash);
+            // The page depends on which rows are active, idle and finished,
+            // not on what an active one is doing.
+            let mut statuses = state
+                .session_readings
+                .iter()
+                .flatten()
+                .map(|(key, reading)| {
+                    use agent_relay_desktop_core::session_activity::status::is_active;
+                    use agent_relay_desktop_core::session_activity::SessionActivityState::Ended;
+                    (key, is_active(Some(reading)), reading.state == Ended)
+                })
+                .collect::<Vec<_>>();
+            statuses.sort();
+            (state.session_readings.is_some(), statuses).hash(&mut hash);
             (
                 wanted,
                 busy,
@@ -222,6 +236,15 @@ impl App {
                                 .map(|key| (key.clone(), !state.stopping.contains(key)))
                                 .collect(),
                             preparing: state.requesting.iter().cloned().collect(),
+                            // The readings the Status column shows: the
+                            // core filters `is:active` and orders by
+                            // status from the same ones.
+                            activity_states: state.session_readings.as_ref().map(|readings| {
+                                readings
+                                    .iter()
+                                    .map(|(key, reading)| (key.clone(), reading.state))
+                                    .collect()
+                            }),
                         },
                     ),
                     query: state.session_search.clone(),

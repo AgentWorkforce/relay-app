@@ -84,6 +84,7 @@ async fn every_registered_method_reaches_a_handler() {
         extensions: vec![
             Arc::new(agent_relay_desktop_core::account::plugin::AccountMethods(account.clone())),
             Arc::new(SessionLocations::new(None)),
+            Arc::new(agent_relay_desktop_core::session_activity::SessionActivityMethods::new(None)),
         ],
         account: Some(account.clone().into_plugin()),
         history_version: Some(agent_relay_desktop_core::history::HISTORY_VERSION),

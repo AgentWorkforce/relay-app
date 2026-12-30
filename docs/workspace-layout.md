@@ -942,6 +942,7 @@ other in the same commit:
 | `macos/Sources/RelayDesktop/WorkspaceShell.swift`, `Navigation.swift` | `gtk/src/ui/shell.rs` |
 | `RelayModel.swift` | `gtk/src/ui/relay.rs` |
 | `MainWindowView.swift` (sessions), `SessionsTable.swift`, `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
+| `RelayDesktopCore/SessionAttention.swift` (`SessionStatus`: a session's Status from the core's reading) | `desktop-core/src/session_activity/status.rs` (the rule) and `gtk/src/models/session_activity.rs` |
 | `MessageSheet.swift` | `gtk/src/ui/messages.rs` |
 | `AgentTasksPage.swift`, `RelayDesktopCore/TaskTreeOutline.swift` (the Agents page, `tasks.tree`) | `gtk/src/ui/agents_page.rs`, `gtk/src/models/task_tree.rs` |
 | `RelayDesktopCore/BetaFeatures.swift` (which builds show beta features, [beta-features.md](beta-features.md): a stable build hides the header's Chat and Agents tabs) | `gtk/src/beta_features.rs` (the header's Agents tab) |

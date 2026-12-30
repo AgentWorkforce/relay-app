@@ -9,6 +9,8 @@ struct SessionSearchSnapshot {
         let status: String?
         let onRelay: Bool?
         let uploadEnabled: Bool?
+        var attention: SessionAttention? = nil
+        var workGroup: String? = nil
     }
     let entries: [Entry]
     let metadata: [String: Entry]
@@ -19,6 +21,8 @@ struct SessionSearchSnapshot {
     var harnessNames: [String: String] = [:]
     var hiddenSessionIDs: Set<String> = []
     var showHiddenSessions = false
+    var showFinishedSessions = true
+    var groupSummaries: [String: String] = [:]
     /// When the source's statuses were judged.
     var nowMs: Int64 = currentTimeMs()
 
@@ -50,16 +54,20 @@ struct SessionSearchSnapshot {
     func results() -> Result {
         var parsed = LocalSessionQuery(query)
         parsed.nowMs = nowMs
-        let filtered = entries.filter { !Task.isCancelled && (showHiddenSessions || !hiddenSessionIDs.contains($0.row.id)) && parsed.matches($0.row, uploadState: $0.uploadState) }.map(\.row)
+        let filtered = entries.filter { !Task.isCancelled && (showHiddenSessions || !hiddenSessionIDs.contains($0.row.id)) && (showFinishedSessions || $0.attention != .finished)
+            && parsed.matches($0.row, uploadState: $0.uploadState, active: $0.attention?.isActive) }.map(\.row)
         let rows = sort.sorted(filtered, status: { metadata[$0.id]?.status },
-                           onRelay: { metadata[$0.id]?.onRelay }, uploadEnabled: { metadata[$0.id]?.uploadEnabled })
+                           onRelay: { metadata[$0.id]?.onRelay }, uploadEnabled: { metadata[$0.id]?.uploadEnabled },
+                           attention: { metadata[$0.id]?.attention })
         var keys: [String] = []
         var grouped: [String: [LocalSessionRow]] = [:]
         for row in rows {
             if Task.isCancelled { break }
             let key: String
             switch grouping {
-            case .none: key = ""
+            // Ordered by attention, an ungrouped list is sectioned by state.
+            case .none: key = sort.column == .attention ? (metadata[row.id]?.attention ?? .idle).title : ""
+            case .workGroup: key = metadata[row.id]?.workGroup ?? SessionWorkIndex.ungrouped
             case .harness: key = harnessNames[row.source] ?? row.source
             case .project: key = row.project.isEmpty ? "No project" : row.project
             case .status: key = metadata[row.id]?.uploadState?.title ?? SessionUploadState.discovering.title
@@ -68,7 +76,16 @@ struct SessionSearchSnapshot {
             if grouped[key] == nil { keys.append(key) }
             grouped[key, default: []].append(row)
         }
-        return Result(rows: rows, groups: keys.map { SessionTableGroup(key: $0, rows: grouped[$0]!) })
+        // Sessions no work group claims come last, whatever the order.
+        if grouping == .workGroup, let index = keys.firstIndex(of: SessionWorkIndex.ungrouped) {
+            keys.append(keys.remove(at: index))
+        }
+        return Result(rows: rows, groups: keys.map { key in
+            var counts: [SessionAttention: Int] = [:]
+            for row in grouped[key]! { if let state = metadata[row.id]?.attention { counts[state, default: 0] += 1 } }
+            return SessionTableGroup(key: key, rows: grouped[key]!, attention: counts,
+                                     summary: grouping == .workGroup ? groupSummaries[key] : nil)
+        })
     }
 }
 
@@ -83,11 +100,17 @@ struct SessionTableGroup: Identifiable {
     let key: String
     let rows: [LocalSessionRow]
     let items: [Item]
+    /// How many of the group's sessions are in each state, for its header.
+    let attention: [SessionAttention: Int]
+    /// Skip's line about a work group.
+    let summary: String?
     var id: String { key }
 
-    init(key: String, rows: [LocalSessionRow]) {
+    init(key: String, rows: [LocalSessionRow], attention: [SessionAttention: Int] = [:], summary: String? = nil) {
         self.key = key
         self.rows = rows
+        self.attention = attention
+        self.summary = summary
         items = rows.enumerated().map { Item(id: $1.id, row: $1, striped: $0.isMultiple(of: 2)) }
     }
 }

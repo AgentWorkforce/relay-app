@@ -344,7 +344,7 @@ impl SessionsPage {
 /// What one row of the list is drawn from.
 #[derive(Clone, PartialEq)]
 pub(in crate::ui) struct DrawnRow {
-    activity: &'static str,
+    activity: String,
     pub(in crate::ui) session: LocalSessionRow,
     state: Option<SessionUploadState>,
     presence: Option<Presence>,
@@ -594,8 +594,9 @@ impl App {
         }
         let hidden_sessions = self.hidden_sessions();
         let show_hidden = self.show_hidden_sessions();
+        let readings = self.with_state(|state| state.session_readings.clone());
         let activity = self.with_state(|state| {
-            SessionActivityIndex::new(&state.archived_agents, &state.roster)
+            SessionActivityIndex::new(&state.archived_agents, readings.as_ref())
                 .with_archive_snapshot(state.session_query.archived_keys.as_ref())
         });
         self.reconcile_native_session_titles();
@@ -616,17 +617,18 @@ impl App {
                 .map(|row| titles::with_optimistic_title(state, row))
                 .filter(|row| {
                     (show_hidden || !hidden_sessions.contains(&row.key()))
-                        && query.matches(
+                        && query.matches_as(
                             row,
                             row.upload
                                 .as_ref()
                                 .map(|s| SessionUploadState::of(s, state.status.as_ref())),
+                            activity.is_active(row),
                         )
                 })
                 .collect::<Vec<_>>();
             page.sort.get().sort(
                 &mut rows,
-                |row| Some(activity.activity(row).into()),
+                |row| Some(activity.activity(row)),
                 |row| row.relay.as_ref().map(|s| state.presence_of(s).is_on()),
                 |row| {
                     row.upload.as_ref().map(|s| {
@@ -1135,7 +1137,7 @@ impl App {
                             &["caption", "mono"],
                         )
                         .ellipsized(),
-                        SessionColumn::Status => text(drawn.activity, &["caption"]),
+                        SessionColumn::Status => text(&drawn.activity, &["caption"]),
                         SessionColumn::Model => {
                             text(&session.model_name(), &["caption"]).ellipsized()
                         }

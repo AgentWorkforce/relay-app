@@ -154,7 +154,11 @@ struct WorkspaceShell<Content: View>: View {
             HStack(spacing: 6) {
                 if model.page == .sessions && model.selectedLocalSession == nil {
                     SavedSessionViewControls()
-                    SessionColumnSettings(layout: $model.sessionColumns, grouping: $model.sessionGrouping, showHidden: $model.showHiddenSessions)
+                    SessionColumnSettings(layout: $model.sessionColumns, grouping: $model.sessionGrouping, showHidden: $model.showHiddenSessions,
+                        sort: $model.sessionSort, showFinished: $model.showFinishedSessions,
+                        showDetails: $model.showsSessionDetailPane,
+                        // Local history does not record reasoning effort, so the paged list cannot order by it.
+                        sortColumns: LocalSessionSortColumn.allCases.filter { $0 != .reasoning || !model.client.offers(CoreMethod.uploaderSessionsQuery) })
                 }
                 HeaderAccountButton(relay: relay, updater: updater)
             }

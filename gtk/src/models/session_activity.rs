@@ -1,39 +1,32 @@
-//! Look up activity without scanning the roster for every table sort comparison.
-use super::{session_is_active, LocalSessionRow};
+//! A session's Status as the core's reading of it says, looked up without
+//! scanning the readings for every table sort comparison.
+use super::LocalSessionRow;
+use agent_relay_desktop_core::session_activity::status::{self, SessionReading};
 use agent_relay_node::relay::contract::agents::ArchivedAgent;
-use agent_relay_node::relay::people::{Liveness, RosterAgent};
 use agent_relay_node::relay::store::Target;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-pub struct SessionActivityIndex {
+pub struct SessionActivityIndex<'a> {
     archived_targets: HashSet<Target>,
     archived_uploads: HashSet<String>,
-    idle_names: HashSet<String>,
-    /// The time a Devin Cloud session's last activity is judged against.
-    now_ms: i64,
+    /// What `sessions.activity` reported, by row key. `None` until it has
+    /// answered: then nothing is known, and nothing is judged here instead.
+    readings: Option<&'a HashMap<String, SessionReading>>,
 }
 
-impl SessionActivityIndex {
-    pub fn new(archived: &[ArchivedAgent], roster: &[RosterAgent]) -> Self {
+impl<'a> SessionActivityIndex<'a> {
+    pub fn new(
+        archived: &[ArchivedAgent],
+        readings: Option<&'a HashMap<String, SessionReading>>,
+    ) -> Self {
         Self {
             archived_targets: archived.iter().map(|agent| agent.target.clone()).collect(),
             archived_uploads: archived
                 .iter()
                 .filter_map(|agent| agent.target.upload_key())
                 .collect(),
-            idle_names: roster
-                .iter()
-                .filter(|agent| agent.liveness == Liveness::Idle)
-                .map(|agent| agent.name.clone())
-                .collect(),
-            now_ms: chrono::Utc::now().timestamp_millis(),
+            readings,
         }
-    }
-
-    /// This index judged at `now_ms` instead of when it was made.
-    pub fn at(mut self, now_ms: i64) -> Self {
-        self.now_ms = now_ms;
-        self
     }
 
     pub fn with_archive_snapshot(
@@ -47,34 +40,41 @@ impl SessionActivityIndex {
         self
     }
 
-    pub fn activity(&self, session: &LocalSessionRow) -> &'static str {
-        if self.archived_uploads.contains(&session.key())
+    fn reading(&self, session: &LocalSessionRow) -> Option<&SessionReading> {
+        self.readings?.get(&session.key())
+    }
+
+    /// Whether the thread is archived: in Agent Relay, or in its harness.
+    fn archived(&self, session: &LocalSessionRow) -> bool {
+        self.archived_uploads.contains(&session.key())
             || session
                 .relay
                 .as_ref()
                 .is_some_and(|local| self.archived_targets.contains(&local.target))
-        {
-            return "Archived";
-        }
-        match session.relay.as_ref() {
-            Some(local) if local.running != Some(false) => {
-                let idle = local.registration.as_ref().is_some_and(|registration| {
-                    self.idle_names.contains(registration.name.as_str())
-                });
-                if session_is_active(local, self.now_ms) && !idle {
-                    "Active"
-                } else {
-                    "Idle"
-                }
-            }
-            _ => "Finished",
-        }
+            || self.reading(session).and_then(|reading| reading.archived) == Some(true)
+    }
+
+    /// The Status column's words: the same as macOS.
+    pub fn activity(&self, session: &LocalSessionRow) -> String {
+        status::status_label(
+            self.reading(session),
+            self.archived(session),
+            self.readings.is_some(),
+        )
+    }
+
+    /// Whether `is:active` matches, by the reading; `None` until the
+    /// readings have arrived, when the session list is judged.
+    pub fn is_active(&self, session: &LocalSessionRow) -> Option<bool> {
+        self.readings?;
+        Some(!self.archived(session) && status::is_active(self.reading(session)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_relay_desktop_core::session_activity::SessionActivityState::*;
     use agent_relay_node::relay::contract::agents::LocalSession;
     use serde_json::json;
 
@@ -86,54 +86,41 @@ mod tests {
         .unwrap()
     }
 
-    /// A Devin Cloud session can always take a message, so its Status is
-    /// Active only while it was active within a day; the same rule as
-    /// `is:active` and macOS.
     #[test]
-    fn a_devin_cloud_session_is_active_only_while_recently_active() {
-        const DAY: i64 = 24 * 60 * 60 * 1000;
-        let now = 1_800_000_000_000;
-        let row = |updated: i64| LocalSessionRow {
-            upload: None,
-            relay: Some(
-                serde_json::from_value(json!({
-                    "target": {"kind": "devin", "id": "0123456789abcdef0123456789abcdef"},
-                    "title": "Cloud", "live": true, "host": "Devin Cloud",
-                    "updated_at_ms": updated, "suggested_name": "devin"}))
-                .unwrap(),
-            ),
-        };
-        let index = SessionActivityIndex::new(&[], &[]).at(now);
-        assert_eq!(index.activity(&row(now - DAY / 2)), "Active");
-        assert_eq!(index.activity(&row(now - 49 * DAY)), "Idle");
-    }
-
-    #[test]
-    fn activity_refreshes_with_roster_archive_and_running_changes() {
+    fn status_is_the_cores_reading_and_the_archive() {
         let mut row = LocalSessionRow {
             upload: None,
             relay: Some(local()),
         };
-        assert_eq!(SessionActivityIndex::new(&[], &[]).activity(&row), "Active");
-        let mut roster: Vec<RosterAgent> = serde_json::from_value(json!([{
-            "name": "worker", "kind": "agent", "where": "this_computer",
-            "status": "idle", "liveness": "idle", "description": "", "is_self": true
-        }]))
-        .unwrap();
-        assert_eq!(
-            SessionActivityIndex::new(&[], &roster).activity(&row),
-            "Idle"
-        );
-        roster[0].liveness = Liveness::Live;
-        assert_eq!(
-            SessionActivityIndex::new(&[], &roster).activity(&row),
-            "Active"
-        );
-        row.relay.as_mut().unwrap().running = Some(false);
-        assert_eq!(
-            SessionActivityIndex::new(&[], &roster).activity(&row),
-            "Finished"
-        );
+        let key = row.key();
+        let readings = |reading: Option<SessionReading>| -> HashMap<String, SessionReading> {
+            reading.map(|reading| (key.clone(), reading)).into_iter().collect()
+        };
+        // Until the core has answered, nothing is claimed: the session list
+        // calls this one running, and that is not shown.
+        let unread = SessionActivityIndex::new(&[], None);
+        assert_eq!(unread.activity(&row), status::UNREAD);
+        assert_eq!(unread.is_active(&row), None);
+
+        let tool = readings(Some(SessionReading {
+            state: Tool,
+            detail: Some("Bash".into()),
+            archived: None,
+        }));
+        let index = SessionActivityIndex::new(&[], Some(&tool));
+        assert_eq!(index.activity(&row), "Running Bash");
+        assert_eq!(index.is_active(&row), Some(true));
+        let idle = readings(Some(SessionReading::of(Idle)));
+        let index = SessionActivityIndex::new(&[], Some(&idle));
+        assert_eq!(index.activity(&row), "Idle");
+        assert_eq!(index.is_active(&row), Some(false));
+        // The core reports every session that has not ended.
+        let none = readings(None);
+        let index = SessionActivityIndex::new(&[], Some(&none));
+        assert_eq!(index.activity(&row), "Finished");
+        assert_eq!(index.is_active(&row), Some(false));
+
+        // Archived in Agent Relay, whatever the session does.
         let archived = vec![ArchivedAgent {
             name: "worker".into(),
             address: "worker@relay".into(),
@@ -141,30 +128,33 @@ mod tests {
             title: "Local".into(),
             archived_at: "2026-10-14T00:00:00Z".into(),
         }];
+        let index = SessionActivityIndex::new(&archived, Some(&tool));
+        assert_eq!(index.activity(&row), "Archived");
+        assert_eq!(index.is_active(&row), Some(false));
         assert_eq!(
-            SessionActivityIndex::new(&archived, &roster).activity(&row),
-            "Archived"
-        );
-        assert_eq!(
-            SessionActivityIndex::new(&archived, &roster)
+            SessionActivityIndex::new(&archived, Some(&tool))
                 .with_archive_snapshot(Some(&Default::default()))
                 .activity(&row),
-            "Finished",
+            "Running Bash",
             "A retained page's explicit empty archive snapshot overrides newer recent-agent state"
         );
+        // Archived in its harness.
+        let mut in_harness = SessionReading::of(Idle);
+        in_harness.archived = Some(true);
+        let in_harness = readings(Some(in_harness));
+        assert_eq!(SessionActivityIndex::new(&[], Some(&in_harness)).activity(&row), "Archived");
+
+        // A row session history has and the core lists no running session
+        // for takes the reading under its own key.
         row.upload = Some(
             serde_json::from_value(json!({"source": "codex", "session_id": "a",
             "title": "Upload", "included": false, "is_agent": false, "status": "not_shared"}))
             .unwrap(),
         );
         row.relay = None;
-        assert_eq!(
-            SessionActivityIndex::new(&archived, &[]).activity(&row),
-            "Archived"
-        );
-        assert_eq!(
-            SessionActivityIndex::new(&[], &[]).activity(&row),
-            "Finished"
-        );
+        let waiting: HashMap<String, SessionReading> =
+            [(row.key(), SessionReading::of(WaitingForYou))].into_iter().collect();
+        assert_eq!(SessionActivityIndex::new(&[], Some(&waiting)).activity(&row), "Waiting for you");
+        assert_eq!(SessionActivityIndex::new(&archived, Some(&none)).activity(&row), "Archived");
     }
 }

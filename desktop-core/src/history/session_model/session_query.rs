@@ -252,10 +252,20 @@ impl LocalSessionQuery {
         Self::new(&query).setting(field, value)
     }
     pub fn matches(&self, row: &LocalSessionRow, state: Option<SessionUploadState>) -> bool {
+        self.matches_as(row, state, None)
+    }
+    /// `matches`, with whether the row is active as `sessions.activity`
+    /// says (`is:active`). `None` judges it from the session list.
+    pub fn matches_as(
+        &self,
+        row: &LocalSessionRow,
+        state: Option<SessionUploadState>,
+        active: Option<bool>,
+    ) -> bool {
         if self.opposite_selection_error().is_some() {
             return false;
         }
-        let facts = RowFacts::of(row, state, self.now_ms);
+        let facts = RowFacts::of(row, state, self.now_ms, active);
         let filter = self.agent_filter();
         let mut alternatives = std::collections::HashMap::new();
         for term in &self.terms {

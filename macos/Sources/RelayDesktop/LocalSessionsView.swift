@@ -80,6 +80,18 @@ struct LocalSessionsView: View {
     }
 
     private var table: some View {
+        HStack(spacing: 0) {
+            sessionList
+            if model.showsSessionDetailPane {
+                let focused = model.focusedSessionID.flatMap { id in allRows.first { $0.id == id } }
+                SessionDetailPane(relay: relay,
+                    state: focused.map { model.sessionSearchSource.rowIndex(model: model, relay: relay).state(for: $0) },
+                    toggleRelay: { actions(for: $0).toggleRelay() })
+            }
+        }
+    }
+
+    private var sessionList: some View {
         VStack(spacing: 0) {
             if !selection.isEmpty {
                 bulkActions.transition(.move(edge: .top).combined(with: .opacity))
@@ -100,7 +112,7 @@ struct LocalSessionsView: View {
                                 let index = model.sessionSearchSource.rowIndex(model: model, relay: relay)
                                 LazyVStack(spacing: 0) {
                                     ForEach(renderedGroups) { group in
-                                        if results.appliedGrouping != .none { groupHeader(group.key, rows: group.rows, first: group.id == groups.first?.id) }
+                                        if !group.key.isEmpty { groupHeader(group, first: group.id == groups.first?.id) }
                                         if !collapsedGroups.contains(results.appliedGrouping.rawValue + ":" + group.key) {
                                             ForEach(group.items) { item in
                                                 LocalSessionTableRow(state: index.state(for: item.row), columns: columns,
@@ -171,7 +183,8 @@ struct LocalSessionsView: View {
     private func actions(for row: LocalSessionRow) -> SessionRowActions {
         let id = row.id
         return SessionRowActions(
-            open: { model.showChat(for: row) },
+            // With the detail pane showing, a click focuses the row there.
+            open: { if model.showsSessionDetailPane { model.focusedSessionID = id } else { model.showChat(for: row) } },
             toggleSelected: { if selection.contains(id) { selection.remove(id) } else { selection.insert(id) } },
             toggleRelay: {
                 guard let original = row.relay else { return }
@@ -179,7 +192,17 @@ struct LocalSessionsView: View {
                 relay.pressRelay(for: session)
             },
             setHidden: { hidden in Task { await model.setSessionsHidden(keys: [id], hidden: hidden) } },
-            openInCloud: { model.openSession($0) })
+            openInCloud: { model.openSession($0) },
+            openSession: { model.selectedLocalSession = row },
+            deleteFromCloud: model.canDeleteFromCloud && includedKeys(in: [id]).isEmpty == false ? {
+                deletionKeys = [id]
+                deletionRevision = model.uploadConnectionRevision
+                confirmsDeletion = true
+            } : nil)
+    }
+
+    private func includedKeys(in ids: Set<String>) -> [String] {
+        model.sessions.filter { ids.contains($0.id) && ($0.included || model.requestingUploads.contains($0.id)) && model.canSelectSession($0) }.map(\.id)
     }
 
     private var selectedRows: [LocalSessionRow] { allRows.filter { selection.contains($0.id) } }
@@ -322,7 +345,10 @@ struct LocalSessionsView: View {
         .accessibilityValue(selected ? (sort.ascending ? "Ascending" : "Descending") : "Not sorted")
     }
 
-    private func groupHeader(_ title: String, rows: [LocalSessionRow], first: Bool) -> some View {
+    private func groupHeader(_ group: SessionTableGroup, first: Bool) -> some View {
+        let title = group.key
+        let rows = group.rows
+        let section = results.appliedGrouping == .none ? SessionAttention.allCases.first { $0.title == title } : nil
         let key = results.appliedGrouping.rawValue + ":" + title
         let collapsed = collapsedGroups.contains(key)
         return HStack(spacing: 0) {
@@ -336,12 +362,21 @@ struct LocalSessionsView: View {
                         .zoomFont(size: 10, weight: .semibold).zoomFrame(width: 12)
                     if results.appliedGrouping == .harness, let row = rows.first {
                         AgentIconView(source: row.iconSource, size: 24, host: row.relay?.host ?? row.upload?.host)
+                    } else if let section {
+                        SessionAttentionGlyph(attention: section, size: 19)
                     } else {
-                        Image(systemName: results.appliedGrouping == .week ? "calendar" : results.appliedGrouping == .project ? "folder" : "circle.dotted")
+                        Image(systemName: results.appliedGrouping == .week ? "calendar" : results.appliedGrouping == .project ? "folder"
+                              : results.appliedGrouping == .workGroup ? "square.stack.3d.up" : "circle.dotted")
                             .zoomFont(size: 21).foregroundStyle(CloudTheme.secondary)
                     }
-                    Text(title).zoomFont(size: 14, weight: .semibold).foregroundStyle(CloudTheme.foreground)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).zoomFont(size: 14, weight: .semibold).foregroundStyle(CloudTheme.foreground).lineLimit(1)
+                        if let summary = group.summary {
+                            Text(summary).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).lineLimit(1).help(summary)
+                        }
+                    }
                     Spacer()
+                    if section == nil { SessionAttentionBadges(counts: group.attention) }
                     Text("\(rows.count) \(rows.count == 1 ? "session" : "sessions")")
                         .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 8).zoomPadding(.vertical, 4)
                         .background(CloudTheme.background, in: RoundedRectangle(cornerRadius: 5))
@@ -455,6 +490,10 @@ struct SessionRowActions {
     let toggleRelay: () -> Void
     let setHidden: (Bool) -> Void
     let openInCloud: (UploadSession) -> Void
+    /// Opens the transcript even when a click only focuses the row.
+    var openSession: (() -> Void)? = nil
+    /// Asks before deleting the cloud copy; absent when there is none to delete.
+    var deleteFromCloud: (() -> Void)? = nil
 }
 
 struct LocalSessionTableRow: View, Equatable {
@@ -519,14 +558,7 @@ struct LocalSessionTableRow: View, Equatable {
         }
         .background(selected ? CloudTheme.primary.opacity(0.18) : hovering || openingFocused ? CloudTheme.hover : .clear)
         .onHover { hovering = $0 }
-        .contextMenu {
-            Button("Open session", action: actions.open)
-            Button(state.hidden ? "Unhide session" : "Hide session") { actions.setHidden(!state.hidden) }
-                .disabled(state.hiding)
-            if let upload = state.upload, upload.status == .uploaded {
-                Button("Open in Cloud") { actions.openInCloud(upload) }
-            }
-        }
+        .contextMenu { SessionRowMenu(state: state, actions: actions) }
     }
 
     @ViewBuilder private func cell(_ column: SessionColumn) -> some View {
@@ -561,7 +593,11 @@ struct LocalSessionTableRow: View, Equatable {
         case .created: SessionTimestampCell(date: row.createdAt)
         case .directory: Text(row.directory.isEmpty ? "—" : row.directory).lineLimit(1).help(row.directory)
         case .sessionID: Text(row.sessionID).lineLimit(1).zoomFont(size: 11, design: .monospaced)
-        case .status: Text(state.activityStatus).lineLimit(1)
+        case .status:
+            HStack(spacing: 6) {
+                SessionAttentionGlyph(attention: state.attention, size: 12)
+                Text(state.statusLabel).lineLimit(1)
+            }.help(state.summary ?? state.statusLabel)
         case .relay, .upload: EmptyView()
         }
     }

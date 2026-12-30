@@ -69,12 +69,17 @@ final class SessionSearchSourceCache {
         if metadataKey != key {
             let lookup = SessionRowLookup(model: model, relay: relay)
             let index = SessionRowIndex(model: model, relay: relay, lookup: lookup)
+            let work = model.sessionWork
             let entries = rows.values.map { row in
-                SessionSearchSnapshot.Entry(row: row,
+                let status = index.status(for: row)
+                let known = work.work(for: row.id)
+                return SessionSearchSnapshot.Entry(row: row,
                     uploadState: row.upload.map { model.uploadState(for: $0) } ?? .discovering,
-                    status: index.activityStatus(for: row),
+                    status: status.label,
                     onRelay: row.relay.map { relay.presence(of: $0).isOn },
-                    uploadEnabled: row.upload.map { !model.stoppingUploads.contains($0.id) && ($0.included || model.requestingUploads.contains($0.id)) })
+                    uploadEnabled: row.upload.map { !model.stoppingUploads.contains($0.id) && ($0.included || model.requestingUploads.contains($0.id)) },
+                    attention: status.attention,
+                    workGroup: known?.group)
             }
             cachedSource = SessionSearchSource(entries: entries, harnessNames: rows.harnessNames, nowMs: lookup.nowMs)
             cachedLookup = lookup

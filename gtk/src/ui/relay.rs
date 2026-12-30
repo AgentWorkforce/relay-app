@@ -318,6 +318,41 @@ impl App {
         });
     }
 
+    /// What each session is doing right now, as its harness records it:
+    /// the Sessions table's Status, `is:active` and the status order. Read
+    /// while the table shows (`App::start_timers`); the core announces no
+    /// change to it. A core without the method leaves every status unread.
+    pub fn refresh_session_activity(&self) {
+        use agent_relay_desktop_core::session_activity::{status, SessionsActivity};
+        self.once::<SessionsActivity>(
+            "session-activity",
+            NoParams {},
+            App::refresh_session_activity,
+            |app, result| {
+                // A failed read keeps the last readings.
+                let Ok(activities) = result else {
+                    return;
+                };
+                let changed = app.update_state(|state| {
+                    let rows: std::collections::HashMap<&Target, String> = state
+                        .local_sessions
+                        .iter()
+                        .map(|s| (&s.target, s.upload_key().unwrap_or_else(|| s.target.key())))
+                        .collect();
+                    let readings =
+                        status::readings_by_row(&activities, |target| rows.get(target).cloned());
+                    let changed = state.session_readings.as_ref() != Some(&readings);
+                    state.session_readings = Some(readings);
+                    changed
+                });
+                // A reading that differs in its time alone redraws nothing.
+                if changed {
+                    app.relay_changed();
+                }
+            },
+        );
+    }
+
     /// New relay data: every surface that shows it.
     pub(super) fn relay_changed(&self) {
         if !self.with_state(|state| state.connected()) {

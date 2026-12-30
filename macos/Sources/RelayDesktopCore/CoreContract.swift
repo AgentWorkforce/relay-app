@@ -175,6 +175,8 @@ public enum CoreMethod {
     public static let spawnCallersAuthenticate = "spawn_callers.authenticate"
     public static let sessionsLocation = "sessions.location"
     public static let sessionsOpenPlan = "sessions.open_plan"
+    public static let sessionsActivity = "sessions.activity"
+    public static let sessionsActivityCoverage = "sessions.activity.coverage"
 }
 
 /// Free JSON, where the contract carries a value it does not shape.
@@ -9165,6 +9167,136 @@ public struct Service: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// `sessions.activity`'s result: every session discovery finds now, and
+/// the sessions only their harness's own store knows, by history key.
+/// Every session here has a state, never `unknown`. A session in neither
+/// list has ended.
+public struct SessionActivities: Codable, Equatable, Hashable, Sendable {
+    /// Sessions the core does not list as running here, which their
+    /// harness's store still reports on: keyed as the Sessions list keys
+    /// its rows, `SOURCE:SESSION_ID`. Only recently active ones.
+    public let history: [SessionHistoryActivity]?
+    public let sessions: [SessionLiveActivity]
+
+    public init(history: [SessionHistoryActivity]? = nil, sessions: [SessionLiveActivity]) {
+        self.history = history
+        self.sessions = sessions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case history
+        case sessions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.history = try c.decodeIfPresent([SessionHistoryActivity].self, forKey: .history)
+        self.sessions = try c.decode([SessionLiveActivity].self, forKey: .sessions)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.history, forKey: .history)
+        try c.encode(self.sessions, forKey: .sessions)
+    }
+}
+
+/// `sessions.activity.coverage`'s result.
+public struct SessionActivityCoverage: Codable, Equatable, Hashable, Sendable {
+    public let sources: [SessionActivitySource]
+
+    public init(sources: [SessionActivitySource]) {
+        self.sources = sources
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sources
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sources = try c.decode([SessionActivitySource].self, forKey: .sources)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sources, forKey: .sources)
+    }
+}
+
+/// What one harness's records can say.
+public struct SessionActivitySource: Codable, Equatable, Hashable, Sendable {
+    /// How its sessions are keyed in `sessions.activity`: `target` (a
+    /// session the core finds running), `history` (`SOURCE:SESSION_ID`),
+    /// both, or neither.
+    public let keyedBy: [String]
+    /// The record read, or why none is.
+    public let signal: String
+    /// The session history source (`claude`, `cursor`, …) or the remote
+    /// one (`devin-cloud`, `claude-web`, `cursor-cloud`, …).
+    public let source: String
+    /// The states its records can tell apart. Empty: nothing is read.
+    public let states: [SessionActivityState]
+
+    public init(keyedBy: [String], signal: String, source: String, states: [SessionActivityState]) {
+        self.keyedBy = keyedBy
+        self.signal = signal
+        self.source = source
+        self.states = states
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case keyedBy = "keyed_by"
+        case signal
+        case source
+        case states
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.keyedBy = try c.decode([String].self, forKey: .keyedBy)
+        self.signal = try c.decode(String.self, forKey: .signal)
+        self.source = try c.decode(String.self, forKey: .source)
+        self.states = try c.decode([SessionActivityState].self, forKey: .states)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.keyedBy, forKey: .keyedBy)
+        try c.encode(self.signal, forKey: .signal)
+        try c.encode(self.source, forKey: .source)
+        try c.encode(self.states, forKey: .states)
+    }
+}
+
+/// What a session is doing, in the words every harness shares.
+public enum SessionActivityState: String, Codable, CaseIterable, Hashable, Sendable {
+    /// A turn is running and the model is reasoning or writing.
+    case thinking
+    /// A turn is running a tool call.
+    case tool
+    /// A turn is stopped until the person answers: a permission or approval
+    /// prompt, a question, a plan to approve.
+    case waitingForYou = "waiting_for_you"
+    /// No turn is running; the session waits at its prompt.
+    case idle
+    /// The session's process has ended.
+    case ended
+    /// The session runs, and its harness records nothing this build can
+    /// read about a turn: whether one is under way is not known.
+    case running
+    /// No state. `sessions.activity` never reports it for a session: every
+    /// session it lists runs, so one without a turn record is `running`.
+    /// It is what a reader starts from, and what a client reads a state it
+    /// does not know as.
+    case unknown
+
+    /// A value this build does not know reads as `unknown`.
+    public init(from decoder: Decoder) throws {
+        self = SessionActivityState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
 /// Provider-native profile settings; desktop clients own rendering and motion.
 public struct SessionAvatar: Codable, Equatable, Hashable, Sendable {
     public let color: String?
@@ -9380,6 +9512,62 @@ public struct SessionFacetsPage: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// One session's activity, by its history key. The fields are
+/// `SessionLiveActivity`'s.
+public struct SessionHistoryActivity: Codable, Equatable, Hashable, Sendable {
+    public let asOfMs: Int64?
+    public let detail: String?
+    public let facts: JSONValue?
+    public let lifecycle: SessionLifecycle?
+    /// The session's id as session history records it.
+    public let sessionId: String
+    /// The history source, such as `antigravity` or `cursor`.
+    public let source: String
+    public let state: SessionActivityState
+
+    public init(asOfMs: Int64? = nil, detail: String? = nil, facts: JSONValue? = nil, lifecycle: SessionLifecycle? = nil, sessionId: String, source: String, state: SessionActivityState) {
+        self.asOfMs = asOfMs
+        self.detail = detail
+        self.facts = facts
+        self.lifecycle = lifecycle
+        self.sessionId = sessionId
+        self.source = source
+        self.state = state
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case asOfMs = "as_of_ms"
+        case detail
+        case facts
+        case lifecycle
+        case sessionId = "session_id"
+        case source
+        case state
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.asOfMs = try c.decodeIfPresent(Int64.self, forKey: .asOfMs)
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        self.facts = try c.decodeIfPresent(JSONValue.self, forKey: .facts)
+        self.lifecycle = try c.decodeIfPresent(SessionLifecycle.self, forKey: .lifecycle)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+        self.state = try c.decode(SessionActivityState.self, forKey: .state)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.asOfMs, forKey: .asOfMs)
+        try c.encodeIfPresent(self.detail, forKey: .detail)
+        try c.encodeIfPresent(self.facts, forKey: .facts)
+        try c.encodeIfPresent(self.lifecycle, forKey: .lifecycle)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+        try c.encode(self.state, forKey: .state)
+    }
+}
+
 /// What holds a Claude Code session's transcript now. Claude Desktop
 /// resumes a session in a process of its own, so Claude Code refuses
 /// `claude --desktop --resume` while anything holds it; only the holder
@@ -9563,6 +9751,119 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
+    }
+}
+
+/// What a thread is, apart from what it is doing: a thread can be archived
+/// and idle at once. Every field is absent when its harness does not record
+/// it; absent never means "no".
+public struct SessionLifecycle: Codable, Equatable, Hashable, Sendable {
+    /// The harness's own archive flag.
+    public let archived: Bool?
+    /// The git branch the harness records for it.
+    public let branch: String?
+    /// How many times its context was compacted, where the harness counts.
+    public let compactions: Int?
+    /// The thread this one was forked from.
+    public let forkedFromId: String?
+    /// The thread that spawned this one (a subagent's or attached thread's parent).
+    public let parentId: String?
+    public let pinned: Bool?
+    /// Whether the harness holds a share link for it.
+    public let shared: Bool?
+
+    public init(archived: Bool? = nil, branch: String? = nil, compactions: Int? = nil, forkedFromId: String? = nil, parentId: String? = nil, pinned: Bool? = nil, shared: Bool? = nil) {
+        self.archived = archived
+        self.branch = branch
+        self.compactions = compactions
+        self.forkedFromId = forkedFromId
+        self.parentId = parentId
+        self.pinned = pinned
+        self.shared = shared
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case archived
+        case branch
+        case compactions
+        case forkedFromId = "forked_from_id"
+        case parentId = "parent_id"
+        case pinned
+        case shared
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
+        self.branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        self.compactions = try c.decodeIfPresent(Int.self, forKey: .compactions)
+        self.forkedFromId = try c.decodeIfPresent(String.self, forKey: .forkedFromId)
+        self.parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        self.pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
+        self.shared = try c.decodeIfPresent(Bool.self, forKey: .shared)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.archived, forKey: .archived)
+        try c.encodeIfPresent(self.branch, forKey: .branch)
+        try c.encodeIfPresent(self.compactions, forKey: .compactions)
+        try c.encodeIfPresent(self.forkedFromId, forKey: .forkedFromId)
+        try c.encodeIfPresent(self.parentId, forKey: .parentId)
+        try c.encodeIfPresent(self.pinned, forKey: .pinned)
+        try c.encodeIfPresent(self.shared, forKey: .shared)
+    }
+}
+
+/// One session's activity. `detail` is the tool's name, or what the session
+/// waits for, in the harness's own words; `as_of_ms` is when the harness
+/// last recorded it. `facts` is what was captured, keyed in the harness's
+/// own terms and shaped per harness: scalars only, never message text or
+/// tool input. `lifecycle` is absent when nothing about it is recorded.
+public struct SessionLiveActivity: Codable, Equatable, Hashable, Sendable {
+    public let asOfMs: Int64?
+    public let detail: String?
+    public let facts: JSONValue?
+    public let lifecycle: SessionLifecycle?
+    public let state: SessionActivityState
+    public let target: Target
+
+    public init(asOfMs: Int64? = nil, detail: String? = nil, facts: JSONValue? = nil, lifecycle: SessionLifecycle? = nil, state: SessionActivityState, target: Target) {
+        self.asOfMs = asOfMs
+        self.detail = detail
+        self.facts = facts
+        self.lifecycle = lifecycle
+        self.state = state
+        self.target = target
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case asOfMs = "as_of_ms"
+        case detail
+        case facts
+        case lifecycle
+        case state
+        case target
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.asOfMs = try c.decodeIfPresent(Int64.self, forKey: .asOfMs)
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        self.facts = try c.decodeIfPresent(JSONValue.self, forKey: .facts)
+        self.lifecycle = try c.decodeIfPresent(SessionLifecycle.self, forKey: .lifecycle)
+        self.state = try c.decode(SessionActivityState.self, forKey: .state)
+        self.target = try c.decode(Target.self, forKey: .target)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.asOfMs, forKey: .asOfMs)
+        try c.encodeIfPresent(self.detail, forKey: .detail)
+        try c.encodeIfPresent(self.facts, forKey: .facts)
+        try c.encodeIfPresent(self.lifecycle, forKey: .lifecycle)
+        try c.encode(self.state, forKey: .state)
+        try c.encode(self.target, forKey: .target)
     }
 }
 
@@ -10056,12 +10357,20 @@ public struct SessionQueryParams: Codable, Equatable, Hashable, Sendable {
 
 /// Small client presentation inputs shared by global order and row display.
 public struct SessionQueryPresentation: Codable, Equatable, Hashable, Sendable {
+    /// What `sessions.activity` says each session is doing, by the row's
+    /// key: the state of every session it reported, running or by history
+    /// key. When present it alone decides a row's status for the status
+    /// sort and `is:active`: a row with no entry has ended, and
+    /// `idle_names` is not consulted. Absent, the status is judged from
+    /// the session list as before.
+    public let activityStates: [String: SessionActivityState]?
     public let idleNames: [String]
     public let preparing: [String]
     public let relayStates: [String: Bool]
     public let uploadStates: [String: Bool]
 
-    public init(idleNames: [String] = [], preparing: [String] = [], relayStates: [String: Bool] = [:], uploadStates: [String: Bool] = [:]) {
+    public init(activityStates: [String: SessionActivityState]? = nil, idleNames: [String] = [], preparing: [String] = [], relayStates: [String: Bool] = [:], uploadStates: [String: Bool] = [:]) {
+        self.activityStates = activityStates
         self.idleNames = idleNames
         self.preparing = preparing
         self.relayStates = relayStates
@@ -10069,6 +10378,7 @@ public struct SessionQueryPresentation: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case activityStates = "activity_states"
         case idleNames = "idle_names"
         case preparing
         case relayStates = "relay_states"
@@ -10077,6 +10387,7 @@ public struct SessionQueryPresentation: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.activityStates = try c.decodeIfPresent([String: SessionActivityState].self, forKey: .activityStates)
         self.idleNames = try c.decodeIfPresent([String].self, forKey: .idleNames) ?? []
         self.preparing = try c.decodeIfPresent([String].self, forKey: .preparing) ?? []
         self.relayStates = try c.decodeIfPresent([String: Bool].self, forKey: .relayStates) ?? [:]
@@ -10085,6 +10396,7 @@ public struct SessionQueryPresentation: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.activityStates, forKey: .activityStates)
         try c.encode(self.idleNames, forKey: .idleNames)
         try c.encode(self.preparing, forKey: .preparing)
         try c.encode(self.relayStates, forKey: .relayStates)
@@ -15968,5 +16280,17 @@ extension CoreClient {
     @discardableResult
     public func sessionsOpenPlan(_ params: SessionOpenRequest) async throws -> SessionOpenPlan {
         try await call(CoreMethod.sessionsOpenPlan, params)
+    }
+
+    /// `sessions.activity`.
+    @discardableResult
+    public func sessionsActivity() async throws -> SessionActivities {
+        try await call(CoreMethod.sessionsActivity, NoParams())
+    }
+
+    /// `sessions.activity.coverage`.
+    @discardableResult
+    public func sessionsActivityCoverage() async throws -> SessionActivityCoverage {
+        try await call(CoreMethod.sessionsActivityCoverage, NoParams())
     }
 }

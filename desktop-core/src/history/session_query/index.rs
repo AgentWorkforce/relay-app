@@ -144,6 +144,8 @@ impl Index {
         let number = |n: Option<i64>| n.map(|n| format!("{:020}", n as i128 - i64::MIN as i128));
         let status = if self.archived.contains(&key) {
             "archived"
+        } else if let Some(status) = self.presentation.activity_status(&key) {
+            status
         } else {
             match row.relay.as_ref() {
                 Some(local) if local.running != Some(false) => {
@@ -257,6 +259,20 @@ impl Index {
             })
             .collect();
         let idle_changed = self.presentation.idle_names != presentation.idle_names;
+        // Rows whose status the client's activity states changed: every row
+        // when it starts or stops sending them, else the ones that moved
+        // between active, idle and finished.
+        let activity_switched = self.presentation.activity_states.is_some()
+            != presentation.activity_states.is_some();
+        let changed_activity: HashSet<String> = [&self.presentation, &presentation]
+            .iter()
+            .filter_map(|p| p.activity_states.as_ref())
+            .flat_map(|states| states.keys())
+            .filter(|key| {
+                self.presentation.activity_status(key) != presentation.activity_status(key)
+            })
+            .cloned()
+            .collect();
         self.presentation = presentation;
         let changed_archive: HashSet<_> = if std::sync::Arc::ptr_eq(&self.archived, &archived) {
             HashSet::new()
@@ -285,6 +301,7 @@ impl Index {
             .chain(live.keys())
             .chain(changed_archive.iter())
             .chain(changed_overrides.iter())
+            .chain(changed_activity.iter())
             .collect::<HashSet<_>>()
         {
             let previous = self.get(key)?;
@@ -293,7 +310,8 @@ impl Index {
             if upload.is_some() || relay.is_some() {
                 let changed = changed_overrides.contains(key)
                     || changed_archive.contains(key)
-                    || (idle_changed && relay.is_some());
+                    || changed_activity.contains(key)
+                    || ((idle_changed || activity_switched) && relay.is_some());
                 self.put_with_context(LocalSessionRow { upload, relay }, changed)?;
             } else {
                 self.remove(key)?;
@@ -317,6 +335,20 @@ impl Index {
             request.ascending,
             &request.hidden,
             request.presentation.as_ref().map(|p| &p.preparing),
+            // `is:active` matches by these, so a page continued after they
+            // moved would mix two answers.
+            request
+                .query
+                .contains("is:")
+                .then(|| request.presentation.as_ref())
+                .flatten()
+                .and_then(|p| p.activity_states.as_ref())
+                .map(|states| {
+                    states
+                        .keys()
+                        .filter(|key| request.active(key) == Some(true))
+                        .collect::<Vec<_>>()
+                }),
         )
             .hash(&mut fingerprint);
         let fingerprint = fingerprint.finish();

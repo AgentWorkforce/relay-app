@@ -51,6 +51,8 @@ use tokio::sync::mpsc;
 /// notifications' sender.
 pub const APP_ID: &str = "com.agentrelay.desktop";
 pub(super) const POLL_INTERVAL: Duration = Duration::from_secs(5);
+/// How often session activity is read while the Sessions table shows.
+const SESSION_ACTIVITY_INTERVAL: Duration = Duration::from_secs(2);
 const FIRST_UPDATE_CHECK: Duration = Duration::from_secs(20);
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -242,6 +244,21 @@ impl App {
         glib::timeout_add_local(POLL_INTERVAL, move || match weak.upgrade() {
             Some(app) => {
                 app.poll();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        // Session activity has no push: it is read every two seconds while
+        // the Sessions table shows, as on macOS.
+        let weak = self.downgrade();
+        glib::timeout_add_local(SESSION_ACTIVITY_INTERVAL, move || match weak.upgrade() {
+            Some(app) => {
+                if app.with_state(|state| state.connected())
+                    && app.inner.window.is_visible()
+                    && app.page() == Page::Sessions
+                {
+                    app.refresh_session_activity();
+                }
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,

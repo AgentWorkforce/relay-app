@@ -617,6 +617,31 @@ pub struct SessionQueryPresentation {
     pub upload_states: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     pub preparing: Vec<String>,
+    /// What `sessions.activity` says each session is doing, by the row's
+    /// key: the state of every session it reported, running or by history
+    /// key. When present it alone decides a row's status for the status
+    /// sort and `is:active`: a row with no entry has ended, and
+    /// `idle_names` is not consulted. Absent, the status is judged from
+    /// the session list as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_states:
+        Option<std::collections::BTreeMap<String, crate::session_activity::SessionActivityState>>,
+}
+
+impl SessionQueryPresentation {
+    /// The row's status from `activity_states`: `active` while a turn is
+    /// under way or the session runs with no turn record, `idle` at its
+    /// prompt, `finished` once ended or unreported. `None` when the client
+    /// sent no states.
+    pub fn activity_status(&self, key: &str) -> Option<&'static str> {
+        use crate::session_activity::SessionActivityState::*;
+        let states = self.activity_states.as_ref()?;
+        Some(match states.get(key) {
+            Some(Thinking | Tool | WaitingForYou | Running) => "active",
+            Some(Idle | Unknown) => "idle",
+            Some(Ended) | None => "finished",
+        })
+    }
 }
 
 impl SessionQueryParams {
@@ -624,6 +649,13 @@ impl SessionQueryParams {
         self.presentation
             .as_ref()
             .is_some_and(|p| p.preparing.iter().any(|id| id == key))
+    }
+
+    /// Whether the row is active by the client's activity states; `None`
+    /// when it sent none.
+    pub fn active(&self, key: &str) -> Option<bool> {
+        let status = self.presentation.as_ref()?.activity_status(key)?;
+        Some(status == "active")
     }
 }
 

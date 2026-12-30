@@ -2216,7 +2216,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(partial.harnesses.isEmpty)
         XCTAssertTrue(partial.projects.isEmpty)
         let archived = LocalSessionRow.merge(uploads:model.sessions, sessions:[])[0]
-        XCTAssertEqual(SessionRowIndex(model:model, relay:model.relay).activityStatus(for:archived), "Archived", "Page snapshot metadata must label archives beyond the recent-agent window")
+        XCTAssertTrue(SessionRowIndex(model:model, relay:model.relay).isArchived(archived), "Page snapshot metadata must label archives beyond the recent-agent window")
         firstFacet.signal()
         let complete = await eventually { model.sessionFacets?.revision == 2 }; XCTAssertTrue(complete)
         XCTAssertEqual(model.sessionSearchSource.rows(model:model, relay:model.relay).projects, ["complete"])
@@ -2245,7 +2245,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.relay.archivedAgents.count == 1 && model.sessions.count == 1 && !model.isLoadingSessions }; XCTAssertTrue(ready)
         let row = LocalSessionRow.merge(uploads:model.sessions, sessions:[])[0]
-        XCTAssertEqual(SessionRowIndex(model:model, relay:model.relay).activityStatus(for:row), "Finished", "An explicit page snapshot is authoritative over current recent-agent state")
+        XCTAssertFalse(SessionRowIndex(model:model, relay:model.relay).isArchived(row), "An explicit page snapshot is authoritative over current recent-agent state")
         holdNextReply.signal()
         let priorRefresh = Task { await model.refreshSessions() }
         let held = await eventually { holdingReply.value && model.isLoadingSessions }
@@ -2258,7 +2258,7 @@ final class AppModelTests: XCTestCase {
         let fallback = await eventually { model.queryArchivedSessionKeys == nil && !model.isLoadingSessions }
         XCTAssertTrue(fallback, "Wait for the coalesced older-core response to replace the prior archive snapshot")
         XCTAssertNil(model.queryArchivedSessionKeys)
-        XCTAssertEqual(SessionRowIndex(model:model, relay:model.relay).activityStatus(for:row), "Archived", "Older cores without page metadata retain the legacy classification fallback")
+        XCTAssertTrue(SessionRowIndex(model:model, relay:model.relay).isArchived(row), "Older cores without page metadata retain the legacy classification fallback")
     }
 
     func testOldAccountHideFailureCannotUnhideOrAddErrorAfterAccountChanges() async {
@@ -2715,7 +2715,9 @@ final class AppModelTests: XCTestCase {
         let ready = await eventually { model.sessions.count == 2 && model.relay.sessions.count == 1 }
         XCTAssertTrue(ready)
         let cache = model.sessionSearchSource
-        XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]?.status, "Active")
+        XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]?.status, SessionStatus.unread, "The app does not judge activity itself")
+        model.applySessionLive([SessionLiveActivity(state: .running, target: Target(id: "a", kind: .codex))])
+        XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]?.status, "Running")
         let builds = cache.rowsBuildCount
         core.on("roster.list") { _ in
             var agent = Self.rosterAgent("idle")
@@ -2723,7 +2725,7 @@ final class AppModelTests: XCTestCase {
             return ["agents": [agent], "fetched_at_ms": 1, "unread_statuses": []]
         }
         await model.relay.refresh(.roster)
-        XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]?.status, "Idle")
+        XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]?.status, "Running", "Presence on the relay is not the session's status")
         core.on("agents.list") { _ in
             ["agents": [], "archived": [["address": "fix-tests@mac", "archived_at": "2026-10-10T12:00:00Z", "name": "fix-tests", "title": "Fix tests", "target": ["kind": "codex", "id": "a"]]]]
         }

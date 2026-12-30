@@ -7,20 +7,25 @@ public struct SessionViewConfiguration: Codable, Equatable {
     public var sort: LocalSessionSort
     public var columns: Data
     public var showHidden: Bool
+    /// Absent in older views, which showed finished sessions.
+    public var showFinished: Bool?
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.search == rhs.search && lhs.grouping == rhs.grouping && lhs.sort == rhs.sort
             && lhs.showHidden == rhs.showHidden
+            && (lhs.showFinished ?? true) == (rhs.showFinished ?? true)
             && SessionColumnLayout(data: lhs.columns) == SessionColumnLayout(data: rhs.columns)
     }
 
     public init(search: String, grouping: LocalSessionGrouping, sort: LocalSessionSort,
-                columns: SessionColumnLayout, showHidden: Bool) {
+                columns: SessionColumnLayout, showHidden: Bool,
+                showFinished: Bool? = nil) {
         self.search = search
         self.grouping = grouping
         self.sort = sort
         self.columns = columns.data
         self.showHidden = showHidden
+        self.showFinished = showFinished
     }
 }
 

@@ -228,7 +228,8 @@ final class AppModel {
     }
     var sessionViewConfiguration: SessionViewConfiguration {
         SessionViewConfiguration(search: sessionSearch, grouping: sessionGrouping, sort: sessionSort,
-                                 columns: sessionColumns, showHidden: showHiddenSessions)
+                                 columns: sessionColumns, showHidden: showHiddenSessions,
+                                 showFinished: showFinishedSessions)
     }
     var currentSavedSessionView: SavedSessionView? {
         let configuration = sessionViewConfiguration
@@ -241,11 +242,127 @@ final class AppModel {
         sessionSort = configuration.sort.column == .reasoning && client.offers(CoreMethod.uploaderSessionsQuery) ? LocalSessionSort() : configuration.sort
         sessionColumns = SessionColumnLayout(data: configuration.columns)
         showHiddenSessions = configuration.showHidden
+        showFinishedSessions = configuration.showFinished ?? true
         selectedLocalSession = nil
         showsSessionSearch = false
         page = .sessions
     }
     var sessionGrouping: LocalSessionGrouping = .none
+    var showFinishedSessions = true {
+        didSet { defaults.set(showFinishedSessions, forKey: "showFinishedSessions.v1") }
+    }
+    /// The pane beside the list that shows the focused session.
+    var showsSessionDetailPane = false {
+        didSet { defaults.set(showsSessionDetailPane, forKey: "sessionDetailPane.v1") }
+    }
+    /// The row the detail pane shows.
+    var focusedSessionID: String?
+    /// Skip's project view: each session's work group, state and reason.
+    private(set) var sessionWork = SessionWorkIndex() {
+        didSet { if oldValue != sessionWork { sessionSearchMetadataRevision &+= 1 } }
+    }
+    @ObservationIgnored private var sessionWorkTask: Task<Void, Never>?
+
+    /// Reads the saved project view; never asks Cloud to rebuild it.
+    func refreshSessionWork() async {
+        guard phase == .attached, client.offers(CoreMethod.chatProjects) else { return }
+        let revision = connectionRevision
+        guard let state = try? await client.chatProjects(), revision == connectionRevision else { return }
+        let index = SessionWorkIndex(report: state.report)
+        if sessionWork != index { sessionWork = index }
+    }
+
+    /// What each session's harness records right now (`sessions.activity`),
+    /// by session. Only what a row draws is kept, so a reading that differs
+    /// in its time or captured facts alone redraws nothing.
+    private(set) var sessionLive: [Target: SessionLive] = [:] {
+        didSet { if oldValue != sessionLive { sessionSearchMetadataRevision &+= 1 } }
+    }
+    /// The same for sessions the core does not list as running here, by the
+    /// list's row id (`SOURCE:SESSION_ID`).
+    private(set) var sessionLiveByKey: [String: SessionLive] = [:] {
+        didSet { if oldValue != sessionLiveByKey { sessionSearchMetadataRevision &+= 1 } }
+    }
+    /// Whether the core's readings have arrived. Until they have, a session
+    /// without one is not known to have ended.
+    private(set) var sessionLiveKnown = false {
+        didSet { if oldValue != sessionLiveKnown { sessionSearchMetadataRevision &+= 1 } }
+    }
+    @ObservationIgnored private var sessionLiveTask: Task<Void, Never>?
+    /// How often live activity is read while the Sessions list shows. The
+    /// core announces no change to it.
+    static let sessionLiveInterval: UInt64 = 2_000_000_000
+
+    /// Reads live activity; with an older core, which has none, no
+    /// session's status is known.
+    func refreshSessionLive() async {
+        guard phase == .attached, client.offers(CoreMethod.sessionsActivity) else {
+            if !sessionLive.isEmpty { sessionLive = [:] }
+            if !sessionLiveByKey.isEmpty { sessionLiveByKey = [:] }
+            if sessionLiveKnown { sessionLiveKnown = false }
+            return
+        }
+        let revision = connectionRevision
+        guard let result = try? await client.sessionsActivity(), revision == connectionRevision else { return }
+        applySessionLive(result.sessions, history: result.history)
+    }
+
+    func applySessionLive(_ activities: [SessionLiveActivity], history: [SessionHistoryActivity]? = nil) {
+        let index = SessionLive.index(activities)
+        if sessionLive != index { sessionLive = index }
+        let byKey = SessionLive.historyIndex(history)
+        if sessionLiveByKey != byKey { sessionLiveByKey = byKey }
+        if !sessionLiveKnown { sessionLiveKnown = true }
+        requerySessionsIfStatusMoved()
+    }
+
+    /// What each session is doing, as the core's session query takes it:
+    /// with these it filters `is:active` and orders by status from the same
+    /// readings the Status column shows. Nil for a core without readings.
+    var sessionQueryStates: [String: SessionActivityState]? {
+        guard client.offers(CoreMethod.sessionsActivity) else { return nil }
+        return SessionLive.queryStates(live: sessionLive, byKey: sessionLiveByKey,
+            rowKeys: Dictionary(relay.sessions.map { ($0.target, $0.uploadKey ?? $0.id) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// Which rows are active and which idle, as last sent with a query.
+    @ObservationIgnored private var queriedSessionStatus: [String: Bool]?
+
+    /// Reads the page again when a session moved between active, idle and
+    /// finished while the page depends on that: an `is:` filter, or the
+    /// status order. Thinking turning into a tool call moves nothing.
+    private func requerySessionsIfStatusMoved() {
+        let status = sessionQueryStates?.compactMapValues { state -> Bool? in
+            state == .ended ? nil : SessionStatus(reading: SessionLive(state: state)).attention.isActive
+        }
+        guard status != queriedSessionStatus else { return }
+        let first = queriedSessionStatus == nil
+        queriedSessionStatus = status
+        guard first || sessionSort.column == .status || sessionSearch.contains("is:") else { return }
+        Task { await refreshSessions() }
+    }
+
+    /// The project view is read while the table shows, once a minute; live
+    /// activity every `sessionLiveInterval`.
+    private func watchSessionWork(_ shown: Bool) {
+        sessionWorkTask?.cancel()
+        sessionWorkTask = nil
+        sessionLiveTask?.cancel()
+        sessionLiveTask = nil
+        guard shown else { return }
+        sessionLiveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshSessionLive()
+                do { try await Task.sleep(nanoseconds: AppModel.sessionLiveInterval) } catch { return }
+            }
+        }
+        sessionWorkTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshSessionWork()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+    }
     private(set) var hiddenSessionIDs: Set<String> = [] {
         didSet {
             // A retired hide still waiting for its exclusion keeps its old id.
@@ -640,6 +757,8 @@ final class AppModel {
         self.sessionColumns = SessionColumnLayout(data: defaults.data(forKey: SessionColumnLayout.preferenceKey))
         self.hiddenSessionIDs = LocalSessionRow.currentHiddenIDs(defaults.stringArray(forKey: "hiddenSessions.v1") ?? [])
         self.showHiddenSessions = defaults.bool(forKey: "showHiddenSessions.v1")
+        self.showFinishedSessions = defaults.object(forKey: "showFinishedSessions.v1") as? Bool ?? true
+        self.showsSessionDetailPane = defaults.bool(forKey: "sessionDetailPane.v1")
         self.detectCapy = detectCapy
         self.showsCapySetup = CapySetup.shows(installed: detectCapy(),
                                               dismissed: defaults.bool(forKey: CapySetup.dismissedKey))
@@ -957,9 +1076,11 @@ final class AppModel {
         var grouping: LocalSessionGrouping
         var hidden: Set<String>
         var showHidden: Bool
+        var showFinished = true
 
         func arrangementDiffers(from other: Self) -> Bool {
             sort != other.sort || grouping != other.grouping || hidden != other.hidden || showHidden != other.showHidden
+                || showFinished != other.showFinished
         }
     }
 
@@ -967,7 +1088,7 @@ final class AppModel {
         SessionResultsInput(rows: sessionRowsRevision, metadata: sessionSearchMetadataRevision,
                             relayRows: relay.sessionRowsRevision, relayMetadata: relay.sessionSearchMetadataRevision,
                             search: sessionSearch, sort: sessionSort, grouping: sessionGrouping,
-                            hidden: hiddenSessionIDs, showHidden: showHiddenSessions)
+                            hidden: hiddenSessionIDs, showHidden: showHiddenSessions, showFinished: showFinishedSessions)
     }
 
     /// The Sessions table came on screen or left it, its window included.
@@ -975,6 +1096,7 @@ final class AppModel {
         guard sessionTableShown != shown else { return }
         sessionTableShown = shown
         feedSessionResults()
+        watchSessionWork(shown)
     }
 
     private func feedSessionResults() {
@@ -995,9 +1117,12 @@ final class AppModel {
         appliedSessionResultsInput = input
         let immediate = previous.map { input.arrangementDiffers(from: $0) } ?? true
         sessionResults.schedule(delay: immediate ? 0 : 80_000_000) { [unowned self] in
-            SessionSearchSnapshot(source: sessionSearchSource.snapshot(model: self, relay: relay), query: sessionSearch,
+            var snapshot = SessionSearchSnapshot(source: sessionSearchSource.snapshot(model: self, relay: relay), query: sessionSearch,
                                   sort: sessionSort, grouping: sessionGrouping, hiddenSessionIDs: hiddenSessionIDs,
                                   showHiddenSessions: showHiddenSessions)
+            snapshot.showFinishedSessions = showFinishedSessions
+            snapshot.groupSummaries = sessionWork.groupSummaries
+            return snapshot
         }
     }
 
@@ -1987,9 +2112,10 @@ final class AppModel {
             var queriedPage: SessionQueryPage?
             if client.offers(CoreMethod.uploaderSessionsQuery) {
                 let page = try await client.uploaderSessionsQuery(SessionQueryParams(
-                    ascending: sessionSort.ascending, cursor: sessionCursor,
+                    ascending: sessionSort.column == .attention ? false : sessionSort.ascending, cursor: sessionCursor,
                     hidden: showHiddenSessions ? [] : Array(hiddenSessionIDs).sorted(), knownRevision: sessionKnownRevision, limit: 200,
                     presentation: SessionQueryPresentation(
+                        activityStates: sessionQueryStates,
                         idleNames: relay.roster.filter { $0.liveness == .idle }.map(\.name).sorted(),
                         preparing: Array(requestingUploads).sorted(),
                         relayStates: Dictionary(relay.sessions.map { ($0.uploadKey ?? $0.id, relay.presence(of: $0).isOn) }, uniquingKeysWith: { _, last in last }),
@@ -2114,6 +2240,8 @@ final class AppModel {
         case .created: return "created"
         case .directory: return "directory"
         case .sessionID: return "sessionID"
+        // Ordered on this computer; the core pages by latest activity.
+        case .attention: return "updated"
         }
     }
 

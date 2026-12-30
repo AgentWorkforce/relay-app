@@ -295,6 +295,12 @@ pub struct State {
     /// Agents that left the relay because their session was archived.
     pub archived_agents: Vec<ArchivedAgent>,
     pub roster: Vec<RosterAgent>,
+    /// What `sessions.activity` says each session is doing, by row key:
+    /// the Status column, `is:active` and the status order. `None` until
+    /// the core has answered.
+    pub session_readings: Option<
+        HashMap<String, agent_relay_desktop_core::session_activity::status::SessionReading>,
+    >,
     pub relay_load_error: Option<String>,
     /// The state last asked for per session (`Target::key`) while a change
     /// runs; the last one asked for wins.
