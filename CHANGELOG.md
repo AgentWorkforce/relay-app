@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: questions from GitHub Copilot app chats, and from Copilot in VS Code on Windows, reach your inbox.** With question escalation on, a question one of these Copilot chats on the relay asks now goes to your Agent Relay inbox, as it already did for Copilot in VS Code on macOS. Before, Agent Relay left it to Copilot's own dialog. A question that cannot be sent is still asked in Copilot. Not yet proven in a live Copilot chat.
+
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
 
 - **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
