@@ -4573,28 +4573,52 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     };
     const IDLE: &str = "Waiting for validated priority-one advisories.";
     const LEGACY: &str = "Your workspace does not provide urgent alerts yet.";
+    const AT_CONNECT: &str = "Urgent system notifications are paused.";
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
     let case = Case::with(runtime, |core| {
-        core.answer(
-            "coordination_advisories.status",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": IDLE}),
-        );
-        core.answer(
-            "coordination_advisories.notifications.display",
-            json!({"enabled": true, "notifications_enabled": true, "notification_status": LEGACY}),
-        );
+        core.answer(STATUS, state(IDLE));
+        core.answer(DISPLAY, state(AT_CONNECT));
     });
     case.sign_in();
+    // Connecting reads the status and reports the display too. Let that end
+    // with its own answer shown, and with no call of either still to come,
+    // so that what follows can only be Settings' own read and report.
+    let calls = |case: &Case| (case.called(STATUS).len(), case.called(DISPLAY).len());
+    let line = |case: &Case| {
+        case.app
+            .with_state(|state| state.coordination_notification_status.clone())
+    };
+    case.pump(|case| line(case).as_deref() == Some(AT_CONNECT));
+    let before = loop {
+        let before = calls(&case);
+        case.settle();
+        if calls(&case) == before && line(&case).as_deref() == Some(AT_CONNECT) {
+            break before;
+        }
+    };
+    // From here the report answers with a line no earlier answer carried.
+    case.answer(DISPLAY, state(LEGACY));
     case.app.go(Page::Settings(Pane::Relay));
     case.pump(|case| case.settings_labels().contains(&LEGACY.to_string()));
     case.settle();
-    // The status is read again on connect and on opening Settings, and each
-    // answer shows IDLE until the display report it sends has answered.
-    // Settling can end between the two, so wait for the report's answer to
-    // be the one shown.
+    // Each status answer shows IDLE until the display report it sends has
+    // answered. Settling can end between the two, so wait for the report's
+    // answer to be the one shown.
     case.pump(|case| {
         let shown = case.settings_labels();
         shown.contains(&LEGACY.to_string()) && !shown.contains(&IDLE.to_string())
     });
+    let after = calls(&case);
+    assert!(
+        after.0 > before.0,
+        "Settings read the status: {before:?} {after:?}"
+    );
+    assert!(
+        after.1 > before.1,
+        "and reported the display: {before:?} {after:?}"
+    );
     let shown = case.settings_labels();
     for line in [
         COORDINATION_NOTIFICATIONS_TITLE,
@@ -4611,7 +4635,8 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
         "the status is not appended to the detail: {shown:?}"
     );
     assert!(!shown.contains(&IDLE.to_string()), "{shown:?}");
-    let reports = case.called("coordination_advisories.notifications.display");
+    assert!(!shown.contains(&AT_CONNECT.to_string()), "{shown:?}");
+    let reports = case.called(DISPLAY);
     assert!(!reports.is_empty());
     assert!(
         reports
