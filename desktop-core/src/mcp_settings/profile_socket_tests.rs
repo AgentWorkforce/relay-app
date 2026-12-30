@@ -337,6 +337,83 @@ fn a_dotted_profile_installs_the_server_its_codex_join_hook_recognizes() {
     assert!(is_join_tool(&server, &tool));
     assert!(!is_join_tool(NAME, &tool));
     assert!(!is_join_tool(SERVER, &tool));
+
+    // The pinned core's own hook installer, as this build's plugins set it
+    // up, writes the PreToolUse matcher Codex applies before the join reaches
+    // Desktop. It must match this entry's join in both spellings, not Agent
+    // Relay's or another profile's, and run on this profile's session socket.
+    use agent_relay_node::relay::agents::SettingsExtension as _;
+    use agent_relay_node::relay::{hook_owner, outbound};
+    let plugins = agent_relay_node::relay::local::plugins(&config);
+    // Turned on as Settings does. Trusting it needs a real Codex, which a
+    // test has not, so the result is not asserted; the hook is written first.
+    let turned_on = plugins
+        .settings
+        .iter()
+        .filter_map(|settings| {
+            settings.set(
+                agent_relay_node::relay::codex::stop_hook::SETTING,
+                &serde_json::json!(true),
+            )
+        })
+        .count();
+    assert_eq!(turned_on, 1);
+    let hooks_file = app.codex.home.join("hooks.json");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let pretool = loop {
+        let group = fs::read(&hooks_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|hooks| {
+                hooks["hooks"]["PreToolUse"].as_array().and_then(|groups| {
+                    groups
+                        .iter()
+                        .find(|group| {
+                            group["matcher"]
+                                .as_str()
+                                .is_some_and(|m| m.contains("join_relay"))
+                        })
+                        .cloned()
+                })
+            });
+        if let Some(group) = group {
+            break group;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the core wrote no Codex PreToolUse hook"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let matcher = regex::Regex::new(pretool["matcher"].as_str().unwrap()).unwrap();
+    assert!(matcher.is_match(&tool), "{matcher}");
+    assert!(
+        matcher.is_match(&format!("mcp__{name}__join_relay")),
+        "{matcher}"
+    );
+    for other in [NAME, SERVER] {
+        assert!(
+            !matcher.is_match(&format!("mcp__{other}__join_relay")),
+            "{matcher}"
+        );
+        assert!(
+            !matcher.is_match(&format!("mcp__{}__join_relay", other.replace('-', "_"))),
+            "{matcher}"
+        );
+    }
+    let command = pretool["hooks"][0]["command"].as_str().unwrap();
+    let session = outbound::default_socket(
+        &|key| config.env.get(key).cloned(),
+        &config.app_data_dir,
+        agent_relay_node::relay::peer::current_uid(),
+    );
+    let build = outbound::Build::of(&config.app_data_dir);
+    assert!(matches!(build, outbound::Build::Profile(_)));
+    assert!(
+        command.ends_with(&hook_owner::marker(&build, &session)),
+        "{command}"
+    );
+    let _ = fs::remove_dir_all(directory);
 }
 
 #[test]

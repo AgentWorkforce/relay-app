@@ -291,15 +291,30 @@ async fn codex_join_keeps_the_setup_link_address_during_sender_rotation() {
         assert_eq!(status["link_address"], original["address"]);
         let snapshot = f.last_put();
         let synced = snapshot["identities"].as_array().unwrap();
+        // Exactly one row per role for this chat: a stale sender row left
+        // from the previous rotation must not ride along.
+        let rows: Vec<&Value> = synced
+            .iter()
+            .filter(|row| row["native_session"]["id"] == json!(session.target.id))
+            .collect();
+        assert_eq!(rows.len(), 2, "{rows:?}");
         let exact_chat = |role| {
-            synced
+            let matching: Vec<&&Value> = rows
                 .iter()
-                .find(|row| row["native_session"] == json!({"kind": role, "id": session.target.id}))
-                .unwrap()
+                .filter(|row| {
+                    row["native_session"] == json!({"kind": role, "id": session.target.id})
+                })
+                .collect();
+            assert_eq!(matching.len(), 1, "{role}: {rows:?}");
+            *matching[0]
         };
         assert_eq!(exact_chat("codex")["agent_id"], chat.agent_id);
         assert_eq!(exact_chat("codex")["address"], status["link_address"]);
         assert_eq!(exact_chat("codex_sender")["address"], status["address"]);
+        assert_eq!(
+            exact_chat("codex_sender")["agent_id"],
+            format!("agent-{name}")
+        );
         previous_address = status["address"].clone();
     }
 }
