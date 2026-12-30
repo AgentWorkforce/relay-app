@@ -4568,63 +4568,72 @@ fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runti
 /// detail, as on the Mac; the app reports what the OS lets it show
 /// (`unknown` on Linux) and takes the core's answer when it differs.
 ///
-/// Connecting reads the status and reports the display as well, so the
-/// test fences that off: the core holds the status read Settings makes
-/// until what connecting started has ended, and only then starts
-/// answering the report with the line the test waits for.
+/// Connecting reads the status too, and a status answer is what sends a
+/// report. So the core refuses the status read until Settings is opened:
+/// nothing connecting starts can send a report, and the first report the
+/// core sees can only follow the read Settings makes.
 fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Runtime) {
     use agent_relay_app::models::{
         COORDINATION_NOTIFICATIONS_DETAIL, COORDINATION_NOTIFICATIONS_TITLE,
     };
     const IDLE: &str = "Waiting for validated priority-one advisories.";
     const LEGACY: &str = "Your workspace does not provide urgent alerts yet.";
-    const AT_CONNECT: &str = "Urgent system notifications are paused.";
     const STATUS: &str = "coordination_advisories.status";
     const DISPLAY: &str = "coordination_advisories.notifications.display";
-    // What the core saw, in order: a status read arriving, held or not, a
-    // status read answered, and a report arriving with the line it got.
+    // What the core saw, in order.
     #[derive(Clone, Debug, PartialEq)]
     enum Seen {
-        Status { held: bool },
-        StatusAnswered { held: bool },
-        Display(&'static str),
+        /// A status read arrived while the core refuses them.
+        StatusRefused,
+        /// A status read arrived and is held.
+        StatusHeld,
+        /// A held status read was answered.
+        StatusAnswered,
+        /// A display report arrived.
+        Display,
     }
     let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
-    // 1 while the core holds status reads; 1 once reports answer LEGACY.
-    let holding = Arc::new(AtomicUsize::new(0));
-    let settings = Arc::new(AtomicUsize::new(0));
+    // 0 while the core refuses status reads, 1 while it holds each one it
+    // gets, 2 once it answers them as they come.
+    let answering = Arc::new(AtomicUsize::new(0));
     let release = Arc::new(Notify::new());
     let state = |line: &str| json!({"enabled": true, "notifications_enabled": true, "notification_status": line});
     let case = Case::with(runtime, |core| {
-        let (log, holding, release, idle) =
-            (seen.clone(), holding.clone(), release.clone(), state(IDLE));
+        let (log, answering, release, idle) = (
+            seen.clone(),
+            answering.clone(),
+            release.clone(),
+            state(IDLE),
+        );
         core.answer(
             STATUS,
             Answer::with(move |_| {
-                let held = holding.load(Ordering::SeqCst) == 1;
-                log.lock().unwrap().push(Seen::Status { held });
+                let phase = answering.load(Ordering::SeqCst);
+                match phase {
+                    0 => log.lock().unwrap().push(Seen::StatusRefused),
+                    1 => log.lock().unwrap().push(Seen::StatusHeld),
+                    _ => {}
+                }
                 let (log, release, idle) = (log.clone(), release.clone(), idle.clone());
                 async move {
-                    if held {
+                    if phase == 0 {
+                        return Err(RpcError::new(ErrorKind::Internal, "The core is busy."));
+                    }
+                    if phase == 1 {
                         release.notified().await;
                     }
-                    log.lock().unwrap().push(Seen::StatusAnswered { held });
+                    log.lock().unwrap().push(Seen::StatusAnswered);
                     Ok(idle)
                 }
             }),
         );
-        let (log, settings) = (seen.clone(), settings.clone());
-        let (first, later) = (state(AT_CONNECT), state(LEGACY));
+        let (log, legacy) = (seen.clone(), state(LEGACY));
         core.answer(
             DISPLAY,
             Answer::with(move |_| {
-                let (line, answer) = if settings.load(Ordering::SeqCst) == 1 {
-                    (LEGACY, later.clone())
-                } else {
-                    (AT_CONNECT, first.clone())
-                };
-                log.lock().unwrap().push(Seen::Display(line));
-                async move { Ok(answer) }
+                log.lock().unwrap().push(Seen::Display);
+                let legacy = legacy.clone();
+                async move { Ok(legacy) }
             }),
         );
     });
@@ -4691,18 +4700,27 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     .collect();
 
     case.sign_in();
-    // Connecting ends with its own report's line held and no status read
-    // on its way or waiting to run again. A read stays in flight until its
-    // answer has been applied, and applying it is what sends the report.
-    wait("connecting's status read and report to end", &|| {
+    // Connecting's status read ends refused, with none on its way or
+    // waiting to run again: a read stays in flight until its answer has
+    // been handled. No status answer has succeeded, so the app holds no
+    // coordination state and has sent no report, and none can be on its
+    // way: only a status answer, or the poll once that state is held,
+    // sends one.
+    wait("connecting's status read to end refused", &|| {
         !case.app.in_flight().contains("coordination_advisories")
-            && held_line().as_deref() == Some(AT_CONNECT)
+            && seen().contains(&Seen::StatusRefused)
     });
-    // From here the core holds each status read. None is in flight, and
-    // opening Settings starts one before it returns: that read is Settings'
-    // own, and a read asked for while it is in flight waits for its answer.
-    holding.store(1, Ordering::SeqCst);
-    let before = seen();
+    assert_eq!(held_line(), None);
+    assert!(
+        case.app
+            .with_state(|state| state.coordination_advisories.is_none()),
+        "no status answer has been applied"
+    );
+    assert!(!seen().contains(&Seen::Display), "{:?}", seen());
+    // From here the core holds each status read and then answers it. None
+    // is in flight, and opening Settings starts one before it returns: that
+    // read is Settings' own.
+    answering.store(1, Ordering::SeqCst);
     assert!(!case.app.in_flight().contains("coordination_advisories"));
     case.app.go(Page::Settings(Pane::Relay));
     assert!(
@@ -4710,21 +4728,12 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
         "opening Settings starts a status read"
     );
     wait("the core to see Settings' status read", &|| {
-        seen()[before.len()..].contains(&Seen::Status { held: true })
+        seen().contains(&Seen::StatusHeld)
     });
-    // No status answer can send a report while that read is held, so this
-    // only lets a report connecting had already sent arrive and be applied.
-    case.settle();
-    assert_eq!(held_line().as_deref(), Some(AT_CONNECT));
-    assert!(
-        !seen().contains(&Seen::Display(LEGACY)),
-        "no report has had the Settings line yet: {:?}",
-        seen()
-    );
-    // Reports answer LEGACY from now on, and Settings' read is answered.
-    settings.store(1, Ordering::SeqCst);
-    holding.store(0, Ordering::SeqCst);
-    release.notify_waiters();
+    // Still no report: nothing but that read's answer can send the first.
+    assert!(!seen().contains(&Seen::Display), "{:?}", seen());
+    answering.store(2, Ordering::SeqCst);
+    // The held read may not be waiting yet: one wake-up is kept for it.
     release.notify_one();
     wait("the report Settings sends to be shown", &|| {
         row() == expected
@@ -4737,20 +4746,22 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     // The row reads title, detail, status, each on screen and nothing else:
     // the status is its own label, after the detail, in this row.
     assert_eq!(row(), expected);
-    // In the core's order: Settings' held read was answered, and a report
-    // that got LEGACY arrived after that answer.
+    // In the core's order: the first report arrived after exactly one
+    // status read had been answered, the one Settings made and the core
+    // held. No report came before it, so none came from connecting.
     let order = seen();
-    let answered = order
-        .iter()
-        .position(|event| event == &Seen::StatusAnswered { held: true })
-        .unwrap_or_else(|| panic!("the held read was answered: {order:?}"));
     let reported = order
         .iter()
-        .position(|event| event == &Seen::Display(LEGACY))
-        .unwrap_or_else(|| panic!("a report got LEGACY: {order:?}"));
-    assert!(
-        answered < reported,
-        "the report follows the status answer: {order:?}"
+        .position(|event| event == &Seen::Display)
+        .unwrap_or_else(|| panic!("a report arrived: {order:?}"));
+    let answered: Vec<&Seen> = order[..reported]
+        .iter()
+        .filter(|event| **event == Seen::StatusAnswered)
+        .collect();
+    assert_eq!(
+        answered.len(),
+        1,
+        "one status answer comes before the first report: {order:?}"
     );
     let shown = case.settings_labels();
     for line in [
@@ -4768,7 +4779,6 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
         "the status is not appended to the detail: {shown:?}"
     );
     assert!(!shown.contains(&IDLE.to_string()), "{shown:?}");
-    assert!(!shown.contains(&AT_CONNECT.to_string()), "{shown:?}");
     let reports = case.called(DISPLAY);
     assert!(!reports.is_empty());
     assert!(
