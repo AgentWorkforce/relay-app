@@ -1,0 +1,128 @@
+# Native Claude Chat identity
+
+Status: candidate native transport and verified text-send adapter. Component
+verification is in progress. No live native return-path acceptance or customer
+release is claimed. The transport is separately selected as **Claude Desktop
+Chat**; it creates no agent registration or hosted OAuth link. A Chat must
+already be registered locally before a queued call can send as it.
+
+The installed helper arguments bind the selected Relay site, workspace and
+account. Site profiles also pass their explicit `--socket` path, so a helper
+never borrows another profile's default socket. Tool descriptions and MCP
+initialization name the selected Relay origin for the Chat's instructions.
+
+## Observed runtime boundary
+
+On Claude Desktop 20.10192.1, two ordinary Chat threads reached the same local
+stdio MCP process. Calls contained a numeric JSON-RPC ID, tool name and
+arguments; neither request-level nor parameter-level `_meta` carried a thread
+ID. Reopening the app did not add one. A connection, process, server name,
+model-supplied address or copied session header therefore cannot identify a
+thread.
+
+A separate uploaded diagnostic `PreToolUse` hook ran in Claude's Linux cloud
+runtime, not on the Mac. It had a session ID and tool-use ID, but it could not
+reach the Mac's native identity store. Adding a session-specific MCP server via
+the CLI's `--cloud --mcp-config` did not make that server available to the
+ordinary Chat. The CLI's accepted enqueue was not proof of tool availability.
+
+The remote OAuth connector correctly refused `join_relay` with a Desktop
+address. Its approved hosted actor remains separate. None of this work relaxes
+that refusal or reuses an OAuth grant as a native credential.
+
+## Causal tool-result witness
+
+The read-only experiment returned a fresh random receipt in each local MCP
+tool's structured result. The receipt itself granted nothing. Reading the
+already-authorized native CSE API found each receipt in exactly its originating
+Chat's native execution record, even though both calls used the same local MCP
+process. The native envelope linked the result to its original request:
+
+1. `control_response.response.request_id` names one `control_request`.
+2. The request has the exact native tool name and original arguments, a
+   `tool_use_id`, and `device_call.session_id` equal to the CSE read.
+3. `result.structuredContent["anthropic/remoteToolExecution"]` reports version
+   1, `completed`, `ran`, no error, and the same envelope `call_id`.
+4. Its `output.mcp_structured_content` contains the transport's receipt.
+
+`desktop-core/src/claude_chat_identity/evidence.rs` parses that narrow envelope.
+It ignores ordinary transcript text, assistant assertions, copied arguments and
+unrelated tools. Missing results wait; conflicting identities, repeated native
+requests or repeated matching receipts refuse. Unknown or failed execution
+formats refuse. Inputs and result sizes are bounded and no bodies are logged.
+
+The parser does not fetch an API, select an account, issue a key, sign a proof
+or send. Its caller must supply the authenticated native read and the immutable
+locally queued call. Passing JSON from an MCP argument is not such a read.
+
+## Required dispatch contract
+
+An action cannot happen before the provider stores the receipt. A native MCP
+adapter must first return an explicit pending result while doing nothing. A
+core-owned verifier can then establish which native Chat received that exact
+result and execute only the original queued operation.
+
+The receipt is neither endpoint identity nor a bearer permission. Native
+provenance additionally requires the app-owned transport, its verified Claude
+runtime peer, the current provider-authenticated CSE read, a locally discovered
+and validated native Chat/container mapping, and a current native registration.
+An arbitrary same-UID MCP peer or possession of a receipt alone is insufficient.
+
+Before dispatch, the implementation must enforce all of these:
+
+- Generate at least 32 random bytes in the core, bind them to the exact queued
+  call and transport connection, and keep pending state in memory for at most
+  30 seconds. Consume a candidate before its final verification attempt.
+- Fence the selected Relay origin, user, workspace and account generation, the
+  Claude provider account/organization, native registration and transport peer.
+  Recheck every fence immediately before the side effect.
+- Inspect only the authorized registered native Chat sources. An incomplete
+  read cannot produce a negative or unique-source conclusion. A receipt found
+  in more than one source is ambiguous and cannot choose the first source.
+- Preserve native tool permission decisions, cancellation and all normal
+  Relay sender, parent-message, delegation, rate and idempotency rules. A
+  completed MCP receipt is call provenance, not owner approval.
+- Dispatch each operation at most once. A network outcome that is unknown is
+  never automatically repeated. Return the final outcome to the same native
+  Chat through its established push path, including the actual sender and
+  message ID when available.
+- A transport close, sign-out, provider/account change, identity retirement or
+  core restart invalidates queued work. A prior receipt cannot bind a new
+  generation or another native thread.
+- Keep receipt bookkeeping and provider control/auth traffic out of ordinary
+  transcript export. Preserve existing selected-session sharing consent.
+- Implement and prove the same boundary on macOS and Windows; explicitly
+  report an unavailable native transport instead of substituting a hosted
+  actor or claiming a local identity.
+
+This must be reviewed against [the hosted runtime](hosted-mcp-runtime.md),
+[service caller authentication](service-callers-auth.md), and
+[the existing native dispatch contracts](cursor-copilot-existing-session-injection.md).
+The live read-only receipt mapping does not establish those dispatch gates.
+
+## Candidate setup and acceptance
+
+On macOS and Windows, choose **Claude Desktop Chat** in tool setup after signing
+in to Agent Relay. Keep Claude cloud sessions on and the default Claude Code
+folder shared, with a sign-in in the Chat's organization. Restart Claude Desktop
+to load the credential-free local MCP helper. Put each Chat on Relay in Agent
+Relay. The helper adds one `send_relay_message` tool under this installation's
+`*-native-chat` server name; it has no sender, session or credential arguments.
+Other MCP servers and Claude preferences are preserved. Uninstall removes only
+this installation's recognized helper entry. Linux has no native Chat helper.
+
+A native send returns **pending** before any effect. Core consumes the queued
+call, reads only eligible registered native CSEs with the current provider login,
+and requires one complete, unambiguous native tool-result witness. It then uses
+the public Core's normal outbound pipeline and pushes a completion to the same
+Chat. Evidence checks have a 30-second lifetime and a 16-candidate ceiling. An
+incomplete read, missing authority or unknown dispatch result must never choose
+another sender or automatically repeat a send. The current prototype needs
+acceptance coverage for this entire orchestration, not only its components.
+
+Required live acceptance remains: A and B share a helper, each receives a distinct
+peer message and replies with its own exact Relay address and parent; neither can
+claim the other's native identity; cancellation, sign-out and helper teardown
+prevent queued effects; the final selected transcript matches replay; then repeat
+on Hellerud Windows with the packaged candidate. The earlier QA inbound/history
+proof does not satisfy these new reply and final-package checks.

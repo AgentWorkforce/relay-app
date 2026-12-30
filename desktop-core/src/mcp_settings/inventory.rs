@@ -60,7 +60,9 @@ impl Installer {
             .ok()
             .and_then(Option::as_ref)
             .is_some_and(|ids| ids.iter().any(|i| i == id));
-        let (present, configured) = self.proof(id, endpoint.as_deref(), helper.as_deref());
+        let (present, configured) = if id == claude_chat::ID {
+            self.claude_chat_proof(binding)
+        } else { self.proof(id, endpoint.as_deref(), helper.as_deref()) };
         let configured = self.configuration_matches_login(id, configured, binding);
         let runtime_problem = self.runtime_problem(id, binding, selected);
         let failure = self
@@ -100,6 +102,8 @@ impl Installer {
             ("installed", "Setup saved", "Agent Relay MCP configuration is installed. Running chats have not yet been verified.")
         } else if configured && id == "claude" && !self.claude_attestation() {
             ("action_required", "Messaging unavailable", "Agent Relay MCP configuration and the chat identity hook are installed. The hosted service does not verify Claude chat identity yet, so sending is blocked until it does.")
+        } else if configured && id == claude_chat::ID {
+            ("installed", "Native helper installed", "Restart Claude Desktop to load messaging. Put each Chat on Relay in Agent Relay; every send still verifies that exact Chat.")
         } else if configured {
             ("configured", "Configured", "Hosted MCP configuration verified. Availability in existing running sessions has not been verified.")
         } else if selected || present {
@@ -267,6 +271,7 @@ impl Installer {
     fn json_paths(&self, id: &str) -> Vec<PathBuf> {
         match id {
             "claude" => self.claude_files(),
+            claude_chat::ID => self.claude_chat_path().into_iter().collect(),
             "openclaw" => vec![self.home.join(".openclaw/openclaw.json")],
             "devin" => vec![self.home.join(".config/devin/mcp_config.json")],
             "opencode" => vec![
@@ -283,6 +288,7 @@ impl Installer {
         endpoint: Option<&str>,
         helper: Option<&str>,
     ) -> (bool, bool) {
+        if id == claude_chat::ID { return self.claude_chat_proof(None); }
         if Self::credential_provider(id) {
             let proof = self.native_proof(id, endpoint).unwrap_or_default();
             return (proof.present, proof.configured);
