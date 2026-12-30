@@ -140,7 +140,8 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # #2579: coverage documentation only; no additional live proof inferred.
 # #2554: source-backed Chat admission/delivery uses Desktop plugin authority.
 # #2562: Windows long-path journals remain the core's durable input path.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "9861ee94f6e13aaafec1426d772f8d10863ba2fc", default-features = false }
+# #2610: reviewed native direct-text dispatch; no socket identity override.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "a533a365c3eb29a84bd43c870fd714121898b10a", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

@@ -2,18 +2,24 @@
 //!
 //! Only two fixed endpoints on `api.anthropic.com` are read: the OAuth
 //! profile, to bind the selected Claude login to its organization, and one
-//! native session's event page, which `evidence::inspect` searches for a
-//! receipt. Redirects are disabled, bodies are size-capped and never logged,
-//! and requests time out. The Claude login is applied through [`Login`],
+//! native session's event pages, which `evidence::inspect` searches together
+//! for a receipt. Redirects are disabled, bodies are size-capped and never
+//! logged, and requests time out. The Claude login is applied through [`Login`],
 //! implemented beside Claude Code's existing quiet credential loader, so no
 //! token or credential parsing exists here. No app cookie or desktop login
 //! is read. Nothing runs unless Claude cloud sessions are on and the
 //! default `~/.claude` folder is shared.
 //!
-//! An incomplete page is never a negative or unique-source conclusion: it
+//! Pages follow the provider's `next_cursor` within fixed page, event and byte
+//! bounds. Consent and the login are checked again before every request.
+//!
+//! An incomplete record is never a negative or unique-source conclusion: it
 //! answers [`Witnessed::Incomplete`], not "absent" and not a witness.
-use super::evidence::{inspect, Expected, Refusal as EvidenceRefusal, Witness};
+use super::evidence::{
+    inspect, Expected, Refusal as EvidenceRefusal, Witness, MAX_BYTES, MAX_EVENTS,
+};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,9 +30,12 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PROFILE: u64 = 64 << 10;
-/// Matches `evidence::MAX_BYTES`.
-const MAX_EVENTS_PAGE: u64 = 16 << 20;
-const PAGE_LIMIT: u32 = 1000;
+/// All of one record's raw responses together. Matches `evidence::MAX_BYTES`.
+const MAX_RECORD: u64 = MAX_BYTES as u64;
+const PAGE_LIMIT: usize = 1000;
+/// Requests per record. Pages may be short, so this is above the five full
+/// pages that reach [`MAX_EVENTS`].
+const MAX_PAGES: usize = 8;
 const MAX_CURSOR: usize = 1024;
 
 /// The selected Claude Code login, as Core's existing loader holds it.
@@ -55,7 +64,8 @@ pub(crate) enum Refusal {
     RateLimited,
     /// Network failure, timeout, redirect or another status.
     Unavailable,
-    /// The response exceeded its byte bound.
+    /// The response, or one record's pages together, exceeded a byte or event
+    /// bound.
     Limit,
     /// The response was not the expected shape, or an input was invalid.
     Invalid,
@@ -65,7 +75,8 @@ pub(crate) enum Refusal {
     Evidence(EvidenceRefusal),
 }
 
-/// One events page and whether it is the whole record.
+/// A session's events, joined in the order read as one `{"data":[...]}`
+/// document, and whether they are the whole record.
 pub(crate) struct Page {
     pub bytes: Vec<u8>,
     pub complete: bool,
@@ -79,7 +90,8 @@ pub(crate) enum Witnessed {
     /// within the queued call's deadline. Never a conclusion about another
     /// source.
     Waiting,
-    /// The record has more pages than one bounded read; no conclusion.
+    /// The record was not read to a proven end: too many pages, a repeated
+    /// cursor, or a truncated page. No conclusion.
     Incomplete,
 }
 
@@ -119,16 +131,27 @@ fn cursor(value: &Value) -> Option<&str> {
     })
 }
 
+/// What a valid page says about the rest of the record.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// The provider proved this is the last page.
+    End,
+    /// More events exist or may exist, but no cursor leads to them.
+    Truncated,
+    Cursor(String),
+}
+
 /// The native range contract (provider-sources
 /// `remote/claude_web/native/range.rs`): a page is `{data, resume_cursor}`
-/// with a nonempty bounded `resume_cursor`. It is the whole record only when
-/// it holds fewer than [`PAGE_LIMIT`] events, `has_more` is not true and no
-/// `next_cursor` is present. A full page without a next cursor is incomplete,
-/// not complete. A missing or malformed cursor, a non-boolean `has_more` or
-/// an over-long page refuses; paging parameters are never guessed.
-fn range(value: &Value) -> Result<bool, Refusal> {
-    let data = value["data"].as_array().ok_or(Refusal::Invalid)?;
-    if data.len() > PAGE_LIMIT as usize {
+/// with a nonempty bounded `resume_cursor`, and `next_cursor` when another
+/// page follows. Without one it is the last page only when it holds fewer
+/// than [`PAGE_LIMIT`] events and `has_more` is not true. `resume_cursor` is
+/// never used as the next cursor. A missing or malformed cursor, a
+/// non-boolean `has_more` or an over-long page refuses. Returns the page's
+/// event count and what follows it.
+fn range(value: &Value) -> Result<(usize, Next), Refusal> {
+    let count = value["data"].as_array().ok_or(Refusal::Invalid)?.len();
+    if count > PAGE_LIMIT {
         return Err(Refusal::Invalid);
     }
     cursor(&value["resume_cursor"]).ok_or(Refusal::Invalid)?;
@@ -138,13 +161,43 @@ fn range(value: &Value) -> Result<bool, Refusal> {
         Some(_) => return Err(Refusal::Invalid),
     };
     let next = match value.get("next_cursor") {
-        None | Some(Value::Null) => false,
-        Some(next) => {
-            cursor(next).ok_or(Refusal::Invalid)?;
-            true
-        }
+        None | Some(Value::Null) if count < PAGE_LIMIT && !more => Next::End,
+        None | Some(Value::Null) => Next::Truncated,
+        Some(next) => Next::Cursor(cursor(next).ok_or(Refusal::Invalid)?.to_owned()),
     };
-    Ok(data.len() < PAGE_LIMIT as usize && !more && !next)
+    Ok((count, next))
+}
+
+/// One JSON value from the front of `bytes`, and the bytes after it.
+fn take<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> Option<(T, &'a [u8])> {
+    let mut values = serde_json::Deserializer::from_slice(bytes).into_iter::<T>();
+    let value = values.next()?.ok()?;
+    Some((value, &bytes[values.byte_offset()..]))
+}
+
+/// The bytes between the brackets of a page's top-level `data` array, so
+/// pages join without re-encoding any event: a decoded and re-encoded number
+/// could differ from the original argument. A repeated `data` member has no
+/// single meaning and answers `None`.
+fn event_bytes(page: &[u8]) -> Option<&[u8]> {
+    let mut rest = page.trim_ascii_start().strip_prefix(b"{")?;
+    let mut data = None;
+    loop {
+        let (key, after) = take::<String>(rest)?;
+        let value = after.trim_ascii_start().strip_prefix(b":")?;
+        let (_, after) = take::<serde::de::IgnoredAny>(value)?;
+        if key == "data" {
+            let array = value[..value.len() - after.len()].trim_ascii();
+            if data.replace(array).is_some() {
+                return None;
+            }
+        }
+        match after.trim_ascii_start().split_first()? {
+            (b',', next) => rest = next,
+            _ => break,
+        }
+    }
+    data?.strip_prefix(b"[")?.strip_suffix(b"]")
 }
 
 impl Reader {
@@ -240,9 +293,13 @@ impl Reader {
         })
     }
 
-    /// One bounded page of a native session's events, read in the bound
-    /// organization. `complete` follows [`range`]; an unsupported page shape
-    /// refuses.
+    /// A native session's events, read in the bound organization by following
+    /// `next_cursor` within the page, event and byte bounds. `complete` means
+    /// the provider proved the end of the record, as [`range`] defines it; a
+    /// repeated cursor, too many pages or a truncated page is incomplete. An
+    /// unsupported page shape or an exceeded byte or event bound refuses.
+    /// A complete record also requires a gapless native sequence from one.
+    /// Consent and the login are checked before every request.
     pub fn events(
         &self,
         login: &dyn Login,
@@ -255,14 +312,78 @@ impl Reader {
         if login.fingerprint() != account.login {
             return Err(Refusal::LoginChanged);
         }
-        let path = format!("/v1/code/sessions/{session}/events?limit={PAGE_LIMIT}");
-        let bytes = self.get(login, &path, Some(&account.organization), MAX_EVENTS_PAGE)?;
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| Refusal::Invalid)?;
-        let complete = range(&value)?;
-        if login.fingerprint() != account.login {
-            return Err(Refusal::LoginChanged);
+        let first = format!("/v1/code/sessions/{session}/events?limit={PAGE_LIMIT}");
+        let mut path = first.clone();
+        let mut seen = BTreeSet::new();
+        let mut remaining = MAX_RECORD;
+        let mut total = 0;
+        let mut sequences = BTreeSet::new();
+        let mut duplicate_sequence = false;
+        let mut joined = br#"{"data":["#.to_vec();
+        let mut complete = false;
+        for _ in 0..MAX_PAGES {
+            let bytes = self.get(login, &path, Some(&account.organization), remaining)?;
+            // `get` refuses a body longer than `remaining`.
+            remaining -= bytes.len() as u64;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|_| Refusal::Invalid)?;
+            let (count, next) = range(&value)?;
+            if login.fingerprint() != account.login {
+                return Err(Refusal::LoginChanged);
+            }
+            if count > MAX_EVENTS - total {
+                return Err(Refusal::Limit);
+            }
+            let events = event_bytes(&bytes).ok_or(Refusal::Invalid)?;
+            if count > 0 {
+                if total > 0 {
+                    joined.push(b',');
+                }
+                joined.extend_from_slice(events);
+            }
+            for event in value["data"].as_array().ok_or(Refusal::Invalid)? {
+                let sequence = event
+                    .get("sequence_num")
+                    .and_then(|value| {
+                        value.as_u64().or_else(|| {
+                            value
+                                .as_str()
+                                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                                .and_then(|s| s.parse::<u64>().ok())
+                        })
+                    })
+                    .filter(|sequence| *sequence > 0)
+                    .ok_or(Refusal::Invalid)?;
+                duplicate_sequence |= !sequences.insert(sequence);
+            }
+            total += count;
+            match next {
+                Next::End => {
+                    if duplicate_sequence {
+                        return Err(Refusal::Invalid);
+                    }
+                    // A terminal cursor does not prove that a prefix or an
+                    // interior event was returned. The native provider range
+                    // starts at one and must be contiguous before absence can
+                    // establish a unique Chat identity.
+                    complete = sequences.iter().copied().eq(1..=total as u64);
+                    break;
+                }
+                Next::Truncated => break,
+                Next::Cursor(cursor) => {
+                    let encoded: String =
+                        url::form_urlencoded::byte_serialize(cursor.as_bytes()).collect();
+                    path = format!("{first}&cursor={encoded}");
+                    if !seen.insert(cursor) {
+                        break;
+                    }
+                }
+            }
         }
-        Ok(Page { bytes, complete })
+        joined.extend_from_slice(b"]}");
+        Ok(Page {
+            bytes: joined,
+            complete,
+        })
     }
 
     /// Read `expected.session` and look for the queued call's receipt.

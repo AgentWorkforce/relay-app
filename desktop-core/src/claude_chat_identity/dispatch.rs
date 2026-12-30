@@ -54,21 +54,50 @@ fn shared(core: &Core) -> bool {
 
 fn reader(core: &Arc<Core>) -> Reader {
     let core = Arc::downgrade(core);
-    Reader::consented(Arc::new(move || core.upgrade().is_some_and(|core| shared(&core))))
+    Reader::consented(Arc::new(move || {
+        core.upgrade().is_some_and(|core| shared(&core))
+    }))
 }
 
-fn identify_origin(mut value: Value, site: &str) -> Value {
-    if let Some(tools) = value.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
+fn witness_reader(
+    core: &Arc<Core>,
+    provider: &ProviderAccount,
+    taken: &Arc<Taken>,
+    peer: peer::Incarnation,
+    deadline: Instant,
+) -> Reader {
+    let core = Arc::downgrade(core);
+    let provider = provider.clone();
+    let taken = taken.clone();
+    Reader::consented(Arc::new(move || {
+        let now = Instant::now();
+        now < deadline
+            && peer_live(&peer)
+            && core.upgrade().is_some_and(|core| {
+                scope(&core, &provider).is_some_and(|current| taken.is_current(&current, now))
+            })
+    }))
+}
+
+fn identify_origin(mut value: Value, site: &str, workspace: &str) -> Value {
+    let endpoint = crate::mcp_settings::claude_plugin::claude_chat_plugin(site)
+        .map(|plugin| format!(" Matching remote connector: {}.", plugin.endpoint))
+        .unwrap_or_default();
+    let destination = format!("Relay site: {site}. Relay workspace: {workspace}.{endpoint}");
+    if let Some(tools) = value
+        .pointer_mut("/result/tools")
+        .and_then(Value::as_array_mut)
+    {
         for tool in tools {
             if let Some(description) = tool.get_mut("description") {
                 if let Some(text) = description.as_str() {
-                    *description = Value::String(format!("{text} Relay origin: {site}"));
+                    *description = Value::String(format!("{text} {destination}"));
                 }
             }
         }
     }
     if value.pointer("/result/serverInfo").is_some() {
-        value["result"]["instructions"] = json!(format!("This native helper sends only on Relay origin {site}. Use it only when the intended Relay instance matches this origin."));
+        value["result"]["instructions"] = json!(format!("{destination} This native helper sends only in this workspace. Use it only when the intended Relay instance and workspace match."));
     }
     value
 }
@@ -79,13 +108,34 @@ mod origin_tests {
 
     #[test]
     fn native_tools_and_initialization_name_the_selected_origin() {
-        let site = "https://relay.example.test";
-        let tools = identify_origin(json!({"result":{"tools":[super::super::transport::tool()]}}), site);
-        assert!(tools["result"]["tools"][0]["description"].as_str().unwrap().ends_with(site));
-        let init = identify_origin(json!({"result":{"serverInfo":{"name":"native"}}}), site);
-        assert!(init["result"]["instructions"].as_str().unwrap().contains(site));
+        let site = "https://app.agentrelay.com";
+        let tools = identify_origin(
+            json!({"result":{"tools":[super::super::transport::tool()]}}),
+            site,
+            "workspace-test",
+        );
+        assert!(tools["result"]["tools"][0]["description"]
+            .as_str()
+            .unwrap()
+            .contains(site));
+        let description = tools["result"]["tools"][0]["description"].as_str().unwrap();
+        assert!(description.contains("workspace-test"));
+        assert!(description
+            .contains("https://api.public.agentrelay.com/cloud/api/v1/mcp/shared-sessions"));
+        let init = identify_origin(
+            json!({"result":{"serverInfo":{"name":"native"}}}),
+            site,
+            "workspace-test",
+        );
+        assert!(init["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains(site));
         let error = json!({"error":{"message":"refused"}});
-        assert_eq!(identify_origin(error.clone(), site), error);
+        assert_eq!(
+            identify_origin(error.clone(), site, "workspace-test"),
+            error
+        );
     }
 }
 
@@ -264,7 +314,13 @@ impl Manager {
         });
         transport
             .handle(peer.incarnation(), &request.body, Instant::now())
-            .map(|value| identify_origin(value.unwrap_or(Value::Null), &binding.site_url))
+            .map(|value| {
+                identify_origin(
+                    value.unwrap_or(Value::Null),
+                    &binding.site_url,
+                    &binding.workspace_id,
+                )
+            })
             .map_err(|_| refused())
     }
 }
@@ -320,6 +376,7 @@ impl Runtime {
         ) else {
             return;
         };
+        let taken = Arc::new(taken);
         let Some((login, provider)) = self.selection.lock().ok().and_then(|slot| {
             let selected = slot.as_ref()?;
             Some((selected.login.clone(), selected.provider.clone()))
@@ -349,7 +406,12 @@ impl Runtime {
                         && provider::session_valid(&r.target.id)
                 })
                 .map(|r| r.target.clone())
-                .filter(|target| core.plugins.sessions.find_session(target).is_some_and(|s| s.live))
+                .filter(|target| {
+                    core.plugins
+                        .sessions
+                        .find_session(target)
+                        .is_some_and(|s| s.live)
+                })
                 .collect::<Vec<_>>()
         });
         if targets.is_empty() || targets.len() > MAX_CANDIDATES {
@@ -385,7 +447,7 @@ impl Runtime {
                 let tool = taken.call.native_tool.clone();
                 let args = taken.call.arguments.clone();
                 let digest = pending.digest;
-                let reader = reader(&core);
+                let reader = witness_reader(&core, &provider, &taken, pending.peer, deadline);
                 let read = tokio::task::spawn_blocking(move || {
                     reader.witness(
                         reader_login.as_ref(),
@@ -455,7 +517,7 @@ impl Runtime {
 struct Proof(Arc<VerifiedCall>);
 
 struct VerifiedCall {
-    taken: Taken,
+    taken: Arc<Taken>,
     provider: ProviderAccount,
     expected: PeerExpected,
     binding: crate::mcp_settings::Binding,

@@ -1,6 +1,8 @@
 //! Setup routes for hosted apps and cloud providers, without local MCP installation.
 use super::*;
 use crate::models::CloudProviderSetup;
+use agent_relay_desktop_core::contract::tool_integrations::ToolIntegration;
+use agent_relay_desktop_core::mcp_settings::claude_plugin;
 use crate::ui::widgets::{self, button, hbox, icon, settings_divider, settings_section, text, vbox, LabelStyle};
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -24,6 +26,17 @@ pub(super) fn amp_connections(site: Option<&str>) -> Option<String> {
     agent_relay_desktop_core::mcp_settings::amp_connections_url(
         site.unwrap_or(agent_relay_node::relay::links::built_in_site_url()),
     )
+}
+
+/// The Claude plugin for the signed-in site, or the built-in site's. Unknown
+/// sites get none rather than a guess.
+pub(super) fn claude_chat_plugin(site: Option<&str>) -> Option<claude_plugin::ClaudeChatPlugin> {
+    claude_plugin::claude_chat_plugin(site.unwrap_or(agent_relay_node::relay::links::built_in_site_url()))
+}
+
+/// Shown once Claude Desktop Chat is chosen and the account is signed in.
+pub(super) fn claude_chat_handoff_shown(tool: &ToolIntegration) -> bool {
+    tool.id == "claude-chat" && tool.supported && tool.selected && tool.state != "signed_out"
 }
 
 pub(super) fn agent_providers(id: &str) -> &'static [(&'static str, &'static str)] {
@@ -102,6 +115,50 @@ impl App {
         }
     }
 
+    /// After Claude Desktop Chat is chosen, the short handoff for the Agent
+    /// Relay plugin the person adds to their Claude account. The package
+    /// comes from the signed-in site; only a click opens Claude's page.
+    pub(super) fn claude_chat_plugin_handoff(&self, tool: &ToolIntegration) -> Option<gtk::Box> {
+        claude_chat_handoff_shown(tool).then(|| self.claude_chat_plugin_steps())
+    }
+
+    /// The handoff's words and its one button; onboarding shows it beside a
+    /// ticked Claude Desktop Chat, Settings once it is chosen.
+    pub(super) fn claude_chat_plugin_steps(&self) -> gtk::Box {
+        let site = self.with_state(|state| state.account().site_url);
+        let column = vbox(8, &[]);
+        column.append(&text(claude_plugin::HEADING, &["settings-row-title"]));
+        let Some(plugin) = claude_chat_plugin(site.as_deref()) else {
+            column.append(&text(claude_plugin::UNAVAILABLE, &["settings-row-detail"]).wrapped());
+            return column;
+        };
+        column.append(&text(claude_plugin::INTRO, &["settings-row-detail"]).wrapped());
+        column.append(&text(plugin.destination, &["caption", "secondary"]).wrapped());
+        column.append(&text(&plugin.steps()[0], &["settings-row-detail"]).wrapped());
+        let open = button(claude_plugin::ACTION, &["flat"], self.on(|app| {
+            app.open_url(claude_plugin::CLAUDE_PLUGINS_URL);
+        }));
+        open.set_halign(gtk::Align::Start);
+        column.append(&open);
+        let fallback = gtk::Expander::new(Some(claude_plugin::FALLBACK));
+        let instructions = vbox(8, &[]);
+        let copy = gtk::Button::with_label(claude_plugin::COPY);
+        copy.add_css_class("flat");
+        copy.set_halign(gtk::Align::Start);
+        copy.connect_clicked(|button| {
+            widgets::copy_to_clipboard(claude_plugin::CLAUDE_PLUGIN_MARKETPLACE);
+            button.set_label("Copied");
+        });
+        instructions.append(&copy);
+        for (index, step) in plugin.steps().iter().skip(1).enumerate() {
+            instructions.append(&text(&format!("{}. {step}", index + 1), &["settings-row-detail"]).wrapped().copyable());
+        }
+        fallback.set_child(Some(&instructions));
+        column.append(&fallback);
+        column.append(&text(claude_plugin::ORGANIZATION_NOTE, &["caption", "secondary"]).wrapped());
+        column
+    }
+
     /// Open the signed-in workspace's Cloud connections for Amp or Factory.
     pub(super) fn amp_connections_button(&self, id: &str) -> Option<gtk::Button> {
         matches!(id, "amp" | "factory").then(|| {
@@ -154,5 +211,22 @@ mod tests {
             amp_connections(Some(agent_relay_node::relay::links::built_in_site_url()))
         );
         assert_eq!(amp_connections(Some("file:///tmp")), None);
+    }
+
+    #[test]
+    fn claude_chat_handoff_names_the_signed_in_sites_plugin_only() {
+        assert_eq!(claude_chat_plugin(Some("https://agentrelay.com")).map(|p| p.name), Some("agent-relay-sessions"));
+        assert_eq!(claude_chat_plugin(Some("https://app.agentrelay.com")).map(|p| p.name), Some("agent-relay-sessions-aws"));
+        assert_eq!(claude_chat_plugin(Some("https://staging.example.com")), None);
+        let mut tool: ToolIntegration = serde_json::from_value(serde_json::json!({"id":"claude-chat","name":"Claude Desktop Chat","detected":true,"selected":true,"supported":true,"state":"installed","status_label":"Native helper installed","detail":"","can_install":false,"can_repair":true,"can_uninstall":true})).unwrap();
+        assert!(claude_chat_handoff_shown(&tool));
+        tool.state = "signed_out".into();
+        assert!(!claude_chat_handoff_shown(&tool));
+        tool.state = "installed".into();
+        tool.selected = false;
+        assert!(!claude_chat_handoff_shown(&tool));
+        tool.selected = true;
+        tool.id = "claude".into();
+        assert!(!claude_chat_handoff_shown(&tool));
     }
 }
