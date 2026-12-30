@@ -154,6 +154,7 @@ impl Installer {
         match id {
             "codex" => self.codex.executable.is_some() || self.codex.home.is_dir(),
             "claude" => self.claude.executable.is_some() || self.claude.home.is_dir(),
+            super::super::claude_chat::ID => crate::claude_desktop::installed(&self.home),
             "opencode" => self.opencode.installed(),
             _ => {
                 self.home.join(format!(".{id}")).is_dir()

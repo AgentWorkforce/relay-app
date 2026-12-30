@@ -69,6 +69,7 @@ async fn write_core_log_child() {
         headless: false,
         connect_ephemeral: false,
         cli_managed: false,
+        observer: false,
     };
     // Off the test's runtime: the core builds its own.
     let started = std::thread::spawn(move || serve(options)).join().unwrap();

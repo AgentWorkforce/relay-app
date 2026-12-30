@@ -92,7 +92,9 @@ impl Installer {
     }
 
     pub(super) fn supported_provider(id: &str) -> bool {
-        matches!(id, "codex" | "claude") || Self::credential_provider(id)
+        matches!(id, "codex" | "claude")
+            || (id == super::claude_chat::ID && cfg!(any(target_os = "macos", windows)))
+            || Self::credential_provider(id)
     }
 
     pub fn provider_ids(&self) -> Vec<String> {

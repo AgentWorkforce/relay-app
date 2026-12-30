@@ -117,7 +117,7 @@ fn claude_folder(folder: &Path, is_default: bool) -> AccountUsage {
 
 /// The folder's Claude Code login: its `.credentials.json`, else on macOS
 /// its Keychain item while cloud sessions are on.
-fn claude_login_bytes(folder: &Path, is_default: bool) -> Result<Vec<u8>, AccountUsageState> {
+pub(crate) fn claude_login_bytes(folder: &Path, is_default: bool) -> Result<Vec<u8>, AccountUsageState> {
     match std::fs::read(folder.join(".credentials.json")) {
         Ok(bytes) => return Ok(bytes),
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
