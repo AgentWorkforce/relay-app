@@ -20,7 +20,6 @@ fn row(id: &str, live: bool) -> LocalSessionRow {
             live,
             running: Some(live),
             holder: None,
-            work_status: None,
             updated_at_ms: Some(NOW - 5 * 60_000),
             host: None,
             work_status: None,

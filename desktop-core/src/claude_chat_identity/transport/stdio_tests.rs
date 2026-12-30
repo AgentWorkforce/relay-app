@@ -83,7 +83,7 @@ fn forwards_frames_with_only_the_binding_and_reports_close_at_eof() {
         );
         assert_eq!(envelope["binding"]["site_url"], "https://relay.example");
     }
-    assert_eq!(posted.last().unwrap()["closed"], true);
+    assert_eq!(posted.iter().filter(|row| row["closed"] == true).count(), 1);
 }
 
 #[test]
@@ -253,4 +253,104 @@ fn duplicate_or_empty_socket_arguments_refuse() {
     let mut with_subcommand = vec![crate::claude_chat_identity::peer::SUBCOMMAND.to_owned()];
     with_subcommand.extend(args(&[]));
     assert!(configuration(&with_subcommand, pointed).is_none());
+}
+
+/// The reader reaches the ninth frame only after every request worker has
+/// entered the post callback. This schedule has no sleeps or scheduler guesses.
+struct SaturatedInput {
+    input: std::io::Cursor<Vec<u8>>,
+    control_offset: u64,
+    started: std::sync::mpsc::Receiver<()>,
+    gated: bool,
+}
+impl std::io::Read for SaturatedInput {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.input.read(out)
+    }
+}
+impl std::io::BufRead for SaturatedInput {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        if !self.gated && self.input.position() >= self.control_offset {
+            for _ in 0..MAX_IN_FLIGHT {
+                self.started
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| {
+                        std::io::Error::other(
+                            "request workers did not reach the deterministic barrier",
+                        )
+                    })?;
+            }
+            self.gated = true;
+        }
+        self.input.fill_buf()
+    }
+    fn consume(&mut self, bytes: usize) {
+        self.input.consume(bytes);
+    }
+}
+
+#[test]
+fn ninth_cancellation_and_eof_reach_core_while_eight_requests_are_blocked() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (started, observed) = std::sync::mpsc::channel();
+    let (closed, close_observed) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let cancellations = Arc::new(AtomicUsize::new(0));
+    let blocked = release.clone();
+    let counted = cancellations.clone();
+    let post = Arc::new(move |body: &[u8]| {
+        let envelope: Value = serde_json::from_slice(body).unwrap();
+        if envelope["closed"] == true {
+            closed.send(()).unwrap();
+            return ok(Value::Null);
+        }
+        let request = &envelope["request"];
+        if request["method"] == "notifications/cancelled" {
+            counted.fetch_add(1, Ordering::SeqCst);
+            return ok(Value::Null);
+        }
+        started.send(()).unwrap();
+        let (lock, wake) = &*blocked;
+        let mut ready = lock.lock().unwrap();
+        while !*ready {
+            ready = wake.wait(ready).unwrap();
+        }
+        ok(json!({"jsonrpc":"2.0","id":request["id"],"result":{}}))
+    });
+    let mut frames = Vec::new();
+    for id in 0..MAX_IN_FLIGHT {
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"send_relay_message","arguments":{"to":"peer","text":"synthetic"}}});
+        frames.extend(serde_json::to_vec(&request).unwrap());
+        frames.push(b'\n');
+    }
+    let control_offset = frames.len() as u64;
+    frames.extend(
+        serde_json::to_vec(
+            &json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}),
+        )
+        .unwrap(),
+    );
+    frames.push(b'\n');
+    let input = SaturatedInput {
+        input: std::io::Cursor::new(frames),
+        control_offset,
+        started: observed,
+        gated: false,
+    };
+    let worker = std::thread::spawn(move || serve(input, Output(Arc::default()), binding(), post));
+    // Even a regression must release its workers, so a missing control frame
+    // fails this assertion instead of hanging the test process.
+    let close_before_join = close_observed.recv_timeout(Duration::from_secs(5)).is_ok();
+    *release.0.lock().unwrap() = true;
+    release.1.notify_all();
+    worker.join().unwrap().unwrap();
+    assert!(
+        close_before_join,
+        "EOF must fence Core before waiting on request workers"
+    );
+    assert_eq!(
+        cancellations.load(Ordering::SeqCst),
+        1,
+        "request capacity must never drop cancellation"
+    );
 }
