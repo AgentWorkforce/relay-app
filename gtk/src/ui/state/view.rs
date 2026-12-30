@@ -133,6 +133,8 @@ impl State {
         // Answers to these never arrive from the old core: what was asked
         // for falls back to the last confirmed state.
         self.sharing_mode_wanted.clear();
+        self.coordination_advisories_wanted.clear();
+        self.coordination_notifications_wanted.clear();
         self.sharing_replay_confirmed = None;
         self.sharing_previewing = false;
         self.paused_wanted.clear();
@@ -195,6 +197,7 @@ impl State {
     /// refreshes still in flight are dropped when they arrive.
     pub fn forget_account_view(&mut self) {
         self.connection_interrupted();
+        self.clear_coordination_settings();
         self.status = None;
         self.sessions.clear();
         self.session_query.local_sessions = None;
@@ -230,6 +233,15 @@ impl State {
         // Rebuilding the signed-in shell lands where a fresh launch does.
         self.page = Section::Mine.home();
         self.page_error = None;
+    }
+
+    pub(in crate::ui) fn clear_coordination_settings(&mut self) {
+        self.coordination_advisories = None;
+        self.coordination_advisories_wanted.clear();
+        self.coordination_notifications = None;
+        self.coordination_notifications_wanted.clear();
+        self.coordination_notification_status = None;
+        self.settings_error = None;
     }
 }
 

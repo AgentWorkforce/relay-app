@@ -4796,6 +4796,261 @@ fn coordination_notification_display_repeats_off_settings(runtime: &tokio::runti
     case.app.show_window();
 }
 
+fn coordination_settings(enabled: bool, notifications: bool, status: &str) -> Value {
+    json!({"enabled": enabled, "notifications_enabled": notifications, "notification_status": status})
+}
+
+fn coordination_switch(case: &Case, title: &str) -> gtk::Switch {
+    let mut found = None;
+    walk(
+        case.app.shell().unwrap().settings.column.upcast_ref(),
+        &mut |widget| {
+            if let Some(switch) = widget.downcast_ref::<gtk::Switch>() {
+                let row = switch.parent().and_then(|holder| holder.parent()).unwrap();
+                if labels(&row).iter().any(|label| label == title) {
+                    found = Some(switch.clone());
+                }
+            }
+        },
+    );
+    found.expect(title)
+}
+
+fn coordination_toggle_replies_are_scoped_to_account_and_connection(
+    runtime: &tokio::runtime::Runtime,
+) {
+    use agent_relay_app::models::{
+        COORDINATION_ADVISORIES_TITLE, COORDINATION_NOTIFICATIONS_TITLE,
+    };
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    const ADVISORIES: &str = "coordination_advisories.set";
+    const NOTIFICATIONS: &str = "coordination_advisories.notifications.set";
+    let reconnect_reply = Arc::new(Notify::new());
+    let account_reply = Arc::new(Notify::new());
+    let original = coordination_settings(true, true, "Original account");
+    let case = Case::with(runtime, |core| {
+        core.answer(STATUS, original.clone());
+        core.answer(DISPLAY, original.clone());
+        let reply = reconnect_reply.clone();
+        core.answer(
+            ADVISORIES,
+            Answer::with(move |_| {
+                let reply = reply.clone();
+                async move {
+                    reply.notified().await;
+                    Ok(coordination_settings(false, false, "Old core"))
+                }
+            }),
+        );
+        let reply = account_reply.clone();
+        core.answer(
+            NOTIFICATIONS,
+            Answer::with(move |_| {
+                let reply = reply.clone();
+                async move {
+                    reply.notified().await;
+                    Err(RpcError::new(ErrorKind::Internal, "Old account failed"))
+                }
+            }),
+        );
+    });
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Relay));
+    case.pump(|case| {
+        case.settings_labels()
+            .iter()
+            .any(|label| label == "Original account")
+    });
+
+    coordination_switch(&case, COORDINATION_ADVISORIES_TITLE).set_active(false);
+    case.pump(|case| !case.called(ADVISORIES).is_empty());
+    assert!(case
+        .app
+        .with_state(|s| s.coordination_advisories_wanted.is_pending()));
+    // Keep the fake socket open so the retired call can still answer.
+    case.app.on_connection(false, None);
+    assert!(!case
+        .app
+        .with_state(|s| s.coordination_advisories_wanted.is_pending()));
+    reconnect_reply.notify_one();
+    case.settle();
+    case.app.with_state(|s| {
+        assert_eq!(s.coordination_advisories, Some(true));
+        assert_eq!(s.coordination_notifications, Some(true));
+        assert_eq!(
+            s.coordination_notification_status.as_deref(),
+            Some("Original account")
+        );
+    });
+    case.app.on_connection(true, None);
+    case.settle();
+
+    coordination_switch(&case, COORDINATION_NOTIFICATIONS_TITLE).set_active(false);
+    case.pump(|case| !case.called(NOTIFICATIONS).is_empty());
+    assert!(case
+        .app
+        .with_state(|s| s.coordination_notifications_wanted.is_pending()));
+    let next_status = Arc::new(Notify::new());
+    let next_settings = coordination_settings(true, false, "New account");
+    case.answer(DISPLAY, next_settings.clone());
+    case.answer(
+        STATUS,
+        Answer::with({
+            let reply = next_status.clone();
+            move |_| {
+                let (reply, settings) = (reply.clone(), next_settings.clone());
+                async move {
+                    reply.notified().await;
+                    Ok(settings)
+                }
+            }
+        }),
+    );
+    let mut next = workspace_snapshot();
+    next["account"]["person"]["id"] = json!("user_2");
+    case.set_state(next);
+    case.pump(|case| {
+        case.app.with_state(|s| {
+            s.connected()
+                && s.account()
+                    .person
+                    .is_some_and(|person| person.id.as_deref() == Some("user_2"))
+        })
+    });
+    case.app.with_state(|s| {
+        assert!(!s.coordination_notifications_wanted.is_pending());
+        assert_eq!(s.coordination_advisories, None);
+        assert_eq!(s.coordination_notifications, None);
+        assert_eq!(s.coordination_notification_status, None);
+    });
+    next_status.notify_one();
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.coordination_notification_status.as_deref() == Some("New account"))
+    });
+    account_reply.notify_one();
+    case.settle();
+    case.app.with_state(|s| {
+        assert_eq!(s.coordination_advisories, Some(true));
+        assert_eq!(s.coordination_notifications, Some(false));
+        assert_eq!(
+            s.coordination_notification_status.as_deref(),
+            Some("New account")
+        );
+        assert_eq!(s.settings_error, None);
+    });
+}
+
+fn coordination_display_answer_is_ignored_while_a_toggle_is_pending(
+    runtime: &tokio::runtime::Runtime,
+) {
+    use agent_relay_app::models::COORDINATION_NOTIFICATIONS_TITLE;
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    const NOTIFICATIONS: &str = "coordination_advisories.notifications.set";
+    let save_reply = Arc::new(Notify::new());
+    let case = Case::with(runtime, |core| {
+        let original = coordination_settings(true, true, "Confirmed");
+        core.answer(STATUS, original.clone());
+        core.answer(DISPLAY, original);
+        let reply = save_reply.clone();
+        core.answer(
+            NOTIFICATIONS,
+            Answer::with(move |_| {
+                let reply = reply.clone();
+                async move {
+                    reply.notified().await;
+                    Ok(coordination_settings(true, false, "Saved"))
+                }
+            }),
+        );
+    });
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Relay));
+    case.pump(|case| {
+        case.settings_labels()
+            .iter()
+            .any(|label| label == "Confirmed")
+    });
+    case.settle();
+
+    coordination_switch(&case, COORDINATION_NOTIFICATIONS_TITLE).set_active(false);
+    case.pump(|case| !case.called(NOTIFICATIONS).is_empty());
+    case.answer(
+        DISPLAY,
+        coordination_settings(false, false, "Display reply"),
+    );
+    let reports = case.called(DISPLAY).len();
+    for _ in 0..6 {
+        case.app.poll();
+    }
+    case.pump(|case| case.called(DISPLAY).len() > reports);
+    case.settle();
+    case.app.with_state(|s| {
+        assert_eq!(s.coordination_notifications_wanted.wanted(), Some(&false));
+        assert_eq!(s.coordination_advisories, Some(true));
+        assert_eq!(s.coordination_notifications, Some(true));
+        assert_eq!(
+            s.coordination_notification_status.as_deref(),
+            Some("Confirmed")
+        );
+    });
+
+    save_reply.notify_one();
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.coordination_notification_status.as_deref() == Some("Saved"))
+    });
+    assert!(!case
+        .app
+        .with_state(|s| s.coordination_notifications_wanted.is_pending()));
+}
+
+fn coordination_pre_login_read_cannot_replace_connected_settings(
+    runtime: &tokio::runtime::Runtime,
+) {
+    const STATUS: &str = "coordination_advisories.status";
+    const DISPLAY: &str = "coordination_advisories.notifications.display";
+    let pre_login_reply = Arc::new(Notify::new());
+    let case = Case::with(runtime, |core| {
+        let reply = pre_login_reply.clone();
+        core.answer(
+            STATUS,
+            Answer::with(move |_| {
+                let reply = reply.clone();
+                async move {
+                    reply.notified().await;
+                    Ok(coordination_settings(false, false, "Before sign-in"))
+                }
+            }),
+        );
+        core.answer(DISPLAY, coordination_settings(true, true, "Signed in"));
+    });
+    case.pump(|case| !case.called(STATUS).is_empty());
+    case.answer(STATUS, coordination_settings(true, true, "Signed in"));
+    case.sign_in();
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.coordination_notification_status.as_deref() == Some("Signed in"))
+    });
+
+    case.answer(
+        DISPLAY,
+        Answer::fail(ErrorKind::Internal, "Display report unavailable"),
+    );
+    pre_login_reply.notify_one();
+    case.settle();
+    case.app.with_state(|s| {
+        assert_eq!(s.coordination_advisories, Some(true));
+        assert_eq!(s.coordination_notifications, Some(true));
+        assert_eq!(
+            s.coordination_notification_status.as_deref(),
+            Some("Signed in")
+        );
+    });
+}
+
 fn relay_settings_deliver_directly(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, |core| tools::answers(core, true));
     case.sign_in();
@@ -6648,6 +6903,18 @@ const TESTS: &[(&str, Test)] = &[
     (
         "coordination_notification_display_repeats_off_settings",
         coordination_notification_display_repeats_off_settings,
+    ),
+    (
+        "coordination_toggle_replies_are_scoped_to_account_and_connection",
+        coordination_toggle_replies_are_scoped_to_account_and_connection,
+    ),
+    (
+        "coordination_display_answer_is_ignored_while_a_toggle_is_pending",
+        coordination_display_answer_is_ignored_while_a_toggle_is_pending,
+    ),
+    (
+        "coordination_pre_login_read_cannot_replace_connected_settings",
+        coordination_pre_login_read_cannot_replace_connected_settings,
     ),
     (
         "relay_settings_deliver_directly",

@@ -4,6 +4,7 @@
 
 use super::app::App;
 use super::settings_page::{pending_toggle_row, switch_accessory, toggle_switch};
+use super::state::State;
 use super::widgets::{settings_divider, settings_row, text, LabelStyle};
 use crate::models::{
     COORDINATION_ADVISORIES_DETAIL, COORDINATION_ADVISORIES_TITLE,
@@ -21,23 +22,46 @@ use gtk4 as gtk;
 /// Poll ticks between reports of what the OS lets this app show: 30 s of
 /// the app's 5 s poll.
 const NOTIFICATION_DISPLAY_TICKS: u32 = 6;
+pub(super) const COORDINATION_STATUS_READ: &str = "coordination_advisories";
+
+impl State {
+    /// A pre-login read can belong to a snapshot that already knows the person.
+    fn coordination_scope(&self) -> (u64, bool) {
+        (self.request_identity_revision, self.connected())
+    }
+
+    fn coordination_toggle_pending(&self) -> bool {
+        self.coordination_advisories_wanted.is_pending()
+            || self.coordination_notifications_wanted.is_pending()
+    }
+
+    fn apply_coordination_state(&mut self, state: CoordinationAdvisoriesState) -> bool {
+        let changed = self.coordination_advisories != Some(state.enabled)
+            || self.coordination_notifications != Some(state.notifications_enabled)
+            || self.coordination_notification_status.as_deref()
+                != Some(state.notification_status.as_str());
+        self.coordination_advisories = Some(state.enabled);
+        self.coordination_notifications = Some(state.notifications_enabled);
+        self.coordination_notification_status = Some(state.notification_status);
+        changed
+    }
+}
 
 impl App {
     /// Reads the setting; a core built without an account never answers,
     /// and the row stays hidden.
     pub(super) fn load_coordination_advisories(&self) {
+        let scope = self.with_state(State::coordination_scope);
         self.once::<method::CoordinationAdvisoriesStatus>(
-            "coordination_advisories",
+            COORDINATION_STATUS_READ,
             NoParams {},
             App::load_coordination_advisories,
-            |app, result| {
+            move |app, result| {
+                if app.with_state(State::coordination_scope) != scope {
+                    return;
+                }
                 if let Ok(state) = result {
-                    app.update_state(|s| {
-                        s.coordination_advisories = Some(state.enabled);
-                        s.coordination_notifications = Some(state.notifications_enabled);
-                        s.coordination_notification_status = Some(state.notification_status);
-                    });
-                    app.settings_changed();
+                    app.refresh_coordination_state(state);
                     app.report_notification_display();
                 }
             },
@@ -51,14 +75,18 @@ impl App {
     /// Mac: one that arrives after a sign-out or a reconnect is dropped, so
     /// it never replaces the next account's status line.
     pub(super) fn report_notification_display(&self) {
-        if self.with_state(|s| s.coordination_advisories.is_none()) {
+        if !self.with_state(|s| s.connected() && s.coordination_advisories.is_some()) {
             return;
         }
+        let scope = self.with_state(State::coordination_scope);
         self.view_call::<method::CoordinationNotificationsDisplay>(
             CoordinationNotificationsDisplayParams {
                 permission: notification_permission(),
             },
-            |app, result| {
+            move |app, result| {
+                if app.with_state(State::coordination_scope) != scope {
+                    return;
+                }
                 if let Ok(state) = result {
                     app.refresh_coordination_state(state);
                 }
@@ -75,28 +103,10 @@ impl App {
         }
     }
 
-    /// Takes the core's answer when it differs from what the row shows.
+    /// Reads cannot replace the confirmed settings while a save is pending.
     fn refresh_coordination_state(&self, state: CoordinationAdvisoriesState) {
         let changed = self.update_state(|s| {
-            let fresh = (
-                Some(state.enabled),
-                Some(state.notifications_enabled),
-                Some(state.notification_status),
-            );
-            let shown = (
-                s.coordination_advisories,
-                s.coordination_notifications,
-                s.coordination_notification_status.clone(),
-            );
-            if fresh == shown {
-                return false;
-            }
-            (
-                s.coordination_advisories,
-                s.coordination_notifications,
-                s.coordination_notification_status,
-            ) = fresh;
-            true
+            !s.coordination_toggle_pending() && s.apply_coordination_state(state)
         });
         if changed {
             self.settings_changed();
@@ -175,31 +185,35 @@ impl App {
     }
 
     fn change_coordination_notifications(&self, enabled: bool) {
-        let token = self.update_state(|s| {
+        let (scope, token) = self.update_state(|s| {
             s.settings_error = None;
-            s.coordination_notifications_wanted.begin(enabled)
+            (
+                s.coordination_scope(),
+                s.coordination_notifications_wanted.begin(enabled),
+            )
         });
         self.render_settings();
-        self.call::<method::CoordinationNotificationsSet>(
+        self.view_call::<method::CoordinationNotificationsSet>(
             CoordinationAdvisoriesParams { enabled },
             move |app, result| {
                 let latest = app.update_state(|s| {
-                    if let Ok(saved) = &result {
-                        s.coordination_advisories = Some(saved.enabled);
-                        s.coordination_notifications = Some(saved.notifications_enabled);
-                        s.coordination_notification_status =
-                            Some(saved.notification_status.clone());
+                    if s.coordination_scope() != scope
+                        || !s.coordination_notifications_wanted.finish(token)
+                    {
+                        return false;
                     }
-                    let latest = s.coordination_notifications_wanted.finish(token);
-                    if latest {
-                        if let Err(error) = &result {
+                    match result {
+                        Ok(saved) => {
+                            s.apply_coordination_state(saved);
+                        }
+                        Err(error) => {
                             s.settings_error = Some(format!(
                                 "Agent Relay could not change urgent system notifications: {}",
                                 error.message
                             ));
                         }
                     }
-                    latest
+                    true
                 });
                 if latest {
                     app.settings_changed();
@@ -211,31 +225,35 @@ impl App {
     /// The choice shows at once; the last click wins, and only its failure
     /// reverts and shows in the pane's banner.
     fn change_coordination_advisories(&self, enabled: bool) {
-        let token = self.update_state(|state| {
+        let (scope, token) = self.update_state(|state| {
             state.settings_error = None;
-            state.coordination_advisories_wanted.begin(enabled)
+            (
+                state.coordination_scope(),
+                state.coordination_advisories_wanted.begin(enabled),
+            )
         });
         self.render_settings();
-        self.call::<method::CoordinationAdvisoriesSet>(
+        self.view_call::<method::CoordinationAdvisoriesSet>(
             CoordinationAdvisoriesParams { enabled },
             move |app, result| {
                 let latest = app.update_state(|state| {
-                    if let Ok(saved) = &result {
-                        state.coordination_advisories = Some(saved.enabled);
-                        state.coordination_notifications = Some(saved.notifications_enabled);
-                        state.coordination_notification_status =
-                            Some(saved.notification_status.clone());
+                    if state.coordination_scope() != scope
+                        || !state.coordination_advisories_wanted.finish(token)
+                    {
+                        return false;
                     }
-                    let latest = state.coordination_advisories_wanted.finish(token);
-                    if latest {
-                        if let Err(error) = &result {
+                    match result {
+                        Ok(saved) => {
+                            state.apply_coordination_state(saved);
+                        }
+                        Err(error) => {
                             state.settings_error = Some(format!(
                                 "Agent Relay could not change the turn-end notes setting: {}",
                                 error.message
                             ));
                         }
                     }
-                    latest
+                    true
                 });
                 if latest {
                     app.settings_changed();

@@ -423,7 +423,7 @@ impl App {
 
     /// A snapshot newer than any before.
     pub fn on_status(&self, snapshot: Status) {
-        let (landed, first, retire_account_view) = self.update_state(|state| {
+        let (landed, first, retire_account_view, identity_changed) = self.update_state(|state| {
             let previous_account = state.prepare_account_update(&snapshot.account);
             let before = state
                 .snapshot
@@ -433,7 +433,9 @@ impl App {
             state.core_connected = true;
             let landed = state.sign_in_landed(before);
             let first = !std::mem::replace(&mut state.launch_recorded, true);
+            let identity = state.request_identity_revision;
             let retire_account_view = state.note_account_identity_change(&previous_account, before);
+            let identity_changed = state.request_identity_revision != identity;
             let account = state.account();
             match account.state {
                 SignInState::Denied | SignInState::Expired | SignInState::Error => {
@@ -458,9 +460,9 @@ impl App {
             if state.signing_out && state.sign_out_answered && !state.account_present() {
                 state.signing_out = false;
             }
-            (landed, first, retire_account_view)
+            (landed, first, retire_account_view, identity_changed)
         });
-        self.retire_connected_account_view_if_needed(retire_account_view);
+        self.reconcile_connected_account_view(retire_account_view, identity_changed);
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,
@@ -541,6 +543,7 @@ impl App {
                 (View::SignIn, _) => self.draw_sign_in(),
                 (View::Connected, _) => {
                     if entering {
+                        self.reset_coordination_view();
                         self.show_connected();
                         self.refresh_all();
                     }
