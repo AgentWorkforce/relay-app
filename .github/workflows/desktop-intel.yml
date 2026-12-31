@@ -15,12 +15,13 @@ on:
   schedule:
     - cron: '23 2 * * *'
   workflow_dispatch:
-# One run at a time, and at most one waiting: these lanes hold two of the
-# hosted macOS runners for most of an hour, which the release's own macOS
-# builds also need. A newer push replaces the waiting run, never the one
-# that is already testing.
+# One push run at a time, and at most one waiting: these lanes hold two of
+# the hosted macOS runners for most of an hour, which the release's own
+# macOS builds also need. A newer push replaces the waiting run, never the
+# one that is already testing. The nightly and dispatched runs queue apart,
+# so a release's evidence never waits behind them.
 concurrency:
-  group: native-intel-${{ github.ref }}
+  group: native-intel-${{ github.event_name == 'push' && github.ref || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: false
 permissions:
   contents: read

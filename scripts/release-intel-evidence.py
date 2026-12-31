@@ -109,12 +109,16 @@ def relation_of(tested_sha, source_sha):
 def red(run):
     """Whether a run shows, or may be hiding, failed suites.
 
-    A run cancelled after a suite failed concludes cancelled, and re-running
-    a failed run clears its conclusion while it runs again.
+    A run cancelled after a job failed concludes cancelled, so its jobs
+    decide; one replaced while it waited ran none. A re-run hides what its
+    earlier attempt did, whether it is still going or was cancelled.
     """
-    if run.get('status') == 'completed':
-        return run.get('conclusion') in ('failure', 'timed_out', 'cancelled')
-    return (run.get('run_attempt') or 1) > 1
+    again = (run.get('run_attempt') or 1) > 1
+    if run.get('status') != 'completed':
+        return again
+    if run.get('conclusion') == 'cancelled':
+        return again or any(job.get('conclusion') in ('failure', 'timed_out') for job in run_jobs(run['id']))
+    return run.get('conclusion') in ('failure', 'timed_out')
 
 
 def find(source_sha, allow_ancestor, max_age_hours, wait_minutes=0, sleep=time.sleep, clock=time.monotonic):

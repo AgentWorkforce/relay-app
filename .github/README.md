@@ -207,7 +207,7 @@ run from `main` as the other evidence check is) and runs the suites itself
 only when there is none. A stable release accepts a run of its exact source
 commit, and waits up to 45 minutes for one that is still going. A beta also
 accepts `main`'s newest passing run of an ancestor of its source from the
-last 48 hours. An ancestor is refused when the suites failed, were cancelled or are being re-run on the source
+last 48 hours. An ancestor is refused when the suites failed (a cancelled run counts when one of its jobs failed or it was a re-run) or are being re-run on the source
 itself, or on a commit the source contains that is newer than the accepted
 one. Without reusable Desktop CI evidence, with `full-checks` or
 with crate overrides, Release runs the full test matrix including native

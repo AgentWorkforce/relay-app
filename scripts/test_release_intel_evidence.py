@@ -194,9 +194,20 @@ class FindTests(unittest.TestCase):
         self.assertFalse(any('branch=main' in call for call in self.calls))
         # A run cancelled after a suite failed concludes cancelled, and a
         # failed run being re-run has no conclusion: neither is clean.
+        failed = passing_jobs()
+        failed[0]['conclusion'] = 'failure'
+        self.jobs = {5: failed}
         for hidden in (dict(conclusion='cancelled'), dict(status='in_progress', conclusion=None, run_attempt=2)):
             self.exact = [passing_run(5, **hidden)]
             self.assertIsNone(self.find(allow_ancestor=True), hidden)
+        # A run replaced while it waited ran no suite: it hides nothing.
+        self.jobs = {5: []}
+        self.exact = [passing_run(5, conclusion='cancelled')]
+        self.assertEqual(self.find(allow_ancestor=True)['run_id'], 7)
+        # A cancelled re-run shows nothing of the attempt before it.
+        self.exact = [passing_run(5, conclusion='cancelled', run_attempt=2)]
+        self.assertIsNone(self.find(allow_ancestor=True))
+        self.jobs = {}
         # A first attempt still going does not refuse the ancestor.
         self.exact = [passing_run(5, status='in_progress', conclusion=None, run_attempt=1)]
         self.assertEqual(self.find(allow_ancestor=True)['run_id'], 7)
@@ -210,9 +221,19 @@ class FindTests(unittest.TestCase):
         self.relations = {f'{ANCESTOR}...{SOURCE}': ahead, f'{broken}...{SOURCE}': ahead,
                           f'{ANCESTOR}...{broken}': ahead,
                           f'{later}...{SOURCE}': {'status': 'behind', 'behind_by': 1}}
+        failed = passing_jobs()
+        failed[1]['conclusion'] = 'timed_out'
+        self.jobs = {9: failed}
         for conclusion in ('failure', 'timed_out', 'cancelled'):
             self.recent = [passing_run(9, broken, conclusion=conclusion), passing_run(7, ANCESTOR)]
             self.assertIsNone(self.find(allow_ancestor=True), conclusion)
+        # Replaced while it waited behind another run: no suite ran.
+        self.jobs = {9: []}
+        self.recent = [passing_run(9, broken, conclusion='cancelled'), passing_run(7, ANCESTOR)]
+        self.assertEqual(self.find(allow_ancestor=True)['run_id'], 7)
+        self.recent = [passing_run(9, broken, conclusion='cancelled', run_attempt=3), passing_run(7, ANCESTOR)]
+        self.assertIsNone(self.find(allow_ancestor=True))
+        self.jobs = {}
         self.recent = [passing_run(9, broken, status='queued', conclusion=None, run_attempt=2), passing_run(7, ANCESTOR)]
         self.assertIsNone(self.find(allow_ancestor=True))
         # A first attempt still going, a failure the source does not contain, and a
