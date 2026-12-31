@@ -80,7 +80,10 @@ runs. No running job moves.
 
 Unset the overflow variable to resume static routing. This only applies to
 direct Desktop CI runs on main pushes or manually dispatched trusted refs.
-The separate fast-path review gate, nightly checks and signing are unchanged.
+Fast-path runs from main use the heavy and secondary Mac check runners
+and the Linux x64 check runners directly for unsigned native work. The
+approval job, shell checks, Windows and summary stay GitHub-hosted. Nightly
+checks and signing keep their own routing.
 
 The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images

@@ -58,6 +58,24 @@ class LinuxMatrixChecks(unittest.TestCase):
 
 
 class MacChecks(unittest.TestCase):
+    def test_fast_path_uses_check_slots_only_after_approval_on_main(self):
+        workflow = (ROOT / ".github/workflows/fast-path.yml").read_text()
+        jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)*)", workflow.split("jobs:", 1)[1], re.M))
+        routed = {
+            "macos-swift-tests": "MACOS_CHECKS_HEAVY",
+            "macos-core-tests": "MACOS_CHECKS_SECONDARY",
+            "linux-core": "LINUX_CHECKS",
+            "probe": "LINUX_CHECKS",
+            "linux-tests": "LINUX_CHECKS_2204",
+            "linux-package": "LINUX_CHECKS_2204",
+        }
+        self.assertEqual({name for name, job in jobs.items() if "vars.CI_" in job}, set(routed))
+        self.assertIn("environment: fast-path", jobs["source"])
+        for name, slot in routed.items():
+            self.assertRegex(jobs[name], r"needs: (?:\[)?source\b")
+            self.assertIn(f"github.ref == 'refs/heads/main' && vars.CI_{slot}_RUNNER ||", jobs[name])
+
+
     def test_dispatch_does_not_queue_behind_builds(self):
         changes = CI.split("  changes:\n", 1)[1].split("    permissions:", 1)[0]
         self.assertIn("runs-on: &coordination ubuntu-latest", changes)
