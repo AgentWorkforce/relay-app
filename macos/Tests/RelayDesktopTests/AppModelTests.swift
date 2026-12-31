@@ -2119,7 +2119,15 @@ final class AppModelTests: XCTestCase {
         core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
-        let reconciled = await eventually { self.core.callCount("uploader.sessions.exclude") == 1 && model.hidingSessionIDs.isEmpty }
+        // The first listing and the first status arrive in either order. An
+        // exclusion confirmed before that status is sent again, because the
+        // status sets the sharing mode and revokes the confirmation;
+        // repeating it is idempotent. So this does not wait for a count
+        // that only one of those orders produces.
+        let reconciled = await eventually(15) {
+            model.phase == .attached && model.status != nil && self.core.callCount("uploader.sessions.exclude") >= 1
+                && model.hidingSessionIDs.isEmpty && model.uploadErrors["codex:future"] == nil
+        }
         XCTAssertTrue(reconciled)
         XCTAssertTrue(model.hiddenSessionIDs.contains("codex:future"))
         XCTAssertNil(model.uploadErrors["codex:future"])
