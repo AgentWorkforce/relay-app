@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 mod connect_seats;
+mod coordination;
 mod owner_refusals;
 mod sign_in_calls;
 mod usage_calls;
@@ -44,22 +45,6 @@ pub(super) fn mcp_installer(
     installer
 }
 
-impl Account {
-    /// The core's turn-end advisories: always registered (plugins are fixed at
-    /// startup), handing out nothing while the setting is off. The account
-    /// starts their poller with its other watchers.
-    pub fn register_coordination_advisories(
-        self: &Arc<Self>,
-        config: &agent_relay_node::relay::daemon::Config,
-        plugins: &mut agent_relay_node::relay::daemon::Plugins,
-    ) {
-        let cloud: std::sync::Weak<dyn agent_relay_node::relay::cloud_session::CloudAccess> =
-            Arc::downgrade(self) as _;
-        let advisories = crate::coordination_advisories::for_account(config, cloud);
-        plugins.turn_end_advisories = Some(advisories.clone());
-        let _ = self.coordination_advisories.set(advisories);
-    }
-}
 
 /// The claims folder every Agent Relay build on this computer shares, in
 /// the person's own home on every platform, whichever build's data folder
