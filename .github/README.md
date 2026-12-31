@@ -334,9 +334,10 @@ The Swift build cache stays enabled.
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
 duplicate GTK builds when both are selected. Parallel package/test jobs save
-their own dependency builds. On temporary `ci/` snapshots, Probe, Linux core,
-GTK tests and Linux packaging only restore Rust caches. This avoids writing
-large entries scoped to a single snapshot. A new lane can seed itself from the
+their own dependency builds. On temporary `ci/` snapshots, Swift builds,
+Rust builds and Windows Cargo sources only restore caches. These short-lived branches cannot share new
+entries with later snapshots. Skipping uploads saves time and protects
+reusable entries on main from eviction. A new lane can seed itself from the
 previous shared cache, using the complete historical key with read-only saves.
 A marker restored with the lane cache prevents an older shared seed from
 replacing a newer lane cache, including a partial lockfile match. Package

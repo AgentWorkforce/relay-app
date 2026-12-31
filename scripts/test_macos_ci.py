@@ -58,6 +58,15 @@ class LinuxMatrixChecks(unittest.TestCase):
 
 
 class MacChecks(unittest.TestCase):
+    def test_snapshot_builds_restore_without_saving_branch_scoped_caches(self):
+        actions = re.findall(
+            r"^        uses: (\./\.github/actions/(?:swift-cache|rust-lane-cache|windows-toolchain|windows-build-cache)|Swatinem/rust-cache@\S+)(?: #.*)?\n"
+            r"        with:\n((?:          .*\n)+)", CI, re.M)
+        self.assertEqual(len(actions), 13)
+        for action, inputs in actions:
+            key = "save-if" if action.startswith("Swatinem/") else "save"
+            self.assertIn(key + ": ${{ !startsWith(github.ref, 'refs/heads/ci/') }}", inputs, action)
+
     def test_fast_path_uses_check_slots_only_after_approval_on_main(self):
         workflow = (ROOT / ".github/workflows/fast-path.yml").read_text()
         jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)*)", workflow.split("jobs:", 1)[1], re.M))
