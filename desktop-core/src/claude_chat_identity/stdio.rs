@@ -21,12 +21,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Queuing is local and immediate; nothing waits on the provider here.
+/// Core bounds admission below this end-to-end socket budget. A lost response
+/// still cannot establish whether the queue commit won the cancellation race.
 const RESPONSE_BUDGET: Duration = Duration::from_secs(15);
 const MAX_RESPONSE: usize = 1 << 20;
 
 const REFUSED: &str =
-    "Agent Relay could not queue this native call. No action has run. Do not repeat an ambiguous send.";
+    "Agent Relay could not confirm whether this native call was queued. Do not repeat this call.";
 
 /// Core's answer to one forwarded frame. Anything but an `ok` envelope with
 /// a JSON-RPC response (or `null` for a notification) becomes one static

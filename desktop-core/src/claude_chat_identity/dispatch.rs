@@ -5,7 +5,7 @@ use super::{
     evidence::Expected,
     peer::{self, Expected as PeerExpected, SystemSignatures},
     provider::{self, Login, ProviderAccount, Reader, Witnessed},
-    registry::{Registry, Scope, Taken},
+    registry::{QueueGate, Registry, Scope, Taken},
     transport::{Host, Pending, Transport, STATUS_TOOL, TOOL},
 };
 use agent_relay_node::relay::{
@@ -21,10 +21,12 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 const BUDGET: Duration = Duration::from_secs(30);
+// Leave serialization/socket delivery margin inside the helper's 15s deadline.
+const QUEUE_BUDGET: Duration = Duration::from_secs(12);
 const MAX_CANDIDATES: usize = 16;
 
 #[derive(Default)]
-pub(crate) struct Manager(tokio::sync::OnceCell<Arc<Runtime>>);
+pub(crate) struct Manager(OnceLock<tokio::sync::watch::Receiver<Option<Arc<Runtime>>>>);
 
 #[derive(Clone)]
 struct Candidate {

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Chat sends have one bounded queue wait.** Work that outlives a cancelled queue request cannot be admitted later. When a native response is lost, Agent Relay reports an unconfirmed outcome and asks you not to repeat the call.
+
 - **Windows: Claude Desktop history discovery stays available when native setup cannot safely choose a configuration.** Redirected app-data folders and other Claude Store profiles remain discoverable for shared history. Native setup still requires one supported, safe configuration; an ambiguous removal leaves every configuration unchanged and explains why.
 - **macOS and Windows: Claude Chat access explains its shared cloud-history setting.** The switch also controls Claude Code cloud-session discovery and uploads using the shared Claude Code sign-in. Sign-in requests show an attention status even when the last scan succeeded.
 - **Linux and Windows: unsupported Claude Chat settings stay stable during upload updates.** A retained unsupported provider selection no longer repeatedly redraws the page.

@@ -133,6 +133,9 @@ fn core_failures_become_one_static_refusal_with_no_core_text() {
         assert_eq!(out["id"], 9);
         assert_eq!(out["error"]["code"], -32000);
         assert_eq!(out["error"]["message"], REFUSED);
+        assert!(REFUSED.contains("could not confirm whether"));
+        assert!(REFUSED.contains("Do not repeat"));
+        assert!(!REFUSED.contains("No action has run"));
         assert!(!out.to_string().contains("leak") && !out.to_string().contains("/Users"));
     }
     let ok = reply::<()>(

@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod queue;
+pub(crate) use queue::QueueGate;
+
 const TTL: Duration = Duration::from_secs(30);
 const COMPLETION_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_PENDING: usize = 256;
@@ -50,22 +53,30 @@ pub(crate) struct Reservation {
     cancelled: Arc<AtomicBool>,
     consumed: Arc<AtomicBool>,
     issued: Arc<AtomicBool>,
+    queue: Option<QueueGate>,
 }
 
 impl Reservation {
-    fn live(&self) -> bool {
+    fn live(&self, now: Instant) -> bool {
         self.connection.is_open()
             && self.epoch.load(Ordering::SeqCst) == self.generation
             && !self.is_cancelled()
+            && self
+                .queue
+                .as_ref()
+                .is_none_or(|queue| queue.is_current(now))
     }
     pub fn is_current(&self, now: Instant) -> bool {
-        self.live() && now < self.deadline
+        self.live(now) && now < self.deadline
     }
     pub fn completion_is_current(&self, now: Instant) -> bool {
-        self.live() && now < self.completion_deadline
+        self.live(now) && now < self.completion_deadline
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(queue) = &self.queue {
+            queue.cancel();
+        }
     }
     pub fn same_handle(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.cancelled, &other.cancelled)
@@ -81,7 +92,7 @@ impl Reservation {
         }
     }
     pub fn retained(&self, now: Instant) -> bool {
-        self.live() && now < self.retention_deadline()
+        self.live(now) && now < self.retention_deadline()
     }
 }
 
@@ -166,6 +177,15 @@ impl Issued {
 
 impl Registry {
     pub fn reserve(&self, connection: Connection, now: Instant) -> Reservation {
+        self.reserve_with_queue(connection, now, None)
+    }
+
+    pub fn reserve_with_queue(
+        &self,
+        connection: Connection,
+        now: Instant,
+        queue: Option<QueueGate>,
+    ) -> Reservation {
         Reservation {
             connection,
             deadline: now + TTL,
@@ -175,6 +195,7 @@ impl Registry {
             cancelled: Arc::new(AtomicBool::new(false)),
             consumed: Arc::new(AtomicBool::new(false)),
             issued: Arc::new(AtomicBool::new(false)),
+            queue,
         }
     }
 
@@ -247,6 +268,28 @@ impl Registry {
             },
         );
         Ok(Issued { receipt, digest })
+    }
+
+    /// Linearize queue commit against the request lifetime. The journal may
+    /// finish registering after its caller timed out; that must not start work.
+    pub fn commit_queue(&self, digest: &[u8; 32], now: Instant) -> bool {
+        self.entries
+            .lock()
+            .ok()
+            .and_then(|entries| {
+                let entry = entries.get(digest)?;
+                if !entry.reservation.is_current(now) {
+                    return Some(false);
+                }
+                Some(
+                    entry
+                        .reservation
+                        .queue
+                        .as_ref()
+                        .is_none_or(|queue| queue.commit(now)),
+                )
+            })
+            .unwrap_or(false)
     }
 
     /// Take once before inspecting evidence. Even a failed verification consumes
@@ -593,5 +636,67 @@ mod tests {
             .take_for_verification(&issued.digest, connection, &scope(), now)
             .unwrap()
             .is_current(&scope(), now));
+    }
+    #[test]
+    fn queue_commit_preserves_the_original_witness_ttl() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let queue = QueueGate::new(now + Duration::from_secs(1));
+        let connection = Connection::new();
+        let reservation = registry.reserve_with_queue(connection.clone(), now, Some(queue));
+        let issued = registry.issue_reserved(&reservation, call(), now).unwrap();
+        assert!(registry.commit_queue(&issued.digest, now));
+        let taken = registry
+            .take_for_verification(&issued.digest, connection, &scope(), now)
+            .unwrap();
+        assert!(taken.is_current(&scope(), now + Duration::from_secs(2)));
+        assert!(!taken.is_current(&scope(), now + TTL));
+    }
+
+    #[test]
+    fn dropping_a_committed_request_cancels_the_same_taken_fence() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let queue = QueueGate::new(now + Duration::from_secs(1));
+        let lifetime = queue.cancel_on_drop();
+        let connection = Connection::new();
+        let reservation = registry.reserve_with_queue(connection.clone(), now, Some(queue));
+        let issued = registry.issue_reserved(&reservation, call(), now).unwrap();
+        assert!(registry.commit_queue(&issued.digest, now));
+        let taken = registry
+            .take_for_verification(&issued.digest, connection, &scope(), now)
+            .unwrap();
+        drop(lifetime);
+        assert!(!taken.is_current(&scope(), now));
+        assert!(!taken.completion_is_current(&scope(), now));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_timed_out_detached_journal_phase_cannot_commit_late() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let queue = QueueGate::new(now + Duration::from_secs(2));
+        let reservation = registry.reserve_with_queue(Connection::new(), now, Some(queue.clone()));
+        let issued = registry.issue_reserved(&reservation, call(), now).unwrap();
+        let (release, hold) = std::sync::mpsc::channel();
+        let (started, started_rx) = tokio::sync::oneshot::channel();
+        let mut work = tokio::task::spawn_blocking(move || {
+            let _ = started.send(());
+            hold.recv_timeout(Duration::from_secs(3)).unwrap();
+            registry.commit_queue(&issued.digest, Instant::now())
+        });
+        tokio::time::timeout(Duration::from_secs(2), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        {
+            let _lifetime = queue.cancel_on_drop();
+            assert!(tokio::time::timeout(Duration::from_millis(20), &mut work)
+                .await
+                .is_err());
+        }
+        release.send(()).unwrap();
+        assert!(!work.await.unwrap());
+        assert!(!reservation.is_current(Instant::now()));
     }
 }

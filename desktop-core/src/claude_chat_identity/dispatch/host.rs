@@ -46,6 +46,16 @@ impl Host for NativeHost {
             diagnostic::log(Stage::JournalUnavailable);
             return false;
         }
+        // Journal I/O can finish after its route was cancelled. Commit only
+        // while that exact request lifetime is still open; never queue late.
+        if !runtime
+            .registry
+            .commit_queue(&pending.digest, Instant::now())
+        {
+            let _ = journal.terminal_no_dispatch(pending.digest, "unavailable", now_ms());
+            runtime.registry.cancel(&pending.digest);
+            return false;
+        }
         let digest = pending.digest;
         let work = runtime.clone();
         let handle = runtime.handle.clone();

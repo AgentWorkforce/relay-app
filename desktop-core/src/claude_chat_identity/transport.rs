@@ -14,7 +14,7 @@
 //! No model-supplied identity, sender or address override is accepted.
 use super::{
     peer::Incarnation,
-    registry::{Call, Connection, Registry, Reservation, Scope},
+    registry::{Call, Connection, QueueGate, Registry, Reservation, Scope},
 };
 use serde_json::Value;
 
@@ -194,6 +194,16 @@ impl Transport {
         request: &Value,
         now: Instant,
     ) -> Result<Admission, Value> {
+        self.reserve_call_with_queue(peer, request, now, None)
+    }
+
+    pub fn reserve_call_with_queue(
+        &self,
+        peer: Incarnation,
+        request: &Value,
+        now: Instant,
+        queue: Option<QueueGate>,
+    ) -> Result<Admission, Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let key = rpc_id(&id)
             .ok_or_else(|| error(&Value::Null, -32600, "Invalid MCP request identifier."))?;
@@ -226,7 +236,9 @@ impl Transport {
                 next.checked_add(1)
             })
             .map_err(|_| error(&id, -32000, PENDING_REFUSED))?;
-        let reservation = self.registry.reserve(conn.connection.clone(), now);
+        let reservation = self
+            .registry
+            .reserve_with_queue(conn.connection.clone(), now, queue);
         conn.links.insert(
             key.clone(),
             Link {
