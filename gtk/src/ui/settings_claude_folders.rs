@@ -54,7 +54,7 @@ impl App {
         self.with_state(|state| {
             let settings = state.settings.as_ref()?;
             let cloud = settings.claude_cloud_sessions?;
-            let chat = state.tools.provider_id.as_deref() == Some("claude-chat");
+            let chat = super::tools::claude_health_provider(&state.tools)?;
             if !chat {
                 settings.claude_config_dirs.as_ref()?;
                 if !cloud { return None; }
@@ -72,18 +72,13 @@ impl App {
     /// Code's sign-in, no longer matches, so an update that changes nothing
     /// there leaves the page, and any field being edited in it, as it is.
     pub(in crate::ui) fn refresh_claude_cloud_health(&self) {
-        let claude = self.page() == Page::Settings(Pane::Tools)
-            && self.with_state(|state| {
-                !state.tools.provider_overview
-                    && matches!(state.tools.provider_id.as_deref(), Some("claude" | "claude-chat"))
-            });
-        if !claude {
+        if self.page() != Page::Settings(Pane::Tools) { return; }
+        let Some(chat) = self.with_state(|state| super::tools::claude_health_provider(&state.tools)) else {
             return;
-        }
+        };
         let Some(shell) = self.shell() else {
             return;
         };
-        let chat = self.with_state(|state| state.tools.provider_id.as_deref() == Some("claude-chat"));
         let health_name = if chat { CLAUDE_CHAT_HEALTH_NAME } else { CLAUDE_CLOUD_HEALTH_NAME };
         let sign_in_name = if chat { CLAUDE_CHAT_SIGN_IN_NAME } else { CLAUDE_CODE_SIGN_IN_NAME };
         let mut line = None;

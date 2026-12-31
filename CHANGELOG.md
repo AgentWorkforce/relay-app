@@ -14,6 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Chat access explains its shared cloud-history setting.** The switch also controls Claude Code cloud-session discovery and uploads using the shared Claude Code sign-in. Sign-in requests show an attention status even when the last scan succeeded.
+- **Linux and Windows: unsupported Claude Chat settings stay stable during upload updates.** A retained unsupported provider selection no longer repeatedly redraws the page.
+
 - **macOS and Windows: Claude Desktop Chat setup guides access and sign-in before the first scan.** Allow chat access, complete Claude sign-in if needed, and find your chats after the first successful scan. On macOS, **Check Claude access** repeats the normal permission request without changing your sharing choices. Existing-history sharing and each chat’s **Receive messages** control stay unchanged.
 
 - **Windows: Claude Desktop Chat setup recognizes the Microsoft Store app.** Agent Relay now offers the Chat provider and updates its Store configuration instead of a separate unused folder. Classic installations keep their configuration; ambiguous or redirected profiles are left unchanged.

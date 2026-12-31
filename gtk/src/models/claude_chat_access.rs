@@ -3,7 +3,7 @@ use agent_relay_node::relay::contract::agents::SettingsChange;
 
 pub const CLAUDE_CHAT_ACCESS_TITLE: &str = "Find your chats";
 pub const CLAUDE_CHAT_ACCESS_ALLOW: &str = "Allow chat access";
-pub const CLAUDE_CHAT_ACCESS_DETAIL: &str = "Allow Agent Relay to find your Claude chats and share their history according to your existing sharing choices.";
+pub const CLAUDE_CHAT_ACCESS_DETAIL: &str = "This shared switch finds and uploads Claude Desktop Chat and Claude Code cloud-session history using the Claude Code sign-in in ~/.claude while that folder is shared. Existing history-sharing choices apply. Turning it off stops cloud-session discovery and uploads for both.";
 pub const CLAUDE_CHAT_ACCESS_DISCOVERY: &str = "Chats appear after access, any required sign-in and the first successful scan. Your existing history-sharing choices stay in effect. Turn on Receive messages for each chat you want on Relay.";
 pub const CLAUDE_CHAT_ACCESS_SIGN_IN: &str = "Sign in to Claude";
 pub const CLAUDE_CHAT_ACCESS_SIGN_IN_HELP: &str =
@@ -12,10 +12,18 @@ pub const CLAUDE_CHAT_ACCESS_SHARING: &str = "Sharing preferences";
 pub const CLAUDE_CHAT_ACCESS_CHECK: &str = "Check Claude access";
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum ClaudeChatAccessTone {
+    Neutral,
+    Working,
+    Attention,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct ClaudeChatAccessPresentation {
     pub status: &'static str,
     pub detail: String,
     pub offers_sign_in: bool,
+    pub tone: ClaudeChatAccessTone,
 }
 
 pub fn claude_chat_access_presentation(
@@ -46,6 +54,7 @@ pub fn claude_chat_access_presentation(
                     status: "Chat access needs attention",
                     detail: blocked_detail(health),
                     offers_sign_in: false,
+                    tone: ClaudeChatAccessTone::Attention,
                 };
             }
             Some(ClaudeCloudHealthState::Checking) | None => (
@@ -55,10 +64,20 @@ pub fn claude_chat_access_presentation(
             ),
         }
     };
+    let tone = if !allowed {
+        ClaudeChatAccessTone::Neutral
+    } else if offers_sign_in {
+        ClaudeChatAccessTone::Attention
+    } else if health.is_some_and(|health| health.state == ClaudeCloudHealthState::Working) {
+        ClaudeChatAccessTone::Working
+    } else {
+        ClaudeChatAccessTone::Neutral
+    };
     ClaudeChatAccessPresentation {
         status,
         detail: detail.into(),
         offers_sign_in,
+        tone,
     }
 }
 
@@ -101,6 +120,32 @@ mod tests {
 
     fn health(value: serde_json::Value) -> ClaudeCloudHealth {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn sign_in_attention_overrides_a_previous_successful_scan() {
+        let previous = health(serde_json::json!({"state":"working", "claude_code_sign_in":true}));
+        let shown = claude_chat_access_presentation(true, Some(&previous));
+        assert_eq!(shown.status, "Sign-in needed");
+        assert_eq!(shown.tone, ClaudeChatAccessTone::Attention);
+        assert_eq!(
+            claude_chat_access_presentation(false, Some(&previous)).tone,
+            ClaudeChatAccessTone::Neutral
+        );
+        let working = health(serde_json::json!({"state":"working"}));
+        assert_eq!(
+            claude_chat_access_presentation(true, Some(&working)).tone,
+            ClaudeChatAccessTone::Working
+        );
+        let blocked = health(serde_json::json!({"state":"blocked"}));
+        assert_eq!(
+            claude_chat_access_presentation(true, Some(&blocked)).tone,
+            ClaudeChatAccessTone::Attention
+        );
+        assert_eq!(
+            claude_chat_access_presentation(true, None).tone,
+            ClaudeChatAccessTone::Neutral
+        );
     }
 
     #[test]

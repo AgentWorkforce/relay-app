@@ -4,7 +4,7 @@ use super::widgets::{
     self, button, notice, settings_row, settings_section, text, LabelStyle, Tone,
 };
 use crate::models::{
-    claude_chat_access_presentation, claude_cloud_health_detail, claude_cloud_health_label,
+    claude_chat_access_presentation, ClaudeChatAccessTone, claude_cloud_health_detail, claude_cloud_health_label,
     claude_code_sign_in_offered, CLAUDE_CHAT_ACCESS_ALLOW, CLAUDE_CHAT_ACCESS_CHECK,
     CLAUDE_CHAT_ACCESS_DETAIL, CLAUDE_CHAT_ACCESS_DISCOVERY, CLAUDE_CHAT_ACCESS_SHARING,
     CLAUDE_CHAT_ACCESS_SIGN_IN, CLAUDE_CHAT_ACCESS_SIGN_IN_HELP, CLAUDE_CHAT_ACCESS_TITLE,
@@ -160,11 +160,17 @@ impl App {
             return extra;
         }
         let line = claude_cloud_health_line(cloud, health, chat);
-        let tone = match (cloud, claude_cloud_health_label(health)) {
+        let tone = if chat {
+            match claude_chat_access_presentation(cloud, health).tone {
+                ClaudeChatAccessTone::Working => Tone::Ok,
+                ClaudeChatAccessTone::Attention => Tone::Warn,
+                ClaudeChatAccessTone::Neutral => Tone::Neutral,
+            }
+        } else { match (cloud, claude_cloud_health_label(health)) {
             (true, "Working") => Tone::Ok,
             (false, _) | (_, "Checking") => Tone::Neutral,
             _ => Tone::Warn,
-        };
+        }};
         let shown = notice(&line, tone);
         shown.set_widget_name(if chat {
             CLAUDE_CHAT_HEALTH_NAME
