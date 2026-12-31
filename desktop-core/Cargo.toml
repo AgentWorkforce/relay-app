@@ -260,3 +260,9 @@ regex = "1"
 # build.rs checks DESKTOP_POLICY_DEFAULTS with the core's own policy rules
 # (src/history/operator_policy/settings.rs).
 serde_json = "1"
+
+# Thin-local LTO only re-optimises across the codegen units of one crate; it
+# cost about a quarter of a release rebuild (301 s to 219 s measured on the
+# probe). Optimisation level and codegen units are unchanged.
+[profile.release]
+lto = "off"

@@ -190,3 +190,9 @@ tray-icon = { version = "0.24.2", default-features = false }
 tauri-winrt-notification = "0.7"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 # End of the Windows app's platform modules.
+
+# Thin-local LTO only re-optimises across the codegen units of one crate; it
+# cost about a quarter of a release rebuild (301 s to 219 s measured on the
+# probe). Optimisation level and codegen units are unchanged.
+[profile.release]
+lto = "off"

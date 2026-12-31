@@ -338,26 +338,99 @@ esac
         self.assertIn('--output release-notes.md ${args[@]+"${args[@]}"}', self.workflow)
 
     def test_publish_requires_every_build_and_positive_test_evidence(self):
-        required = ('version', 'ci-status', 'release-core', 'build', 'build-linux', 'build-windows')
+        required = ('version', 'ci-status', 'release-core', 'build', 'intel-smoke', 'build-linux', 'build-windows')
         for states in itertools.product(STATES, repeat=len(required) + 1):
             results = dict(zip((*required, 'pre-release'), states))
-            for tested, cancelled in itertools.product(('true', 'false'), (True, False)):
+            for tested, intel, cancelled in itertools.product(('true', 'false'), ('true', 'false'), (True, False)):
                 context = {f'needs.{job}.result': result for job, result in results.items()}
                 context['needs.ci-status.outputs.tested'] = tested
-                expected = (not cancelled and all(results[job] == 'success' for job in required)
-                            and results['pre-release'] == 'success')
+                context['needs.ci-status.outputs.intel'] = intel
+                # The native checks passed, or were skipped only because both
+                # Desktop CI and a native Intel run stand in for them.
+                verified = (results['pre-release'] == 'success'
+                            or (results['pre-release'] == 'skipped' and tested == intel == 'true'))
+                expected = not cancelled and all(results[job] == 'success' for job in required) and verified
                 actual = self.publish_gate(context, cancelled)
                 if actual != expected:
-                    self.fail(f'Publication gate mismatch: {results}, tested={tested}, cancelled={cancelled}')
+                    self.fail(f'Publication gate mismatch: {results}, tested={tested}, intel={intel}, '
+                              f'cancelled={cancelled}')
 
-    def test_native_checks_run_even_with_main_evidence(self):
+    def test_native_checks_are_skipped_only_with_main_and_native_intel_evidence(self):
         gate = Gate(condition(block(self.workflow, 'pre-release:', 2), 4))
-        for version, ci, core, tested, cancelled in itertools.product(
-                STATES, STATES, STATES, ('true', 'false'), (True, False)):
+        for version, ci, core, tested, intel, cancelled in itertools.product(
+                STATES, STATES, STATES, ('true', 'false'), ('true', 'false'), (True, False)):
             context = {'needs.version.result': version, 'needs.ci-status.result': ci,
-                       'needs.release-core.result': core, 'needs.ci-status.outputs.tested': tested}
-            expected = (not cancelled and version == ci == core == 'success')
+                       'needs.release-core.result': core, 'needs.ci-status.outputs.tested': tested,
+                       'needs.ci-status.outputs.intel': intel}
+            expected = (not cancelled and version == ci == core == 'success'
+                        and not (tested == intel == 'true'))
             self.assertEqual(gate(context, cancelled), expected, context)
+        # Without native Intel evidence the Intel suites still run here.
+        self.assertIn("intel-only: ${{ needs.ci-status.outputs.tested == 'true' }}",
+                      block(self.workflow, 'pre-release:', 2))
+
+    def test_native_intel_evidence_is_looked_up_by_the_trusted_verifier_and_never_taken_from_an_input(self):
+        status = block(self.workflow, 'ci-status:', 2)
+        self.assertIn('          ref: main\n', status)
+        self.assertIn('      intel: ${{ steps.intel.outputs.intel }}', status)
+        lookup = block(status, '- name: Look for native Intel evidence of this source', 6)
+        self.assertIn('id: intel', lookup)
+        self.assertIn('SHA: ${{ needs.version.outputs.source-sha }}', lookup)
+        self.assertIn('CHANNEL: ${{ needs.version.outputs.channel }}', lookup)
+        self.assertNotIn('inputs.channel', lookup)
+        # Only evidence of a source Desktop CI passed; never with full checks
+        # or crate overrides, whose builds differ from what was tested.
+        self.assertIn('if [ "$TESTED" = true ] && [ "$FULL_CHECKS" != true ] && [ "$CRATE_OVERRIDES" != true ]; then',
+                      lookup)
+        # A stable needs its exact source; only a beta may take an ancestor.
+        self.assertRegex(lookup, r'if \[ "\$CHANNEL" = beta \]; then\s+args\+=\(--allow-ancestor --max-age-hours 48\)\s+'
+                                 r'else\s+args\+=\(--wait-minutes 45\)')
+        self.assertEqual(lookup.count('intel=true'), 1)
+        self.assertLess(lookup.index('if [ "$status" -eq 0 ]; then'), lookup.index('intel=true'))
+        self.assertEqual(self.workflow.count('scripts/release-intel-evidence.py'), 1)
+        intel = (WORKFLOW.parent / 'desktop-intel.yml').read_text()
+        self.assertIn('  push:\n    branches:\n      - main\n', intel)
+        self.assertIn("      intel-only: true\n", intel)
+        self.assertIn('  cancel-in-progress: false\n', intel)
+
+    def test_the_x64_image_is_built_on_apple_silicon_and_run_on_intel_before_publication(self):
+        build = block(self.workflow, 'build:', 2)
+        self.assertNotIn('macos-15-intel', build)
+        self.assertEqual(build.count("- runner: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}"), 2)
+        self.assertIn("bash scripts/check-macos-arch.sh '${{ matrix.arch }}'", build)
+        self.assertIn("bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'", build)
+        # The Swift build beside the core uses build-app.sh's own flags.
+        script = (WORKFLOW.parents[2] / 'scripts/build-app.sh').read_text()
+        self.assertIn('SWIFT_FLAGS=(-c "$CONFIGURATION" --arch "$SWIFT_ARCH" --package-path "$MACOS_DIR")', script)
+        self.assertIn('swift build -c release --arch \'${{ matrix.swift_arch }}\' --package-path "$GITHUB_WORKSPACE/macos"',
+                      build)
+        self.assertCountEqual(re.findall(r'(?m)^\s+swift_arch: (\S+)$', build), ['arm64', 'x86_64'])
+        smoke = block(self.workflow, 'intel-smoke:', 2)
+        self.assertIn("    runs-on: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}", smoke)
+        self.assertIn('    needs: [version, build]', smoke)
+        # Rosetta is never allowed where the image is proven on Intel.
+        self.assertNotIn('ALLOW_ROSETTA', smoke)
+        self.assertIn('run: bash scripts/ensure-macos-runtime.sh x64', smoke)
+        self.assertIn('name: dmg-x64', smoke)
+        self.assertIn('bash scripts/check-probe-bridge.sh "$helper" x64', smoke)
+        self.assertIn('bash scripts/check-probe-bridge.sh "$probe" x64', smoke)
+        self.assertNotRegex(smoke, r'(?m)^\s+continue-on-error:')
+        self.assertNotIn('secrets.', smoke)
+        # No profile environment masks a product name here, so the app is
+        # installed under a neutral name and nothing that prints a path
+        # inside it (the bundle and its helper carry the name) is logged.
+        self.assertIn('app="$RUNNER_TEMP/installed/app.app"', smoke)
+        self.assertNotIn('basename', smoke)
+        self.assertNotIn('--verbose', smoke)
+        for line in smoke.splitlines():
+            if ('"$app"' in line or '"$helper"' in line or '"$mount"' in line or '"$image"' in line) \
+                    and not line.lstrip().startswith(('#', 'app=', 'helper=', 'helpers=', 'mount=', 'trap ')):
+                self.assertTrue('quiet ' in line or 'grep -Fq' in line or 'find "$mount"' in line
+                                or '[ ' in line, line)
+        gate = Gate(condition(smoke, 4))
+        for build_result, cancelled in itertools.product(STATES, (True, False)):
+            self.assertEqual(gate({'needs.build.result': build_result}, cancelled),
+                             not cancelled and build_result == 'success')
 
     def test_prepare_only_cannot_publish_or_promote_changelog(self):
         release_step = block(self.publish, '- name: Create the release', 6)
@@ -506,7 +579,7 @@ esac
         self.assertIn('cancel-in-progress: false', concurrency)
 
     def test_no_notes_skip_gates_every_downstream_job_including_aggregates(self):
-        for job in ('ci-status', 'release-core', 'build', 'build-linux',
+        for job in ('ci-status', 'release-core', 'build', 'intel-smoke', 'compile-linux', 'build-linux',
                     'compile-windows-x64', 'compile-windows-arm64',
                     'package-windows-x64', 'package-windows-arm64',
                     'build-windows', 'pre-release', 'publish', 'changelog'):
@@ -617,12 +690,12 @@ esac
         for name in ('branding-app-id', 'branding-app-private-key'):
             self.assertEqual(action['inputs'][name]['default'], '')
         # Every build job that fetches branding passes the App's org secrets.
-        for job in ('build', 'build-linux', 'compile-windows-x64', 'compile-windows-arm64'):
+        for job in ('build', 'compile-linux', 'build-linux', 'compile-windows-x64', 'compile-windows-arm64'):
             text = block(self.workflow, job + ':', 2)
             self.assertIn('branding-token: ${{ secrets.DESKTOP_BRANDING_TOKEN }}', text, job)
             self.assertIn('branding-app-id: ${{ secrets.GH_APP_PUSHER_ID }}', text, job)
             self.assertIn('branding-app-private-key: ${{ secrets.GH_APP_PUSHER_PRIVATE_KEY }}', text, job)
-        self.assertEqual(self.workflow.count('secrets.GH_APP_PUSHER_ID'), 4)
+        self.assertEqual(self.workflow.count('secrets.GH_APP_PUSHER_ID'), 5)
 
     def test_branding_fetch_accepts_raw_and_contents_api_urls(self):
         action = yaml.safe_load(SITE_PROFILE.read_text())
@@ -1687,14 +1760,14 @@ cat "$CI_FIXTURE"
         # profile's (none).
         expression = "environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}"
         signing = "environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || 'desktop-release' }}"
-        for job in ('version', 'release-core', 'build', 'build-linux', 'compile-windows-x64',
+        for job in ('version', 'release-core', 'build', 'compile-linux', 'build-linux', 'compile-windows-x64',
                     'compile-windows-arm64', 'package-windows-x64', 'package-windows-arm64', 'publish'):
             text = block(self.workflow, job + ':', 2)
             self.assertIn('    ' + (signing if job.startswith('package-windows-') else expression), text, job)
             self.assertIn('uses: ./.github/actions/site-profile', text, job)
-        for job in ('ci-status', 'pre-release', 'build-windows', 'changelog'):
+        for job in ('ci-status', 'pre-release', 'intel-smoke', 'build-windows', 'changelog'):
             self.assertNotIn('environment:', block(self.workflow, job + ':', 2), job)
-        self.assertEqual(self.workflow.count(expression), 7)
+        self.assertEqual(self.workflow.count(expression), 8)
         self.assertEqual(self.workflow.count(signing), 2)
         # The input exists, is optional and empty by default; workflow_run
         # and tag pushes carry no inputs, so they are the default profile's.
@@ -1720,18 +1793,18 @@ cat "$CI_FIXTURE"
                     if 'secrets.' + name in line:
                         self.assertRegex(line, r'^\s+[a-z-]+: \$\{\{ secrets\.[A-Z_]+ \}\}$', (path.name, line))
                 self.assertNotIn('vars.' + name, workflow, path.name)
-        self.assertEqual(self.workflow.count('uses: ./.github/actions/site-profile'), 9)
+        self.assertEqual(self.workflow.count('uses: ./.github/actions/site-profile'), 10)
         self.assertEqual(self.promote.count('uses: ./.github/actions/site-profile'), 1)
         self.assertNotIn('RELEASES_REPOSITORY: AgentWorkforce/relay-desktop-releases', self.workflow)
         # The candidate manifest and the Resolve log carry the opaque id.
         self.assertIn('--run-id "$GITHUB_RUN_ID" --tests-passed --profile "$PROFILE"', self.publish)
         self.assertIn('if [ -n "$PROFILE" ]; then echo "Profile $PROFILE"; fi', block(self.workflow, 'version:', 2))
         # Branding is fetched where executables and packages are built.
-        for job in ('build', 'build-linux', 'compile-windows-x64', 'compile-windows-arm64'):
+        for job in ('build', 'compile-linux', 'build-linux', 'compile-windows-x64', 'compile-windows-arm64'):
             self.assertIn('branding-url: ${{ secrets.DESKTOP_BRANDING_URL }}', block(self.workflow, job + ':', 2), job)
 
     def test_both_architectures_are_required_by_each_package_matrix(self):
-        for job in ('build', 'build-linux'):
+        for job in ('build', 'compile-linux', 'build-linux'):
             job_text = block(self.workflow, f'{job}:', 2)
             arches = re.findall(r'^\s+arch: (arm64|x64)$', job_text, re.MULTILINE)
             self.assertCountEqual(arches, ['x64', 'arm64'], job)
@@ -1762,11 +1835,21 @@ cat "$CI_FIXTURE"
             self.assertEqual(gate(context, cancelled), not cancelled and x64 == arm64 == 'success')
 
     def test_packaging_overlaps_verification(self):
-        for job in ('build', 'compile-windows-x64', 'compile-windows-arm64', 'release-core'):
+        for job in ('build', 'compile-linux', 'compile-windows-x64', 'compile-windows-arm64', 'release-core'):
             job_text = block(self.workflow, f'{job}:', 2)
             self.assertRegex(job_text, r'(?m)^    needs: version$')
+        # The Linux app compiles beside the core; only packaging waits for both.
         linux = block(self.workflow, 'build-linux:', 2)
-        self.assertRegex(linux, r'(?m)^    needs: \[version, release-core\]$')
+        self.assertRegex(linux, r'(?m)^    needs: \[version, release-core, compile-linux\]$')
+        self.assertNotIn('cargo', linux)
+        self.assertNotIn('build-gtk.sh', linux)
+        self.assertIn('name: compiled-linux-${{ matrix.arch }}-app', linux)
+        self.assertIn('(cd app-build && sha256sum --check agent-relay.sha256)', linux)
+        self.assertIn('chmod 0755 app-build/agent-relay', linux)
+        compile = block(self.workflow, 'compile-linux:', 2)
+        self.assertIn('scripts/build-gtk.sh --version "$VERSION" --out app-build', compile)
+        self.assertIn('name: compiled-linux-${{ matrix.arch }}-app', compile)
+        self.assertNotIn('linux-core-artifact', compile)
 
     def test_empty_arrays_expand_with_the_unbound_guard(self):
         # bash < 4.4 (the macOS runner's 3.2) rejects "${a[@]}" of an empty
@@ -1906,7 +1989,7 @@ cat "$CI_FIXTURE"
         # files straight after its checkout; only the macOS build regenerates
         # the Swift contract, and the candidate records the crates.
         take = "needs.version.outputs.crate-overrides == 'true'"
-        for name in ('release-core', 'build', 'build-linux', 'compile-windows-x64', 'compile-windows-arm64'):
+        for name in ('release-core', 'build', 'compile-linux', 'compile-windows-x64', 'compile-windows-arm64'):
             job_steps = workflow['jobs'][name]['steps']
             checkout = next(i for i, step in enumerate(job_steps) if step.get('name') == 'Check out')
             step = job_steps[checkout + 1]

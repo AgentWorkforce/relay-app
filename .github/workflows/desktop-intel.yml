@@ -1,8 +1,27 @@
 name: Native Intel compatibility
+# Desktop Release reuses a passing run of this workflow as its native Intel
+# evidence (scripts/release-intel-evidence.py) instead of running the same
+# suites again for most of an hour before it may publish. A push to main
+# starts one beside Desktop CI, so the evidence is usually there by the time
+# a release wants it; the nightly run also builds the unsigned package.
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'ipad/**'
   schedule:
     - cron: '23 2 * * *'
   workflow_dispatch:
+# One run at a time, and at most one waiting: these lanes hold two of the
+# hosted macOS runners for most of an hour, which the release's own macOS
+# builds also need. A newer push replaces the waiting run, never the one
+# that is already testing.
+concurrency:
+  group: native-intel-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
   actions: read
@@ -11,3 +30,5 @@ jobs:
     uses: ./.github/workflows/desktop-ci.yml
     with:
       intel-only: true
+      # Pushes run the two test suites a release needs as evidence.
+      skip-packages: ${{ github.event_name == 'push' }}

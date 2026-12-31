@@ -200,14 +200,37 @@ to skip build/test jobs rather than the entire workflow, while retaining the
 compatibility runners so expanded required-check names still report.
 
 Release can reuse positive Desktop CI evidence for the matching source.
-It still runs the macOS Swift and core suites on native Intel hardware.
-Without reusable evidence, or with `full-checks`, it runs the full test
-matrix including native Intel. Packaging overlaps verification. Publication
-requires a successful verification job in either case.
+The macOS Swift and core suites must also have passed on native Intel
+hardware. They take most of an hour there, so Release looks for a passing
+Native Intel compatibility run first (`scripts/release-intel-evidence.py`,
+run from `main` as the other evidence check is) and runs the suites itself
+only when there is none. A stable release accepts a run of its exact source
+commit, and waits up to 45 minutes for one that is still going. A beta also
+accepts `main`'s newest passing run of an ancestor of its source from the
+last 48 hours. An ancestor is refused when the suites failed, were cancelled or are being re-run on the source
+itself, or on a commit the source contains that is newer than the accepted
+one. Without reusable Desktop CI evidence, with `full-checks` or
+with crate overrides, Release runs the full test matrix including native
+Intel. Packaging overlaps verification. Publication requires the
+verification job to have passed, or to have been skipped on both kinds of
+evidence; nothing else skips it.
 
-Native Intel compatibility also runs nightly at 02:23 UTC and can be
-dispatched separately. It runs both macOS test suites and the unsigned
-package on Intel. It has no publishing permissions. The existing completion gate names remain usable by
+Native Intel compatibility runs on every push to `main` that touches more
+than documentation or the iPad app, nightly at 02:23 UTC, and when
+dispatched. One run tests at a time and the newest push waits behind it, so
+it holds at most two hosted Intel runners. A push runs both macOS test
+suites; the nightly and dispatched runs also build the unsigned package on
+Intel. It has no publishing permissions.
+
+Release builds both macOS images on Apple silicon (`CI_MACOS_ARM64_RUNNER`):
+the x64 image is cross-compiled there, as Desktop CI's translated x64 lanes
+are, because the hosted Intel runners take about twice as long. Every Mach-O
+in the x64 bundle must be x86_64 only, and before publication the
+`Check the x64 image on Intel hardware` job installs the signed image on
+`CI_MACOS_X64_RUNNER`, where Rosetta is not allowed, verifies its signature
+and architecture, and runs the core it ships, both the app's helper and the
+standalone core. It does not launch the app's window process. The Linux app compiles beside the Linux core and a packaging
+job joins the two, and the Swift package compiles beside the macOS core. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
 ordinary source edits may likewise be caught during release packaging. Every
