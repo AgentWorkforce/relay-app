@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 mod connect_seats;
+mod owner_refusals;
 mod sign_in_calls;
 mod usage_calls;
 use sign_in_calls::claude_sign_in_call;
@@ -254,6 +255,9 @@ impl MethodExtension for AccountMethods {
                 return Some(answer);
             }
             if let Some(answer) = coordination_call(&self.0, method, raw.clone()).await {
+                return Some(answer);
+            }
+            if let Some(answer) = owner_refusals::call(core, method, raw.clone()).await {
                 return Some(answer);
             }
             crate::account_methods::account_call(core, &self.0, method, raw).await

@@ -14,6 +14,7 @@ mod content;
 mod invalidated;
 mod lifecycle;
 mod links;
+mod owner_refusals;
 mod status;
 mod welcome;
 use super::shell::Shell;
@@ -33,7 +34,7 @@ use agent_relay_desktop_core::contract::account::SignInProvider;
 use agent_relay_node::relay::contract::account::SignInLink;
 use agent_relay_node::relay::contract::connection::CoreNotification;
 use agent_relay_node::relay::contract::{method, Method, NoParams};
-use agent_relay_node::relay::state::{SignInState, Status};
+use agent_relay_node::relay::state::SignInState;
 use agent_relay_desktop_core::telemetry::{
     TelemetryFailure, TelemetryOperation, TelemetryOutcome, TelemetrySurface,
 };
@@ -91,6 +92,9 @@ pub(super) struct Inner {
     /// Reads in flight by name, each with the ticket of the call that owns
     /// the entry, and the read to run again once each ends.
     in_flight: RefCell<HashMap<&'static str, u64>>,
+    owner_refusal_polling: Cell<bool>,
+    owner_refusal_again: Cell<bool>,
+    owner_refusal_submitted: RefCell<HashSet<String>>,
     next_ticket: Cell<u64>,
     rerun: RefCell<HashMap<&'static str, Action>>,
     pub(super) claude_delivery_changes: Cell<usize>,
@@ -139,6 +143,9 @@ impl App {
                 signing: RefCell::new(None),
                 sign_in_scroll: RefCell::new(None),
                 in_flight: RefCell::default(),
+                owner_refusal_polling: Cell::new(false),
+                owner_refusal_again: Cell::new(false),
+                owner_refusal_submitted: RefCell::default(),
                 next_ticket: Cell::new(0),
                 rerun: RefCell::default(),
                 sign_in_provider: Cell::new(SignInProvider::Google),
@@ -417,38 +424,30 @@ impl App {
 
     fn on_event(&self, event: BridgeEvent) {
         match event {
-            BridgeEvent::Connected => self.on_connection(true, None),
+            BridgeEvent::Connected => {
+                self.on_connection(true, None);
+                self.poll_owner_refusals();
+            }
             BridgeEvent::Disconnected { error } => self.on_connection(false, error),
             BridgeEvent::Status(snapshot) => self.on_status(*snapshot),
             // The core logs each delivery; the window shows no delivery log.
             BridgeEvent::Activity(_) => {}
             BridgeEvent::Invalidated(invalidation) => self.invalidated(invalidation.what),
-            BridgeEvent::Notify(notification) => self.notify(&notification),
+            BridgeEvent::Notify(notification) => {
+                if notification.title == "Agent Relay could not verify a chat owner" {
+                    if self.inner.bridge.offers(
+                        agent_relay_desktop_core::contract::method::OwnerRefusalsPending::NAME,
+                    ) {
+                        self.poll_owner_refusals();
+                    } else {
+                        self.notify(&notification);
+                    }
+                } else {
+                    self.notify(&notification);
+                }
+            }
             BridgeEvent::SignIn(report) => self.sign_in_link(report.link),
         }
-    }
-
-    /// A snapshot newer than any before.
-    pub fn on_status(&self, snapshot: Status) {
-        let StatusUpdate {
-            landed,
-            first,
-            retire_account_view,
-            refresh_coordination,
-        } = self.update_state(|state| accept_status(state, snapshot));
-        self.reconcile_connected_account_view(retire_account_view, refresh_coordination);
-        if first {
-            self.record(
-                TelemetryOperation::AppLaunch,
-                TelemetryOutcome::Started,
-                None,
-            );
-            self.load_settings();
-        }
-        self.sync_tools_account();
-        self.render();
-        self.render_connected_status(landed);
-        self.replay_links();
     }
 
     pub fn notify(&self, notification: &CoreNotification) {
@@ -825,6 +824,9 @@ impl App {
             self.refresh_settings_delivery(page);
         }
         self.notification_display_tick(ticks);
+        if ticks % 6 == 0 {
+            self.poll_owner_refusals();
+        }
     }
 
     // Account.
@@ -914,36 +916,5 @@ impl App {
                 .desktop
                 .inform(&self.inner.window, "Agent Relay hit a problem", message);
         }
-    }
-}
-
-struct StatusUpdate {
-    landed: bool,
-    first: bool,
-    retire_account_view: bool,
-    refresh_coordination: bool,
-}
-
-fn accept_status(state: &mut State, snapshot: Status) -> StatusUpdate {
-    let previous_account = state.prepare_account_update(&snapshot.account);
-    let before = state
-        .snapshot
-        .as_ref()
-        .map(|snapshot| snapshot.account.state);
-    state.snapshot = Some(snapshot);
-    state.core_connected = true;
-    let landed = state.sign_in_landed(before);
-    let first = !std::mem::replace(&mut state.launch_recorded, true);
-    let identity = state.request_identity_revision;
-    let retire_account_view = state.note_account_identity_change(&previous_account, before);
-    let ready = state.account_connected();
-    let was_ready = std::mem::replace(&mut state.coordination_ready, ready);
-    let refresh_coordination = state.request_identity_revision != identity || (ready && !was_ready);
-    state.settle_account_status();
-    StatusUpdate {
-        landed,
-        first,
-        retire_account_view,
-        refresh_coordination,
     }
 }
