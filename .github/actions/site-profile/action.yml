@@ -172,6 +172,25 @@ runs:
         set -euo pipefail
         # shellcheck source=scripts/site-origin.sh
         . scripts/site-origin.sh
+        # A matrix request must resolve the intended origin in every build
+        # and publish job. Keep private profile names and sites out of logs.
+        case "${DISTRIBUTION_REQUEST:-}" in
+          matrix-staging-*) expected=4c5b11aa5932e82af808c04d6c576e6a4ef23db4fded3aca05bcadc76117cefa ;;
+          matrix-production-*) expected=f63fa5a61a45c35de7b36be612757093b858b54489a1390209b196e95c4ddbc4 ;;
+          matrix-*) echo "::error::Unknown distribution target"; exit 1 ;;
+          *) expected="" ;;
+        esac
+        if [ -n "$expected" ]; then
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]; then
+            echo "::error::Reconcile the original distribution run before any new dispatch"; exit 1
+          fi
+          actual="$(site_origin "$IN_SITE_URL")" || exit 1
+          digest="$(printf %s "$actual" | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+          if [ -z "$PROFILE" ] || [ "$digest" != "$expected" ] ||
+             [ "$IN_RELEASE_FEED" != cloud ] || [ -n "$IN_PULL_RELEASES_REPOSITORY" ]; then
+            echo "::error::Desktop distribution profile has the wrong site or feed"; exit 1
+          fi
+        fi
         # DESKTOP_COEXIST: true opts the profile's Mac app out of the product
         # takeover (build-app.sh --coexist); false or unset keeps it.
         coexist_in="$(printf '%s' "$IN_COEXIST" | tr -d '[:space:]')"

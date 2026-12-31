@@ -1,0 +1,53 @@
+name: Desktop Distribution
+run-name: ${{ inputs.operation }} / ${{ inputs.target }} / ${{ inputs.channel }} / ${{ inputs.source }}
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Backend
+        type: choice
+        options: [staging, production]
+        required: true
+      channel:
+        description: Update channel
+        type: choice
+        options: [beta, stable]
+        required: true
+      operation:
+        description: Prepare only, or authorize publication of an exact prepared candidate
+        type: choice
+        options: [prepare, publish]
+        required: true
+      source:
+        description: main or a full main commit SHA. Publish requires the full SHA from preparation.
+        type: string
+        default: main
+        required: true
+      candidate:
+        description: Publish only. Desktop Release run ID from the preparation summary.
+        type: string
+      version:
+        description: Publish only. Enter the exact prepared version to confirm this publication.
+        type: string
+      readiness:
+        description: Publish only. Paste the trusted release-readiness.json for that tree (no tokens).
+        type: string
+
+permissions: {}
+jobs:
+  distribute:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1455893451' && (github.actor_id == '1724137' || github.actor_id == '957608') && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: write
+      contents: write # release-requests refs for pinned source and dispatch reservations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and route the exact request
+        env:
+          DESKTOP_RELEASE_GH_TOKEN: ${{ github.token }}
+        run: node scripts/desktop-distribution.mjs

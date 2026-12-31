@@ -101,6 +101,9 @@ concurrency:
   group: ${{ github.event_name == 'workflow_run' && format('desktop-candidate-{0}', github.event.workflow_run.head_sha) || (inputs.request-id && inputs.prepare-only && format('desktop-cloud-candidate-{0}-{1}-{2}', inputs.profile, github.sha, inputs.channel)) || (inputs.profile && format('desktop-release-{0}', inputs.profile)) || 'desktop-release' }}
   cancel-in-progress: false
 
+env:
+  DISTRIBUTION_REQUEST: ${{ inputs.request-id }}
+
 permissions:
   contents: read
 

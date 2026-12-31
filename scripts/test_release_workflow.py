@@ -752,7 +752,7 @@ esac
             args = fetch_with('https://branding.example/p1.tar.gz', '')
             self.assertFalse(any(arg.startswith('Authorization') for arg in args))
 
-    def resolve_site_profile(self, profile, **inputs):
+    def resolve_site_profile(self, profile, request_id="", **inputs):
         """Run the site-profile action's Resolve step as the runner would:
         its run: block under bash from the repository root (it sources
         scripts/site-origin.sh), with GITHUB_ENV and GITHUB_OUTPUT files and
@@ -770,6 +770,7 @@ esac
                    if name not in step['env'] and not name.startswith('GITHUB_')}
             env.update({name: '' for name in names}, PROFILE=profile, GITHUB_WORKSPACE=str(checkout),
                        GITHUB_ENV=str(root / 'env'), GITHUB_OUTPUT=str(root / 'output'))
+            env['DISTRIBUTION_REQUEST'] = request_id
             env.update({'IN_' + name.upper().replace('-', '_'): value for name, value in inputs.items()})
             (root / 'env').write_text('')
             (root / 'output').write_text('')
@@ -781,6 +782,25 @@ esac
     PROFILE_INPUTS = dict(site_url='  HTTPS://Relay.Example/ ', url_scheme=' Acme-Relay ', product_name='  Acme Desktop ',
                           bundle_id=' com.acme.desktop ', releases_repository=' acme/desktop-releases ',
                           support_url=' https://acme.example/support ', branding_url='https://acme.example/branding.tar.gz')
+
+    def test_distribution_origin_is_bound_in_the_worker(self):
+        for target, host in [('staging', 'app.public-staging.agentrelay.com'),
+                             ('production', 'app.agentrelay.com')]:
+            request = f'matrix-{target}-123-prepare-abc'
+            inputs = dict(self.PROFILE_INPUTS, site_url=f'https://{host}/', releases_repository='',
+                          release_feed='cloud', feed_public_key=self.FEED_KEY, feed_publisher_token_set='true')
+            result, _, _ = self.resolve_site_profile('example', request, **inputs)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            other = 'production' if target == 'staging' else 'staging'
+            for profile, wrong, config in [('example', request.replace(target, other), inputs),
+                                           ('example', request, dict(inputs, site_url='https://relay.example')),
+                                           ('example', request, dict(inputs, release_feed='github:acme/releases')),
+                                           ('example', request, dict(inputs, pull_releases_repository='acme/releases')),
+                                           ('', request, inputs)]:
+                result, exported, _ = self.resolve_site_profile(profile, wrong, **config)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(exported, [])
+                self.assertNotIn(host, result.stdout + result.stderr)
 
     def test_site_profile_action_exports_the_default_profile_unmasked(self):
         result, exported, masks = self.resolve_site_profile('')

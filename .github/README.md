@@ -466,6 +466,51 @@ grouped bumps that keep the SHA and comment in step. `dtolnay/rust-toolchain`
 has no releases, so it is pinned to its `stable` branch head and updated by
 hand.
 
+## Desktop Distribution
+
+Use **Actions → Desktop Distribution → Run workflow** on `main` for the
+two managed Desktop sites. The backend and the update channel are separate
+choices. Each combination has its own signed build.
+
+| Backend | Channel | Destination |
+| --- | --- | --- |
+| staging | beta | Staging beta feed |
+| staging | stable | Staging stable feed |
+| production | beta | Production beta feed |
+| production | stable | Production stable feed |
+
+1. Choose **prepare** and the desired pair. Leave source at `main` or give
+   a full first-parent SHA from main with compatible release tools. Leave
+   the publication fields empty. A fresh green main gate is reused when
+   available. Otherwise the workflow runs the full gate first. The summary
+   links the native build and the candidate artifact.
+2. Verify the candidate on the intended site. Keep its full SHA, version
+   including any beta suffix, and **Desktop Release** run ID from the summary.
+   The outer Distribution run ID is different.
+3. Within seven days, use **publish** for the same pair. Supply those three
+   values and the trusted reviewer driver's `.relayflow/cloud/release-readiness.json`
+   as compact JSON. Either designated maintainer may authorize this exact
+   publication. The dispatch itself is the human confirmation, including
+   for stable. The maintainer attests the receipt's provenance. The workflow
+   checks its tree and review verdict, independently verifies CI and checks
+   stable declarations. Never enter credentials in any input.
+4. Check the promotion and signed feed envelope links in the summary. To
+   switch sites or channels, prepare a new candidate from the same source.
+   The public default build and third-party profiles keep their own workflows.
+
+The entry point dispatches Desktop CI, Desktop Release (prepare only) and
+Desktop Promote using the Actions token. It reserves refs under
+`release-requests/` and checks each site's normalized origin and direct
+Cloud feed inside the workers. It never asks a running lead to publish.
+Existing Cloud Flow approvals, release holds and rollout prerequisites
+still apply to their respective paths. A review receipt from a different
+tree cannot be used after a rebase or content change.
+
+Do not rerun a distribution or its child workers. Cancellation or a lost
+response can leave a child running. Check the linked workers, the request
+title and the feed before taking further action. A missing envelope after
+publication requires reconciliation even when customers can see the version.
+
 ## Prepare once, promote the same release artifacts
 
 Each successful **Desktop CI** push run on `main` automatically starts a

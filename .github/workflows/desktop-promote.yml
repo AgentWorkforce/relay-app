@@ -41,6 +41,9 @@ concurrency:
   group: ${{ inputs.profile && format('desktop-release-{0}', inputs.profile) || 'desktop-release' }}
   cancel-in-progress: false
 
+env:
+  DISTRIBUTION_REQUEST: ${{ inputs.request-id }}
+
 permissions:
   contents: read
   actions: read

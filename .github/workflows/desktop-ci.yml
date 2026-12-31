@@ -411,6 +411,7 @@ jobs:
         run: |
           python3 scripts/test_release_notes.py
           python3 scripts/test_release_version.py
+          node --test scripts/desktop-distribution.test.mjs flows/lib/release-worker.test.mjs
           python3 scripts/test_release_workflow.py
           python3 scripts/test_check_telemetry_key.py
           python3 scripts/test_release_candidate.py
