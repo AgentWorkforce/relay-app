@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / 'release-build-cache.sh'
-TOOLS = ('zstd', 'zip', 'unzip', 'shasum')
+TOOLS = ('zstd', 'zip', 'unzip', 'shasum', 'jq')
 
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), 'needs ' + ', '.join(TOOLS))
@@ -27,17 +27,25 @@ class BuildCacheTests(unittest.TestCase):
             'swift': 'echo swift 6',
             'xcrun': 'echo 15.2',
             'xcodebuild': 'echo Xcode 16',
-            # One trusted run (111) holding whatever the store names.
+            # The repository's artifacts are whatever the store lists, one
+            # "id run name expired branch" per line, newest first; 111 and
+            # 112 are the trusted runs. jq runs the script's own filters.
             'gh': f'''case "$2" in
-  *workflows/desktop-release.yml/runs\\?branch=main*) if [ -f "{self.store}/name" ]; then echo 111; fi ;;
-  *runs/111/artifacts*)
-    # As the real filter does: only names with the asked prefix.
-    name="$(cat "{self.store}/name")"
-    case "$4" in *"startswith(\\\"${{name%-*}}-\\\")"*) echo "7 $name" ;; esac ;;
+  *workflows/desktop-release.yml/runs\\?branch=main*) printf '%s\\n' 111 112 ;;
+  *actions/artifacts\\?*)
+    asked="$(printf '%s' "$2" | sed -n 's/.*[?&]name=\\([^&]*\\).*/\\1/p')"
+    case "$2" in *page=1) ;; *) echo '{{"artifacts":[]}}' | jq -r "$4"; exit ;; esac
+    while read -r id run name expired branch; do
+      [ -n "$id" ] || continue
+      if [ -n "$asked" ] && [ "$asked" != "$name" ]; then continue; fi
+      printf '{{"id":%s,"name":"%s","expired":%s,"workflow_run":{{"id":%s,"head_branch":"%s"}}}}\\n' \\
+        "$id" "$name" "$expired" "$run" "$branch"
+    done < "{self.store}/artifacts" | jq -s '{{artifacts: .}}' | jq -r "$4" ;;
   *artifacts/7/zip) cat "{self.store}/cache.zip" ;;
   *) exit 1 ;;
 esac''',
         }
+        (self.store / 'artifacts').write_text('')
         for name, body in fakes.items():
             (bin_dir / name).write_text('#!/bin/bash\n' + body + '\n')
             (bin_dir / name).chmod(0o755)
@@ -71,7 +79,11 @@ esac''',
         (self.store / 'cache.zip').unlink(missing_ok=True)
         subprocess.run(['zip', '-q', '-0', str(self.store / 'cache.zip'), *sorted(p.name for p in packed.iterdir())],
                        cwd=packed, check=True)
-        (self.store / 'name').write_text(name)
+        self.list((7, 111, name))
+
+    def list(self, *artifacts):
+        (self.store / 'artifacts').write_text(''.join(
+            ' '.join(map(str, (*artifact, 'false', 'main')[:5])) + '\n' for artifact in artifacts))
 
     def test_a_first_run_builds_cold_and_asks_for_a_save(self):
         code, out, _ = self.run_script('restore', 'macos-x64')
@@ -120,6 +132,24 @@ esac''',
         code, out, _ = self.run_script('restore', 'macos-x64')
         self.assertEqual((code, out['exact']), (0, 'false'))
         self.assertFalse((self.repo / 'macos/.build').exists())
+
+    def test_only_a_live_artifact_of_a_trusted_run_on_main_is_ever_restored(self):
+        name = self.run_script('restore', 'macos-x64')[1]['name']
+        self.build()
+        self.publish(name)
+        for refused in ((7, 222, name), (7, 111, name, 'true', 'main'), (7, 111, name, 'false', 'review/other'),
+                        (7, 111, 'dmg-x64'), (7, 111, name.replace('macos-x64', 'macos-arm64'))):
+            self.clear()
+            self.list(refused)
+            code, out, _ = self.run_script('restore', 'macos-x64')
+            self.assertEqual((code, out['exact']), (0, 'false'), refused)
+            self.assertFalse((self.repo / 'target').exists(), refused)
+            self.assertFalse((self.repo / 'macos/.build').exists(), refused)
+        # Found behind newer artifacts of other runs and lanes, in the second trusted run.
+        self.clear()
+        self.list((9, 222, name), (8, 111, 'dmg-x64'), (7, 112, name))
+        self.assertEqual(self.run_script('restore', 'macos-x64')[1]['exact'], 'true')
+        self.assertEqual((self.repo / 'target/release/deps/dep').read_text(), 'rust')
 
     def test_another_lane_never_restores_this_one(self):
         self.build()

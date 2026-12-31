@@ -50,18 +50,26 @@ present() {
 # Prints exact=true when the artifact for this exact toolchain and
 # dependency set exists (so nothing needs saving), exact=false otherwise.
 restore() {
-  local prefix="$1" name="$2" exact=false chosen='' run runs listed id artifact
+  local prefix="$1" name="$2" exact=false chosen='' run runs listed id
   # Only Desktop Release runs on main of this repository are a source.
   runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW/runs?branch=main&per_page=100" --jq \
     ".workflow_runs[] | select(.head_branch == \"main\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\"
        and (.event == \"workflow_run\" or .event == \"workflow_dispatch\") and (.id | tostring) != \"${GITHUB_RUN_ID:-}\") | .id")"
-  for run in $runs; do
-    listed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" --jq \
-      ".artifacts[] | select(.expired == false and (.name | startswith(\"$prefix\"))) | \"\(.id) \(.name)\"")"
-    [ -n "$listed" ] || continue
-    while read -r id artifact; do
-      if [ "$artifact" = "$name" ]; then chosen="$id"; exact=true; break 2; fi
-      [ -n "$chosen" ] || chosen="$id"
+  # The exact artifact is one lookup by name; otherwise the newest of this
+  # lane among the repository's latest artifacts. Either way only an
+  # artifact one of those runs uploaded counts.
+  local query artifact listed
+  for query in "name=$name&per_page=20&page=1" 'per_page=100&page=1' 'per_page=100&page=2' 'per_page=100&page=3'; do
+    listed="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?$query" --jq \
+      ".artifacts[] | select(.expired == false and .workflow_run.head_branch == \"main\" and (.name | startswith(\"$prefix\")))
+         | \"\(.id) \(.workflow_run.id) \(.name)\"")"
+    while read -r id run artifact; do
+      [ -n "$id" ] || continue
+      # No pipe here: grep leaving early must not read as a miss.
+      grep -qx -- "$run" <<<"$runs" || continue
+      chosen="$id"
+      [ "$artifact" != "$name" ] || exact=true
+      break 2
     done <<<"$listed"
   done
   # An artifact for another dependency set shares only the Swift build
