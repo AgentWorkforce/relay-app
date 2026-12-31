@@ -79,6 +79,8 @@ public enum CoreMethod {
     public static let accountSignInCancel = "account.sign_in.cancel"
     public static let accountSignOut = "account.sign_out"
     public static let accountConnectWorkspace = "account.connect_workspace"
+    public static let ownerRefusalsPending = "owner_refusals.pending"
+    public static let ownerRefusalsAcknowledge = "owner_refusals.acknowledge"
     public static let uploaderStatus = "uploader.status"
     public static let uploaderStart = "uploader.start"
     public static let uploaderPause = "uploader.pause"
@@ -7161,6 +7163,88 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.locked, forKey: .locked)
         try c.encode(self.managed, forKey: .managed)
         try c.encode(self.mismatched, forKey: .mismatched)
+    }
+}
+
+public struct OwnerRefusalAcknowledgeParams: Codable, Equatable, Hashable, Sendable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.id, forKey: .id)
+    }
+}
+
+public struct OwnerRefusalNotice: Codable, Equatable, Hashable, Sendable {
+    public let body: String
+    /// Opaque receipt scoped to the current account and this registration.
+    public let id: String
+    public let link: String
+    public let title: String
+
+    public init(body: String, id: String, link: String, title: String) {
+        self.body = body
+        self.id = id
+        self.link = link
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case body
+        case id
+        case link
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.body = try c.decode(String.self, forKey: .body)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.link = try c.decode(String.self, forKey: .link)
+        self.title = try c.decode(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.body, forKey: .body)
+        try c.encode(self.id, forKey: .id)
+        try c.encode(self.link, forKey: .link)
+        try c.encode(self.title, forKey: .title)
+    }
+}
+
+public struct OwnerRefusals: Codable, Equatable, Hashable, Sendable {
+    public let notices: [OwnerRefusalNotice]
+
+    public init(notices: [OwnerRefusalNotice]) {
+        self.notices = notices
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case notices
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.notices = try c.decode([OwnerRefusalNotice].self, forKey: .notices)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.notices, forKey: .notices)
     }
 }
 
@@ -15569,6 +15653,18 @@ extension CoreClient {
     @discardableResult
     public func accountConnectWorkspace(_ params: ConnectWorkspaceParams) async throws -> WorkspaceStatus {
         try await call(CoreMethod.accountConnectWorkspace, params)
+    }
+
+    /// `owner_refusals.pending`; only a core built with an account answers it.
+    @discardableResult
+    public func ownerRefusalsPending() async throws -> OwnerRefusals {
+        try await call(CoreMethod.ownerRefusalsPending, NoParams())
+    }
+
+    /// `owner_refusals.acknowledge`; only a core built with an account answers it.
+    @discardableResult
+    public func ownerRefusalsAcknowledge(_ params: OwnerRefusalAcknowledgeParams) async throws -> Done {
+        try await call(CoreMethod.ownerRefusalsAcknowledge, params)
     }
 
     /// `uploader.status`; only a core built with an account answers it.

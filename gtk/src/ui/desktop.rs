@@ -81,6 +81,12 @@ pub trait Desktop {
     /// Shows the core's notification; clicking it opens its link, else the
     /// window.
     fn notify(&self, notification: &CoreNotification);
+    /// Whether the owner-refusal notice was submitted to the OS. A pending
+    /// notice stays queued when a platform reports submission failure.
+    fn notify_owner_refusal(&self, notification: &CoreNotification) -> bool {
+        self.notify(notification);
+        true
+    }
     /// Asks `confirmation` over `parent`; the button that answered.
     fn ask(&self, parent: &gtk::Window, confirmation: Confirmation) -> Asked;
     /// [`Desktop::ask`], answered by the action or not.
@@ -145,6 +151,11 @@ impl Desktop for System {
 
     fn notify(&self, notification: &CoreNotification) {
         self.platform_notify(notification)
+    }
+
+    #[cfg(windows)]
+    fn notify_owner_refusal(&self, notification: &CoreNotification) -> bool {
+        windows::notify(&self.activations, notification)
     }
 
     fn ask(&self, parent: &gtk::Window, confirmation: Confirmation) -> Asked {
@@ -316,7 +327,7 @@ impl System {
     }
 
     fn platform_notify(&self, notification: &CoreNotification) {
-        windows::notify(&self.activations, notification)
+        let _ = windows::notify(&self.activations, notification);
     }
 }
 

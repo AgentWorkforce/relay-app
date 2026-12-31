@@ -258,6 +258,14 @@ fn parse_receipt(body: &Value, response: &Value) -> Option<Receipt> {
     Some(receipt)
 }
 
+/// Only a complete, count-checked receipt proves that a prior ownership
+/// refusal has been resolved. A missing `not_owned` row is not such proof.
+pub(super) fn accepted_agents(body: &Value, response: &Value) -> BTreeSet<String> {
+    parse_receipt(body, response)
+        .map(|receipt| receipt.accepted_agents)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod receipt_tests {
     use super::*;

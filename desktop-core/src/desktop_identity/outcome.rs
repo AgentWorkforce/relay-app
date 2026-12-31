@@ -4,6 +4,7 @@
 //! agent and Cloud's reason. Tokens and key material are never logged.
 use serde_json::Value;
 
+#[derive(Clone)]
 pub(super) struct RefusedAgent {
     pub id: String,
     pub name: String,

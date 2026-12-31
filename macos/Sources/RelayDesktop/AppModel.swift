@@ -1590,6 +1590,7 @@ final class AppModel {
         await loadSettings()
         guard !Task.isCancelled else { return }
         await reportNotificationDisplay()
+        await pollOwnerRefusals()
         guard !Task.isCancelled else { return }
         if !migratedSettings {
             await migrateSettings()
@@ -1644,7 +1645,11 @@ final class AppModel {
         case .invalidated(let invalidation):
             invalidated(invalidation.what)
         case .notify(let notification):
-            show(notification)
+            if notification.title == "Agent Relay could not verify a chat owner" {
+                Task { await pollOwnerRefusals() }
+            } else {
+                show(notification)
+            }
         case .activity(let line):
             Self.logger.info("core: \(line.message, privacy: .public)")
         case .shutdown:
@@ -1753,6 +1758,59 @@ final class AppModel {
             if granted { UNUserNotificationCenter.current().add(request) }
             // The answer may have just changed: tell the core at once.
             Task { @MainActor in await self?.reportNotificationDisplay() }
+        }
+    }
+
+    @ObservationIgnored private var ownerRefusalPollRunning = false
+    @ObservationIgnored private var ownerRefusalPollAgain = false
+
+    private func pollOwnerRefusals() async {
+        guard isCoreConnected else { return }
+        if ownerRefusalPollRunning {
+            ownerRefusalPollAgain = true
+            return
+        }
+        ownerRefusalPollRunning = true
+        defer {
+            ownerRefusalPollRunning = false
+            if ownerRefusalPollAgain {
+                ownerRefusalPollAgain = false
+                Task { await pollOwnerRefusals() }
+            }
+        }
+        let revision = connectionRevision
+        do {
+            let pending = try await client.ownerRefusalsPending()
+            guard revision == connectionRevision else { return }
+            for notice in pending.notices {
+                guard revision == connectionRevision, !Task.isCancelled else { return }
+                guard await showOwnerRefusal(notice) else { continue }
+                _ = try await client.ownerRefusalsAcknowledge(
+                    OwnerRefusalAcknowledgeParams(id: notice.id)
+                )
+            }
+        } catch {
+            Self.logger.error("could not deliver pending owner-refusal notification: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func showOwnerRefusal(_ notice: OwnerRefusalNotice) async -> Bool {
+        guard notificationsAvailable else { return false }
+        let center = UNUserNotificationCenter.current()
+        do {
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            await reportNotificationDisplay()
+            guard granted else { return false }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            content.userInfo = ["link": notice.link]
+            try await center.add(UNNotificationRequest(
+                identifier: notice.id, content: content, trigger: nil
+            ))
+            return true
+        } catch {
+            return false
         }
     }
 

@@ -24,6 +24,7 @@ mod clear;
 mod copilot;
 mod failure;
 mod native;
+mod owner_notices;
 mod outcome;
 mod payload;
 mod receipts;
@@ -40,8 +41,7 @@ pub struct DesktopIdentitySync {
     lock: tokio::sync::Mutex<()>,
     links: Mutex<McpLinks>,
     refused: Mutex<Option<refusal::RefusedSnapshot>>,
-    /// Registration ids already reported as owner refusals for this account.
-    reported_owner_refusals: Mutex<Option<(CloudAccount, BTreeSet<String>)>>,
+    owner_notices: owner_notices::Ledger,
     synced: Mutex<Option<synced::SyncedSnapshot>>,
     native_capability: Mutex<Option<native::Capability>>,
     capability_read_failed: Mutex<Option<capability_retry::FailedRead>>,
@@ -131,6 +131,28 @@ impl Identities {
             account,
             state,
         }
+    }
+
+    pub(crate) fn pending_owner_refusals(
+        &self,
+    ) -> Result<crate::contract::owner_refusals::OwnerRefusals, String> {
+        let Some(account) = self.plugins.cloud.account() else {
+            return Ok(crate::contract::owner_refusals::OwnerRefusals {
+                notices: Vec::new(),
+            });
+        };
+        self.state
+            .owner_notices
+            .pending(&self.config.app_data_dir, &account)
+    }
+
+    pub(crate) fn acknowledge_owner_refusal(&self, receipt: &str) -> Result<(), String> {
+        let Some(account) = self.plugins.cloud.account() else {
+            return Ok(());
+        };
+        self.state
+            .owner_notices
+            .acknowledge(&self.config.app_data_dir, &account, receipt)
     }
 
     fn note_identity_sync(&self, succeeded: Option<bool>) {
@@ -248,39 +270,29 @@ impl Identities {
                 }
                 outcome::log(&payload.body, &response);
                 let refused = outcome::refused_agents(&payload.body, &response);
-                if let Some(message) = outcome::owner_refusal(&refused) {
-                    self.hub.activity(Level::Warning, message);
-                }
-                let newly_refused = {
-                    let mut reported = self
-                        .state
-                        .reported_owner_refusals
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let previous = reported
-                        .as_ref()
-                        .filter(|(seen_account, _)| seen_account == &account)
-                        .map(|(_, ids)| ids);
-                    let newly_refused = refused
-                        .iter()
-                        .filter(|agent| previous.is_none_or(|ids| !ids.contains(&agent.id)))
-                        .map(|agent| outcome::RefusedAgent {
-                            id: agent.id.clone(),
-                            name: agent.name.clone(),
-                        })
-                        .collect::<Vec<_>>();
-                    *reported = Some((
-                        account.clone(),
-                        refused.iter().map(|agent| agent.id.clone()).collect(),
-                    ));
-                    newly_refused
-                };
-                if let Some(message) = outcome::owner_refusal(&newly_refused) {
-                    self.hub.notify(
-                        "Agent Relay could not verify a chat owner",
-                        &message,
-                        Some("https://agentrelay.com/support"),
-                    );
+                let accepted = synced::accepted_agents(&payload.body, &response);
+                match self.state.owner_notices.record(
+                    &self.config.app_data_dir,
+                    &account,
+                    &refused,
+                    &accepted,
+                ) {
+                    Ok(newly_refused) => {
+                        if let Some(message) = outcome::owner_refusal(&newly_refused) {
+                            self.hub.activity(Level::Warning, message.clone());
+                            // Connected apps use this event as a prompt to read
+                            // and acknowledge the durable pending notices.
+                            self.hub.notify(
+                                owner_notices::TITLE,
+                                &message,
+                                Some("https://agentrelay.com/support"),
+                            );
+                        }
+                    }
+                    Err(error) => self.hub.activity(
+                        Level::Warning,
+                        format!("Could not save owner-refusal notice: {error}"),
+                    ),
                 }
                 self.state.forget_refusal();
                 self.state
@@ -2123,7 +2135,10 @@ mod tests {
         );
         assert!(!core.codex_identity_accepted(&chat.target));
         let (warnings, notifications) = owner_refusal_events(&mut events);
-        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings.is_empty(),
+            "a known refusal does not repeat Activity"
+        );
         assert!(
             notifications.is_empty(),
             "the same refusal must not notify twice"
@@ -2142,6 +2157,36 @@ mod tests {
         let (warnings, notifications) = owner_refusal_events(&mut events);
         assert_eq!(warnings.len(), 1);
         assert_eq!(notifications.len(), 1, "a new refusal notifies again");
+    }
+
+    #[tokio::test]
+    async fn a_late_ui_can_read_and_acknowledge_the_owner_notice() {
+        let (_temp, core, cloud) = core();
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(
+                    registration("first", "agent-1", KEY),
+                    Secret::new("one")
+                ));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "not_owned"}]
+        }));
+        // No hub subscriber exists when Cloud answers.
+        core.sync_desktop_identities().await;
+        let pending = core.pending_owner_refusals().unwrap();
+        assert_eq!(pending.notices.len(), 1);
+        assert!(pending.notices[0].body.contains("@first"));
+        let mut late_events = core.hub.subscribe();
+        core.acknowledge_owner_refusal(&pending.notices[0].id)
+            .unwrap();
+        assert!(core.pending_owner_refusals().unwrap().notices.is_empty());
+        core.sync_desktop_identities().await;
+        assert!(owner_refusal_events(&mut late_events).0.is_empty());
     }
 
     #[tokio::test]

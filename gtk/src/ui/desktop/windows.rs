@@ -251,7 +251,7 @@ pub fn open_terminal(command: &str) -> Result<(), String> {
 /// else the window, while the app runs. (A toast clicked from the Action
 /// Center after the app quit does nothing: that needs a COM activator, which
 /// only a packaged or COM-registered app has.)
-pub fn notify(activations: &Activations, notification: &CoreNotification) {
+pub fn notify(activations: &Activations, notification: &CoreNotification) -> bool {
     let _ = crate::updates::windows::register_app_user_model();
     let title = if notification.title.is_empty() {
         crate::build_profile::PRODUCT_NAME
@@ -264,12 +264,13 @@ pub fn notify(activations: &Activations, notification: &CoreNotification) {
     if !notification.body.is_empty() {
         toast = toast.text1(&notification.body);
     }
-    let _ = toast
+    toast
         .on_activated(move |_| {
             let _ = clicked.send(link.clone());
             Ok(())
         })
-        .show();
+        .show()
+        .is_ok()
 }
 
 #[cfg(test)]

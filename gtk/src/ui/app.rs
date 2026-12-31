@@ -417,13 +417,22 @@ impl App {
 
     fn on_event(&self, event: BridgeEvent) {
         match event {
-            BridgeEvent::Connected => self.on_connection(true, None),
+            BridgeEvent::Connected => {
+                self.on_connection(true, None);
+                self.poll_owner_refusals();
+            }
             BridgeEvent::Disconnected { error } => self.on_connection(false, error),
             BridgeEvent::Status(snapshot) => self.on_status(*snapshot),
             // The core logs each delivery; the window shows no delivery log.
             BridgeEvent::Activity(_) => {}
             BridgeEvent::Invalidated(invalidation) => self.invalidated(invalidation.what),
-            BridgeEvent::Notify(notification) => self.notify(&notification),
+            BridgeEvent::Notify(notification) => {
+                if notification.title == "Agent Relay could not verify a chat owner" {
+                    self.poll_owner_refusals();
+                } else {
+                    self.notify(&notification);
+                }
+            }
             BridgeEvent::SignIn(report) => self.sign_in_link(report.link),
         }
     }
@@ -453,6 +462,33 @@ impl App {
 
     pub fn notify(&self, notification: &CoreNotification) {
         self.inner.desktop.notify(notification);
+    }
+
+    fn poll_owner_refusals(&self) {
+        use agent_relay_desktop_core::contract::method::{
+            OwnerRefusalsAcknowledge, OwnerRefusalsPending,
+        };
+        if !self.inner.bridge.offers(OwnerRefusalsPending::NAME) {
+            return;
+        }
+        self.call::<OwnerRefusalsPending>(NoParams {}, |app, result| {
+            let Ok(result) = result else { return };
+            for notice in result.notices {
+                let submitted = app.inner.desktop.notify_owner_refusal(&CoreNotification {
+                    title: notice.title,
+                    body: notice.body,
+                    link: Some(notice.link),
+                });
+                if submitted {
+                    app.call::<OwnerRefusalsAcknowledge>(
+                        agent_relay_desktop_core::contract::owner_refusals::OwnerRefusalAcknowledgeParams {
+                            id: notice.id,
+                        },
+                        |_, _| {},
+                    );
+                }
+            }
+        });
     }
 
     /// A link from a notification: the app's own links are parsed by the
