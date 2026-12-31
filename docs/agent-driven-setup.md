@@ -62,6 +62,58 @@ The `.sha256` file is part of every release. Do not install an artifact whose
 checksum fails. Alpine, RHEL, and old-glibc hosts are not the default package
 path.
 
+## Additional Codex homes on a headless Linux host
+
+Desktop 2026.12.26 and later discover sessions in additional shared Codex
+homes. Earlier releases can know a home for delivery without listing its
+sessions. Check both the installed probe and running service version before
+changing a launcher or repeating setup.
+
+An owner can name one existing home in `AGENT_RELAY_CODEX_HOMES` in the
+**Relay user service's** environment. On Linux, multiple absolute paths are
+colon-separated. Preserve any homes already in that variable; setting it only
+in the Codex launcher does not set it for the service. After an approved service
+environment change, restart the user service. This does not require moving
+`auth.json`, changing Claude's configuration, signing in again, or selecting
+`new` or `all` upload mode.
+
+Homes discovered solely from a running process's `CODEX_HOME` are remembered
+but remain unshared until the person enables them. Explicit environment homes
+and `.codex-<name>` siblings are shared by default unless the person previously
+turned them off. A sibling needs `state_5.sqlite` or `auth.json` to count as a
+Codex home. Existing upload choices remain in effect; adding a home is not a
+request to broaden Upload policy. On an upgraded install, automatic activation
+may still follow the existing upload policy as described above.
+
+The launcher must run a trusted Codex executable, such as a normal system,
+npm, or user installation, or a `codex` under a watched home's `bin/` or
+`packages/`. A home nominated only by a running process does not make its
+binary trusted. A separate `CODEX_SQLITE_HOME` is not supported for this
+discovery route. Listing a thread does not prove it can receive: the live
+runtime must hold that home's verified writer lock.
+
+### Read-only checks without an agent session
+
+`GET /setup/status` authenticates a supported live agent process, even though
+it reads status. A plain SSH shell can therefore receive
+`403 not_a_relay_session`; that is not evidence of a failed sign-in. Use that
+route from an already discovered supported agent session, or inspect these
+local facts from the owner's shell:
+
+- `agent-relay-probe --version` and `systemctl --user is-active agent-relay.service`.
+- The service's configured `CODEX_HOME`, `AGENT_RELAY_CODEX_HOMES`, and
+  `AGENT_RELAY_HOME` values only. Do not copy the full environment or credentials
+  into a diagnostic report.
+- `codex-homes.json` in the core's Relay home (`AGENT_RELAY_HOME`, otherwise
+  `~/.agentworkforce/relay`). This records explicit choices and remembered
+  homes; an environment-only home need not appear in this saved file.
+- `agent-relay-probe --json installs` for local upload-install state. This is
+  a read-only inventory, not the live Codex discovery list.
+
+These checks do not call setup, change sharing, move credentials or restart
+anything. Do not repair an expected caller refusal by relaxing the socket's
+process checks.
+
 ## Scriptable macOS installation
 
 Download the release DMG and its `.sha256`, verify it, mount it, and copy the
