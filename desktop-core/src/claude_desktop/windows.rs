@@ -1,6 +1,7 @@
 //! Windows Claude layouts. Discovery is not a native-peer trust decision:
 //! the running app still has to pass the existing Authenticode checks.
 use std::path::{Path, PathBuf};
+mod discovery;
 
 const STORE_PROFILE: &str = "Claude-Data/claude_pzs8sxrjxfjjc";
 const CONFIG: &str = "claude_desktop_config.json";
@@ -14,7 +15,14 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn discover(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Self {
-        Self::resolve(home, env).unwrap_or_default()
+        // Read-only discovery must survive an unrelated unsafe write target.
+        // It conveys neither native configuration nor native-peer authority.
+        let read = discovery::read_only(home, env);
+        Self {
+            installed: read.installed,
+            caches: read.caches,
+            config: Self::resolve(home, env).and_then(|layout| layout.config),
+        }
     }
 
     fn resolve(home: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<Self> {

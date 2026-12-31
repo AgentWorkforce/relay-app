@@ -65,9 +65,7 @@ impl Installer {
                 "Native Claude Chat setup is unavailable in private development profiles.".into(),
             );
         }
-        let path = self
-            .claude_chat_path()
-            .ok_or("Claude Desktop's configuration is unavailable or ambiguous. Keep one supported Claude Desktop profile, then try again.")?;
+        let path = self.claude_chat_path().ok_or(configuration_unavailable())?;
         if !self.helper.ensure() || !self.helper.usable() {
             return Err(
                 "Agent Relay's native helper is unavailable. Repair Agent Relay, then try again."
@@ -87,9 +85,7 @@ impl Installer {
     }
 
     pub(super) fn remove_claude_chat(&self) -> Result<(), String> {
-        let path = self
-            .claude_chat_path()
-            .ok_or("Native Claude Chat is unavailable on this platform.")?;
+        let path = self.claude_chat_path().ok_or(configuration_unavailable())?;
         if !path.exists() {
             return Ok(());
         }
@@ -124,6 +120,14 @@ impl Installer {
         let configured =
             binding.is_some_and(|binding| present && *entry == self.claude_chat_entry(binding));
         (present, configured)
+    }
+}
+
+fn configuration_unavailable() -> &'static str {
+    if cfg!(any(target_os = "macos", windows)) {
+        "Claude Desktop's configuration is unavailable or ambiguous. No configuration was changed. Check your Claude Desktop profiles, then try again."
+    } else {
+        "Native Claude Chat is unavailable on this platform."
     }
 }
 
