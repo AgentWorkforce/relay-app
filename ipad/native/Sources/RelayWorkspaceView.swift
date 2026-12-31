@@ -2798,6 +2798,7 @@ struct RelayWorkspaceView: View {
                 Button("Sign out", role: .destructive) { Task { await client.signOut(); showSettings = false } }
             }
             Section("Account") {
+                NavigationLink("Devices") { DeviceSessionsView(client: client) }
                 Link("Privacy policy", destination: AccountLinks.privacy)
                 Link("Support", destination: AccountLinks.support)
                 NavigationLink("Open-source licenses") {

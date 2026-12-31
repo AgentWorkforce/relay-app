@@ -12,6 +12,7 @@ struct AlphaSettingsView: View {
     let enableSummaries: () -> Void
     let continueSignIn: () -> Void
     let deleteAccount: () -> Void
+    @State private var showDevices = false
     @State private var showTeammates = false
     @State private var showLicenses = false
     @State private var confirmLogOut = false
@@ -34,6 +35,8 @@ struct AlphaSettingsView: View {
                     row("Workspace", icon: "building.2", value: client.workspace)
                     separator
                     action("Teammates", icon: "person.2") { showTeammates = true }
+                    separator
+                    action("Devices", icon: "iphone.and.ipad") { showDevices = true }
                 }
                 section("Privacy") {
                     summaryAccess
@@ -83,6 +86,12 @@ struct AlphaSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your agents keep running on your machines.")
+        }
+        .sheet(isPresented: $showDevices) {
+            NavigationStack {
+                DeviceSessionsView(client: client)
+                    .toolbar { Button("Done") { showDevices = false } }
+            }
         }
         .sheet(isPresented: $showTeammates) { teammates }
         .sheet(isPresented: $showLicenses) { licenses }

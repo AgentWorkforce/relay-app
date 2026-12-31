@@ -363,10 +363,15 @@ private enum SecureStore {
     #if DEBUG
     /// Unit tests: keys whose next write fails (see `RelayClient.failNextSecureWrite`).
     nonisolated(unsafe) static var failingWrites: Set<String> = []
+    /// Explicitly enabled by unit tests on unsigned simulators, never a disk fallback.
+    nonisolated(unsafe) static var testRevocations: [String: String]?
     /// Unit tests: keys whose next write fails before touching the old value.
     nonisolated(unsafe) static var failingWritesKeepingOld: Set<String> = []
     #endif
     static func read(_ key: String) -> String? {
+        #if DEBUG
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key), let testRevocations { return testRevocations[key] }
+        #endif
         #if DEBUG
         if NativeFullSessionFixture.enabled { return NativeFullSessionFixture.credentials[key] }
         #endif
@@ -380,7 +385,7 @@ private enum SecureStore {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         #if DEBUG && targetEnvironment(simulator)
-        if status == errSecMissingEntitlement { return UserDefaults.standard.string(forKey: "relay.simulator.\(key)") }
+        if status == errSecMissingEntitlement, !["cloudPendingRevocations", "cloudRevocationToken"].contains(key) { return UserDefaults.standard.string(forKey: "relay.simulator.\(key)") }
         #endif
         if status != errSecSuccess && status != errSecItemNotFound {
             NSLog("Agent Relay Keychain read failed: %d", status)
@@ -390,6 +395,9 @@ private enum SecureStore {
         return String(data: data, encoding: .utf8)
     }
     static func write(_ value: String, for key: String) {
+        #if DEBUG
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key), testRevocations != nil { testRevocations?[key] = value; return }
+        #endif
         #if DEBUG
         if NativeFullSessionFixture.enabled { NativeFullSessionFixture.credentials[key] = value; return }
         #endif
@@ -401,6 +409,24 @@ private enum SecureStore {
         #if DEBUG
         if failingWritesKeepingOld.remove(key) != nil { return }
         #endif
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key) {
+            #if DEBUG
+            if failingWrites.remove(key) != nil { return }
+            #endif
+            let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+            let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+            if updated == errSecSuccess { return }
+            guard updated == errSecItemNotFound else {
+                NSLog("Agent Relay Keychain update failed: %d", updated)
+                return
+            }
+            var item = query
+            attributes.forEach { item[$0.key] = $0.value }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            if added != errSecSuccess { NSLog("Agent Relay Keychain write failed: %d", added) }
+            return
+        }
         SecItemDelete(query as CFDictionary)
         #if DEBUG
         // Unit tests: the next write of a listed key removes the old value
@@ -415,7 +441,7 @@ private enum SecureStore {
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         #if DEBUG && targetEnvironment(simulator)
-        if status == errSecMissingEntitlement {
+        if status == errSecMissingEntitlement, !["cloudPendingRevocations", "cloudRevocationToken"].contains(key) {
             UserDefaults.standard.set(value, forKey: "relay.simulator.\(key)")
             return
         }
@@ -423,6 +449,9 @@ private enum SecureStore {
         if status != errSecSuccess { NSLog("Agent Relay Keychain write failed: %d", status) }
     }
     static func remove(_ key: String) {
+        #if DEBUG
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key), testRevocations != nil { testRevocations?.removeValue(forKey: key); return }
+        #endif
         #if DEBUG
         if NativeFullSessionFixture.enabled { NativeFullSessionFixture.credentials.removeValue(forKey: key); return }
         #endif
@@ -682,6 +711,14 @@ private enum SecureStore {
     /// Unit tests: the next keychain write of `key` fails.
     static func failNextSecureWrite(of key: String, keepingOld: Bool = false) {
         if keepingOld { SecureStore.failingWritesKeepingOld.insert(key) } else { SecureStore.failingWrites.insert(key) }
+    }
+    static func useMemoryRevocationStoreForTesting(_ enabled: Bool) {
+        SecureStore.testRevocations = enabled ? [:] : nil
+    }
+    var pendingRevocationsForTesting: [String] { pendingRevocations }
+    static func revocationValueForTesting(_ key: String) -> String? { SecureStore.read(key) }
+    static func setRevocationValueForTesting(_ value: String?, key: String) {
+        if let value { SecureStore.write(value, for: key) } else { SecureStore.remove(key) }
     }
     static func clearFailingSecureWrites() {
         SecureStore.failingWrites = []
@@ -1056,7 +1093,25 @@ private enum SecureStore {
         try requireCurrentRefresh(request)
         do {
             let result = try await cloudCall("/auth/token/refresh", body: ["refreshToken": request.refreshToken])
+            let revocation = string(result["revocationToken"])
+            if signingOut {
+                if request.id == signOutRefreshRequestID {
+                    if revocation.isEmpty { signOutRotatedRefresh = string(result["refreshToken"]) }
+                    else { signOutRecoveredRevocation = revocation; enqueueRevocation(revocation) }
+                }
+                // Cleanup owns revocation, after push unregister and terminal close.
+                throw CancellationError()
+            }
+            if request.sessionGeneration != sessionGeneration {
+                if revocation.isEmpty { _ = await revokeLegacySession(string(result["refreshToken"])) }
+                else if !enqueueRevocation(revocation) { _ = await revokeOnly(revocation) }
+                else { await retryPendingRevocations() }
+                throw CancellationError()
+            }
             try requireCurrentRefresh(request)
+            if !revocation.isEmpty { SecureStore.write(revocation, for: "cloudRevocationToken") }
+            let sessionID = string(result["sessionId"])
+            if !sessionID.isEmpty { SecureStore.write(sessionID, for: "cloudSessionID") }
             let access = string(result["accessToken"])
             let nextRefresh = string(result["refreshToken"])
             guard !access.isEmpty, !nextRefresh.isEmpty else {
@@ -1069,10 +1124,8 @@ private enum SecureStore {
             return access
         } catch let failure as RelayAPIError where failure.status == 403 || failure.status == 401 {
             try requireCurrentRefresh(request)
-            invalidateOwnerApprovalCards()
-            for key in ["cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt", "cloudClientKind", "cloudGrantWorkspaceID"] { SecureStore.remove(key) }
-            summaryCredentialReady = false
-            throw RelayAPIError(message: "Sign in again to view session summaries")
+            await endSession(remotelyRevoked: true)
+            throw RelayAPIError(message: "Your session ended. Sign in again.")
         }
     }
     private func authorizedCloudCall(_ path: String, method: String = "GET", body: JSONObject? = nil,
@@ -1094,6 +1147,95 @@ private enum SecureStore {
             return try await cloudCall(path, token: renewed, method: method, body: body, onHTTPStatus: onHTTPStatus)
         }
     }
+    func loadDeviceSessions() async throws -> [CloudDeviceSession] {
+        #if DEBUG
+        if DeviceSessionsFixture.enabled { return DeviceSessionsFixture.sessions }
+        #endif
+        let generation = sessionGeneration
+        do {
+            let response = try await authorizedCloudCall("/auth/ios/sessions", checkScope: {
+                try self.checkSession(generation)
+            })
+            try checkSession(generation)
+            return try JSONDecoder().decode(CloudDeviceSessions.self, from: JSONSerialization.data(withJSONObject: response)).sessions
+        } catch let failure as RelayAPIError where failure.status == 404 || failure.status == 501 {
+            throw RelayAPIError(message: "Device management is not available on this server yet.")
+        } catch let failure as RelayAPIError where failure.status == 403 {
+            throw RelayAPIError(message: "Device management requires full workspace access and an active membership. You can still sign out from Settings.")
+        }
+    }
+    func revokeDeviceSession(_ session: CloudDeviceSession) async throws {
+        #if DEBUG
+        if DeviceSessionsFixture.enabled {
+            DeviceSessionsFixture.removed.insert(session.id)
+            if session.is_current { await endSession(remotelyRevoked: true) }
+            return
+        }
+        #endif
+        guard session.id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil else {
+            throw RelayAPIError(message: "Invalid device session.")
+        }
+        let generation = sessionGeneration
+        _ = try await authorizedCloudCall("/auth/ios/sessions/" + session.id, method: "DELETE", checkScope: {
+            try self.checkSession(generation)
+        })
+        try checkSession(generation)
+        if session.is_current { await endSession(remotelyRevoked: true) }
+    }
+
+    /// Contains only credentials accepted by the logout route. Never read as an
+    /// access/refresh token, and never store one in defaults or diagnostics.
+    private var retryingRevocations = false
+    private var signOutRefreshRequestID: UUID?
+    private var signOutRotatedRefresh: String?
+    private var signOutRecoveredRevocation: String?
+    private var pendingRevocations: [String] {
+        guard let raw = SecureStore.read("cloudPendingRevocations"), let data = raw.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+    private func savePendingRevocations(_ values: [String]) {
+        if values.isEmpty { SecureStore.remove("cloudPendingRevocations"); return }
+        guard let data = try? JSONEncoder().encode(values), let text = String(data: data, encoding: .utf8) else { return }
+        SecureStore.write(text, for: "cloudPendingRevocations")
+    }
+    @discardableResult private func enqueueRevocation(_ token: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        var pending = pendingRevocations
+        if pending.contains(token) { return true }
+        pending.append(token)
+        savePendingRevocations(pending)
+        return pendingRevocations.contains(token)
+    }
+    private func revokeOnly(_ token: String) async -> Bool {
+        do {
+            _ = try await cloudCall("/auth/ios/logout", body: ["revocation_token": token])
+            savePendingRevocations(pendingRevocations.filter { $0 != token })
+            return true
+        } catch { return false }
+    }
+    /// Compatibility for pre-upgrade sessions. Never persist a refresh-capable
+    /// credential in the retry queue; only the server-issued logout proof belongs there.
+    private func revokeLegacySession(_ refresh: String) async -> Bool {
+        guard !refresh.isEmpty else { return true }
+        do {
+            _ = try await cloudCall("/auth/token/revoke", body: ["token": refresh])
+            return true
+        } catch let failure as RelayAPIError where failure.status == 404 { return true }
+        catch { return false }
+    }
+    func retryPendingRevocations() async {
+        guard !retryingRevocations else { return }
+        retryingRevocations = true
+        defer { retryingRevocations = false }
+        var attempted: Set<String> = []
+        while let token = pendingRevocations.first(where: { !attempted.contains($0) }) {
+            attempted.insert(token)
+            // Includes 404: an older server may not implement logout yet.
+            // Only a successful response proves this stable credential is spent.
+            _ = await revokeOnly(token)
+        }
+    }
+
     /// Read as the current Cloud account, through the same origin and token
     /// refresh as sign-in. The view never receives a token or a partial page.
     func loadSessionWorkGroups() async throws -> SessionWorkGroupsReader.Result {
@@ -1247,6 +1389,7 @@ private enum SecureStore {
         return (name, token, base.trimmingCharacters(in: CharacterSet(charactersIn: "/")), string(identity["agentId"]))
     }
     func checkConnection() async {
+        await retryPendingRevocations()
         guard paired, !signingOut else { return }
         if UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") != "cloud" {
             // Existing installations have an agent unique to this device.
@@ -1311,6 +1454,7 @@ private enum SecureStore {
         throw RelayAPIError(message: "Sign-in expired. Start again.")
     }
     func resumePendingSignIn() async {
+        await retryPendingRevocations()
         guard !busy, !signingOut else { return }
         busy = true
         defer { busy = false }
@@ -1398,8 +1542,28 @@ private enum SecureStore {
         // credentials may resume the legacy messaging bootstrap.
         let grantWorkspace = try CloudNativeDeviceGrant.messagingWorkspace(
             from: tokens, allowLegacy: allowingSavedLegacy)
+        let bootstrapGeneration = sessionGeneration
+        _ = try? await cloudRefreshTask?.value
+        guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
+        let revocation = string(tokens["revocation_token"])
+        let sessionID = string(tokens["session_id"])
+        let previousRefresh = SecureStore.read("cloudRefreshToken")
+        if previousRefresh != nil, previousRefresh != refreshToken {
+            if let oldRevocation = SecureStore.read("cloudRevocationToken"), oldRevocation != revocation {
+                if !enqueueRevocation(oldRevocation) { _ = await revokeOnly(oldRevocation) }
+            } else if SecureStore.read("cloudRevocationToken") == nil, let previousRefresh {
+                _ = await revokeLegacySession(previousRefresh)
+                guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
+            }
+        }
+        guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
         invalidateCloudRefresh()
         invalidateOwnerApprovalCards()
+        if !revocation.isEmpty {
+            SecureStore.write(revocation, for: "cloudRevocationToken")
+        } else if previousRefresh != refreshToken { SecureStore.remove("cloudRevocationToken") }
+        if !sessionID.isEmpty { SecureStore.write(sessionID, for: "cloudSessionID") }
+        else if previousRefresh != refreshToken { SecureStore.remove("cloudSessionID") }
         // The device code is single-use. Keep the Cloud credential before any
         // workspace lookup or Relaycast registration that might need a retry.
         if let grantWorkspace {
@@ -1415,7 +1579,8 @@ private enum SecureStore {
         guard SecureStore.read("cloudRefreshToken") == refreshToken else {
             throw RelayAPIError(message: "Could not save Cloud access on this device")
         }
-        let bootstrapGeneration = sessionGeneration
+        await retryPendingRevocations()
+        guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
         let identity = try await cloudCall("/auth/whoami", token: cloudToken)
         guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
         // whoami's current workspace can differ from the explicitly approved grant.
@@ -1426,6 +1591,7 @@ private enum SecureStore {
         // clients use the same credential endpoint, so all three surfaces see
         // the same Relaycast conversations and message history.
         let messagingIdentity = try await cloudPersonCredential(workspaceID: id)
+        guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
         let resolved = try WorkspaceKeyResolution(
             resolution: resolution,
             defaultBaseURL: RelaySite.current.legacyRelaycastFallback ?? messagingIdentity.baseURL)
@@ -1457,6 +1623,7 @@ private enum SecureStore {
                 let request = MobilePushDeviceRequest(token: pushToken, environment: pushEnvironment, registering: false)
                 _ = try? await call(oldURL, token: oldToken, method: request.method, body: request.body)
             }
+            guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
             SecureStore.write(key, for: "workspaceKey")
             SecureStore.write(messagingIdentity.baseURL, for: "relaycastURL")
             SecureStore.write(messagingIdentity.token, for: "agentToken")
@@ -1466,6 +1633,7 @@ private enum SecureStore {
                 throw RelayAPIError(message: "Could not save the messaging credential")
             }
         } catch {
+            guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
             if let previousKey { SecureStore.write(previousKey, for: "workspaceKey") }
             else { SecureStore.remove("workspaceKey") }
             if let previousURL { SecureStore.write(previousURL, for: "relaycastURL") }
@@ -1535,10 +1703,22 @@ private enum SecureStore {
         await refresh()
     }
     func signOut() async {
+        await endSession(remotelyRevoked: false)
+    }
+    private func endSession(remotelyRevoked: Bool) async {
         guard !signingOut else { return }
         signingOut = true
         invalidateOwnerApprovalCards()
-        invalidateCloudRefresh()
+        // A stable revoke-only proof remains valid even if refresh already rotated.
+        let revocation = SecureStore.read("cloudRevocationToken")
+        let legacyRefresh = revocation == nil ? SecureStore.read("cloudRefreshToken") : nil
+        let savedRevocation = !remotelyRevoked && revocation.map { enqueueRevocation($0) } == true
+        let finishingRefresh = remotelyRevoked ? nil : cloudRefreshTask
+        signOutRefreshRequestID = remotelyRevoked ? nil : cloudRefreshTaskID
+        signOutRotatedRefresh = nil
+        signOutRecoveredRevocation = nil
+        cloudRefreshTask = nil
+        cloudRefreshTaskID = nil
         workspaceKeyRecovery.reset()
         resetPeople()
         // Invalidate work before the first suspension point so an in-flight
@@ -1548,17 +1728,37 @@ private enum SecureStore {
         conversationRefreshGeneration += 1
         conversationMetadataWorkerID = nil
         threadMisses.reset()
-        if let token = RelayPushState.shared.token {
+        if !remotelyRevoked, let token = RelayPushState.shared.token {
             let request = MobilePushDeviceRequest(token: token, environment: pushEnvironment, registering: false)
             _ = try? await api("/mobile/push-device", agent: true, method: request.method, body: request.body)
         }
         registeredPushToken = nil
         await closeTerminal()
+        // Requests have a 25-second timeout. Let an already-issued refresh return
+        // its logout proof; it cannot commit access credentials while signingOut.
+        _ = try? await finishingRefresh?.value
+        var logoutCouldNotBeSaved = false
+        var legacyRevoked = true
+        if !remotelyRevoked {
+            if let rotated = signOutRotatedRefresh { legacyRevoked = await revokeLegacySession(rotated) }
+            if let legacyRefresh { legacyRevoked = await revokeLegacySession(legacyRefresh) && legacyRevoked }
+            if let recovered = signOutRecoveredRevocation, !pendingRevocations.contains(recovered) {
+                logoutCouldNotBeSaved = !(await revokeOnly(recovered))
+            }
+            if let revocation, !savedRevocation {
+                logoutCouldNotBeSaved = !(await revokeOnly(revocation))
+            }
+            await retryPendingRevocations()
+        }
+        signOutRefreshRequestID = nil
+        signOutRotatedRefresh = nil
+        signOutRecoveredRevocation = nil
         UserDefaults.standard.removeObject(forKey: hiddenConversationsKey)
         storeMessagingAgentID(nil)
         for key in ["workspaceKey", "agentToken", "relaycastURL", "cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt",
                     "cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL",
-                    "cloudPendingVerifier", "cloudPendingInterval", "cloudClientKind", "cloudGrantWorkspaceID"] {
+                    "cloudPendingVerifier", "cloudPendingInterval", "cloudClientKind", "cloudGrantWorkspaceID",
+                    "cloudRevocationToken", "cloudSessionID"] {
             SecureStore.remove(key)
         }
         UserDefaults.standard.removeObject(forKey: "relay.accountName")
@@ -1574,6 +1774,11 @@ private enum SecureStore {
         connected = false
         signingOut = false
         clearWorkspaceContent()
+        if logoutCouldNotBeSaved {
+            error = "Signed out on this device. Secure storage was unavailable, so remote sign-out could not be saved. Revoke this session from Devices on another signed-in device."
+        } else if !legacyRevoked {
+            error = "Signed out on this device. This older session could not be revoked while offline. Revoke it from Devices on another signed-in device."
+        }
     }
 
     private func clearWorkspaceContent() {

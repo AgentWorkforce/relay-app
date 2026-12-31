@@ -17,6 +17,16 @@ final class RepairCloudURLProtocol: URLProtocol {
         let device = "cli:auth rth:read rth:sync rth:acquire"
         return nativeDeviceGrant ? (nativeBootstrapDenied ? "owner-inbox:access" : device + " owner-inbox:access") : device
     }
+    static let sessionID = "00000000-0000-4000-8000-000000000001"
+    static let revocation = "synthetic-revocation-only"
+    static var logoutStatus = 204
+    static var logoutOffline = false
+    static var logoutDelay = false
+    static var refreshDelay = false
+    static var refreshIncludesProof = true
+    static var deleteStatus = 204
+    static var sessionsStatus = 200
+    static var refreshRefused = false
     static var pushFailuresRemaining = 0
     static var inboxConfirms = false
     static var badVerificationLink = false
@@ -28,6 +38,10 @@ final class RepairCloudURLProtocol: URLProtocol {
     override func startLoading() {
         let path = request.url?.path ?? ""
         Self.requests.append(request)
+        if Self.logoutOffline, path == "/cloud/api/v1/auth/ios/logout" {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let body: [String: Any]?
         switch path {
         case "/cloud/api/v1/auth/device/start":
@@ -38,6 +52,7 @@ final class RepairCloudURLProtocol: URLProtocol {
                     "expires_in": 600, "interval": 1]
         case "/cloud/api/v1/auth/device/token":
             var token: [String: Any] = ["access_token": "access-fixture", "refresh_token": "refresh-fixture",
+                                       "session_id": Self.sessionID, "revocation_token": Self.revocation,
                                        "access_token_expires_at": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
             if Self.nativeDeviceGrant {
                 token["client_kind"] = "ios_native"
@@ -49,9 +64,19 @@ final class RepairCloudURLProtocol: URLProtocol {
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/delegates/inbox":
             body = Self.inboxConfirms ? ["items": [], "truncated": false, "capabilities": ["owner_confirmation_v1":
                 ["version": 1, "human_client_only": true, "max_age_seconds": 300]]] : ["items": [], "truncated": false]
+        case "/cloud/api/v1/auth/ios/logout", "/cloud/api/v1/auth/ios/sessions/\(Self.sessionID)":
+            body = [:]
+        case "/cloud/api/v1/auth/ios/sessions":
+            body = ["sessions": [["id": Self.sessionID, "client_kind": "ios_native", "client_name": "Synthetic iPhone",
+                                   "created_at": "2026-12-31T10:00:00Z", "last_refreshed_at": NSNull(), "is_current": true]]]
         case "/cloud/api/v1/auth/token/refresh":
-            body = ["accessToken": "access-fixture-refreshed", "refreshToken": "refresh-fixture-rotated",
+            var refreshed: [String: Any] = ["accessToken": "access-fixture-refreshed", "refreshToken": "refresh-fixture-rotated",
                     "scope": Self.tokenScope, "accessTokenExpiresAt": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
+            if Self.refreshIncludesProof {
+                refreshed["revocationToken"] = Self.revocation
+                refreshed["sessionId"] = Self.sessionID
+            }
+            body = refreshed
         case "/v1/agents", "/v1/nodes", "/v1/dm/conversations":
             body = ["data": []]
         case "/v1/mobile/push-device":
@@ -72,17 +97,27 @@ final class RepairCloudURLProtocol: URLProtocol {
             body = nil
         }
         // A restricted backend still refuses bootstrap; the client must not bypass the denial.
-        let forbidden = Self.nativeBootstrapDenied && (path.hasSuffix("/resolve") || path.hasSuffix("/messaging/identity/credential"))
+        let forbidden = (Self.nativeBootstrapDenied && (path.hasSuffix("/resolve") || path.hasSuffix("/messaging/identity/credential"))) ||
+            (Self.refreshRefused && path == "/cloud/api/v1/auth/token/refresh")
         let pushFailure = path == "/v1/mobile/push-device" && Self.pushFailuresRemaining > 0
         if pushFailure { Self.pushFailuresRemaining -= 1 }
         let payload: [String: Any] = forbidden ? ["error": "forbidden"] : (body ?? [:])
-        let status: Int = forbidden ? 403 : (pushFailure ? 503 : (body == nil ? 404 : 200))
+        let ordinaryStatus: Int = forbidden ? 403 : (pushFailure ? 503 : (body == nil ? 404 : 200))
+        let status = path == "/cloud/api/v1/auth/ios/logout" ? Self.logoutStatus :
+            (path == "/cloud/api/v1/auth/ios/sessions/\(Self.sessionID)" ? Self.deleteStatus :
+                (path == "/cloud/api/v1/auth/ios/sessions" ? Self.sessionsStatus : ordinaryStatus))
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
-        client?.urlProtocolDidFinishLoading(self)
+        let finish = { [self] in
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if (Self.refreshDelay && path == "/cloud/api/v1/auth/token/refresh") ||
+            (Self.logoutDelay && path == "/cloud/api/v1/auth/ios/logout") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: finish)
+        } else { finish() }
     }
 
     override func stopLoading() {}
@@ -98,7 +133,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
                                      "messagingAgentID",
                                      "workspaceKey", "relaycastURL", "cloudPendingDeviceCode", "cloudPendingExpiresAt",
                                      "cloudPendingUserCode", "cloudPendingURL", "cloudPendingVerifier", "cloudPendingInterval",
-                                     "cloudClientKind", "cloudGrantWorkspaceID"]
+                                     "cloudClientKind", "cloudGrantWorkspaceID", "cloudRevocationToken", "cloudSessionID", "cloudPendingRevocations"]
     private static let defaultsKeys = ["relay.messagingIdentitySource", "relay.workspaceID", "relay.mobileName",
                                        "relay.accountName", "relay.workspaceName", "relay.mobileIdentity"]
     private var savedSecure: [String: String?] = [:]
@@ -130,6 +165,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
          kSecAttrAccount as String: key]
     }
     private func readSecure(_ key: String) -> String? {
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key) { return RelayClient.revocationValueForTesting(key) }
         var item: CFTypeRef?
         var search = query(key)
         search[kSecReturnData as String] = true
@@ -139,6 +175,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
         return (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
     }
     private func writeSecure(_ value: String?, for key: String) {
+        if ["cloudPendingRevocations", "cloudRevocationToken"].contains(key) { RelayClient.setRevocationValueForTesting(value, key: key); return }
         SecItemDelete(query(key) as CFDictionary)
         UserDefaults.standard.removeObject(forKey: "relay.simulator.\(key)")
         guard let value else { return }
@@ -151,12 +188,21 @@ final class MessagingIdentityRepairTests: XCTestCase {
     }
 
     override func setUp() async throws {
+        RelayClient.useMemoryRevocationStoreForTesting(true)
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
         RepairCloudURLProtocol.nativeDeviceGrant = false
         RepairCloudURLProtocol.nativeBootstrapDenied = false
         RepairCloudURLProtocol.badVerificationLink = false
         RepairCloudURLProtocol.requests = []
+        RepairCloudURLProtocol.refreshRefused = false
+        RepairCloudURLProtocol.logoutStatus = 204
+        RepairCloudURLProtocol.deleteStatus = 204
+        RepairCloudURLProtocol.sessionsStatus = 200
+        RepairCloudURLProtocol.logoutOffline = false
+        RepairCloudURLProtocol.logoutDelay = false
+        RepairCloudURLProtocol.refreshDelay = false
+        RepairCloudURLProtocol.refreshIncludesProof = true
         RepairCloudURLProtocol.pushFailuresRemaining = 0
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
@@ -176,9 +222,204 @@ final class MessagingIdentityRepairTests: XCTestCase {
         RepairCloudURLProtocol.badVerificationLink = false
         RepairCloudURLProtocol.requests = []
         for (key, value) in savedSecure { writeSecure(value, for: key) }
+        RelayClient.useMemoryRevocationStoreForTesting(false)
         for (key, value) in savedDefaults {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
+    }
+
+    private func savedDeviceSession(expired: Bool = false) -> RelayClient {
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure(ISO8601DateFormatter().string(from: .now.addingTimeInterval(expired ? -10 : 3600)), for: "cloudAccessExpiresAt")
+        writeSecure(RepairCloudURLProtocol.revocation, for: "cloudRevocationToken")
+        writeSecure(RepairCloudURLProtocol.sessionID, for: "cloudSessionID")
+        writeSecure("ios_native", for: "cloudClientKind")
+        writeSecure(RepairCloudURLProtocol.workspaceID, for: "cloudGrantWorkspaceID")
+        writeSecure("rk_live_fixturefixturefixture01", for: "workspaceKey")
+        writeSecure("at_live_fixture_old", for: "agentToken")
+        writeSecure(RepairCloudURLProtocol.relaycast, for: "relaycastURL")
+        UserDefaults.standard.set(RepairCloudURLProtocol.workspaceID, forKey: "relay.workspaceID")
+        UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
+        return RelayClient()
+    }
+
+    func testSignOutRevokesOnlyWithLogoutCredentialAndWipesKeychain() async throws {
+        let client = savedDeviceSession()
+        await client.signOut()
+        let request = try XCTUnwrap(RepairCloudURLProtocol.requests.first { $0.url?.path.hasSuffix("/auth/ios/logout") == true })
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(try body(request)["revocation_token"] as? String, RepairCloudURLProtocol.revocation)
+        XCTAssertNil(try body(request)["token"])
+        for key in Self.secureKeys { XCTAssertNil(readSecure(key), key) }
+        XCTAssertFalse(client.paired)
+    }
+
+    func testOfflineSignOutRetainsOnlySecureRevocationProofThenRetriesWhileSignedOut() async throws {
+        let client = savedDeviceSession()
+        RepairCloudURLProtocol.logoutOffline = true
+        await client.signOut()
+        XCTAssertFalse(client.paired)
+        for key in Self.secureKeys where key != "cloudPendingRevocations" { XCTAssertNil(readSecure(key), key) }
+        XCTAssertEqual(client.pendingRevocationsForTesting, [RepairCloudURLProtocol.revocation])
+        XCTAssertNil(UserDefaults.standard.string(forKey: "relay.simulator.cloudPendingRevocations"))
+        RepairCloudURLProtocol.logoutOffline = false
+        await RelayClient().checkConnection()
+        XCTAssertTrue(client.pendingRevocationsForTesting.isEmpty)
+    }
+
+    func testUnknownLogoutEndpointRetainsProofAndRetryOnResumeClearsIt() async throws {
+        let client = savedDeviceSession()
+        RepairCloudURLProtocol.logoutStatus = 404
+        await client.signOut()
+        XCTAssertEqual(client.pendingRevocationsForTesting.count, 1, "404 may mean this server has not implemented stable logout")
+        RepairCloudURLProtocol.logoutStatus = 204
+        await RelayClient().resumePendingSignIn()
+        XCTAssertTrue(client.pendingRevocationsForTesting.isEmpty)
+    }
+
+    func testSignOutDuringRefreshCannotRestoreCredentials() async throws {
+        let client = savedDeviceSession(expired: true)
+        RepairCloudURLProtocol.refreshDelay = true
+        let read = Task { try? await client.loadDeviceSessions() }
+        while !RepairCloudURLProtocol.requests.contains(where: { $0.url?.path.hasSuffix("/auth/token/refresh") == true }) { await Task.yield() }
+        await client.signOut()
+        _ = await read.value
+        XCTAssertFalse(client.paired)
+        for key in Self.secureKeys { XCTAssertNil(readSecure(key), key) }
+        XCTAssertTrue(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/ios/logout") == true })
+    }
+
+    func testDevicesListMarksCurrentAndRevokeClearsLocalSession() async throws {
+        let client = savedDeviceSession()
+        let sessions = try await client.loadDeviceSessions()
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertTrue(try XCTUnwrap(sessions.first).is_current)
+        XCTAssertNil(sessions.first?.last_refreshed_at)
+        try await client.revokeDeviceSession(XCTUnwrap(sessions.first))
+        XCTAssertFalse(client.paired)
+        XCTAssertNil(readSecure("agentToken"))
+        XCTAssertTrue(RepairCloudURLProtocol.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path.hasSuffix(RepairCloudURLProtocol.sessionID) == true })
+    }
+
+    func testFailedDeviceRevocationDoesNotClaimSignOut() async throws {
+        let client = savedDeviceSession()
+        let sessions = try await client.loadDeviceSessions()
+        RepairCloudURLProtocol.deleteStatus = 404
+        do { try await client.revokeDeviceSession(XCTUnwrap(sessions.first)); XCTFail("Should refuse unknown session") }
+        catch { XCTAssertTrue(client.paired) }
+        XCTAssertNotNil(readSecure("agentToken"))
+    }
+
+    func testSignOutJoinsAnAlreadyRunningRevocationDrain() async {
+        let client = savedDeviceSession()
+        writeSecure("[\"synthetic-older-logout\"]", for: "cloudPendingRevocations")
+        RepairCloudURLProtocol.logoutDelay = true
+        let retry = Task { await client.retryPendingRevocations() }
+        while !RepairCloudURLProtocol.requests.contains(where: { $0.url?.path.hasSuffix("/auth/ios/logout") == true }) { await Task.yield() }
+        await client.signOut()
+        await retry.value
+        XCTAssertFalse(client.paired)
+        XCTAssertTrue(client.pendingRevocationsForTesting.isEmpty)
+        XCTAssertEqual(RepairCloudURLProtocol.requests.filter { $0.url?.path.hasSuffix("/auth/ios/logout") == true }.count, 2)
+    }
+
+    func testLaterRefreshOmissionPreservesLogoutCredential() async throws {
+        let client = savedDeviceSession(expired: true)
+        RepairCloudURLProtocol.refreshIncludesProof = false
+        _ = try await client.loadDeviceSessions()
+        XCTAssertEqual(readSecure("cloudRevocationToken"), RepairCloudURLProtocol.revocation)
+        XCTAssertEqual(readSecure("cloudSessionID"), RepairCloudURLProtocol.sessionID)
+    }
+
+    func testFirstUpgradedRefreshPersistsCamelCaseLogoutProof() async throws {
+        let client = savedDeviceSession(expired: true)
+        writeSecure(nil, for: "cloudRevocationToken")
+        writeSecure(nil, for: "cloudSessionID")
+        _ = try await client.loadDeviceSessions()
+        XCTAssertEqual(readSecure("cloudRevocationToken"), RepairCloudURLProtocol.revocation)
+        XCTAssertEqual(readSecure("cloudSessionID"), RepairCloudURLProtocol.sessionID)
+        await client.signOut()
+        XCTAssertTrue(client.pendingRevocationsForTesting.isEmpty)
+        XCTAssertTrue(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/ios/logout") == true })
+    }
+
+    func testSignOutDuringFirstUpgradedRefreshRevokesRecoveredProof() async {
+        let client = savedDeviceSession(expired: true)
+        writeSecure(nil, for: "cloudRevocationToken")
+        RepairCloudURLProtocol.refreshDelay = true
+        let read = Task { try? await client.loadDeviceSessions() }
+        while !RepairCloudURLProtocol.requests.contains(where: { $0.url?.path.hasSuffix("/auth/token/refresh") == true }) { await Task.yield() }
+        await client.signOut()
+        _ = await read.value
+        XCTAssertFalse(client.paired)
+        for key in Self.secureKeys { XCTAssertNil(readSecure(key), key) }
+        XCTAssertTrue(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/ios/logout") == true })
+    }
+
+    func testOlderServerReportsUnavailableWithoutBreakingMessaging() async {
+        let client = savedDeviceSession()
+        RepairCloudURLProtocol.sessionsStatus = 404
+        do { _ = try await client.loadDeviceSessions(); XCTFail("Should report unavailable") }
+        catch { XCTAssertEqual(error.localizedDescription, "Device management is not available on this server yet.") }
+        XCTAssertTrue(client.paired)
+        XCTAssertNotNil(readSecure("agentToken"))
+        await client.signOut()
+        XCTAssertFalse(client.paired)
+        XCTAssertNil(readSecure("agentToken"))
+    }
+
+    func testReplacementSignInRevokesPreviousSessionWithoutRevokingNewOne() async throws {
+        let client = savedDeviceSession()
+        writeSecure("older-refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("older-revocation-only", for: "cloudRevocationToken")
+        RepairCloudURLProtocol.nativeDeviceGrant = true
+        await client.beginSignIn()
+        let requests = RepairCloudURLProtocol.requests.filter { $0.url?.path.hasSuffix("/auth/ios/logout") == true }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(try body(XCTUnwrap(requests.first))["revocation_token"] as? String, "older-revocation-only")
+        XCTAssertEqual(readSecure("cloudRevocationToken"), RepairCloudURLProtocol.revocation)
+        XCTAssertEqual(readSecure("cloudRefreshToken"), "refresh-fixture")
+        XCTAssertTrue(client.paired)
+    }
+
+    func testResumingSameSessionDoesNotRevokeIt() async {
+        let client = savedDeviceSession()
+        UserDefaults.standard.removeObject(forKey: "relay.messagingIdentitySource")
+        await client.resumePendingSignIn()
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/ios/logout") == true })
+        XCTAssertEqual(readSecure("cloudRevocationToken"), RepairCloudURLProtocol.revocation)
+        XCTAssertTrue(client.paired)
+    }
+
+    func testLegacySignOutUsesExistingRevokeAndAcceptsAlreadyRevoked404() async throws {
+        let client = savedDeviceSession()
+        writeSecure(nil, for: "cloudRevocationToken")
+        await client.signOut()
+        let request = try XCTUnwrap(RepairCloudURLProtocol.requests.first { $0.url?.path.hasSuffix("/auth/token/revoke") == true })
+        XCTAssertEqual(try body(request)["token"] as? String, "refresh-fixture")
+        XCTAssertFalse(client.paired)
+        XCTAssertTrue(client.pendingRevocationsForTesting.isEmpty)
+    }
+
+    func testRemotelyRevokedRefreshFullyClearsLocalSession() async {
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure("rk_live_fixturefixturefixture01", for: "workspaceKey")
+        writeSecure("at_live_fixture_old", for: "agentToken")
+        writeSecure(RepairCloudURLProtocol.relaycast, for: "relaycastURL")
+        writeSecure("agent-fixture", for: "messagingAgentID")
+        UserDefaults.standard.set(RepairCloudURLProtocol.workspaceID, forKey: "relay.workspaceID")
+        UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
+        RepairCloudURLProtocol.refreshRefused = true
+        defer { RepairCloudURLProtocol.refreshRefused = false }
+        let client = RelayClient()
+        _ = try? await client.loadDeviceSessions()
+        XCTAssertFalse(client.paired)
+        XCTAssertFalse(client.connected)
+        XCTAssertNil(client.cloudWorkspaceID)
+        for key in Self.secureKeys { XCTAssertNil(readSecure(key), key) }
+        XCTAssertFalse(RelayClient().paired, "Relaunch cannot restore revoked messaging credentials")
     }
 
     func testASavedSignInWithAnotherIdentityClearsSessionEventsAndTheDiskCache() async {
@@ -408,6 +649,14 @@ final class MessagingIdentityRepairTests: XCTestCase {
         await client.beginSignIn()
         XCTAssertTrue(client.paired)
         RepairCloudURLProtocol.requests = []
+        RepairCloudURLProtocol.refreshRefused = false
+        RepairCloudURLProtocol.logoutStatus = 204
+        RepairCloudURLProtocol.deleteStatus = 204
+        RepairCloudURLProtocol.sessionsStatus = 200
+        RepairCloudURLProtocol.logoutOffline = false
+        RepairCloudURLProtocol.logoutDelay = false
+        RepairCloudURLProtocol.refreshDelay = false
+        RepairCloudURLProtocol.refreshIncludesProof = true
         RepairCloudURLProtocol.pushFailuresRemaining = 1
         await client.registerPushToken("retry-apns-token")
         await client.registerPushToken("retry-apns-token")
