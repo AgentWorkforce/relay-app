@@ -238,6 +238,10 @@ source caches in a workflow artifact instead
 on `main` (all three for the same toolchain and dependency set, only the
 Swift build tree otherwise), saved only by a default-profile build of the
 pinned crates when that set changed, and never able to fail a release. The
+Windows compile jobs keep their Cargo build tree the same way, one
+artifact for each architecture and component, restored only for the exact
+toolchain, profile settings and dependency set and into an empty tree, and
+saved only by a build that began from an empty tree. The
 core and the relay node are still compiled for every version, so a warm lane
 saves the dependency and Swift package builds, not those. The Linux app compiles beside the Linux core and a packaging
 job joins the two, and the Swift package compiles beside the macOS core. The existing completion gate names remain usable by

@@ -1392,6 +1392,8 @@ jobs:
     runs-on: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     permissions:
+      # Reads the build cache artifact an earlier release saved.
+      actions: read
       contents: read
     strategy:
       fail-fast: false
@@ -1466,6 +1468,18 @@ jobs:
           lane: ${{ matrix.component }}
           toolchain: ${{ steps.toolchain.outputs.identity }}
 
+      # The Actions cache above is evicted within the hour; the artifact is
+      # not. Restored only where that cache left nothing, never fatal.
+      - name: Restore the build cache artifact
+        id: artifact-cache
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_CACHE_TOOLCHAIN: ${{ steps.toolchain.outputs.identity }}
+        run: bash scripts/release-build-cache.sh restore 'windows-x64-${{ matrix.component }}' >> "$GITHUB_OUTPUT"
+
       - name: Compile the versioned executable with its icon
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -1510,6 +1524,26 @@ jobs:
         uses: ./.github/actions/windows-build-cache-prune
         with:
           profile: release
+
+      # Only a build that began from an empty tree is saved: a profile's or
+      # an override's build saves to the Actions cache, and a tree begun
+      # from one of those is never published as an artifact.
+      - name: Pack the build cache
+        id: pack-cache
+        if: steps.artifact-cache.outputs.exact != 'true' && steps.artifact-cache.outputs.fresh == 'true' && steps.artifact-cache.outputs.name != '' && inputs.profile == '' && needs.version.outputs.crate-overrides != 'true'
+        continue-on-error: true
+        shell: bash
+        run: bash scripts/release-build-cache.sh pack "$RUNNER_TEMP/build-cache" 'windows-x64-${{ matrix.component }}'
+
+      - name: Upload the build cache
+        if: steps.pack-cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact-cache.outputs.name }}
+          path: ${{ runner.temp }}/build-cache/
+          compression-level: 0
+          retention-days: 7
 
   package-windows-x64:
     name: Build Windows x64
@@ -1734,6 +1768,8 @@ jobs:
     runs-on: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     permissions:
+      # Reads the build cache artifact an earlier release saved.
+      actions: read
       contents: read
     strategy:
       fail-fast: false
@@ -1808,6 +1844,18 @@ jobs:
           lane: ${{ matrix.component }}
           toolchain: ${{ steps.toolchain.outputs.identity }}
 
+      # The Actions cache above is evicted within the hour; the artifact is
+      # not. Restored only where that cache left nothing, never fatal.
+      - name: Restore the build cache artifact
+        id: artifact-cache
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_CACHE_TOOLCHAIN: ${{ steps.toolchain.outputs.identity }}
+        run: bash scripts/release-build-cache.sh restore 'windows-arm64-${{ matrix.component }}' >> "$GITHUB_OUTPUT"
+
       - name: Compile the versioned executable with its icon
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -1852,6 +1900,26 @@ jobs:
         uses: ./.github/actions/windows-build-cache-prune
         with:
           profile: release
+
+      # Only a build that began from an empty tree is saved: a profile's or
+      # an override's build saves to the Actions cache, and a tree begun
+      # from one of those is never published as an artifact.
+      - name: Pack the build cache
+        id: pack-cache
+        if: steps.artifact-cache.outputs.exact != 'true' && steps.artifact-cache.outputs.fresh == 'true' && steps.artifact-cache.outputs.name != '' && inputs.profile == '' && needs.version.outputs.crate-overrides != 'true'
+        continue-on-error: true
+        shell: bash
+        run: bash scripts/release-build-cache.sh pack "$RUNNER_TEMP/build-cache" 'windows-arm64-${{ matrix.component }}'
+
+      - name: Upload the build cache
+        if: steps.pack-cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact-cache.outputs.name }}
+          path: ${{ runner.temp }}/build-cache/
+          compression-level: 0
+          retention-days: 7
 
   package-windows-arm64:
     name: Build Windows arm64

@@ -1887,6 +1887,28 @@ cat "$CI_FIXTURE"
         self.assertIn('.head_branch == \\"main\\" and .head_repository.full_name == \\"$GITHUB_REPOSITORY\\"', script)
         self.assertIn("echo '::warning::the build cache could not be restored; building cold' >&2", script)
 
+    def test_the_windows_compile_jobs_keep_their_dependencies_in_the_build_cache_artifact(self):
+        for arch in ('x64', 'arm64'):
+            job = block(self.workflow, f'compile-windows-{arch}:', 2)
+            self.assertIn('      actions: read\n      contents: read\n', job, arch)
+            restore = block(job, '- name: Restore the build cache artifact', 6)
+            self.assertIn(f"run: bash scripts/release-build-cache.sh restore 'windows-{arch}-${{{{ matrix.component }}}}' >> \"$GITHUB_OUTPUT\"", restore)
+            self.assertIn('        continue-on-error: true\n        timeout-minutes: 6\n        shell: bash\n', restore)
+            self.assertIn('          BUILD_CACHE_TOOLCHAIN: ${{ steps.toolchain.outputs.identity }}\n', restore)
+            # After the Actions cache, whose restored tree is kept, and before the compile.
+            self.assertLess(job.index('- name: Cache the Cargo release dependencies'), job.index(restore))
+            self.assertLess(job.index(restore), job.index('- name: Compile the versioned executable with its icon'))
+            prune = block(job, '- name: Keep only reusable release dependencies in the cache', 6)
+            self.assertIn("        if: steps.build-cache.outputs.cache-hit != 'true'\n", prune)
+            pack = block(job, '- name: Pack the build cache', 6)
+            self.assertLess(job.index(prune), job.index(pack))
+            self.assertLess(job.index('- name: Upload the compiled runtime'), job.index(pack))
+            self.assertIn("        if: steps.artifact-cache.outputs.exact != 'true' && steps.artifact-cache.outputs.fresh == 'true' && steps.artifact-cache.outputs.name != '' && inputs.profile == '' && needs.version.outputs.crate-overrides != 'true'\n", pack)
+            self.assertIn(f"pack \"$RUNNER_TEMP/build-cache\" 'windows-{arch}-${{{{ matrix.component }}}}'", pack)
+            upload = block(job, '- name: Upload the build cache', 6)
+            self.assertIn("        if: steps.pack-cache.outcome == 'success'\n        continue-on-error: true\n", upload)
+            self.assertIn('          name: ${{ steps.artifact-cache.outputs.name }}\n', upload)
+
     def test_windows_architectures_package_independently_without_reinstalling_runtime(self):
         for arch in ('x64', 'arm64'):
             compilation = block(self.workflow, f'compile-windows-{arch}:', 2)

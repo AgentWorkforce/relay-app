@@ -96,7 +96,7 @@ esac''',
         self.publish(name)
         self.clear()
         code, out, _ = self.run_script('restore', 'macos-x64')
-        self.assertEqual((code, out), (0, {'name': name, 'exact': 'true'}))
+        self.assertEqual((code, out), (0, {'name': name, 'fresh': 'true', 'exact': 'true'}))
         for path, text in self.parts.items():
             self.assertEqual(path.read_text(), text)
         self.assertFalse((self.repo / 'target/release/incremental').exists())
@@ -150,6 +150,68 @@ esac''',
         self.list((9, 222, name), (8, 111, 'dmg-x64'), (7, 112, name))
         self.assertEqual(self.run_script('restore', 'macos-x64')[1]['exact'], 'true')
         self.assertEqual((self.repo / 'target/release/deps/dep').read_text(), 'rust')
+
+    def test_a_windows_lane_holds_only_its_exact_build_tree(self):
+        self.env['BUILD_CACHE_TOOLCHAIN'] = 'toolchain 1'
+        lane = 'windows-x64-core'
+        name = self.run_script('restore', lane)[1]['name']
+        self.assertRegex(name, r'^build-cache-windows-x64-core-[0-9a-f]{12}-[0-9a-f]{16}$')
+        # Cargo's current layout keeps everything under build/; the older one
+        # used deps/ and .fingerprint/ beside it. Both are held.
+        dep = self.repo / 'target/release/build/dep/0a1b/out/libdep.rlib'
+        product = self.repo / 'target/release/probe.exe'
+        for path in (dep, product, self.repo / 'target/release/build/dep/0a1b/fingerprint/f'):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('windows')
+        # A tree the Actions cache began is never saved, and nothing is unpacked over it.
+        self.assertEqual(self.run_script('restore', lane)[1]['fresh'], 'false')
+        packed = self.root / 'packed'
+        self.assertEqual(self.run_script('pack', str(packed), lane)[0], 0)
+        self.assertEqual([p.name for p in packed.iterdir()], ['rust.tar.zst'])
+        subprocess.run(['zip', '-q', '-0', str(self.store / 'cache.zip'), 'rust.tar.zst'], cwd=packed, check=True)
+        self.list((7, 111, name))
+        dep.write_text('from the Actions cache')
+        self.assertEqual(self.run_script('restore', lane)[1], {'name': name, 'fresh': 'false', 'exact': 'true'})
+        self.assertEqual(dep.read_text(), 'from the Actions cache')
+        self.clear()
+        self.assertEqual(self.run_script('restore', lane)[:2], (0, {'name': name, 'fresh': 'true', 'exact': 'true'}))
+        self.assertEqual(dep.read_text(), 'windows')
+        self.assertTrue((self.repo / 'target/release/build/dep/0a1b/fingerprint/f').exists())
+        self.assertFalse(product.exists())
+        # An archive that stops half way leaves no tree behind.
+        self.clear()
+        whole = (packed / 'rust.tar.zst').read_bytes()
+        (packed / 'rust.tar.zst').write_bytes(whole[:len(whole) // 2])
+        (self.store / 'cache.zip').unlink()
+        subprocess.run(['zip', '-q', '-0', str(self.store / 'cache.zip'), 'rust.tar.zst'], cwd=packed, check=True)
+        code, out, _ = self.run_script('restore', lane)
+        self.assertEqual((code, out['exact']), (0, 'false'))
+        self.assertFalse((self.repo / 'target').exists())
+        # Another dependency set, profile setting, toolchain or lane shares nothing.
+        for change in ('lock', 'setting', 'toolchain', 'lane'):
+            self.clear()
+            env = dict(self.env)
+            other = lane
+            if change == 'lock':
+                (self.repo / 'gtk').mkdir(exist_ok=True)
+                (self.repo / 'gtk/Cargo.lock').write_text(change)
+            elif change == 'setting':
+                self.env['CARGO_PROFILE_RELEASE_LTO'] = 'fat'
+            elif change == 'toolchain':
+                self.env['BUILD_CACHE_TOOLCHAIN'] = 'toolchain 2'
+            else:
+                other = 'windows-x64-app'
+            code, out, _ = self.run_script('restore', other)
+            self.assertEqual((code, out['exact']), (0, 'false'), change)
+            self.assertNotEqual(out['name'], name, change)
+            self.assertFalse((self.repo / 'target').exists(), change)
+            self.env = env
+            shutil.rmtree(self.repo / 'gtk', True)
+        # Without the toolchain's identity nothing is named, so nothing is saved.
+        del self.env['BUILD_CACHE_TOOLCHAIN']
+        code, out, _ = self.run_script('restore', lane)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn('name', out)
 
     def test_another_lane_never_restores_this_one(self):
         self.build()
