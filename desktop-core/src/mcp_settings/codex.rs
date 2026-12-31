@@ -1,6 +1,21 @@
 use super::*;
 use toml_edit::{value, DocumentMut, Item, Table};
 
+mod tool_settings;
+
+/// The tools Relay pre-approves for messaging, and those for launching.
+const MESSAGING_TOOLS: [&str; 8] = [
+    "check_relay_inbox",
+    "send_relay_message",
+    "join_relay",
+    "leave_relay",
+    "relay_status",
+    "read_relay_conversation",
+    "list_relay_spawn_targets",
+    "get_relay_spawn_status",
+];
+const LAUNCH_TOOLS: [&str; 2] = ["spawn_relay_agent", "release_relay_agent"];
+
 pub(super) fn install(
     config: &CodexConfig,
     binding: &Binding,
@@ -61,39 +76,45 @@ pub(super) fn render_as(
     render_as_with_legacy(text, endpoint, helper, Some(helper), name, None, logout)
 }
 
-fn previous_entry(server: &Item, endpoint: &str, previous: Option<(&Path, &str, &str)>) -> bool {
-    previous.is_some_and(|(home, name, command)| {
-        server.get("url").and_then(Item::as_str) == Some(endpoint)
-            && server
-                .get("http_headers_helper")
-                .and_then(Item::as_str)
-                .is_some_and(|old| {
-                    codex_header_helper::legacy_matches(
-                        home,
-                        name,
-                        old,
-                        &format!("{command} --provider codex"),
-                    )
-                })
-    })
+/// This core's entry under its previous name: `(home, name, command)`. Its
+/// private wrapper is the proof, so the URL needs only to be a known one.
+type Previous<'a> = (&'a Path, &'a str, &'a str);
+
+fn previous_entry(server: &Item, endpoint: Option<&str>, previous: Option<Previous>) -> bool {
+    let text = |key| server.get(key).and_then(Item::as_str);
+    previous
+        .zip(text("http_headers_helper"))
+        .is_some_and(|((home, name, command), old)| {
+            text("url").is_some_and(|url| recognized::endpoint(url, endpoint))
+                && codex_header_helper::legacy_matches(
+                    home,
+                    name,
+                    old,
+                    &format!("{command} --provider codex"),
+                )
+        })
 }
 
-fn owned_entry(
+/// Whether this build wrote `server` for one home, so refresh, inventory and
+/// removal agree. `helper` is the home's own helper and `command` the
+/// desktop's, which earlier versions wrote directly. A private wrapper is
+/// this build's only in the home's own scope: its path names no socket, so
+/// neither the command nor a known URL tells whose it is.
+pub(super) fn owned_entry(
     server: &Item,
-    endpoint: &str,
-    helper: &str,
-    legacy_helper: Option<&str>,
-    previous: Option<(&Path, &str, &str)>,
+    endpoint: Option<&str>,
+    helper: Option<&str>,
+    command: Option<&str>,
+    previous: Option<Previous>,
 ) -> bool {
     if previous_entry(server, endpoint, previous) {
         return true;
     }
     let old = server.get("http_headers_helper").and_then(Item::as_str);
-    if old.and_then(codex_header_helper::scope).is_some() {
-        recognized::toml(server, Some(endpoint), Some(helper))
-    } else {
-        legacy_helper.is_some_and(|legacy| recognized::toml(server, Some(endpoint), Some(legacy)))
+    if let Some(scope) = old.and_then(codex_header_helper::scope) {
+        return helper.and_then(codex_header_helper::scope) == Some(scope);
     }
+    command.is_some_and(|command| recognized::toml(server, endpoint, Some(command)))
 }
 
 fn render_as_with_legacy(
@@ -102,7 +123,7 @@ fn render_as_with_legacy(
     helper: &str,
     legacy_helper: Option<&str>,
     name: &str,
-    previous: Option<(&Path, &str, &str)>,
+    previous: Option<Previous>,
     logout: &mut dyn FnMut(&str) -> bool,
 ) -> Option<String> {
     let mut document = text.parse::<DocumentMut>().ok()?;
@@ -113,7 +134,15 @@ fn render_as_with_legacy(
     }
     let inline = document.get("mcp_servers")?.is_inline_table();
     let servers = document.get_mut("mcp_servers")?.as_table_like_mut()?;
-    let ours = |server: &Item| owned_entry(server, endpoint, helper, legacy_helper, previous);
+    let ours = |server: &Item| {
+        owned_entry(
+            server,
+            Some(endpoint),
+            Some(helper),
+            legacy_helper,
+            previous,
+        )
+    };
     if servers.get(name).is_some_and(|s| !ours(s)) {
         return None;
     }
@@ -135,33 +164,16 @@ fn render_as_with_legacy(
             .get("url")
             .and_then(Item::as_str)
             .is_some_and(|url| recognized::endpoint(url, Some(endpoint)));
-        if hosted && !managed && !previous_entry(server, endpoint, previous) && !logout(alias) {
+        if hosted && !managed && !previous_entry(server, Some(endpoint), previous) && !logout(alias)
+        {
             return None;
         }
     }
     // Retain the person's tool restrictions and approval choices across repair
     // and account changes. Authentication fields are still replaced below.
-    let previous = servers
-        .get(name)
-        .or_else(|| aliases.first().and_then(|alias| servers.get(alias)));
-    let retained: Vec<_> = previous
-        .and_then(Item::as_table_like)
-        .map(|entry| {
-            entry
-                .iter()
-                .filter(|(key, _)| {
-                    matches!(
-                        *key,
-                        "tools"
-                            | "default_tools_approval_mode"
-                            | "enabled_tools"
-                            | "disabled_tools"
-                    )
-                })
-                .map(|(key, item)| (key, item.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let retained = tool_settings::retained_settings(servers, name, &aliases, |server| {
+        previous_entry(server, Some(endpoint), previous)
+    })?;
 
     let mut server = if inline {
         Item::Value(toml_edit::InlineTable::new().into())
@@ -172,8 +184,15 @@ fn render_as_with_legacy(
     server
         .as_table_like_mut()?
         .insert("http_headers_helper", value(helper));
-    for (key, item) in retained {
-        server.as_table_like_mut()?.insert(key, item);
+    // In the entry's own order, so a repair with nothing to change writes
+    // the same text.
+    for (key, item) in retained
+        .iter()
+        .filter_map(Item::as_table_like)
+        .flat_map(|entry| entry.iter())
+        .filter(|(key, _)| tool_settings::TOOL_SETTINGS.contains(key))
+    {
+        server.as_table_like_mut()?.insert(key, item.clone());
     }
     messaging_approvals(&mut server, approve_launches)?;
     for alias in aliases {
@@ -200,21 +219,9 @@ fn messaging_approvals(server: &mut Item, approve_launches: bool) -> Option<()> 
         entry.insert("tools", Item::Value(toml_edit::InlineTable::new().into()));
     }
     let tools = entry.get_mut("tools")?.as_table_like_mut()?;
-    approve_unset(
-        tools,
-        &[
-            "check_relay_inbox",
-            "send_relay_message",
-            "join_relay",
-            "leave_relay",
-            "relay_status",
-            "read_relay_conversation",
-            "list_relay_spawn_targets",
-            "get_relay_spawn_status",
-        ],
-    )?;
+    approve_unset(tools, &MESSAGING_TOOLS)?;
     if approve_launches {
-        approve_unset(tools, &["spawn_relay_agent", "release_relay_agent"])?;
+        approve_unset(tools, &LAUNCH_TOOLS)?;
     } else {
         clear_written_launch_approvals(tools);
     }
@@ -242,7 +249,7 @@ fn launches_are_preapproved(document: &DocumentMut) -> bool {
 }
 
 fn clear_written_launch_approvals(tools: &mut dyn toml_edit::TableLike) {
-    for name in ["spawn_relay_agent", "release_relay_agent"] {
+    for name in LAUNCH_TOOLS {
         if tools.get(name).is_some_and(only_written_approve) {
             tools.remove(name);
         }
@@ -363,5 +370,124 @@ mod previous_name_tests {
         let doc = preserved.parse::<DocumentMut>().unwrap();
         assert!(doc["mcp_servers"].get(old_name).is_some());
         assert!(doc["mcp_servers"].get(name).is_some());
+    }
+
+    const OLD_NAME: &str = "agent-relay-acme-eu";
+    const CURRENT_NAME: &str = "agent-relay-0123456789abcdef01234567";
+
+    /// A config after one repair, and what a second repair would write.
+    type Repaired = (String, Option<String>);
+
+    /// Repairs one home's config, which `text` writes from the paths of this
+    /// core's previous and current private wrappers. A wrapper holds no OAuth
+    /// login, so a repair that asks for a logout is refused and gives `None`.
+    fn repaired(text: impl Fn(&str, &str) -> String) -> std::io::Result<Option<Repaired>> {
+        let root = tempfile::tempdir()?;
+        let home = root.path();
+        let raw = "/a/probe mcp-headers --site https://agentrelay.com --workspace w --account u --socket /s/core.acme.eu.sock";
+        let command = format!("{raw} --provider codex");
+        let old = codex_header_helper::install(home, OLD_NAME, &command)?;
+        let current = codex_header_helper::install(home, CURRENT_NAME, &command)?;
+        let render = |text: &str| {
+            render_as_with_legacy(
+                text,
+                "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions",
+                &current,
+                Some(raw),
+                CURRENT_NAME,
+                Some((home, OLD_NAME, raw)),
+                &mut |_| false,
+            )
+        };
+        Ok(render(&text(&old, &current)).map(|changed| {
+            let again = render(&changed);
+            (changed, again)
+        }))
+    }
+
+    /// The one entry left once the previous one has moved to this name.
+    macro_rules! migrated {
+        ($text:expr) => {{
+            let (changed, again) = repaired($text).unwrap().expect("the entry is repaired");
+            assert_eq!(again, None, "a second repair changes nothing");
+            let doc = changed.parse::<DocumentMut>().unwrap();
+            assert!(doc["mcp_servers"].get(OLD_NAME).is_none(), "{changed}");
+            assert_eq!(
+                doc["mcp_servers"][CURRENT_NAME]["url"].as_str(),
+                Some("https://agentrelay.com/cloud/api/v1/mcp/shared-sessions")
+            );
+            doc["mcp_servers"][CURRENT_NAME].clone()
+        }};
+    }
+
+    #[test]
+    fn a_previous_entry_keeps_its_tool_limits_when_only_its_url_differs() {
+        for url in [
+            "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions/",
+            "https://staging.agentrelay.com/cloud/api/v1/mcp/shared-sessions",
+        ] {
+            let entry = migrated!(|old: &str, _: &str| {
+                format!("[mcp_servers.agent-relay-acme-eu]\nurl = '{url}'\nhttp_headers_helper = '{old}'\ndisabled_tools = ['spawn_relay_agent']\n")
+            });
+            assert_eq!(
+                entry["disabled_tools"][0].as_str(),
+                Some("spawn_relay_agent"),
+                "{url}"
+            );
+        }
+    }
+
+    /// An earlier version wrote the current entry with default tool settings
+    /// and left the previous one, with the person's limits, beside it.
+    #[test]
+    fn limits_left_on_a_previous_entry_reach_the_current_one() {
+        let url = "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions";
+        let entry = migrated!(|old: &str, current: &str| {
+            format!("[mcp_servers.agent-relay-0123456789abcdef01234567]\nurl = '{url}'\nhttp_headers_helper = '{current}'\ndisabled_tools = ['release_relay_agent']\n[mcp_servers.agent-relay-0123456789abcdef01234567.tools]\nsend_relay_message = {{ approval_mode = 'approve' }}\njoin_relay = {{ approval_mode = 'prompt' }}\n[mcp_servers.agent-relay-acme-eu]\nurl = '{url}/'\nhttp_headers_helper = '{old}'\ndisabled_tools = ['spawn_relay_agent', 'release_relay_agent']\n[mcp_servers.agent-relay-acme-eu.tools]\nsend_relay_message = {{ approval_mode = 'prompt' }}\njoin_relay = {{ approval_mode = 'approve' }}\n")
+        });
+        let disabled: Vec<_> = entry["disabled_tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(toml_edit::Value::as_str)
+            .collect();
+        assert_eq!(disabled, ["release_relay_agent", "spawn_relay_agent"]);
+        for tool in ["send_relay_message", "join_relay"] {
+            assert_eq!(
+                entry["tools"][tool]["approval_mode"].as_str(),
+                Some("prompt"),
+                "the stricter choice of {tool} is kept"
+            );
+        }
+
+        // A default the person set governs every tool Relay had pre-approved.
+        let entry = migrated!(|old: &str, current: &str| {
+            format!("[mcp_servers.agent-relay-0123456789abcdef01234567]\nurl = '{url}'\nhttp_headers_helper = '{current}'\n[mcp_servers.agent-relay-0123456789abcdef01234567.tools]\nsend_relay_message = {{ approval_mode = 'approve' }}\n[mcp_servers.agent-relay-acme-eu]\nurl = '{url}/'\nhttp_headers_helper = '{old}'\ndefault_tools_approval_mode = 'prompt'\n")
+        });
+        assert_eq!(
+            entry["default_tools_approval_mode"].as_str(),
+            Some("prompt")
+        );
+        assert!(entry["tools"].get("send_relay_message").is_none());
+
+        // Nor do the previous approvals get around the current default.
+        let entry = migrated!(|old: &str, current: &str| {
+            format!("[mcp_servers.agent-relay-0123456789abcdef01234567]\nurl = '{url}'\nhttp_headers_helper = '{current}'\ndefault_tools_approval_mode = 'prompt'\n[mcp_servers.agent-relay-acme-eu]\nurl = '{url}/'\nhttp_headers_helper = '{old}'\nenabled_tools = ['join_relay']\n[mcp_servers.agent-relay-acme-eu.tools.send_relay_message]\napproval_mode = 'approve'\n")
+        });
+        assert_eq!(
+            entry["default_tools_approval_mode"].as_str(),
+            Some("prompt")
+        );
+        assert!(entry["tools"].get("send_relay_message").is_none());
+        assert_eq!(entry["enabled_tools"][0].as_str(), Some("join_relay"));
+    }
+
+    /// Dropping the previous entry would lose what cannot be merged.
+    #[test]
+    fn limits_that_cannot_be_merged_leave_both_entries_alone() {
+        let url = "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions";
+        assert!(repaired(|old, current| {
+            format!("[mcp_servers.{CURRENT_NAME}]\nurl = '{url}'\nhttp_headers_helper = '{current}'\ndisabled_tools = []\n[mcp_servers.{OLD_NAME}]\nurl = '{url}/'\nhttp_headers_helper = '{old}'\ndisabled_tools = 'spawn_relay_agent'\n")
+        }).unwrap().is_none());
     }
 }

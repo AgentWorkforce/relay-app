@@ -153,6 +153,25 @@ pub(super) fn scope(helper: &str) -> Option<&str> {
     .then_some(parent)
 }
 
+/// Whether `helper` is a path `install` gives the entry `server`, in any
+/// Codex home: `<home>/agent-relay-mcp/<server>/headers-<sha256>.sh`.
+pub(super) fn is_wrapper_for(helper: &str, server: &str) -> bool {
+    let digest = |file: &str| {
+        let file = file.trim_end_matches('\'');
+        file.strip_prefix("headers-")
+            .and_then(|file| file.strip_suffix(".sh"))
+            .is_some_and(|digest| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    };
+    helper.rsplit_once('/').is_some_and(|(directory, file)| {
+        digest(file)
+            && directory
+                .strip_suffix(server)
+                .is_some_and(|parent| parent.ends_with("/agent-relay-mcp/"))
+    })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

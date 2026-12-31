@@ -94,7 +94,10 @@ fn a_profile_installs_an_antigravity_sidecar_for_its_own_socket() {
         &fs::read(home.join(".gemini/config/sidecars/agent-relay-wake/sidecar.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar", "--profile=devaws"]));
+    assert_eq!(
+        sidecar["args"],
+        serde_json::json!(["antigravity-sidecar", "--profile=devaws"])
+    );
 }
 
 /// The executable a site profile's entries run: its own copy when built to
@@ -301,6 +304,113 @@ fn profile_and_agent_relay_keep_their_own_entries(coexists: bool) {
     );
     assert!(production.claude_hook_configured());
     assert!(app.claude_hook_configured());
+}
+
+/// Uninstalling Codex from one build, or unsharing a home, takes out only
+/// that build's entry: the other's stays, and Codex is not asked to sign it
+/// out. The other build's address is a known one, so only its helper tells.
+/// Unix: only there is the helper a private wrapper, which names no socket.
+#[cfg(unix)]
+#[test]
+fn removing_one_builds_codex_entry_keeps_the_other_builds() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "remove");
+    // No `codex` to run: a removal that needs a sign-out leaves the file.
+    let without_codex = |mut app: Installer| {
+        app.codex.executable = None;
+        app
+    };
+    let production = without_codex(installer(home));
+    let app = without_codex(profile_installer(home, &config, true));
+    probe(home);
+    let b = binding();
+    let staging = Binding {
+        site_url: "https://staging.agentrelay.com".into(),
+        ..binding()
+    };
+    fs::create_dir_all(&app.codex.home).unwrap();
+    let servers = || -> Vec<String> {
+        let doc: toml_edit::DocumentMut = fs::read_to_string(app.codex.home.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        doc["mcp_servers"]
+            .as_table_like()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
+    };
+    for (removed, removed_binding, kept, kept_binding, name) in [
+        (&production, Some(&b), &app, &staging, SERVER),
+        (&production, None, &app, &staging, SERVER),
+        (&app, Some(&staging), &production, &b, NAME),
+        (&app, None, &production, &b, NAME),
+    ] {
+        for (build, own) in [
+            (kept, kept_binding),
+            (removed, removed_binding.unwrap_or(&b)),
+        ] {
+            build.select(vec!["codex".into()], Some(own), None).unwrap();
+            assert!(build.refresh(Some(own)).is_empty());
+        }
+        assert_eq!(servers().len(), 2);
+        removed
+            .manage("codex", "uninstall", removed_binding, None)
+            .unwrap();
+        assert_eq!(servers(), [name]);
+        assert!(
+            kept.proof(
+                "codex",
+                kept_binding.endpoint().as_deref(),
+                kept.helper.command(kept_binding).as_deref()
+            )
+            .1,
+            "the other build's entry still works"
+        );
+    }
+}
+
+/// A `config.toml` copied from another Codex home still names that home's
+/// wrapper: uninstalling takes the copied entry out, and only this build's.
+#[cfg(unix)]
+#[test]
+fn uninstalling_takes_out_an_entry_copied_from_another_codex_home() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "copied");
+    let mut production = installer(home);
+    production.codex.executable = None;
+    let app = profile_installer(home, &config, true);
+    probe(home);
+    let b = binding();
+    fs::create_dir_all(&app.codex.home).unwrap();
+    for build in [&production, &app] {
+        build.select(vec!["codex".into()], Some(&b), None).unwrap();
+        assert!(build.refresh(Some(&b)).is_empty());
+    }
+    let file = app.codex.home.join("config.toml");
+    let copied = fs::read_to_string(&file).unwrap().replace(
+        &*app.codex.home.to_string_lossy(),
+        &*home.join(".codex-before").to_string_lossy(),
+    );
+    let wrapper = copied
+        .split('"')
+        .find(|text| text.contains(&format!("/agent-relay-mcp/{NAME}/headers-")))
+        .unwrap()
+        .to_string();
+    // Neither a wrapper's path nor the hosted URL alone makes an entry ours.
+    let copied = format!("{copied}\n[mcp_servers.personal]\nurl = 'https://personal.example/mcp'\nhttp_headers_helper = '{wrapper}'\n[mcp_servers.own-helper]\nurl = 'https://agentrelay.com/cloud/api/v1/mcp/shared-sessions'\nhttp_headers_helper = '/opt/agent-relay-mcp/examples/{NAME}/headers-personal.sh'\n");
+    fs::write(&file, copied).unwrap();
+    production
+        .manage("codex", "uninstall", Some(&b), None)
+        .unwrap();
+    let doc: toml_edit::DocumentMut = fs::read_to_string(&file).unwrap().parse().unwrap();
+    assert!(doc["mcp_servers"].get(NAME).is_none(), "{doc}");
+    for kept in [SERVER, "personal", "own-helper"] {
+        assert!(doc["mcp_servers"].get(kept).is_some(), "{kept}: {doc}");
+    }
 }
 
 #[test]

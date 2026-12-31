@@ -91,31 +91,34 @@ impl Installer {
         failed.then(|| "Codex hosted Agent Relay MCP setup could not use your Agent Relay sign-in. Existing configuration was preserved; check the Relay entry and that the installed Codex supports HTTP header helpers and MCP logout.".into())
     }
 
-    fn legacy_codex_entry(
+    /// The helper this build writes in one home for the desktop's `command`.
+    fn codex_helper(&self, config: &CodexConfig, command: Option<&str>) -> Option<String> {
+        codex_header_helper::expected(
+            &config.home,
+            self.helper.server(),
+            &format!("{} --provider codex", command?),
+        )
+        .ok()
+    }
+
+    /// Whether this build wrote `server` in this home (`codex::owned_entry`).
+    fn owns_codex_entry(
         &self,
         config: &CodexConfig,
         server: &Item,
         endpoint: Option<&str>,
-        helper: Option<&str>,
+        command: Option<&str>,
     ) -> bool {
-        self.legacy_mcp_server
-            .as_deref()
-            .zip(helper)
-            .is_some_and(|(name, command)| {
-                endpoint.is_some()
-                    && server.get("url").and_then(Item::as_str) == endpoint
-                    && server
-                        .get("http_headers_helper")
-                        .and_then(Item::as_str)
-                        .is_some_and(|old| {
-                            codex_header_helper::legacy_matches(
-                                &config.home,
-                                name,
-                                old,
-                                &format!("{command} --provider codex"),
-                            )
-                        })
-            })
+        codex::owned_entry(
+            server,
+            endpoint,
+            self.codex_helper(config, command).as_deref(),
+            command,
+            self.legacy_mcp_server
+                .as_deref()
+                .zip(command)
+                .map(|(name, command)| (config.home.as_path(), name, command)),
+        )
     }
 
     /// Whether any Codex home holds a recognized entry, and whether every
@@ -140,27 +143,8 @@ impl Installer {
         endpoint: Option<&str>,
         helper: Option<&str>,
     ) -> (bool, bool) {
-        let expected_helper = helper.and_then(|command| {
-            codex_header_helper::expected(
-                &config.home,
-                self.helper.server(),
-                &format!("{command} --provider codex"),
-            )
-            .ok()
-        });
-        let legacy_helper = helper;
-        let helper = expected_helper.as_deref();
-        let present_entry = |server: &Item| {
-            if self.legacy_codex_entry(config, server, endpoint, legacy_helper) {
-                return true;
-            }
-            let old = server.get("http_headers_helper").and_then(Item::as_str);
-            if old.and_then(codex_header_helper::scope).is_some() {
-                recognized::toml(server, endpoint, helper)
-            } else {
-                legacy_helper.is_some_and(|legacy| recognized::toml(server, endpoint, Some(legacy)))
-            }
-        };
+        let present_entry = |server: &Item| self.owns_codex_entry(config, server, endpoint, helper);
+        let expected = self.codex_helper(config, helper);
         let document = fs::read_to_string(config.home.join("config.toml"))
             .ok()
             .and_then(|text| text.parse::<DocumentMut>().ok());
@@ -171,9 +155,9 @@ impl Installer {
         let present = entries.is_some_and(|s| s.iter().any(|(_, s)| present_entry(s)));
         let configured = entries.is_some_and(|servers| {
             servers.iter().filter(|(_, s)| present_entry(s)).count() == 1
-                && servers
-                    .get(self.helper.server())
-                    .is_some_and(|server| verification::codex(server, endpoint, helper))
+                && servers.get(self.helper.server()).is_some_and(|server| {
+                    verification::codex(server, endpoint, expected.as_deref())
+                })
         });
         (present, configured)
     }
@@ -193,9 +177,10 @@ impl Installer {
         }
     }
 
-    /// Takes Relay's entries out of one home's `config.toml`, signing each
-    /// out of Codex first where Codex holds a login for it. A file with no
-    /// entry of Relay's is not written.
+    /// Takes this build's entries out of one home's `config.toml`, signing
+    /// each out of Codex first where Codex holds a login for it. Another
+    /// build's entry stays, and a file with none of this build's is not
+    /// written.
     fn remove_codex_from(
         &self,
         config: &CodexConfig,
@@ -208,29 +193,18 @@ impl Installer {
             let aliases: Vec<_> = servers
                 .iter()
                 .filter(|(_, s)| {
-                    recognized::toml(s, endpoint, helper)
-                        || self.legacy_codex_entry(config, s, endpoint, helper)
+                    self.owns_codex_entry(config, s, endpoint, helper)
+                        || copied_entry(s, endpoint, self.helper.server())
                 })
                 .map(|(name, _)| name.to_string())
                 .collect();
             if aliases.is_empty() {
                 return None;
             }
-            let own = helper.and_then(|command| {
-                codex_header_helper::expected(
-                    &config.home,
-                    self.helper.server(),
-                    &format!("{command} --provider codex"),
-                )
-                .ok()
-            });
-            let helpers = [helper, own.as_deref()];
-            if !aliases.iter().all(|alias| {
-                servers
-                    .get(alias)
-                    .is_some_and(|server| self.legacy_codex_entry(config, server, endpoint, helper))
-                    || clear_codex_auth(config, servers.get(alias), alias, endpoint, &helpers)
-            }) {
+            if !aliases
+                .iter()
+                .all(|alias| clear_codex_auth(config, servers.get(alias), alias, endpoint, helper))
+            {
                 return None;
             }
             for alias in aliases {
@@ -241,25 +215,34 @@ impl Installer {
     }
 }
 
+/// Whether `entry` is the hosted entry `server` of some Codex home. A config
+/// copied from another home still names that home's private wrapper, so the
+/// path has to be exactly one this build writes, and the URL a known one: a
+/// server of the person's own stays, wherever its helper is.
+fn copied_entry(entry: &Item, endpoint: Option<&str>, server: &str) -> bool {
+    let text = |key| entry.get(key).and_then(Item::as_str);
+    text("url").is_some_and(|url| recognized::endpoint(url, endpoint))
+        && text("http_headers_helper")
+            .is_some_and(|helper| codex_header_helper::is_wrapper_for(helper, server))
+}
+
 /// Whether the entry `alias` may go without signing it out of Codex first:
-/// it runs one of Relay's own helpers (`helpers`: the desktop's command and
-/// this home's private wrapper of it), so Codex holds no login for it, or it
-/// is not the hosted endpoint. Otherwise `codex mcp logout` runs for it.
+/// it runs a private wrapper or the desktop's command (`helper`), so Codex
+/// holds no login for it, or it is not the hosted endpoint. Otherwise
+/// `codex mcp logout` runs for it.
 fn clear_codex_auth(
     config: &CodexConfig,
     server: Option<&Item>,
     alias: &str,
     endpoint: Option<&str>,
-    helpers: &[Option<&str>],
+    helper: Option<&str>,
 ) -> bool {
     let managed = server
         .and_then(|s| s.get("http_headers_helper"))
         .and_then(Item::as_str)
         .is_some_and(|old| {
-            helpers
-                .iter()
-                .flatten()
-                .any(|expected| managed_helper(old, expected))
+            codex_header_helper::scope(old).is_some()
+                || helper.is_some_and(|expected| managed_helper(old, expected))
         });
     let hosted = server
         .and_then(|s| s.get("url"))
