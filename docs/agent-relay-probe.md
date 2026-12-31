@@ -928,7 +928,11 @@ up to 60 minutes; a change the person makes, `retry` and `sharing cancel`
 do not wait. A recorded wait longer than 60 minutes (a clock that was ahead
 when the failure was recorded) is treated as due. Capture and upload stay
 stopped until the change completes or is cancelled. `pause` and `resume` apply to the current job and to the
-pending plan, so uploads can be paused while a change waits. Selected-mode
+pending plan, so uploads can be paused while a change waits. A temporary file
+error reading or saving the pending plan refuses pause/resume; retry the action
+after the file can be accessed. A malformed plan cannot replay in this build,
+so pause/resume still controls the current job while that plan waits for
+cancellation. Selected-mode
 include/exclude operations update only changed membership. Explicit sharing
 mode changes retain generation replacement semantics and preserve pause state.
 
