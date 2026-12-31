@@ -122,7 +122,31 @@ def covers(proof, run, repo, tree, wanted, runners):
     )
 
 
-def find(repo, tree, raw, api):
+MAC_JOBS = ("macos", "macos_core", "macos_package")
+
+
+def without_linux_placement(matrix):
+    """Keep all target, toolchain, architecture and non-Linux placement fields."""
+    result = dict(matrix)
+    labels = [result.pop("linux-checks-runner")]
+    for key in ("linux-matrix", "linux-probe-matrix"):
+        if not isinstance(result[key], list):
+            raise ValueError("invalid Linux matrix")
+        rows = []
+        for row in result[key]:
+            if not isinstance(row, dict):
+                raise ValueError("invalid Linux row")
+            target = row.copy()
+            labels.append(target.pop("runner"))
+            rows.append(target)
+        result[key] = rows
+    if not all(isinstance(label, str) and label.strip() for label in labels):
+        raise ValueError("missing Linux placement")
+    return result
+
+
+def reuse_plan(repo, tree, raw, api):
+    partial = (None, ())
     wanted, runners = selection(raw), matrices(raw)
     listing = json.loads(api(f"repos/{repo}/actions/workflows/desktop-ci.yml/runs?event=workflow_dispatch&status=success&per_page=50"))
     # Bound API time below the three-minute workflow step budget. An older
@@ -140,12 +164,24 @@ def find(repo, tree, raw, api):
                     continue
                 proof = json.loads(zipped.read("evidence.json"))
             if covers(proof, run, repo, tree, wanted, runners):
-                return int(run["id"])
+                return int(run["id"]), JOBS
+            # Only Linux scheduling may differ. Still require a complete,
+            # successful snapshot covering every requested lane.
+            saved = proof.get("matrices") if isinstance(proof, dict) else None
+            if (partial[0] is None and any(wanted[key] for key in MAC_JOBS)
+                    and isinstance(saved, dict) and covers(proof, run, repo, tree, wanted, saved)
+                    and without_linux_placement(saved) == without_linux_placement(runners)):
+                partial = (int(run["id"]), MAC_JOBS)
         except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile, subprocess.SubprocessError):
             # Deleted/expired/malformed evidence or a temporary API failure:
             # try another eligible run; otherwise run the existing CI lanes.
             continue
-    return None
+    return partial
+
+
+def find(repo, tree, raw, api):
+    run_id, jobs = reuse_plan(repo, tree, raw, api)
+    return run_id if jobs == JOBS else None
 
 
 def main(argv=None):
@@ -169,16 +205,20 @@ def main(argv=None):
         runner_outputs = json.loads(os.environ["MATRICES_JSON"])
         raw.update({key: runner_outputs[name] for key, name in zip(MATRICES, ("macos", "linux", "linux_probe", "windows"))})
         raw["linux-checks-runner"] = runner_outputs["linux_checks"]
-        run_id = find(repo, tree, raw, lambda path: command("gh", "api", path))
+        run_id, jobs = reuse_plan(repo, tree, raw, lambda path: command("gh", "api", path))
         if run_id is not None:
             url = f"https://github.com/{repo}/actions/runs/{run_id}"
             message = f"Reused full-matrix Desktop CI [{run_id}]({url}) for identical tree `{tree}`. All required lanes and runner matrices match.\n"
+            if jobs == MAC_JOBS:
+                message = f"Reused macOS checks from [{run_id}]({url}) for identical tree `{tree}`. Linux placement changed. Other selected checks run normally.\n"
             # Write outputs only after every check; any failure leaves the
             # original classifier outputs and full native work intact.
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
                 summary.write(message)
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                output.write("".join(f"{job}=false\n" for job in JOBS) + f"reused-run={run_id}\n")
+                output.write("".join(f"{job}=false\n" for job in jobs))
+                if jobs == JOBS:
+                    output.write(f"reused-run={run_id}\n")
             print(message)
         else:
             print("No matching snapshot evidence; running the selected CI lanes.")

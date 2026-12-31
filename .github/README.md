@@ -148,7 +148,9 @@ gate succeeds, on both architectures with the ordinary CI inputs. Main requires
 that proof to cover every lane its own last-green comparison selects, including
 Linux integration and packaging, with identical runner matrices. Evidence
 includes the shared Shell and Probe label and both macOS runner labels per
-architecture. Missing or changed labels force a fresh run. It checks the
+architecture. If only Linux runner labels change, main reuses the macOS checks
+and runs all other selected checks. Missing Linux labels prevent that partial
+reuse. Changed targets or macOS placement force a fresh run. It checks the
 same repository, workflow, snapshot SHA, successful run and latest run attempt
 independently through the Actions API. Deleted snapshot branches are irrelevant.
 

@@ -119,7 +119,28 @@ class ReuseTests(unittest.TestCase):
         self.archive = zipped(proof)
         self.assertIsNone(self.find())
 
-    def test_runner_change_or_single_architecture_never_reuses(self):
+    def test_only_linux_placement_may_differ_for_mac_reuse(self):
+        self.proof["matrices"]["linux-checks-runner"] = "alternate-linux"
+        self.proof["matrices"]["linux-matrix"][0]["runner"] = "alternate-linux"
+        def plan(proof):
+            self.archive = zipped(proof)
+            return reuse.reuse_plan(REPO, TREE, self.raw, self.api)
+        self.assertEqual(plan(self.proof), (42, reuse.MAC_JOBS))
+        for change in (
+            lambda p: p.update(run_attempt=1),
+            lambda p: p["selected"].update(macos_core=False),
+            lambda p: p["matrices"]["linux-matrix"][0].update(rust_target="other"),
+            lambda p: p["matrices"]["linux-matrix"][0].update(runner=""),
+            lambda p: p["matrices"]["linux-probe-matrix"][0].pop("runner"),
+            lambda p: p["matrices"]["macos-matrix"].pop(),
+            lambda p: p["matrices"]["macos-matrix"][0].update(core_runner="other"),
+            lambda p: p["matrices"]["windows-matrix"][0].update(runner="other"),
+        ):
+            proof = copy.deepcopy(self.proof)
+            change(proof)
+            self.assertEqual(plan(proof), (None, ()))
+
+    def test_runner_change_or_single_architecture_prevents_full_reuse(self):
         for key in reuse.MATRICES:
             with self.subTest(matrix=key):
                 proof = copy.deepcopy(self.proof)
@@ -266,6 +287,13 @@ class CliTests(unittest.TestCase):
             expected = {**dict.fromkeys(reuse.JOBS, "false"), "reused-run": "42"}
             self.assertEqual(dict(line.split("=", 1) for line in outputs.read_text().splitlines()), expected)
             self.assertIn(tree, summary.read_text())
+            outputs.unlink()
+            runners = json.loads(env["MATRICES_JSON"])
+            runners["linux_checks"] = "alternate-linux"
+            env["MATRICES_JSON"] = json.dumps(runners)
+            self.assertEqual(execute().returncode, 0)
+            self.assertEqual(outputs.read_text().splitlines(),
+                             ["macos=false", "macos_core=false", "macos_package=false"])
             outputs.unlink()
             fake.write_text("#!/bin/sh\nexit 1\n")
             self.assertEqual(execute().returncode, 0)
