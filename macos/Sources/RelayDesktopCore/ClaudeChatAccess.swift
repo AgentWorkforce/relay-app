@@ -1,0 +1,42 @@
+import Foundation
+
+/// Presentation for the existing cloud-session consent, without changing it.
+public enum ClaudeChatAccess {
+    public static let title = "Find your chats"
+    public static let allow = "Allow chat access"
+    public static let consentDetail = "Allow Agent Relay to find your Claude chats and share their history according to your existing sharing choices."
+    public static let permissionDetail = "On macOS, allow Agent Relay to use your Claude sign-in when asked."
+    public static let discoveryDetail = "Chats appear after access, any required sign-in and the first successful scan. Your existing history-sharing choices stay in effect. Turn on Receive messages for each chat you want on Relay."
+    public static let signIn = "Sign in to Claude"
+    public static let signInHelp = "Opens Claude’s sign-in. Use the same account as Claude Desktop, then return here."
+    public static let sharing = "Sharing preferences"
+    public static let check = "Check Claude access"
+
+    public struct Presentation: Equatable {
+        public let status: String
+        public let detail: String
+        public let offersSignIn: Bool
+    }
+
+    public static func presentation(allowed: Bool, health: ClaudeCloudHealth?) -> Presentation {
+        if !allowed {
+            return Presentation(status: "Chat access is off", detail: "Allow access to start finding your chats.", offersSignIn: false)
+        }
+        if ClaudeCloudHealthCopy.offersSignIn(health) {
+            return Presentation(status: "Sign-in needed", detail: "Sign in to the Claude account you use in Claude Desktop, then return here.", offersSignIn: true)
+        }
+        switch health?.state {
+        case .working?:
+            return Presentation(status: "Chat discovery is working", detail: "Open Sessions to find your chats. New changes appear after a successful scan.", offersSignIn: false)
+        case .blocked?, .needsAttention?:
+            return Presentation(status: "Chat access needs attention", detail: "Review your sharing and access permissions, then try again.", offersSignIn: false)
+        case .checking?, nil:
+            return Presentation(status: "Finding your chats", detail: "Waiting for the first successful scan. Claude may ask you to allow access.", offersSignIn: false)
+        }
+    }
+
+    /// The existing opt-in only; provider, history and relay choices are untouched.
+    public static func change(allowed: Bool) -> SettingsChange {
+        SettingsChange(claudeCloudSessions: allowed)
+    }
+}

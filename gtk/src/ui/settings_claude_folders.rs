@@ -9,14 +9,13 @@ use super::widgets::{
     LabelStyle, Tone,
 };
 use crate::models::{
-    claude_account_sign_in_opened, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
+    claude_account_sign_in_opened, claude_code_sign_in_offered,
     claude_folder_detail, claude_folder_display_path, claude_folder_removable,
-    claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
-    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
+    claude_folders_adding, claude_folders_removing,
+    CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
     CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
 };
-use agent_relay_desktop_core::contract::account::ClaudeCloudHealth;
 use agent_relay_node::relay::contract::agents::{
     ClaudeConfigDir, ClaudeConfigDirChange, SettingsChange,
 };
@@ -27,26 +26,13 @@ use gtk4 as gtk;
 const CLAUDE_SHARING_TITLE: &str = "Sharing";
 const FOLDERS_KEY: &str = "provider.claude.folders";
 
-/// The widget name of the Claude cloud-session health line, which an
-/// uploader update compares before drawing Claude's page again.
-const CLAUDE_CLOUD_HEALTH_NAME: &str = "claude-cloud-health";
-/// The widget name of "Sign in to Claude Code", whose coming or going an
-/// uploader update also redraws for.
-const CLAUDE_CODE_SIGN_IN_NAME: &str = "claude-code-sign-in";
+use super::settings_claude_access::{
+    claude_cloud_health_line, CLAUDE_CLOUD_HEALTH_NAME, CLAUDE_CODE_SIGN_IN_NAME,
+    CLAUDE_CHAT_HEALTH_NAME, CLAUDE_CHAT_SIGN_IN_NAME,
+};
 
-/// What Claude's page shows under cloud sessions: the health line, and
-/// whether "Sign in to Claude Code" is offered.
+/// The health line and whether the normal Claude sign-in is offered.
 type ClaudeCloudShown = (String, bool);
-
-/// The health line under Claude Code cloud sessions: its state, then why and
-/// when it last worked.
-fn claude_cloud_health_line(health: Option<&ClaudeCloudHealth>) -> String {
-    format!(
-        "{} · {}",
-        claude_cloud_health_label(health),
-        claude_cloud_health_detail(health, &chrono::Local)
-    )
-}
 
 /// How many watched folders are shared, in a few words, as on the Mac.
 fn claude_folders_summary(folders: &[ClaudeConfigDir]) -> String {
@@ -67,15 +53,16 @@ impl App {
     fn claude_cloud_health_wanted(&self) -> Option<ClaudeCloudShown> {
         self.with_state(|state| {
             let settings = state.settings.as_ref()?;
-            settings.claude_config_dirs.as_ref()?;
-            settings.claude_cloud_sessions.filter(|on| *on)?;
-            let health = state
-                .status
-                .as_ref()
-                .and_then(|status| status.claude_cloud.clone());
+            let cloud = settings.claude_cloud_sessions?;
+            let chat = state.tools.provider_id.as_deref() == Some("claude-chat");
+            if !chat {
+                settings.claude_config_dirs.as_ref()?;
+                if !cloud { return None; }
+            }
+            let health = state.status.as_ref().and_then(|status| status.claude_cloud.as_ref());
             Some((
-                claude_cloud_health_line(health.as_ref()),
-                claude_code_sign_in_offered(health.as_ref()),
+                claude_cloud_health_line(cloud, health, chat),
+                cloud && claude_code_sign_in_offered(health),
             ))
         })
     }
@@ -88,7 +75,7 @@ impl App {
         let claude = self.page() == Page::Settings(Pane::Tools)
             && self.with_state(|state| {
                 !state.tools.provider_overview
-                    && state.tools.provider_id.as_deref() == Some("claude")
+                    && matches!(state.tools.provider_id.as_deref(), Some("claude" | "claude-chat"))
             });
         if !claude {
             return;
@@ -96,12 +83,15 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
+        let chat = self.with_state(|state| state.tools.provider_id.as_deref() == Some("claude-chat"));
+        let health_name = if chat { CLAUDE_CHAT_HEALTH_NAME } else { CLAUDE_CLOUD_HEALTH_NAME };
+        let sign_in_name = if chat { CLAUDE_CHAT_SIGN_IN_NAME } else { CLAUDE_CODE_SIGN_IN_NAME };
         let mut line = None;
         let mut sign_in = false;
         widgets::walk(shell.settings.column.upcast_ref(), &mut |widget| {
-            if widget.widget_name() == CLAUDE_CLOUD_HEALTH_NAME {
+            if widget.widget_name() == health_name {
                 line = widget.tooltip_text().map(|line| line.to_string());
-            } else if widget.widget_name() == CLAUDE_CODE_SIGN_IN_NAME {
+            } else if widget.widget_name() == sign_in_name {
                 sign_in = true;
             }
         });
@@ -115,6 +105,14 @@ impl App {
     /// and uploads, and why; folders added here can be removed here. `None`
     /// until the core reports them.
     pub(super) fn claude_folders_section(&self) -> Option<gtk::Box> {
+        self.claude_folder_preferences(true)
+    }
+
+    pub(super) fn claude_chat_sharing_preferences(&self) -> Option<gtk::Box> {
+        self.claude_folder_preferences(false)
+    }
+
+    fn claude_folder_preferences(&self, include_cloud: bool) -> Option<gtk::Box> {
         let (folders, cloud, health, error, note) = self.with_state(|state| {
             let settings = state.settings.as_ref();
             (
@@ -130,8 +128,15 @@ impl App {
         });
         let folders = folders?;
         let (section, group) = settings_section(CLAUDE_SHARING_TITLE, None);
-        group.append(&self.claude_folders_disclosure(&folders));
-        if let Some(cloud) = cloud {
+        if include_cloud {
+            group.append(&self.claude_folders_disclosure(&folders));
+        } else {
+            let detail = text(CLAUDE_FOLDERS_DETAIL, &["settings-row-detail"]).wrapped();
+            super::zoom::margins(&detail, 0, 16, 8, 54);
+            group.append(&detail);
+            self.claude_folder_rows(&group, &folders);
+        }
+        if let Some(cloud) = cloud.filter(|_| include_cloud) {
             settings_divider(&group, 62);
             group.append(&self.claude_cloud_row(cloud, health.as_ref()));
         }
@@ -250,61 +255,6 @@ impl App {
         group.append(&buttons);
     }
 
-    /// The opt-in for claude.ai cloud sessions, with its consent detail and,
-    /// while on, how syncing is going.
-    fn claude_cloud_row(&self, cloud: bool, health: Option<&ClaudeCloudHealth>) -> gtk::Box {
-        let switch = gtk::Switch::new();
-        switch.set_active(cloud);
-        switch.set_valign(gtk::Align::Center);
-        widgets::name(&switch, CLAUDE_CLOUD_SESSIONS_TITLE);
-        let weak = self.downgrade();
-        switch.connect_active_notify(move |switch| {
-            if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
-                app.set_claude_cloud_sessions(switch.is_active());
-            }
-        });
-        let health_label = claude_cloud_health_label(health);
-        let mut extra: Vec<gtk::Widget> = Vec::new();
-        if cloud {
-            let line = claude_cloud_health_line(health);
-            let shown = notice(
-                &line,
-                if health_label == "Working" {
-                    Tone::Ok
-                } else if health_label == "Checking" {
-                    Tone::Neutral
-                } else {
-                    Tone::Warn
-                },
-            );
-            shown.set_widget_name(CLAUDE_CLOUD_HEALTH_NAME);
-            shown.set_tooltip_text(Some(&line));
-            extra.push(shown.upcast());
-            if claude_code_sign_in_offered(health) {
-                let sign_in = button(
-                    CLAUDE_CODE_SIGN_IN,
-                    &[],
-                    self.on(|app| app.sign_in_to_claude_code()),
-                );
-                sign_in.set_widget_name(CLAUDE_CODE_SIGN_IN_NAME);
-                sign_in.set_tooltip_text(Some(CLAUDE_CODE_SIGN_IN_HELP));
-                sign_in.set_halign(gtk::Align::Start);
-                extra.push(sign_in.upcast());
-            }
-        }
-        let inboxes = button("Claude Chat inboxes…", &[], self.on(|app| app.open_claude_inboxes()));
-        inboxes.set_halign(gtk::Align::Start);
-        extra.push(inboxes.upcast());
-        settings_row(
-            CLAUDE_CLOUD_SESSIONS_TITLE,
-            CLAUDE_CLOUD_SESSIONS_DETAIL,
-            "weather-overcast-symbolic",
-            Some(switch.upcast_ref()),
-            &extra,
-        )
-        .0
-    }
-
     /// Asks for a folder and adds it to the watched Claude Code folders.
     fn choose_claude_folder(&self, folders: Vec<ClaudeConfigDir>) {
         let chooser = gtk::FileChooserNative::new(
@@ -385,10 +335,7 @@ impl App {
 
     pub fn set_claude_cloud_sessions(&self, on: bool) {
         self.set_setting(
-            SettingsChange {
-                claude_cloud_sessions: Some(on),
-                ..SettingsChange::default()
-            },
+            crate::models::claude_chat_access_change(on),
             SettingRow::ClaudeFolders,
         );
     }

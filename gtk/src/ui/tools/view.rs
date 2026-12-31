@@ -266,6 +266,9 @@ impl App {
             self.external_provider_setup(column, &tool.id);
             self.provider_spawn_settings(column, &tool.id);
             self.provider_preferences(column, &tool.id);
+            if tool.id == "claude-chat" && tool.supported {
+                column.append(&self.claude_chat_access_section());
+            }
             let diagnostics = vbox(10, &[]);
             let health = ui.report.as_ref().and_then(|r| r.account_health.as_deref());
             self.provider_connection_facts(&diagnostics, tool, &ui, health);

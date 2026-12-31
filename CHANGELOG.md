@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Desktop Chat setup guides access and sign-in before the first scan.** Allow chat access, complete Claude sign-in if needed, and find your chats after the first successful scan. On macOS, **Check Claude access** repeats the normal permission request without changing your sharing choices. Existing-history sharing and each chat’s **Receive messages** control stay unchanged.
+
 - **Windows: Claude Desktop Chat setup recognizes the Microsoft Store app.** Agent Relay now offers the Chat provider and updates its Store configuration instead of a separate unused folder. Classic installations keep their configuration; ambiguous or redirected profiles are left unchanged.
 
 - **macOS: Claude Desktop Chat uses the same current sign-in as history capture.** An old credentials file with an empty or expired token no longer blocks the current Claude Code Keychain sign-in from verifying a native Chat reply. Explicit credential-file selections and failed reads still refuse; no credentials are rewritten.
