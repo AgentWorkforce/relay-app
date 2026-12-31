@@ -11,6 +11,7 @@ mod session_activity;
 mod session_project;
 mod session_query;
 mod uploads;
+mod uploaded_chat;
 
 pub use agent_kind::*;
 pub use agent_names::*;
@@ -20,6 +21,7 @@ pub use session_activity::*;
 pub use session_project::*;
 pub use session_query::*;
 pub use uploads::*;
+pub use uploaded_chat::*;
 
 /// `1,234`: a count grouped by thousands.
 fn grouped(count: u64) -> String {

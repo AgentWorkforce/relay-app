@@ -135,7 +135,7 @@ impl Manager {
         let control =
             value["closed"] == true || value["request"]["method"] == "notifications/cancelled";
         let peer = runtime
-            .verify_peer(core, &binding, pid, uid, control, queue.deadline())
+            .verify_peer(core, &binding, pid, uid, control, diagnostic::PeerMethod::of(&value), queue.deadline())
             .await?;
         let transport = runtime
             .transport
@@ -203,6 +203,7 @@ impl Runtime {
         pid: i32,
         uid: u32,
         control: bool,
+        method: diagnostic::PeerMethod,
         deadline: Instant,
     ) -> Result<peer::Verified, OutboundError> {
         let core = core.clone();
@@ -212,11 +213,15 @@ impl Runtime {
         } else {
             self.workers.clone()
         };
-        Self::blocking_in(
+        diagnostic::verify_peer(
             pool,
             deadline.min(Instant::now() + Duration::from_secs(10)),
-            move || {
-                let expected = expected(&core, &binding)?;
+            pid,
+            method,
+            move |progress| {
+                let expected = expected(&core, &binding)
+                    .ok_or(diagnostic::PeerOutcome::ExpectedUnavailable)?;
+                progress.verifying();
                 peer::verify(
                     &SystemProcesses::default(),
                     &SystemSignatures,
@@ -224,11 +229,10 @@ impl Runtime {
                     pid,
                     uid,
                 )
-                .ok()
+                .map_err(diagnostic::PeerOutcome::from)
             },
         )
         .await
-        .flatten()
         .ok_or_else(|| refused_at(Stage::PeerUnavailable))
     }
 

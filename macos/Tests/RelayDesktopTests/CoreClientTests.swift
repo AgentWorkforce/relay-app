@@ -155,6 +155,8 @@ final class CoreClientTests: XCTestCase {
         XCTAssertEqual(CoreClient.timeout(for: "hello"), 5)
         XCTAssertEqual(CoreClient.timeout(for: "subscribe"), 5)
         XCTAssertEqual(CoreClient.timeout(for: "sessions.list"), 30)
+        XCTAssertEqual(CoreClient.timeout(for: "sessions.cloud_transcript"), 30)
+        XCTAssertTrue(CoreClient.isRead("sessions.cloud_transcript"))
         XCTAssertEqual(CoreClient.timeout(for: "settings.get"), 30)
         XCTAssertEqual(CoreClient.timeout(for: "diagnostics.requests"), 30)
         XCTAssertEqual(CoreClient.timeout(for: "uploader.start"), 660)

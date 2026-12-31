@@ -373,7 +373,7 @@ final class AppModel {
     private(set) var relaycastUpgrade: RelaycastUpgrade.Reason?
     var showRelaycastUpgrade: Bool { relaycastUpgrade != nil }
     @ObservationIgnored private var lastRelaycastUpgradeAt: Date?
-    @ObservationIgnored private var requestIdentityRevision: UInt64 = 0
+    @ObservationIgnored private(set) var requestIdentityRevision: UInt64 = 0
     @ObservationIgnored private var requestIdentityStartedAtMs: Int = 0
 
     func dismissRelaycastUpgrade() { relaycastUpgrade = nil }
@@ -584,7 +584,7 @@ final class AppModel {
     @ObservationIgnored private var migratedSettings = false
     /// Bumped whenever the uploader's connection changes, so answers to
     /// requests made before are dropped.
-    @ObservationIgnored private var connectionRevision = 0
+    @ObservationIgnored private(set) var connectionRevision = 0
     /// The reads a new connection makes, one after another. A sign-out
     /// between them ends it, so no read starts for the signed-out account.
     private(set) var connectionRefresh: Task<Void, Never>?

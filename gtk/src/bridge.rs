@@ -737,6 +737,8 @@ pub(super) mod tests {
         assert!(is_read("tools.check"));
         assert!(!is_read("tools.select"));
         assert!(!is_read("tools.manage"));
+        assert!(is_read("sessions.cloud_transcript"));
+        assert_eq!(call_timeout("sessions.cloud_transcript"), Duration::from_secs(30));
         assert!(is_read("settings.get"));
         assert!(is_read("cursor_cloud.agents.get"));
         assert!(is_read("cursor_cloud.environments.list"));

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Desktop chats offer an uploaded copy when the local transcript is unavailable.** Choose “Read uploaded copy” to see the explicitly labeled shared conversation, or return to the local reader. Local reading and live updates stay the default; newer changes reach the uploaded copy after upload.
+
 - **macOS and Windows: Claude Chat can reconnect its native helper after Agent Relay restarts.** A helper that already completed setup restores its protocol handshake only after a definite uninitialized response. Pending calls and calls with an unconfirmed outcome are never repeated.
 
 - **macOS and Windows: Claude Chat sends have one bounded queue wait.** Work that outlives a cancelled queue request cannot be admitted later. When a native response is lost, Agent Relay reports an unconfirmed outcome and asks you not to repeat the call.

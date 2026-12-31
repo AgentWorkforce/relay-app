@@ -1,6 +1,9 @@
 //! Owner-local refusal stages. No caller or provider value reaches this log.
 use super::provider;
 
+mod peer;
+pub(super) use peer::{verify as verify_peer, Method as PeerMethod, Outcome as PeerOutcome};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
     EnvelopeUnavailable,
