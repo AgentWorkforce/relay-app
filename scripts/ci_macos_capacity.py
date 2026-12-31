@@ -52,7 +52,7 @@ def route(rows, env=os.environ, clock=time.time, read=actions):
 
     overflow = env.get("MACOS_OVERFLOW", "")
     pool = env.get("MACOS_POOL", "")
-    if (overflow != "blacksmith-6vcpu-macos-15" or not pool
+    if (overflow != "macos-15" or not pool
             or env.get("MACOS_X64_CHECKS") != pool or env.get("INTEL_ONLY") == "true"):
         return
 
