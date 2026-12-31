@@ -172,11 +172,12 @@ class MacChecks(unittest.TestCase):
     def test_fast_path_contention(self):
         def read(path):
             if path.startswith("workflows/"):
-                run = 3 if "fast-path" in path else 2
+                run = 1 if "fast-path" in path else 2
                 return {"total_count": 1, "workflow_runs": [{"id": run}]}
-            self.assertEqual(path, "runs/3/jobs?per_page=100")
+            self.assertEqual(path, "runs/1/jobs?per_page=100")
             return {"total_count": 1, "jobs": [{"status": "queued", "labels": ["pool"]}]}
         self.assertFalse(available("2", "pool", read))
+        self.assertTrue(available("2", "other-pool", read))
 
     def test_pool_contention(self):
         def free(jobs, other=1):
