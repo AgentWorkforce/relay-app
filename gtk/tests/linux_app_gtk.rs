@@ -585,6 +585,7 @@ struct FakeDesktop {
     session_resume_error: RefCell<Option<String>>,
     opened: RefCell<Vec<String>>,
     notified: RefCell<Vec<CoreNotification>>,
+    owner_notice_fails: Cell<bool>,
     asked: RefCell<Vec<Confirmation>>,
     informed: RefCell<Vec<(String, String)>>,
     answer: Cell<bool>,
@@ -639,6 +640,18 @@ impl Desktop for FakeDesktop {
 
     fn notify(&self, notification: &CoreNotification) {
         self.notified.borrow_mut().push(notification.clone());
+    }
+
+    fn notify_owner_refusal(
+        &self,
+        notification: CoreNotification,
+        _id: String,
+    ) -> agent_relay_app::ui::desktop::NoticeSubmitted {
+        let submitted = !self.owner_notice_fails.get();
+        if submitted {
+            self.notified.borrow_mut().push(notification);
+        }
+        Box::pin(async move { submitted })
     }
 
     fn ask(&self, _parent: &gtk::Window, confirmation: Confirmation) -> Asked {
@@ -733,6 +746,7 @@ impl Case {
             session_resume_error: RefCell::default(),
             opened: RefCell::default(),
             notified: RefCell::default(),
+            owner_notice_fails: Cell::new(false),
             asked: RefCell::default(),
             informed: RefCell::default(),
             answer: Cell::new(true),
@@ -6458,6 +6472,210 @@ fn notify_events_become_notifications(runtime: &tokio::runtime::Runtime) {
     assert_eq!(case.desktop.notified.borrow()[0].title, "Message from @bo");
 }
 
+fn old_core_owner_warning_still_displays(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.emit("notify", json!({
+        "title": "Agent Relay could not verify a chat owner",
+        "body": "Review @first", "link": "https://agentrelay.com/support"
+    }));
+    case.pump(|case| case.desktop.notified.borrow().len() == 1);
+    assert!(case.called("owner_refusals.pending").is_empty());
+}
+
+fn owner_notice_retries_after_submission_failure_and_account_return(runtime: &tokio::runtime::Runtime) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let pending = Arc::new(AtomicBool::new(true));
+    let pending_read = pending.clone();
+    let pending_ack = pending.clone();
+    let case = Case::with(runtime, move |core| {
+        let core_read = core.clone();
+        core.answer("owner_refusals.pending", Answer::with(move |_| {
+            let state = core_read.state();
+            let pending = pending_read.load(Ordering::SeqCst);
+            async move {
+                let a = state["account"]["person"]["id"] == "user_1";
+                Ok(json!({"notices": if a && pending { vec![json!({
+                    "id": "receipt-1", "title": "Agent Relay could not verify a chat owner",
+                    "body": "Review @first", "link": "https://agentrelay.com/support"
+                })] } else { vec![] }}))
+            }
+        }));
+        let pending = pending_ack.clone();
+        core.answer("owner_refusals.acknowledge", Answer::with(move |_| {
+            pending.store(false, Ordering::SeqCst);
+            async { Ok(json!({})) }
+        }));
+    });
+    case.desktop.owner_notice_fails.set(true);
+    case.sign_in();
+    case.pump(|case| case.called("owner_refusals.pending").len() >= 2);
+    case.settle();
+    assert!(case.desktop.notified.borrow().is_empty());
+    assert!(case.called("owner_refusals.acknowledge").is_empty());
+
+    let mut b = workspace_snapshot();
+    b["account"]["person"]["id"] = json!("user_2");
+    case.set_state(b);
+    case.pump(|case| case.app.with_state(|state| state.account().person.as_ref().is_some_and(|person| person.id.as_deref() == Some("user_2"))));
+    case.desktop.owner_notice_fails.set(false);
+    case.set_state(workspace_snapshot());
+    case.pump(|case| case.called("owner_refusals.acknowledge").len() == 1);
+    assert_eq!(case.desktop.notified.borrow().len(), 1);
+    assert!(!pending.load(Ordering::SeqCst));
+}
+
+fn owner_notice_periodic_retry_after_failed_submission(runtime: &tokio::runtime::Runtime) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let pending = Arc::new(AtomicBool::new(true));
+    let case = Case::with(runtime, {
+        let pending_read = pending.clone();
+        let pending_ack = pending.clone();
+        move |core| {
+            let core_read = core.clone();
+            core.answer("owner_refusals.pending", Answer::with(move |_| {
+                let state = core_read.state();
+                let pending = pending_read.load(Ordering::SeqCst);
+                async move {
+                    let signed_in = state["account"]["state"] == "signed_in";
+                    Ok(json!({"notices": if signed_in && pending { vec![json!({
+                        "id": "receipt-1", "title": "Agent Relay could not verify a chat owner",
+                        "body": "Review @first", "link": "https://agentrelay.com/support"
+                    })] } else { vec![] }}))
+                }
+            }));
+            let pending = pending_ack.clone();
+            core.answer("owner_refusals.acknowledge", Answer::with(move |_| {
+                pending.store(false, Ordering::SeqCst);
+                async { Ok(json!({})) }
+            }));
+        }
+    });
+    case.desktop.owner_notice_fails.set(true);
+    case.sign_in();
+    case.pump(|case| case.called("owner_refusals.pending").len() >= 2);
+    case.settle();
+    assert!(case.called("owner_refusals.acknowledge").is_empty());
+    case.desktop.owner_notice_fails.set(false);
+    for _ in 0..6 { case.app.poll(); }
+    case.pump(|case| case.called("owner_refusals.acknowledge").len() == 1);
+    assert_eq!(case.desktop.notified.borrow().len(), 1);
+    assert!(!pending.load(Ordering::SeqCst));
+}
+
+fn owner_notice_periodic_retry_after_failed_read(runtime: &tokio::runtime::Runtime) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let read_fails = Arc::new(AtomicBool::new(true));
+    let case = Case::with(runtime, {
+        let read_fails = read_fails.clone();
+        move |core| {
+            core.answer("owner_refusals.pending", Answer::with(move |_| {
+                let failure = read_fails.load(Ordering::SeqCst);
+                async move {
+                    if failure { Err(RpcError::new(ErrorKind::Internal, "temporarily unavailable")) } else {
+                        Ok(json!({"notices": [{
+                            "id": "receipt-1", "title": "Agent Relay could not verify a chat owner",
+                            "body": "Review @first", "link": "https://agentrelay.com/support"
+                        }]}))
+                    }
+                }
+            }));
+            core.answer("owner_refusals.acknowledge", json!({}));
+        }
+    });
+    case.sign_in();
+    case.pump(|case| !case.called("owner_refusals.pending").is_empty());
+    case.settle();
+    assert!(case.desktop.notified.borrow().is_empty());
+    read_fails.store(false, Ordering::SeqCst);
+    for _ in 0..6 { case.app.poll(); }
+    case.pump(|case| case.called("owner_refusals.acknowledge").len() == 1);
+    assert_eq!(case.desktop.notified.borrow().len(), 1);
+}
+
+fn owner_notice_discards_stale_reply_and_coalesces_polls(runtime: &tokio::runtime::Runtime) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let held = Arc::new(AtomicBool::new(false));
+    let pending = Arc::new(AtomicBool::new(true));
+    let case = Case::with(runtime, {
+        let gate = gate.clone();
+        let held = held.clone();
+        let pending = pending.clone();
+        move |core| {
+            let core_read = core.clone();
+            core.answer("owner_refusals.pending", Answer::with(move |_| {
+                let state = core_read.state();
+                let gate = gate.clone();
+                let held = held.clone();
+                let pending = pending.clone();
+                async move {
+                    let a = state["account"]["person"]["id"] == "user_1";
+                    if a && !held.swap(true, Ordering::SeqCst) { gate.notified().await; }
+                    Ok(json!({"notices": if a && pending.load(Ordering::SeqCst) { vec![json!({
+                        "id": "receipt-1", "title": "Agent Relay could not verify a chat owner",
+                        "body": "Review @first", "link": "https://agentrelay.com/support"
+                    })] } else { vec![] }}))
+                }
+            }));
+            core.answer("owner_refusals.acknowledge", json!({}));
+        }
+    });
+    case.sign_in();
+    case.pump(|_| held.load(Ordering::SeqCst));
+    case.emit("notify", json!({"title": "Agent Relay could not verify a chat owner", "body": "Review @first", "link": null}));
+    let mut b = workspace_snapshot();
+    b["account"]["person"]["id"] = json!("user_2");
+    case.set_state(b);
+    gate.notify_one();
+    case.pump(|case| case.app.with_state(|state| state.account().person.as_ref().is_some_and(|person| person.id.as_deref() == Some("user_2"))));
+    case.settle();
+    assert!(case.desktop.notified.borrow().is_empty(), "A's late answer is not B's notice");
+    assert!(case.called("owner_refusals.acknowledge").is_empty());
+}
+
+fn owner_notice_overlapping_prompts_submit_once(runtime: &tokio::runtime::Runtime) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let held = Arc::new(AtomicBool::new(false));
+    let pending = Arc::new(AtomicBool::new(true));
+    let case = Case::with(runtime, {
+        let gate = gate.clone();
+        let held = held.clone();
+        let pending_read = pending.clone();
+        let pending_ack = pending.clone();
+        move |core| {
+            let core_read = core.clone();
+            core.answer("owner_refusals.pending", Answer::with(move |_| {
+                let state = core_read.state();
+                let gate = gate.clone();
+                let held = held.clone();
+                let pending = pending_read.clone();
+                async move {
+                    let a = state["account"]["person"]["id"] == "user_1";
+                    if a && !held.swap(true, Ordering::SeqCst) { gate.notified().await; }
+                    Ok(json!({"notices": if a && pending.load(Ordering::SeqCst) { vec![json!({
+                        "id": "receipt-1", "title": "Agent Relay could not verify a chat owner",
+                        "body": "Review @first", "link": "https://agentrelay.com/support"
+                    })] } else { vec![] }}))
+                }
+            }));
+            let pending = pending_ack.clone();
+            core.answer("owner_refusals.acknowledge", Answer::with(move |_| {
+                pending.store(false, Ordering::SeqCst);
+                async { Ok(json!({})) }
+            }));
+        }
+    });
+    case.sign_in();
+    case.pump(|_| held.load(Ordering::SeqCst));
+    case.emit("notify", json!({"title": "Agent Relay could not verify a chat owner", "body": "Review @first", "link": null}));
+    gate.notify_one();
+    case.pump(|case| case.called("owner_refusals.acknowledge").len() == 1);
+    case.settle();
+    assert_eq!(case.desktop.notified.borrow().len(), 1);
+    assert_eq!(case.called("owner_refusals.acknowledge").len(), 1);
+}
+
 // Signing out.
 
 fn sign_out_returns_to_sign_in(runtime: &tokio::runtime::Runtime) {
@@ -7383,6 +7601,12 @@ const TESTS: &[(&str, Test)] = &[
         "notify_events_become_notifications",
         notify_events_become_notifications,
     ),
+    ("old_core_owner_warning_still_displays", old_core_owner_warning_still_displays),
+    ("owner_notice_retries_after_submission_failure_and_account_return", owner_notice_retries_after_submission_failure_and_account_return),
+    ("owner_notice_periodic_retry_after_failed_submission", owner_notice_periodic_retry_after_failed_submission),
+    ("owner_notice_periodic_retry_after_failed_read", owner_notice_periodic_retry_after_failed_read),
+    ("owner_notice_discards_stale_reply_and_coalesces_polls", owner_notice_discards_stale_reply_and_coalesces_polls),
+    ("owner_notice_overlapping_prompts_submit_once", owner_notice_overlapping_prompts_submit_once),
     (
         "native_workspace_picker_sends_the_selected_id",
         native_workspace_picker_sends_the_selected_id,

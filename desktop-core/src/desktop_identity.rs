@@ -9,7 +9,7 @@ use agent_relay_node::relay::cloud_session::{
 };
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
-use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
+use agent_relay_node::relay::state::{Level, Verification, WorkspaceStatus};
 use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, SessionKind, Target};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
@@ -20,14 +20,16 @@ use std::time::{Duration, Instant};
 pub(crate) mod async_handoff;
 mod capability_retry;
 pub(crate) mod claude;
+mod clear;
 mod copilot;
 mod failure;
 mod native;
+mod owner_notices;
 mod outcome;
 mod payload;
+mod receipts;
 mod refusal;
 mod synced;
-mod receipts;
 use receipts::paths as receipt_paths;
 
 const FRESH_MARGIN: Duration = Duration::from_secs(60);
@@ -39,6 +41,7 @@ pub struct DesktopIdentitySync {
     lock: tokio::sync::Mutex<()>,
     links: Mutex<McpLinks>,
     refused: Mutex<Option<refusal::RefusedSnapshot>>,
+    owner_notices: owner_notices::Ledger,
     synced: Mutex<Option<synced::SyncedSnapshot>>,
     native_capability: Mutex<Option<native::Capability>>,
     capability_read_failed: Mutex<Option<capability_retry::FailedRead>>,
@@ -128,6 +131,28 @@ impl Identities {
             account,
             state,
         }
+    }
+
+    pub(crate) fn pending_owner_refusals(
+        &self,
+    ) -> Result<crate::contract::owner_refusals::OwnerRefusals, String> {
+        let Some(account) = self.plugins.cloud.account() else {
+            return Ok(crate::contract::owner_refusals::OwnerRefusals {
+                notices: Vec::new(),
+            });
+        };
+        self.state
+            .owner_notices
+            .pending(&self.config.app_data_dir, &account)
+    }
+
+    pub(crate) fn acknowledge_owner_refusal(&self, receipt: &str) -> Result<(), String> {
+        let Some(account) = self.plugins.cloud.account() else {
+            return Ok(());
+        };
+        self.state
+            .owner_notices
+            .acknowledge(&self.config.app_data_dir, &account, receipt)
     }
 
     fn note_identity_sync(&self, succeeded: Option<bool>) {
@@ -244,6 +269,31 @@ impl Identities {
                     return;
                 }
                 outcome::log(&payload.body, &response);
+                let refused = outcome::refused_agents(&payload.body, &response);
+                let accepted = synced::accepted_agents(&payload.body, &response);
+                match self.state.owner_notices.record(
+                    &self.config.app_data_dir,
+                    &account,
+                    &refused,
+                    &accepted,
+                ) {
+                    Ok(newly_refused) => {
+                        if let Some(message) = outcome::owner_refusal(&newly_refused) {
+                            self.hub.activity(Level::Warning, message.clone());
+                            // Connected apps use this event as a prompt to read
+                            // and acknowledge the durable pending notices.
+                            self.hub.notify(
+                                owner_notices::TITLE,
+                                &message,
+                                Some("https://agentrelay.com/support"),
+                            );
+                        }
+                    }
+                    Err(error) => self.hub.activity(
+                        Level::Warning,
+                        format!("Could not save owner-refusal notice: {error}"),
+                    ),
+                }
                 self.state.forget_refusal();
                 self.state
                     .remember_synced(account.clone(), generation, payload, &response);
@@ -438,170 +488,6 @@ impl Identities {
                 }
             }
         }
-    }
-
-    async fn retry_desktop_identity_clears(&self) {
-        let pending = self.store.read(|store| {
-            store
-                .desktop_identity_clears_pending
-                .clone()
-                .unwrap_or_default()
-        });
-        for clear in pending {
-            let Ok(session) = self.send_desktop_identity_clear(&clear).await else {
-                // One old credential must not starve the current account's
-                // upsert. It remains durable and is retried on supervision.
-                continue;
-            };
-            // Cloud no longer holds what it last accepted from this source,
-            // so the current set is sent again on this pass.
-            self.state.forget_synced();
-            if clear.revoke_after {
-                crate::cloud_api::revoke(&session).await;
-            }
-            let request_id = clear.request_id.clone();
-            let _ = self.store.update(|store| {
-                if let Some(clears) = store.desktop_identity_clears_pending.as_mut() {
-                    clears.retain(|current| current.request_id != request_id);
-                    if clears.is_empty() {
-                        store.desktop_identity_clears_pending = None;
-                    }
-                }
-            });
-        }
-    }
-
-    async fn send_desktop_identity_clear(
-        &self,
-        clear: &DesktopIdentityClear,
-    ) -> Result<CloudSession, CloudError> {
-        let body = || json!({"source_id": clear.source_id, "identities": []});
-        let mut session = match self.fresh_clear_session(clear).await {
-            Ok(session) => session,
-            Err(saved_error) => {
-                return self
-                    .send_clear_with_current_account(clear, body())
-                    .await
-                    .map(|_| clear.session.clone())
-                    .map_err(|current_error| {
-                        if current_error == CloudError::Rejected {
-                            saved_error
-                        } else {
-                            current_error
-                        }
-                    });
-            }
-        };
-        match cleared(
-            cloud_session::api(
-                &session.site_url,
-                &session.access_token,
-                "PUT",
-                &path(&clear.workspace_id),
-                Some(body()),
-            )
-            .await,
-        ) {
-            Ok(()) => return Ok(session),
-            Err(CloudError::Rejected)
-                if can_refresh(&session, agent_relay_node::relay::state::now_ms()) =>
-            {
-                if let Ok(refreshed) = self.refresh_clear_session(clear, &session).await {
-                    session = refreshed;
-                    if cleared(
-                        cloud_session::api(
-                            &session.site_url,
-                            &session.access_token,
-                            "PUT",
-                            &path(&clear.workspace_id),
-                            Some(body()),
-                        )
-                        .await,
-                    )
-                    .is_ok()
-                    {
-                        return Ok(session);
-                    }
-                }
-            }
-            Err(_) => {}
-        }
-        // A later sign-in by the same owner can finish a clear whose saved
-        // credential expired. Cloud still proves ownership and workspace.
-        self.send_clear_with_current_account(clear, body())
-            .await
-            .map(|_| session)
-    }
-
-    async fn send_clear_with_current_account(
-        &self,
-        clear: &DesktopIdentityClear,
-        body: Value,
-    ) -> Result<(), CloudError> {
-        let same_workspace = self
-            .plugins
-            .cloud
-            .account()
-            .is_some_and(|account| account.workspace_id == clear.workspace_id);
-        if !same_workspace {
-            return Err(CloudError::Rejected);
-        }
-        cleared(
-            self.plugins
-                .cloud
-                .request("PUT", path(&clear.workspace_id), Some(body))
-                .await,
-        )
-    }
-
-    async fn fresh_clear_session(
-        &self,
-        clear: &DesktopIdentityClear,
-    ) -> Result<CloudSession, CloudError> {
-        let session = clear.session.clone();
-        let now = agent_relay_node::relay::state::now_ms();
-        if access_is_fresh(&session, FRESH_MARGIN, now) || !can_refresh(&session, now) {
-            return Ok(session);
-        }
-        self.refresh_clear_session(clear, &session).await
-    }
-
-    /// Refreshes the clear's session under the store's session refresh lock,
-    /// from what the store holds now: a copy another holder already rotated
-    /// is used as it is. The new pair replaces every copy of the old one, the
-    /// kept session included when the clear shares it, so no holder is left
-    /// with a refresh token Cloud has retired.
-    async fn refresh_clear_session(
-        &self,
-        clear: &DesktopIdentityClear,
-        seen: &CloudSession,
-    ) -> Result<CloudSession, CloudError> {
-        let _lock = self
-            .store
-            .lock_session_refresh()
-            .await
-            .ok_or(CloudError::Unreachable)?;
-        self.store.reload().map_err(|_| CloudError::Unreachable)?;
-        let request_id = clear.request_id.clone();
-        let current = self
-            .store
-            .read(|store| {
-                store
-                    .desktop_identity_clears_pending
-                    .iter()
-                    .flatten()
-                    .find(|pending| pending.request_id == request_id)
-                    .map(|pending| pending.session.clone())
-            })
-            .unwrap_or_else(|| seen.clone());
-        if &current != seen {
-            return Ok(current);
-        }
-        let refreshed = cloud_session::refresh(&current).await?;
-        self.store
-            .update_latest(|store| store.rotate_session(&current, Some(&refreshed)))
-            .map_err(|_| CloudError::Unreachable)?;
-        Ok(refreshed)
     }
 }
 
@@ -2204,6 +2090,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_unchanged_not_owned_registration_waits_for_refresh() {
         let (_temp, core, cloud) = core();
+        let mut events = core.hub.subscribe();
         let chat = registration("first", "agent-1", KEY);
         core.store
             .update(|store| {
@@ -2218,7 +2105,18 @@ mod tests {
         }));
         core.sync_desktop_identities().await;
         assert!(!core.codex_identity_accepted(&chat.target));
-        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        let (warnings, notifications) = owner_refusal_events(&mut events);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0, "warning");
+        assert!(warnings[0].1.contains("@first"));
+        assert!(warnings[0].1.contains("cannot be claimed automatically"));
+        assert!(warnings[0].1.contains("https://agentrelay.com/support"));
+        assert_eq!(notifications.len(), 1);
+        assert!(notifications[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("@first"));
+        assert_eq!(notifications[0]["link"], "https://agentrelay.com/support");
         tokio::time::advance(Duration::from_secs(61)).await;
         core.sync_desktop_identities().await;
         assert_eq!(
@@ -2227,6 +2125,7 @@ mod tests {
             "unchanged not_owned rows do not retry every minute"
         );
         assert!(!core.codex_identity_accepted(&chat.target));
+        assert_eq!(owner_refusal_events(&mut events), (Vec::new(), Vec::new()));
         tokio::time::advance(Duration::from_secs(30 * 60)).await;
         core.sync_desktop_identities().await;
         assert_eq!(
@@ -2234,7 +2133,60 @@ mod tests {
             2,
             "the normal refresh rechecks ownership"
         );
+        assert!(!core.codex_identity_accepted(&chat.target));
+        let (warnings, notifications) = owner_refusal_events(&mut events);
+        assert!(
+            warnings.is_empty(),
+            "a known refusal does not repeat Activity"
+        );
+        assert!(
+            notifications.is_empty(),
+            "the same refusal must not notify twice"
+        );
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        core.sync_desktop_identities().await;
         assert!(core.codex_identity_accepted(&chat.target));
+        assert_eq!(owner_refusal_events(&mut events), (Vec::new(), Vec::new()));
+        *cloud.response.lock().unwrap() = Some(json!({
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "not_owned"}]
+        }));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        core.sync_desktop_identities().await;
+        let (warnings, notifications) = owner_refusal_events(&mut events);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(notifications.len(), 1, "a new refusal notifies again");
+    }
+
+    #[tokio::test]
+    async fn a_late_ui_can_read_and_acknowledge_the_owner_notice() {
+        let (_temp, core, cloud) = core();
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(
+                    registration("first", "agent-1", KEY),
+                    Secret::new("one")
+                ));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "not_owned"}]
+        }));
+        // No hub subscriber exists when Cloud answers.
+        core.sync_desktop_identities().await;
+        let pending = core.pending_owner_refusals().unwrap();
+        assert_eq!(pending.notices.len(), 1);
+        assert!(pending.notices[0].body.contains("@first"));
+        let mut late_events = core.hub.subscribe();
+        core.acknowledge_owner_refusal(&pending.notices[0].id)
+            .unwrap();
+        assert!(core.pending_owner_refusals().unwrap().notices.is_empty());
+        core.sync_desktop_identities().await;
+        assert!(owner_refusal_events(&mut late_events).0.is_empty());
     }
 
     #[tokio::test]
@@ -3109,6 +3061,28 @@ mod tests {
                 (text("level"), text("message"))
             })
             .collect()
+    }
+
+    fn owner_refusal_events(
+        events: &mut tokio::sync::broadcast::Receiver<agent_relay_node::relay::protocol::Event>,
+    ) -> (Vec<(String, String)>, Vec<Value>) {
+        use agent_relay_node::relay::protocol::Topic;
+        let mut activity = Vec::new();
+        let mut notifications = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            match event.topic {
+                Topic::Activity => activity.push((
+                    event.data["level"].as_str().unwrap_or_default().to_string(),
+                    event.data["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                )),
+                Topic::Notify => notifications.push(event.data),
+                _ => {}
+            }
+        }
+        (activity, notifications)
     }
 
     /// Only a read that may answer soon holds the sync back. Any other

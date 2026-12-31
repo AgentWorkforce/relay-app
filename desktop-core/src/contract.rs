@@ -9,6 +9,7 @@ pub mod claude_chat;
 pub mod cloud_transcript;
 pub mod contractors;
 pub mod coordination;
+pub mod owner_refusals;
 pub mod cursor_cloud;
 pub mod platform;
 pub mod replicas;
@@ -31,6 +32,7 @@ use claude_chat::*;
 use cloud_transcript::*;
 use contractors::*;
 use coordination::*;
+use owner_refusals::*;
 use cursor_cloud::*;
 use platform::*;
 use replicas::*;
@@ -75,6 +77,8 @@ methods! {
     AccountSignInCancel = "account.sign_in.cancel", NoParams => Done;
     AccountSignOut = "account.sign_out", NoParams => Done;
     AccountConnectWorkspace = "account.connect_workspace", ConnectWorkspaceParams => WorkspaceStatus;
+    OwnerRefusalsPending = "owner_refusals.pending", NoParams => OwnerRefusals;
+    OwnerRefusalsAcknowledge = "owner_refusals.acknowledge", OwnerRefusalAcknowledgeParams => Done;
 
     // The uploader.
     UploaderStatus = "uploader.status", NoParams => account::UploaderStatus;

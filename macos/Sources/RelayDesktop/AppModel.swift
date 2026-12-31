@@ -1590,6 +1590,7 @@ final class AppModel {
         await loadSettings()
         guard !Task.isCancelled else { return }
         await reportNotificationDisplay()
+        await pollOwnerRefusals()
         guard !Task.isCancelled else { return }
         if !migratedSettings {
             await migrateSettings()
@@ -1644,7 +1645,15 @@ final class AppModel {
         case .invalidated(let invalidation):
             invalidated(invalidation.what)
         case .notify(let notification):
-            show(notification)
+            if notification.title == "Agent Relay could not verify a chat owner" {
+                if client.offers(CoreMethod.ownerRefusalsPending) {
+                    Task { await pollOwnerRefusals() }
+                } else {
+                    show(notification)
+                }
+            } else {
+                show(notification)
+            }
         case .activity(let line):
             Self.logger.info("core: \(line.message, privacy: .public)")
         case .shutdown:
@@ -1663,11 +1672,17 @@ final class AppModel {
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        let ownerRefusalAccountChanged = beforeAccount?.siteUrl != snapshot.account.siteUrl
+            || beforeAccount?.workspaceId != snapshot.account.workspaceId
+            || beforeAccount?.person?.id != snapshot.account.person?.id
+        if ownerRefusalAccountChanged || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
             requestIdentityStartedAtMs = Int(Date().timeIntervalSince1970 * 1000)
+        }
+        if ownerRefusalAccountChanged && isCoreConnected {
+            Task { await pollOwnerRefusals() }
         }
         previousPhase = after
         if snapshot.account.state.isFailure {
@@ -1756,6 +1771,80 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var ownerRefusalPollRunning = false
+    @ObservationIgnored private var ownerRefusalPollAgain = false
+
+    private struct OwnerRefusalContext: Equatable {
+        let connection: Int
+        let identity: UInt64
+        let site: String?
+        let workspace: String?
+        let person: String?
+    }
+
+    private var ownerRefusalContext: OwnerRefusalContext? {
+        guard isCoreConnected, let account = core?.account else { return nil }
+        return OwnerRefusalContext(
+            connection: connectionRevision,
+            identity: requestIdentityRevision,
+            site: account.siteUrl,
+            workspace: account.workspaceId,
+            person: account.person?.id
+        )
+    }
+
+    private func pollOwnerRefusals() async {
+        guard client.offers(CoreMethod.ownerRefusalsPending),
+              let context = ownerRefusalContext else { return }
+        if ownerRefusalPollRunning {
+            ownerRefusalPollAgain = true
+            return
+        }
+        ownerRefusalPollRunning = true
+        defer {
+            ownerRefusalPollRunning = false
+            if ownerRefusalPollAgain {
+                ownerRefusalPollAgain = false
+                Task { await pollOwnerRefusals() }
+            }
+        }
+        do {
+            let pending = try await client.ownerRefusalsPending()
+            guard ownerRefusalContext == context else { return }
+            for notice in pending.notices {
+                guard ownerRefusalContext == context, !Task.isCancelled else { return }
+                guard await showOwnerRefusal(notice, context: context) else { continue }
+                guard ownerRefusalContext == context else { return }
+                _ = try await client.ownerRefusalsAcknowledge(
+                    OwnerRefusalAcknowledgeParams(id: notice.id)
+                )
+            }
+        } catch {
+            Self.logger.error("could not deliver pending owner-refusal notification: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func showOwnerRefusal(_ notice: OwnerRefusalNotice, context: OwnerRefusalContext) async -> Bool {
+        guard notificationsAvailable, ownerRefusalContext == context else { return false }
+        let center = UNUserNotificationCenter.current()
+        do {
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            guard ownerRefusalContext == context else { return false }
+            await reportNotificationDisplay()
+            guard granted, ownerRefusalContext == context else { return false }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            content.userInfo = ["link": notice.link]
+            try await center.add(UNNotificationRequest(
+                identifier: notice.id, content: content, trigger: nil
+            ))
+            return ownerRefusalContext == context
+        } catch {
+            return false
+        }
+    }
+
     /// Tells the core whether macOS lets Agent Relay show notifications,
     /// read from the person's saved choice: reading never prompts. The core
     /// requests no urgent notification without a report from the last
@@ -1781,6 +1870,7 @@ final class AppModel {
             guard core != nil else { continue }
             await refreshVisibleState()
             await reportNotificationDisplay()
+            await pollOwnerRefusals()
         }
     }
 

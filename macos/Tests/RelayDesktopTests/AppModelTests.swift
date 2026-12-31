@@ -93,6 +93,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel.uploaderSafetyNet, 60_000_000_000)
     }
 
+    func testOwnerRefusalPendingIsReadAgainWhenAnAccountReturns() async {
+        core.on(CoreMethod.ownerRefusalsPending) { _ in ["notices": []] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let first = await eventually { self.core.callCount(CoreMethod.ownerRefusalsPending) > 0 }
+        XCTAssertTrue(first)
+
+        let beforeB = core.callCount(CoreMethod.ownerRefusalsPending)
+        var b = FakeCore.signedIn
+        b["person"] = ["id": "user_2", "name": "Bo", "email": "bo@example.com", "avatar_url": NSNull()]
+        core.setStatus(FakeCore.snapshot(revision: 3, account: b))
+        let readB = await eventually { self.core.callCount(CoreMethod.ownerRefusalsPending) > beforeB }
+        XCTAssertTrue(readB)
+
+        let beforeA = core.callCount(CoreMethod.ownerRefusalsPending)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let readA = await eventually { self.core.callCount(CoreMethod.ownerRefusalsPending) > beforeA }
+        XCTAssertTrue(readA)
+    }
+
     func testEnforcedControlsAreRemovedAndWithheldUploadsLockTheRows() async {
         var answer: [String: Any] = [
             "running": true, "paused": false, "sharing_mode": "all",
