@@ -1,5 +1,5 @@
-# Fast path: run Desktop CI's checks on GitHub-hosted runners for
-# an urgent subset of architectures. Anyone with write
+# Fast path: run Desktop CI's checks on the configured unsigned check
+# runners for an urgent subset of architectures. Anyone with write
 # access (people or agents) may start it; nothing runs until Khaliq approves
 # the fast-path environment.
 #
@@ -141,7 +141,7 @@ jobs:
     name: Probe
     needs: source
     # The heaviest Rust lane (two crates' tests plus rust-oleum).
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_LINUX_CHECKS_RUNNER || 'ubuntu-24.04' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,7 +214,7 @@ jobs:
   linux-core:
     name: Linux core (x64)
     needs: source
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_LINUX_CHECKS_RUNNER || 'ubuntu-24.04' }}
     env:
       GLIBC_FLOOR: "2.34"
       ZIG_VERSION: "0.13.0"
@@ -282,7 +282,7 @@ jobs:
     needs: [source, linux-core]
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on (Desktop CI uses
     # this runner for the same lane).
-    runs-on: ubuntu-22.04
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_LINUX_CHECKS_2204_RUNNER || 'ubuntu-22.04' }}
     env:
       GLIBC_FLOOR: "2.34"
     steps:
@@ -397,7 +397,7 @@ jobs:
   linux-package:
     name: Linux package (x64)
     needs: [source, linux-core]
-    runs-on: ubuntu-22.04
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_LINUX_CHECKS_2204_RUNNER || 'ubuntu-22.04' }}
     env:
       GLIBC_FLOOR: "2.34"
     steps:
@@ -448,7 +448,7 @@ jobs:
   macos-swift-tests:
     name: macOS Swift tests (arm64)
     needs: source
-    runs-on: macos-15
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_MACOS_CHECKS_HEAVY_RUNNER || 'macos-15' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -505,7 +505,7 @@ jobs:
   macos-core-tests:
     name: macOS core tests (arm64)
     needs: source
-    runs-on: macos-15
+    runs-on: ${{ github.ref == 'refs/heads/main' && vars.CI_MACOS_CHECKS_SECONDARY_RUNNER || 'macos-15' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
