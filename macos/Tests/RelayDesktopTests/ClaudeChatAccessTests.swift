@@ -6,6 +6,17 @@ final class ClaudeChatAccessTests: XCTestCase {
         try JSONDecoder().decode(ClaudeCloudHealth.self, from: Data(json.utf8))
     }
 
+    func testSignInAttentionOverridesAPreviousSuccessfulScan() throws {
+        let previous = try health(#"{"state":"working","claude_code_sign_in":true}"#)
+        let shown = ClaudeChatAccess.presentation(allowed: true, health: previous)
+        XCTAssertEqual(shown.status, "Sign-in needed")
+        XCTAssertEqual(shown.tone, .attention)
+        XCTAssertEqual(ClaudeChatAccess.presentation(allowed: false, health: previous).tone, .neutral)
+        XCTAssertEqual(ClaudeChatAccess.presentation(allowed: true, health: try health(#"{"state":"working"}"#)).tone, .working)
+        XCTAssertEqual(ClaudeChatAccess.presentation(allowed: true, health: try health(#"{"state":"blocked"}"#)).tone, .attention)
+        XCTAssertEqual(ClaudeChatAccess.presentation(allowed: true, health: nil).tone, .neutral)
+    }
+
     func testFreshSetupShowsConsentBeforeSignInOrDiscovery() throws {
         let login = try health(#"{"state":"needs_attention","claude_code_sign_in":true}"#)
         let off = ClaudeChatAccess.presentation(allowed: false, health: login)

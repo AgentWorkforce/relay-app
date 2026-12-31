@@ -95,7 +95,13 @@ struct ClaudeCloudAccessRow: View {
     }
 
     private var healthIcon: String {
-        if isChat && !cloud { return "lock.fill" }
+        if isChat {
+            switch presentation.tone {
+            case .working: return "checkmark.circle.fill"
+            case .attention: return "exclamationmark.triangle.fill"
+            case .neutral: return cloud ? "clock.fill" : "lock.fill"
+            }
+        }
         switch health?.state {
         case .working?: return "checkmark.circle.fill"
         case .checking?, nil: return "clock.fill"
@@ -104,7 +110,13 @@ struct ClaudeCloudAccessRow: View {
     }
 
     private var healthColor: Color {
-        if isChat && !cloud { return .secondary }
+        if isChat {
+            switch presentation.tone {
+            case .working: return .green
+            case .attention: return .orange
+            case .neutral: return .secondary
+            }
+        }
         switch health?.state {
         case .working?: return .green
         case .checking?, nil: return .secondary

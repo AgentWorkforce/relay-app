@@ -248,17 +248,7 @@ impl App {
     pub(in crate::ui) fn tools_pane(&self, column: &gtk::Box) {
         self.start_tools_poll();
         let ui = self.with_state(|state| state.tools.clone());
-        let chosen = ui.report.as_ref().and_then(|report| {
-            if ui.provider_overview {
-                return None;
-            }
-            let visible = visible_providers(report);
-            visible
-                .iter()
-                .copied()
-                .find(|tool| Some(&tool.id) == ui.provider_id.as_ref())
-                .or_else(|| visible.first().copied())
-        });
+        let chosen = chosen_provider(&ui);
         if let Some(tool) = chosen {
             // Identity and next step, settings, then collapsed diagnostics.
             self.provider_connection_detail(column, tool, &ui);
