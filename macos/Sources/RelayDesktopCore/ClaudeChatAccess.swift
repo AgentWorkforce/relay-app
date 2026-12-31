@@ -29,10 +29,22 @@ public enum ClaudeChatAccess {
         case .working?:
             return Presentation(status: "Chat discovery is working", detail: "Open Sessions to find your chats. New changes appear after a successful scan.", offersSignIn: false)
         case .blocked?, .needsAttention?:
-            return Presentation(status: "Chat access needs attention", detail: "Review your sharing and access permissions, then try again.", offersSignIn: false)
+            return Presentation(status: "Chat access needs attention", detail: blockedDetail(health), offersSignIn: false)
         case .checking?, nil:
             return Presentation(status: "Finding your chats", detail: "Waiting for the first successful scan. Claude may ask you to allow access.", offersSignIn: false)
         }
+    }
+
+    private static func blockedDetail(_ health: ClaudeCloudHealth?) -> String {
+        var reason = health?.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if reason.isEmpty { reason = "Review your sharing and access permissions, then try again." }
+        if health?.keychainErrorCode != nil || reason.range(of: "keychain", options: .caseInsensitive) != nil {
+            if let legacy = reason.range(of: "turn claude cloud sessions off and on", options: .caseInsensitive) {
+                reason = String(reason[..<legacy.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return reason + " Choose Check Claude access to request permission again."
+        }
+        return reason
     }
 
     /// The existing opt-in only; provider, history and relay choices are untouched.

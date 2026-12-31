@@ -14,7 +14,7 @@ pub const CLAUDE_CHAT_ACCESS_CHECK: &str = "Check Claude access";
 #[derive(Debug, PartialEq, Eq)]
 pub struct ClaudeChatAccessPresentation {
     pub status: &'static str,
-    pub detail: &'static str,
+    pub detail: String,
     pub offers_sign_in: bool,
 }
 
@@ -41,11 +41,13 @@ pub fn claude_chat_access_presentation(
                 "Open Sessions to find your chats. New changes appear after a successful scan.",
                 false,
             ),
-            Some(ClaudeCloudHealthState::Blocked | ClaudeCloudHealthState::NeedsAttention) => (
-                "Chat access needs attention",
-                "Review your sharing and access permissions, then try again.",
-                false,
-            ),
+            Some(ClaudeCloudHealthState::Blocked | ClaudeCloudHealthState::NeedsAttention) => {
+                return ClaudeChatAccessPresentation {
+                    status: "Chat access needs attention",
+                    detail: blocked_detail(health),
+                    offers_sign_in: false,
+                };
+            }
             Some(ClaudeCloudHealthState::Checking) | None => (
                 "Finding your chats",
                 "Waiting for the first successful scan. Claude may ask you to allow access.",
@@ -55,9 +57,34 @@ pub fn claude_chat_access_presentation(
     };
     ClaudeChatAccessPresentation {
         status,
-        detail,
+        detail: detail.into(),
         offers_sign_in,
     }
+}
+
+fn blocked_detail(health: Option<&ClaudeCloudHealth>) -> String {
+    let mut reason = health
+        .and_then(|health| health.reason.as_deref())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if reason.is_empty() {
+        reason = "Review your sharing and access permissions, then try again.".into();
+    }
+    if cfg!(target_os = "macos")
+        && (health.is_some_and(|health| health.keychain_error_code.is_some())
+            || reason.to_ascii_lowercase().contains("keychain"))
+    {
+        if let Some(legacy) = reason
+            .to_ascii_lowercase()
+            .find("turn claude cloud sessions off and on")
+        {
+            reason.truncate(legacy);
+            reason = reason.trim().to_owned();
+        }
+        reason.push_str(" Choose Check Claude access to request permission again.");
+    }
+    reason
 }
 
 /// The existing opt-in only; provider, history and relay choices are untouched.
@@ -108,6 +135,35 @@ mod tests {
         );
         assert!(CLAUDE_CHAT_ACCESS_DISCOVERY.contains("existing history-sharing choices"));
         assert!(CLAUDE_CHAT_ACCESS_DISCOVERY.contains("Turn on Receive messages"));
+    }
+
+    #[test]
+    fn unavailable_sign_in_keeps_its_reason_only_after_consent() {
+        let unavailable = health(
+            serde_json::json!({"state":"needs_attention", "reason":"Finish setup in Claude Desktop before signing in.", "claude_code_sign_in":false}),
+        );
+        assert_eq!(
+            claude_chat_access_presentation(true, Some(&unavailable)).detail,
+            "Finish setup in Claude Desktop before signing in."
+        );
+        assert!(!claude_chat_access_presentation(false, Some(&unavailable))
+            .detail
+            .contains("Finish setup"));
+        let offered = health(
+            serde_json::json!({"state":"blocked", "reason":"Technical detail", "claude_code_sign_in":true}),
+        );
+        assert!(!claude_chat_access_presentation(true, Some(&offered))
+            .detail
+            .contains("Technical detail"));
+        let keychain = health(
+            serde_json::json!({"state":"blocked", "keychain_error_code":-25337, "reason":"Keychain access was denied. Turn Claude cloud sessions off and on again in Settings."}),
+        );
+        let shown = claude_chat_access_presentation(true, Some(&keychain)).detail;
+        assert!(shown.contains("Keychain access was denied"));
+        if cfg!(target_os = "macos") {
+            assert!(shown.contains("Check Claude access"));
+            assert!(!shown.contains("off and on"));
+        }
     }
 
     #[test]
