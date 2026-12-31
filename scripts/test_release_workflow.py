@@ -407,7 +407,30 @@ esac
         self.assertCountEqual(re.findall(r'(?m)^\s+swift_arch: (\S+)$', build), ['arm64', 'x86_64'])
         smoke = block(self.workflow, 'intel-smoke:', 2)
         self.assertIn("    runs-on: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}", smoke)
-        self.assertIn('    needs: [version, build]', smoke)
+        # It claims its Intel runner while the image builds and waits for
+        # this attempt's own x64 build to pass before downloading from it.
+        self.assertIn('    needs: version\n', smoke)
+        self.assertIn("    if: needs.version.outputs.skip != 'true'\n", smoke)
+        self.assertIn('/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs', smoke)
+        self.assertIn('select(.name == "Build x64")', smoke)
+        self.assertIn('    name: Build ${{ matrix.arch }}\n', block(self.workflow, 'build:', 2))
+        self.assertIn("'completed success') break ;;", smoke)
+        self.assertIn('completed*) echo "::error::the x64 image was not built ($state)" >&2; exit 1 ;;', smoke)
+        self.assertLess(smoke.index('Wait for this run\'s x64 image'), smoke.index('Download the x64 disk image'))
+        self.assertIn('      actions: read\n      contents: read\n', smoke)
+        # The job no longer re-runs with a build re-run on its own, so it
+        # records what it checked and publish stages nothing else.
+        self.assertIn('      image-sha256: ${{ steps.smoke.outputs.image-sha256 }}', smoke)
+        self.assertIn('      probe-sha256: ${{ steps.smoke.outputs.probe-sha256 }}', smoke)
+        self.assertIn('echo "image-sha256=$(shasum -a 256 "$image" | cut -d \' \' -f 1)"', smoke)
+        self.assertIn('echo "probe-sha256=$(shasum -a 256 "$archive" | cut -d \' \' -f 1)"', smoke)
+        stage = block(self.publish, '- name: Stage the release assets', 6)
+        self.assertIn('CHECKED_IMAGE: ${{ needs.intel-smoke.outputs.image-sha256 }}', stage)
+        self.assertIn('CHECKED_PROBE: ${{ needs.intel-smoke.outputs.probe-sha256 }}', stage)
+        first = stage.index('checked "downloads/$ASSET_PREFIX-$VERSION-macOS-x64.dmg" "$CHECKED_IMAGE"')
+        second = stage.index('checked "downloads/$ASSET_PREFIX-$VERSION-macOS-x64-probe.tar.gz" "$CHECKED_PROBE"')
+        self.assertLess(max(first, second), stage.index('mkdir release-assets'))
+        self.assertIn('[[ "$2" =~ ^[0-9a-f]{64}$ ]] ||', stage)
         # Rosetta is never allowed where the image is proven on Intel.
         self.assertNotIn('ALLOW_ROSETTA', smoke)
         self.assertIn('run: bash scripts/ensure-macos-runtime.sh x64', smoke)
@@ -425,12 +448,9 @@ esac
         for line in smoke.splitlines():
             if ('"$app"' in line or '"$helper"' in line or '"$mount"' in line or '"$image"' in line) \
                     and not line.lstrip().startswith(('#', 'app=', 'helper=', 'helpers=', 'mount=', 'trap ')):
+                # shasum names the file, so only its first field may be kept.
                 self.assertTrue('quiet ' in line or 'grep -Fq' in line or 'find "$mount"' in line
-                                or '[ ' in line, line)
-        gate = Gate(condition(smoke, 4))
-        for build_result, cancelled in itertools.product(STATES, (True, False)):
-            self.assertEqual(gate({'needs.build.result': build_result}, cancelled),
-                             not cancelled and build_result == 'success')
+                                or '[ ' in line or "| cut -d ' ' -f 1)" in line, line)
 
     def test_prepare_only_cannot_publish_or_promote_changelog(self):
         release_step = block(self.publish, '- name: Create the release', 6)
@@ -1525,6 +1545,19 @@ cat "$CI_FIXTURE"
                        RELEASE_FEED=f'github:{repository}', FEED_PUBLIC_KEY='',
                        SITE_URL='https://relay.acme.test' if profile else 'https://agentrelay.com',
                        PRODUCT_NAME='Acme $Desktop & Co' if profile else 'Agent Relay')
+            checked = {key: hashlib.sha256(f'{prefix}-{version}-macOS-x64{suffix}'.encode()).hexdigest()
+                       for key, suffix in (('CHECKED_IMAGE', '.dmg'), ('CHECKED_PROBE', '-probe.tar.gz'))}
+            stage = block(self.publish, '- name: Stage the release assets', 6).split('        run: |\n', 1)[1].splitlines()
+            stage = textwrap.dedent('\n'.join(itertools.takewhile(
+                lambda line: not line.strip() or line.startswith(' ' * 10), stage)))
+            # Bytes the Intel job did not check, or no record of a check, stage nothing.
+            for wrong in ({}, {'CHECKED_IMAGE': ''}, {'CHECKED_PROBE': 'f' * 64}, {'CHECKED_IMAGE': checked['CHECKED_PROBE']}):
+                refused = subprocess.run(['bash', '-c', stage], cwd=root, text=True, capture_output=True,
+                                         env=dict(env, **dict(checked, **wrong)) if wrong else dict(env, CHECKED_IMAGE='', CHECKED_PROBE=''))
+                self.assertNotEqual(refused.returncode, 0, wrong)
+                self.assertIn('::error::', refused.stdout)
+                self.assertFalse((root / 'release-assets').exists(), wrong)
+            env.update(checked)
             for name in ('Stage the release assets', 'Prepare verified release candidate'):
                 step = block(self.publish, f'- name: {name}', 6)
                 # The run block only: block() keeps a comment of the next step,

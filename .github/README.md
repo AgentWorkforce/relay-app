@@ -229,7 +229,9 @@ in the x64 bundle must be x86_64 only, and before publication the
 `Check the x64 image on Intel hardware` job installs the signed image on
 `CI_MACOS_X64_RUNNER`, where Rosetta is not allowed, verifies its signature
 and architecture, and runs the core it ships, both the app's helper and the
-standalone core. It does not launch the app's window process. The Linux app compiles beside the Linux core and a packaging
+standalone core. It does not launch the app's window process. It claims its
+Intel runner when the release starts and waits there for the x64 build, so
+the wait for a runner overlaps the build. The Linux app compiles beside the Linux core and a packaging
 job joins the two, and the Swift package compiles beside the macOS core. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by

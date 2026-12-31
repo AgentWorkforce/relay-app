@@ -1001,12 +1001,22 @@ jobs:
   # window process is not launched.
   intel-smoke:
     name: Check the x64 image on Intel hardware
-    needs: [version, build]
-    if: always() && !cancelled() && needs.version.outputs.skip != 'true' && needs.build.result == 'success'
+    # An Intel runner can take many minutes to arrive, so this job claims
+    # one while the image is still building and waits for it here; needing
+    # build would start that queue only once the image exists.
+    needs: version
+    if: needs.version.outputs.skip != 'true'
     runs-on: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
-    timeout-minutes: 20
+    # The wait below also covers the build's own time in a runner queue.
+    timeout-minutes: 135
     permissions:
+      actions: read
       contents: read
+    outputs:
+      # What this job checked. Publish refuses any other x64 bytes, such as
+      # those of a build job re-run on its own after this job passed.
+      image-sha256: ${{ steps.smoke.outputs.image-sha256 }}
+      probe-sha256: ${{ steps.smoke.outputs.probe-sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1016,6 +1026,26 @@ jobs:
 
       - name: Require Intel hardware
         run: bash scripts/ensure-macos-runtime.sh x64
+
+      # Only this attempt's own x64 build counts: its job must have passed
+      # before the image it uploaded is downloaded.
+      - name: Wait for this run's x64 image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 7200))
+          while :; do
+            state="$(gh api "$JOBS?per_page=100" --paginate \
+              --jq '.jobs[] | select(.name == "Build x64") | "\(.status) \(.conclusion)"' || true)"
+            case "$state" in
+              'completed success') break ;;
+              completed*) echo "::error::the x64 image was not built ($state)" >&2; exit 1 ;;
+            esac
+            [ "$SECONDS" -lt "$deadline" ] || { echo '::error::the x64 image was not built within two hours' >&2; exit 1; }
+            sleep 15
+          done
 
       - name: Download the x64 disk image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1027,6 +1057,7 @@ jobs:
       # product name here: the app is installed under a neutral name and
       # nothing that prints a path inside it reaches the log.
       - name: Install the x64 image and run its core
+        id: smoke
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
@@ -1065,6 +1096,10 @@ jobs:
           "$probe" --version | grep -Fq -- "$VERSION" || fail 'the standalone x64 core does not run or reports another version'
           bash scripts/check-probe-bridge.sh "$probe" x64
           echo "The standalone x64 core runs on this Intel Mac and reports $VERSION."
+          {
+            echo "image-sha256=$(shasum -a 256 "$image" | cut -d ' ' -f 1)"
+            echo "probe-sha256=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_OUTPUT"
 
   # The app does not need the core to compile, so it compiles beside the
   # Linux core (release-core) instead of after it; build-linux packages both.
@@ -2152,8 +2187,18 @@ jobs:
         id: stage
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          CHECKED_IMAGE: ${{ needs.intel-smoke.outputs.image-sha256 }}
+          CHECKED_PROBE: ${{ needs.intel-smoke.outputs.probe-sha256 }}
         run: |
           set -euo pipefail
+          # Only the x64 bytes the Intel job checked may be staged.
+          checked() {
+            [[ "$2" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the Intel check recorded no checksum for $1"; exit 1; }
+            [ "$(sha256sum "$1" | cut -d ' ' -f 1)" = "$2" ] ||
+              { echo "::error::$1 is not the file the Intel check verified; re-run that check"; exit 1; }
+          }
+          checked "downloads/$ASSET_PREFIX-$VERSION-macOS-x64.dmg" "$CHECKED_IMAGE"
+          checked "downloads/$ASSET_PREFIX-$VERSION-macOS-x64-probe.tar.gz" "$CHECKED_PROBE"
           # Keep distributable packages separate from the checkout's branding assets/.
           # Every name starts with the profile's prefix (ASSET_PREFIX):
           # AgentRelay for the default profile, Desktop-<id> for another.
