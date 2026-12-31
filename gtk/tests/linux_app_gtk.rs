@@ -6626,8 +6626,8 @@ fn owner_notice_discards_stale_reply_and_coalesces_polls(runtime: &tokio::runtim
     let mut b = workspace_snapshot();
     b["account"]["person"]["id"] = json!("user_2");
     case.set_state(b);
-    gate.notify_one();
     case.pump(|case| case.app.with_state(|state| state.account().person.as_ref().is_some_and(|person| person.id.as_deref() == Some("user_2"))));
+    gate.notify_one();
     case.settle();
     assert!(case.desktop.notified.borrow().is_empty(), "A's late answer is not B's notice");
     assert!(case.called("owner_refusals.acknowledge").is_empty());
