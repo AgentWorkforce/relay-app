@@ -48,14 +48,17 @@ fn keep_limits(current: &mut Item, previous: &Item) -> Option<()> {
     }
     let current = current.as_table_like_mut()?;
     let default = "default_tools_approval_mode";
-    let own_default = current.contains_key(default);
-    if let Some(old) = previous.get(default).filter(|_| !own_default) {
+    let own_default = current
+        .get(default)
+        .and_then(Item::as_str)
+        .map(str::to_owned);
+    if let Some(old) = previous.get(default).filter(|_| own_default.is_none()) {
         // It governs every tool Relay had pre-approved.
         drop_written_approvals(current);
         current.insert(default, old.clone());
     }
     if let Some(old) = previous.get("tools").and_then(Item::as_table_like) {
-        keep_tools(current, old, own_default)?;
+        keep_tools(current, old, own_default.as_deref())?;
     }
     keep_disabled(current, previous);
     if let Some(old) = previous.get("enabled_tools") {
@@ -114,13 +117,35 @@ fn drop_written_approvals(entry: &mut dyn toml_edit::TableLike) {
     }
 }
 
+/// Asks for approval whenever either mode could, as Codex's own
+/// `AppToolApproval::restrict_to` does: `auto` and `writes` each ask where
+/// the other may not, so the two together are `prompt`.
+fn restricted<'a>(mode: &'a str, by: &'a str) -> &'a str {
+    match (mode, by) {
+        ("approve", stricter) | (stricter, "approve") => stricter,
+        (mode, by) if mode == by => mode,
+        _ => "prompt",
+    }
+}
+
+/// The approval a previous one adds to what `applies` to its tool now, if
+/// any. One as strict as that is kept, in case the default changes.
+fn added_approval<'a>(applies: Option<&'a str>, previous: &'a str) -> Option<&'a str> {
+    let Some(applies) = applies else {
+        return Some(previous);
+    };
+    let mode = restricted(applies, previous);
+    (mode != "approve" && (mode != applies || mode == previous)).then_some(mode)
+}
+
 /// Adds each setting of the previous entry's tools that the current entry
-/// has no choice of its own for. Under the current entry's `own_default`
-/// only the strictest approval is added, so none is a way around it.
+/// has no choice of its own for. A previous approval restricts what applies
+/// to the tool now, Relay's own approval or the current entry's
+/// `own_default`, and never loosens it.
 fn keep_tools(
     current: &mut dyn toml_edit::TableLike,
     old: &dyn toml_edit::TableLike,
-    own_default: bool,
+    own_default: Option<&str>,
 ) -> Option<()> {
     if !current.contains_key("tools") {
         current.insert("tools", Item::Value(toml_edit::InlineTable::new().into()));
@@ -129,17 +154,19 @@ fn keep_tools(
     for (name, tool) in old.iter() {
         for (key, setting) in tool.as_table_like()?.iter() {
             let chosen = kept.get(name).and_then(|tool| tool.get(key));
-            let add = if key == "approval_mode" {
-                (chosen.is_none() || written_approval(name, chosen))
-                    && (!own_default || setting.as_str() == Some("prompt"))
-            } else {
-                chosen.is_none()
-            };
-            if !add {
+            let yields = key == "approval_mode" && written_approval(name, chosen);
+            if chosen.is_some() && !yields {
                 continue;
             }
             // As a value, which fits a tool table of either form.
-            let setting = Item::Value(setting.clone().into_value().ok()?);
+            let mut setting = Item::Value(setting.clone().into_value().ok()?);
+            if key == "approval_mode" {
+                let applies = chosen.and_then(Item::as_str).or(own_default);
+                let Some(mode) = added_approval(applies, setting.as_str()?) else {
+                    continue;
+                };
+                setting = value(mode);
+            }
             if !kept.contains_key(name) {
                 kept.insert(name, Item::Value(toml_edit::InlineTable::new().into()));
             }

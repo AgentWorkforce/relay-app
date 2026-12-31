@@ -37,28 +37,81 @@ fn a_current_approval_relay_does_not_write_outlives_a_previous_default() {
     );
 }
 
+/// Each current default with each previous approval of one tool, and what
+/// then applies to it: Codex's `AppToolApproval::restrict_to`.
 #[test]
-fn a_previous_approval_never_gets_around_the_current_default() {
-    for looser in ["approve", "auto"] {
-        let entry = merged(
-            "default_tools_approval_mode = 'prompt'",
-            &format!("tools.send_relay_message = {{ approval_mode = '{looser}', output_token_limit = 1024 }}\ntools.join_relay.approval_mode = '{looser}'"),
-        )
-        .unwrap();
-        assert_eq!(mode(&entry, "send_relay_message"), None, "{looser}");
-        assert_eq!(
-            entry["tools"]["send_relay_message"]["output_token_limit"].as_integer(),
-            Some(1024),
-            "the setting beside it is kept"
-        );
-        assert!(entry["tools"].get("join_relay").is_none());
+fn a_previous_approval_restricts_the_current_default_and_never_loosens_it() {
+    for (default, previous, applies) in [
+        ("approve", "approve", "approve"),
+        ("approve", "auto", "auto"),
+        ("approve", "writes", "writes"),
+        ("approve", "prompt", "prompt"),
+        ("auto", "approve", "auto"),
+        ("auto", "auto", "auto"),
+        ("auto", "writes", "prompt"),
+        ("auto", "prompt", "prompt"),
+        ("writes", "approve", "writes"),
+        ("writes", "auto", "prompt"),
+        ("writes", "writes", "writes"),
+        ("writes", "prompt", "prompt"),
+        ("prompt", "approve", "prompt"),
+        ("prompt", "auto", "prompt"),
+        ("prompt", "writes", "prompt"),
+        ("prompt", "prompt", "prompt"),
+    ] {
+        for tool in ["send_relay_message", "subscribe_relay_channel"] {
+            let entry = merged(
+                &format!("default_tools_approval_mode = '{default}'"),
+                &format!(
+                    "tools.{tool} = {{ approval_mode = '{previous}', output_token_limit = 1024 }}"
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                mode(&entry, tool).unwrap_or(default),
+                applies,
+                "{default} with a previous {previous} of {tool}"
+            );
+            assert_eq!(
+                entry["tools"][tool]["output_token_limit"].as_integer(),
+                Some(1024),
+                "the setting beside it is kept"
+            );
+        }
     }
     let entry = merged(
-        "default_tools_approval_mode = 'approve'",
-        "tools.send_relay_message.approval_mode = 'prompt'",
+        "default_tools_approval_mode = 'prompt'",
+        "tools.join_relay.approval_mode = 'approve'",
     )
     .unwrap();
-    assert_eq!(mode(&entry, "send_relay_message"), Some("prompt"));
+    assert!(entry["tools"].get("join_relay").is_none());
+    let entry = merged(
+        "default_tools_approval_mode = 'prompt'",
+        "tools.join_relay.approval_mode = 'prompt'",
+    )
+    .unwrap();
+    assert_eq!(mode(&entry, "join_relay"), Some("prompt"));
+}
+
+/// With no default, Relay's own approval yields to any other, and a tool
+/// with no approval takes the previous one.
+#[test]
+fn a_previous_approval_applies_where_only_relay_approved() {
+    for previous in ["auto", "writes", "prompt"] {
+        let old = format!("tools.send_relay_message.approval_mode = '{previous}'");
+        for current in ["", "tools.send_relay_message.approval_mode = 'approve'"] {
+            let entry = merged(current, &old).unwrap();
+            assert_eq!(mode(&entry, "send_relay_message"), Some(previous));
+        }
+        let entry = merged("tools.send_relay_message.approval_mode = 'writes'", &old).unwrap();
+        assert_eq!(mode(&entry, "send_relay_message"), Some("writes"));
+    }
+    let entry = merged(
+        "",
+        "tools.subscribe_relay_channel.approval_mode = 'approve'",
+    )
+    .unwrap();
+    assert_eq!(mode(&entry, "subscribe_relay_channel"), Some("approve"));
 }
 
 /// Relay adds its approval to a tool table the person already has.
