@@ -95,9 +95,17 @@ pub(in crate::history::probe) fn set_paused(directory: &Path, paused: bool) -> R
     let mut plan = match read_plan(directory) {
         Ok(Some(plan)) => plan,
         Ok(None) => return Ok(false),
-        // A plan this build cannot read never replays, so it creates no
-        // job; pausing the current one is all there is to do.
-        Err(_) => return Ok(true),
+        // Malformed plan bytes cannot replay in this build, so only the
+        // current job needs pausing. An I/O failure can clear later: refuse
+        // the request unless its choice can be saved for that replay.
+        Err(error)
+            if error
+                .downcast_ref::<serde_json::Error>()
+                .is_some_and(|error| !error.is_io()) =>
+        {
+            return Ok(true);
+        }
+        Err(error) => return Err(error),
     };
     plan.paused = paused;
     save_json(&directory.join(PLAN), &plan)?;
@@ -283,6 +291,9 @@ pub(super) fn recovered_config(directory: &Path, requested: Option<SharingMode>)
         }
     })
 }
+
+#[cfg(test)]
+mod pause_tests;
 
 #[cfg(test)]
 mod tests {
