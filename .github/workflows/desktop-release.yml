@@ -743,6 +743,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     permissions:
+      # actions: read finds and downloads the build cache artifact.
+      actions: read
       contents: read
     strategy:
       fail-fast: false
@@ -817,11 +819,16 @@ jobs:
           branding-app-id: ${{ secrets.GH_APP_PUSHER_ID }}
           branding-app-private-key: ${{ secrets.GH_APP_PUSHER_PRIVATE_KEY }}
 
+      # The Actions caches below are restored when they survive, but this
+      # repository's cache quota evicts them within the hour, so this job
+      # no longer saves them: the build cache artifact further down is what
+      # keeps these lanes warm.
       - name: Cache the Swift release build
         uses: ./.github/actions/swift-cache
         with:
           arch: ${{ matrix.arch }}
           lane: package
+          save: 'false'
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -836,6 +843,18 @@ jobs:
           workspace: desktop-core
           lane: package
           discard-profile: debug
+          save: 'false'
+
+      # Whatever the Actions cache did not restore comes from the artifact
+      # an earlier Desktop Release run on main packed. A failed restore is
+      # a cold build, never a failed one.
+      - name: Restore the build cache artifact
+        id: build-cache
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-build-cache.sh restore 'macos-${{ matrix.arch }}' >> "$GITHUB_OUTPUT"
 
       # Another agent-relay-node can change the bridge contract: the Swift
       # app is built against the contract generated from the core it ships.
@@ -992,6 +1011,27 @@ jobs:
           name: dmg-${{ matrix.arch }}
           path: out/
           if-no-files-found: error
+          retention-days: 7
+
+      # Packed only when no artifact matches this toolchain and dependency
+      # set, and only by a default-profile build of the pinned crates: an
+      # artifact is readable by anyone who can read the repository. Never
+      # allowed to fail the release.
+      - name: Pack the build cache
+        id: pack-cache
+        if: steps.build-cache.outputs.exact != 'true' && steps.build-cache.outputs.name != '' && inputs.profile == '' && needs.version.outputs.crate-overrides != 'true'
+        continue-on-error: true
+        run: bash scripts/release-build-cache.sh pack "$RUNNER_TEMP/build-cache"
+
+      - name: Upload the build cache
+        if: steps.pack-cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build-cache.outputs.name }}
+          path: ${{ runner.temp }}/build-cache/
+          if-no-files-found: warn
+          compression-level: 0
           retention-days: 7
 
   # The x64 image is cross-compiled on Apple silicon (build). Before anything

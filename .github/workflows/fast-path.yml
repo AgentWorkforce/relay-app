@@ -106,6 +106,7 @@ jobs:
           python3 scripts/test_check_telemetry_key.py
           python3 scripts/test_release_candidate.py
           python3 scripts/test_release_intel_evidence.py
+          python3 scripts/test_release_build_cache.py
           python3 scripts/test_release_workflow_cloud.py
           python3 scripts/test_desktop_feed_publish.py
           python3 scripts/test_desktop_feed_checks.py

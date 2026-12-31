@@ -1841,8 +1841,51 @@ cat "$CI_FIXTURE"
             job_text = block(self.workflow, f'{job}:', 2)
             arches = re.findall(r'^\s+arch: (arm64|x64)$', job_text, re.MULTILINE)
             self.assertCountEqual(arches, ['x64', 'arm64'], job)
-            # A failed member must fail the aggregate job rather than being ignored.
+            # A failed member must fail the aggregate job rather than being
+            # ignored. Only saving the build cache, after the image is
+            # uploaded, may fail without failing the release.
+            if job == 'build':
+                for name in ('Restore the build cache artifact', 'Pack the build cache', 'Upload the build cache'):
+                    step = block(job_text, f'- name: {name}', 6)
+                    self.assertIn('        continue-on-error: true\n', step, name)
+                    if not name.startswith('Restore'):
+                        self.assertGreater(job_text.index(step), job_text.index('- name: Upload the disk image'), name)
+                    job_text = job_text.replace(step, '')
             self.assertNotRegex(job_text, r'(?m)^\s+continue-on-error:', job)
+
+    def test_the_macos_build_cache_artifact_is_trusted_restore_only_and_never_fatal(self):
+        build = block(self.workflow, 'build:', 2)
+        restore = block(build, '- name: Restore the build cache artifact', 6)
+        self.assertIn("run: bash scripts/release-build-cache.sh restore 'macos-${{ matrix.arch }}' >> \"$GITHUB_OUTPUT\"", restore)
+        self.assertLess(build.index('- name: Cache the probe build'), build.index(restore))
+        self.assertLess(build.index(restore), build.index('- name: Build the probe'))
+        # Neither a stalled download nor a failed lookup may hold or fail the build.
+        self.assertIn('        continue-on-error: true\n        timeout-minutes: 6\n', restore)
+        self.assertIn('      actions: read\n      contents: read\n', build)
+        # The evicted Actions caches are no longer written by this job.
+        for name in ('Cache the Swift release build', 'Cache the probe build'):
+            self.assertIn("          save: 'false'\n", block(build, f'- name: {name}', 6), name)
+        # A profile's build, or one with other crates, never publishes its
+        # build tree as an artifact.
+        pack = block(build, '- name: Pack the build cache', 6)
+        self.assertIn("inputs.profile == '' && needs.version.outputs.crate-overrides != 'true'", pack)
+        self.assertIn("steps.build-cache.outputs.exact != 'true'", pack)
+        upload = block(build, '- name: Upload the build cache', 6)
+        self.assertIn("        if: steps.pack-cache.outcome == 'success'\n", upload)
+        self.assertIn('          name: ${{ steps.build-cache.outputs.name }}\n', upload)
+        # No download in any workflow takes artifacts without naming them,
+        # so the cache artifact reaches no release.
+        for workflow in WORKFLOW.parent.glob('*.yml'):
+            text = workflow.read_text()
+            for match in re.finditer(r'uses: actions/download-artifact@[^\n]+\n\s+with:\n((?:\s{10,}[^\n]*\n)+)', text):
+                self.assertRegex(match.group(1), r'(?m)^\s+(name|pattern): ', workflow.name)
+                self.assertNotRegex(match.group(1), r"(?m)^\s+pattern: ['\"]?(\*|build-)", workflow.name)
+        script = (WORKFLOW.parents[2] / 'scripts/release-build-cache.sh').read_text()
+        # Only Desktop Release runs on main of this repository are a source.
+        self.assertIn('actions/workflows/$WORKFLOW/runs?branch=main', script)
+        self.assertIn('WORKFLOW=desktop-release.yml', script)
+        self.assertIn('.head_branch == \\"main\\" and .head_repository.full_name == \\"$GITHUB_REPOSITORY\\"', script)
+        self.assertIn("echo '::warning::the build cache could not be restored; building cold' >&2", script)
 
     def test_windows_architectures_package_independently_without_reinstalling_runtime(self):
         for arch in ('x64', 'arm64'):

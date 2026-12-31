@@ -231,7 +231,15 @@ in the x64 bundle must be x86_64 only, and before publication the
 and architecture, and runs the core it ships, both the app's helper and the
 standalone core. It does not launch the app's window process. It claims its
 Intel runner when the release starts and waits there for the x64 build, so
-the wait for a runner overlaps the build. The Linux app compiles beside the Linux core and a packaging
+the wait for a runner overlaps the build. The Actions cache quota evicts this repository's release caches
+within the hour, so the macOS build lanes keep their Rust, Swift and Cargo
+source caches in a workflow artifact instead
+(`scripts/release-build-cache.sh`): restored from a recent Desktop Release run
+on `main` (all three for the same toolchain and dependency set, only the
+Swift build tree otherwise), saved only by a default-profile build of the
+pinned crates when that set changed, and never able to fail a release. The
+core and the relay node are still compiled for every version, so a warm lane
+saves the dependency and Swift package builds, not those. The Linux app compiles beside the Linux core and a packaging
 job joins the two, and the Swift package compiles beside the macOS core. The existing completion gate names remain usable by
 branch protection under this representative-architecture policy. Release-only
 linking, app bundle/runtime collection and installer issues introduced by
