@@ -1584,7 +1584,11 @@ pub(super) fn passive_provider_reads_preserve_menus_and_yield_to_actions(
     case.app.go(Page::Settings(Pane::Tools));
     case.pump(|case| !case.app.with_state(|state| state.tools.loading));
     case.app.open_provider("codex");
-    case.pump(|case| !case.app.with_state(|state| state.tools.loading));
+    // Navigation also reads Settings; finish those callbacks before holding
+    // the provider row whose passive status refresh this case exercises.
+    case.pump(|case| {
+        !case.app.with_state(|state| state.tools.loading) && case.app.in_flight().is_empty()
+    });
     let content = case.app.shell().unwrap().settings.column.clone();
     let row = content.first_child().unwrap();
     let gate = Arc::new(Notify::new());
