@@ -174,8 +174,9 @@ struct SignInView: View {
         // From the click until the core's snapshot shows the attempt, no
         // second one starts.
         VStack(alignment: .leading, spacing: 12) {
-            // A self-host site's own page in the browser, naming the methods
-            // it allows; a password is typed there, never here.
+            // A self-host site's own sign-ins and its page in the browser,
+            // naming the methods it allows; a password is typed there, never
+            // here.
             if let config = model.siteLoginConfig {
                 // Microsoft, when the site has it configured, opens the
                 // site's own Microsoft sign-in, above the site's page.
@@ -184,7 +185,17 @@ struct SignInView: View {
                         model.signIn(provider: .microsoft)
                     }
                 }
-                ProviderSignInButton(provider: nil) { model.signIn() }
+                // So does its OIDC provider, named as the site names it.
+                if let oidc = config.oidcName {
+                    ProviderSignInButton(provider: .oidc, name: oidc) {
+                        model.signIn(provider: .oidc)
+                    }
+                }
+                // The site's own page, for an email link or a password, or
+                // the only way in when the site names no provider.
+                if let page = ProviderSignInButton.sitePageLabel(config) {
+                    ProviderSignInButton(provider: nil, name: page) { model.signIn() }
+                }
                 if let methods = config.methodsLine {
                     Text(methods).zoomFont(.callout).foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -423,7 +434,7 @@ private struct RelayLoadingBar: View {
 struct ProviderSignInButton: View {
     var provider: SignInProvider?
     /// A site's own name for the provider's sign-in, shown in place of the
-    /// provider's.
+    /// provider's; with no provider, the site page's whole label.
     var name: String? = nil
     var action: () -> Void
 
@@ -432,16 +443,38 @@ struct ProviderSignInButton: View {
         switch provider {
         case .google: return "Continue with Google"
         case .microsoft: return "Continue with Microsoft"
+        case .oidc: return "Continue with single sign-on"
         case nil: return "Continue in browser"
         }
     }
 
-    private var label: String { Self.label(provider, name: name) }
+    /// The label of the button opening the site's own page: what that page
+    /// offers when the site's Microsoft or OIDC sign-in has its own button,
+    /// "Continue in browser" when it is the only way in, and none when the
+    /// page offers nothing the buttons above do not. The GTK app's
+    /// `sign_in_methods::site_page_label` matches.
+    static func sitePageLabel(_ config: LoginConfig) -> String? {
+        guard config.microsoftName != nil || config.oidcName != nil else { return "Continue in browser" }
+        switch (config.emailLink, config.password) {
+        case (true, true): return "Continue with an email link or password"
+        case (true, false): return "Continue with an email link"
+        case (false, true): return "Continue with a password"
+        case (false, false): return nil
+        }
+    }
+
+    /// Whether a site's OIDC provider is Google, shown with the Google mark
+    /// as the site's own sign-in page shows it.
+    static func isGoogle(_ name: String?) -> Bool { name == "Google" }
+
+    private var label: String {
+        provider == nil ? name ?? Self.label(nil) : Self.label(provider, name: name)
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if provider == .google { GoogleGlyph(length: 18) }
+                if provider == .google || (provider == .oidc && Self.isGoogle(name)) { GoogleGlyph(length: 18) }
                 else if provider == .microsoft { MicrosoftGlyph(length: 18) }
                 Text(label)
             }

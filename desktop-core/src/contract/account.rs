@@ -698,6 +698,9 @@ pub struct LoginConfig {
 pub enum SignInProvider {
     Google,
     Microsoft,
+    /// A self-host site's own OIDC identity provider, named by its login
+    /// config. The hosted site has none.
+    Oidc,
 }
 
 impl Flow {

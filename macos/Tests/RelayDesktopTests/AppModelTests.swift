@@ -4882,6 +4882,60 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("account.login_config"), 1, "Asked once while signed out")
     }
 
+    func testASiteOidcProviderStartsItsOwnSignInAndKeepsThePasswordPage() async {
+        core.on("account.login_config") { _ in
+            ["available": true, "email_link": false, "password": true, "oidc_name": "Google",
+             "methods_line": "Sign in with Google or a password in your browser."]
+        }
+        toolsFound()
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        _ = await eventually { model.phase == .signedOut }
+        let loaded = await eventually { model.siteLoginConfig != nil }
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(model.siteLoginConfig?.oidcName, "Google")
+        model.signIn(provider: .oidc)
+        let started = await eventually { self.core.callCount("account.sign_in") == 1 }
+        XCTAssertTrue(started)
+        XCTAssertEqual(core.lastParams("account.sign_in")?["provider"] as? String, "oidc",
+                       "The site's OIDC button starts its OIDC sign-in directly")
+        XCTAssertEqual(core.lastParams("account.sign_in")?["flow"] as? String, "browser")
+        let config = model.siteLoginConfig!
+        XCTAssertEqual(ProviderSignInButton.sitePageLabel(config), "Continue with a password",
+                       "The site's page stays reachable for its password")
+    }
+
+    func testASiteNamesOnlyItsConfiguredProviders() {
+        let oidc = LoginConfig(available: true, emailLink: false, oidcName: "Google", password: false)
+        let microsoft = LoginConfig(available: true, emailLink: false, microsoftName: "Microsoft", password: false)
+        XCTAssertEqual(AppModel.siteProvider(oidc, chosen: .oidc), .oidc)
+        XCTAssertNil(AppModel.siteProvider(oidc, chosen: .microsoft))
+        XCTAssertNil(AppModel.siteProvider(oidc, chosen: .google))
+        XCTAssertNil(AppModel.siteProvider(oidc, chosen: nil))
+        XCTAssertEqual(AppModel.siteProvider(microsoft, chosen: .microsoft), .microsoft)
+        XCTAssertNil(AppModel.siteProvider(microsoft, chosen: .oidc))
+    }
+
+    func testTheSitePageIsOfferedForAnEmailLinkOrPassword() {
+        func site(microsoft: Bool = false, oidc: Bool = false, emailLink: Bool, password: Bool) -> LoginConfig {
+            LoginConfig(available: true, emailLink: emailLink, microsoftName: microsoft ? "Microsoft" : nil,
+                        oidcName: oidc ? "Google" : nil, password: password)
+        }
+        for (emailLink, password) in [(false, false), (true, false), (false, true), (true, true)] {
+            XCTAssertEqual(ProviderSignInButton.sitePageLabel(site(emailLink: emailLink, password: password)),
+                           "Continue in browser", "With no provider of its own, the page is the only way in")
+        }
+        XCTAssertEqual(ProviderSignInButton.sitePageLabel(site(oidc: true, emailLink: false, password: true)),
+                       "Continue with a password")
+        XCTAssertEqual(ProviderSignInButton.sitePageLabel(site(microsoft: true, emailLink: true, password: false)),
+                       "Continue with an email link")
+        XCTAssertEqual(ProviderSignInButton.sitePageLabel(site(microsoft: true, oidc: true, emailLink: true, password: true)),
+                       "Continue with an email link or password")
+        XCTAssertNil(ProviderSignInButton.sitePageLabel(site(microsoft: true, oidc: true, emailLink: false, password: false)))
+        XCTAssertNil(ProviderSignInButton.sitePageLabel(site(oidc: true, emailLink: false, password: false)))
+    }
+
     func testWithoutALoginConfigSignInKeepsTheChosenProvider() async {
         core.on("account.login_config") { _ in ["available": false, "email_link": false, "password": false] }
         toolsFound()
@@ -4947,6 +5001,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(ProviderSignInButton.label(nil), "Continue in browser")
         XCTAssertEqual(ProviderSignInButton.label(.microsoft, name: "Contoso Microsoft"), "Continue with Contoso Microsoft")
         XCTAssertEqual(ProviderSignInButton.label(nil, name: "Contoso"), "Continue in browser")
+        XCTAssertEqual(ProviderSignInButton.label(.oidc, name: "Google"), "Continue with Google")
+        XCTAssertEqual(ProviderSignInButton.label(.oidc, name: "Example SSO"), "Continue with Example SSO")
+        XCTAssertTrue(ProviderSignInButton.isGoogle("Google"))
+        XCTAssertFalse(ProviderSignInButton.isGoogle("Example SSO"))
+        XCTAssertFalse(ProviderSignInButton.isGoogle(nil))
         let plain = await SiteLogo.load("http://example.com/logo.png")
         XCTAssertNil(plain, "A logo loads only over https")
     }

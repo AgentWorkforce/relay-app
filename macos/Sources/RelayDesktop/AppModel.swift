@@ -2668,7 +2668,9 @@ final class AppModel {
     /// Without a `workspace`, a connection link's still waiting is used.
     func signIn(acknowledgeUninspectedSchedules: Bool = false, workspace: String? = nil, provider: SignInProvider? = nil) {
         guard !startingSignIn, phase == .signedOut else { return }
-        if let provider { signInProvider = provider }
+        // A site's OIDC sign-in is not remembered: the hosted site has none,
+        // so a later sign-in there keeps the last Google or Microsoft.
+        if let provider, provider != .oidc { signInProvider = provider }
         signInError = nil
         lastError = nil
         startingSignIn = true
@@ -2676,10 +2678,11 @@ final class AppModel {
         let chosen = provider
         Task {
             // The site's own sign-in page names no provider; only the
-            // site's Microsoft sign-in, when it has one and it was clicked.
+            // site's Microsoft or OIDC sign-in, when it has one and it was
+            // clicked.
             var provider: SignInProvider? = signInProvider
             if let config = siteLoginConfig {
-                provider = chosen == .microsoft && config.microsoftName != nil ? .microsoft : nil
+                provider = Self.siteProvider(config, chosen: chosen)
             }
             let params = SignInRequest(acknowledgeUninspectedSchedules: acknowledgeUninspectedSchedules, flow: .browser, provider: provider,
                                        sharing: .selected, workspace: workspace)
@@ -2695,6 +2698,18 @@ final class AppModel {
                 startingSignIn = false
                 signInError = error.localizedDescription
             }
+        }
+    }
+
+    /// The provider a sign-in on a self-host site names: Microsoft or its
+    /// OIDC provider when it was chosen and the site has it configured, else
+    /// none (the site's own page). The GTK app's
+    /// `sign_in_methods::site_provider` matches.
+    nonisolated static func siteProvider(_ config: LoginConfig, chosen: SignInProvider?) -> SignInProvider? {
+        switch chosen {
+        case .microsoft: return config.microsoftName != nil ? .microsoft : nil
+        case .oidc: return config.oidcName != nil ? .oidc : nil
+        case .google, nil: return nil
         }
     }
 

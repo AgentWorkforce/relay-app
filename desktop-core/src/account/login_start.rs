@@ -53,13 +53,32 @@ pub(super) fn authorization_url(
 ) -> Option<String> {
     let link = login.authorization_url_for_workspace(site, reuse && provider.is_none(), workspace)?;
     let mut url = url::Url::parse(&link).ok()?;
-    if let Some(provider) = provider {
-        url.set_path(match provider {
-            SignInProvider::Google => "/cloud/api/auth/google/start",
-            SignInProvider::Microsoft => "/cloud/api/auth/microsoft/start",
-        });
+    match provider {
+        Some(SignInProvider::Google) => url.set_path("/cloud/api/auth/google/start"),
+        Some(SignInProvider::Microsoft) => url.set_path("/cloud/api/auth/microsoft/start"),
+        Some(SignInProvider::Oidc) => oidc_start(&mut url)?,
+        None => {}
     }
     Some(url.into())
+}
+
+/// A self-host site's own OIDC sign-in, `/login/oidc/start`, the one its
+/// login page links. Unlike the `/cloud/api/auth/*/start` routes it does not
+/// move `next` onto the `/cloud` mount, where the session cookie lives and a
+/// shared dashboard host routes to the site, so the return moves here.
+fn oidc_start(url: &mut url::Url) -> Option<()> {
+    let next = url
+        .query_pairs()
+        .find(|(key, _)| key == "next")
+        .map(|(_, next)| next.into_owned())?;
+    let next = if next.starts_with("/api/v1/") {
+        format!("/cloud{next}")
+    } else {
+        next
+    };
+    url.set_path("/login/oidc/start");
+    url.query_pairs_mut().clear().append_pair("next", &next);
+    Some(())
 }
 
 /// Refuses a request naming something that is not a workspace, or whose
@@ -343,6 +362,47 @@ pub(crate) mod tests {
                     ..AccountStatus::default()
                 }
             })
+        }
+    }
+
+    /// A site's OIDC sign-in opens its own `/login/oidc/start`, returning
+    /// to the desktop login on the `/cloud` mount with the loopback, state
+    /// and challenge intact; it never reuses the browser's session.
+    #[test]
+    fn an_oidc_sign_in_opens_the_site_oidc_start() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let login = runtime.block_on(BrowserLogin::bind()).unwrap();
+        let site = "https://relay.example.com";
+        let plain = authorization_url(&login, site, false, Some("workspace-a"), None).unwrap();
+        let oidc = authorization_url(
+            &login,
+            site,
+            true,
+            Some("workspace-a"),
+            Some(SignInProvider::Oidc),
+        )
+        .unwrap();
+        let oidc = url::Url::parse(&oidc).unwrap();
+        assert_eq!(oidc.origin(), url::Url::parse(site).unwrap().origin());
+        assert_eq!(oidc.path(), "/login/oidc/start");
+        let pairs: Vec<(String, String)> = oidc.query_pairs().into_owned().collect();
+        assert_eq!(pairs.len(), 1, "{pairs:?}");
+        assert_eq!(pairs[0].0, "next");
+        let plain_next = url::Url::parse(&plain)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "next")
+            .map(|(_, next)| next.into_owned())
+            .unwrap();
+        assert!(plain_next.starts_with("/api/v1/cli/login?"), "{plain_next}");
+        assert_eq!(pairs[0].1, format!("/cloud{plain_next}"));
+        for field in [
+            "redirect_uri=",
+            "state=",
+            "code_challenge=",
+            "workspace=workspace-a",
+        ] {
+            assert!(pairs[0].1.contains(field), "{field} in {}", pairs[0].1);
         }
     }
 

@@ -658,7 +658,7 @@ async fn browser_continuation_preserves_the_requested_workspace() {
 
 #[tokio::test]
 async fn a_browser_sign_in_returns_to_the_loopback_receiver_and_exchanges_with_pkce() {
-    for entry in ["browser", "google", "microsoft", "default", "setup"] {
+    for entry in ["browser", "google", "microsoft", "oidc", "default", "setup"] {
         let harness = Harness::start().await;
         let mut client = harness.client().await;
         let started =
@@ -678,7 +678,7 @@ async fn a_browser_sign_in_returns_to_the_loopback_receiver_and_exchanges_with_p
                     .await
                     .unwrap()
             } else {
-                let params = if matches!(entry, "google" | "microsoft") {
+                let params = if matches!(entry, "google" | "microsoft" | "oidc") {
                     json!({"sharing": "all", "flow": "browser", "provider": entry})
                 } else if entry == "browser" {
                     json!({"sharing": "all", "flow": "browser"})
@@ -710,6 +710,8 @@ async fn a_browser_sign_in_returns_to_the_loopback_receiver_and_exchanges_with_p
             .to_string();
         let path = if entry == "microsoft" {
             "/cloud/api/auth/microsoft/start?next="
+        } else if entry == "oidc" {
+            "/login/oidc/start?next=%2Fcloud%2Fapi%2Fv1%2Fcli%2Flogin%3F"
         } else if matches!(entry, "browser" | "google") {
             "/cloud/api/auth/google/start?next="
         } else {
@@ -718,7 +720,17 @@ async fn a_browser_sign_in_returns_to_the_loopback_receiver_and_exchanges_with_p
         assert!(link.starts_with(&format!("{}{path}", harness.cloud.site_url)));
 
         // What the browser does after Google: Cloud redirects to the receiver.
-        let decoded = link.replace("%3D", "=").replace("%26", "&");
+        // The OIDC start carries the desktop login as one encoded `next`.
+        let decoded = if entry == "oidc" {
+            url::Url::parse(&link)
+                .unwrap()
+                .query_pairs()
+                .find(|(key, _)| key == "next")
+                .map(|(_, next)| next.into_owned())
+                .unwrap()
+        } else {
+            link.replace("%3D", "=").replace("%26", "&")
+        };
         let redirect = decoded
             .split("redirect_uri=")
             .nth(1)

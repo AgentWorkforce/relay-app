@@ -11735,6 +11735,9 @@ public struct ShutdownNotice: Codable, Equatable, Hashable, Sendable {
 public enum SignInProvider: String, Codable, CaseIterable, Hashable, Sendable {
     case google
     case microsoft
+    /// A self-host site's own OIDC identity provider, named by its login
+    /// config. The hosted site has none.
+    case oidc
 }
 
 /// `account.status`, `account.sign_in` and the `sign_in` topic: the account

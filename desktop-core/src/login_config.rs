@@ -162,8 +162,10 @@ fn name(raw: &str) -> Option<String> {
         .then(|| raw.to_string())
 }
 
-/// The line under the sign-in button naming what the site's page offers,
-/// worded once here so every platform shows the same words.
+/// The line under the sign-in buttons naming every way the site signs in,
+/// worded once here so every platform shows the same words. Microsoft and
+/// OIDC each have their own button and the site's page has the email link
+/// and password, but each opens in the browser, so the line names them all.
 fn methods_line(
     microsoft: Option<&str>,
     oidc: Option<&str>,
@@ -338,6 +340,27 @@ mod tests {
             Some(
                 "Sign in with Microsoft, Example SSO, an email link or a password in your browser."
             )
+        );
+    }
+
+    /// The line names a site's Google OIDC as the buttons above it do:
+    /// Microsoft, the OIDC provider, then what the site's page offers.
+    #[test]
+    fn a_google_oidc_is_named_by_its_display_name() {
+        let config = parse(&json!({
+            "methods": ["password"],
+            "oidc": {"displayName": "Google"},
+            "microsoft": {"displayName": "Microsoft"},
+        }));
+        assert_eq!(config.oidc_name.as_deref(), Some("Google"));
+        assert_eq!(
+            config.methods_line.as_deref(),
+            Some("Sign in with Microsoft, Google or a password in your browser.")
+        );
+        let alone = parse(&json!({"methods": [], "oidc": "Google"}));
+        assert_eq!(
+            alone.methods_line.as_deref(),
+            Some("Sign in with Google in your browser.")
         );
     }
 

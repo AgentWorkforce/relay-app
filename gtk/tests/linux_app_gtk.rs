@@ -1385,7 +1385,8 @@ fn signed_out_offers_google_and_microsoft_sign_in(runtime: &tokio::runtime::Runt
 }
 
 /// A self-host site's login configuration shows its organisation under the
-/// lockup and opens the site's own page in the browser, naming no provider.
+/// lockup, its OIDC provider by name, and for its email link and password
+/// opens the site's own page in the browser, naming no provider.
 fn a_self_host_login_config_opens_the_sites_own_sign_in_page(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, |core| {
         core.answer(
@@ -1403,19 +1404,56 @@ fn a_self_host_login_config_opens_the_sites_own_sign_in_page(runtime: &tokio::ru
             })),
         );
     });
-    case.pump(|case| !buttons(case.app.window(), "Continue in browser").is_empty());
+    let page = "Continue with an email link or password";
+    case.pump(|case| !buttons(case.app.window(), page).is_empty());
+    assert_eq!(
+        buttons(case.app.window(), "Continue with Example SSO").len(),
+        1
+    );
+    assert!(buttons(case.app.window(), "Continue in browser").is_empty());
     assert!(buttons(case.app.window(), "Continue with Google").is_empty());
     assert!(buttons(case.app.window(), "Continue with Microsoft").is_empty());
     let labels = case.window_labels();
     assert!(labels.iter().any(|label| label == "Example Org"));
     assert!(labels.iter().any(|label| label
         == "Sign in with Example SSO, an email link or a password in your browser."));
-    buttons(case.app.window(), "Continue in browser")[0].emit_clicked();
+    buttons(case.app.window(), page)[0].emit_clicked();
     case.pump(|case| !case.called("account.sign_in").is_empty());
     let request = &case.called("account.sign_in")[0];
     assert_eq!(request["flow"], "browser");
     assert!(request.get("provider").is_none(), "{request}");
     assert_eq!(case.called("account.login_config").len(), 1);
+}
+
+/// A site whose OIDC provider is Google shows "Continue with Google" and
+/// starts the site's OIDC sign-in directly; its password page stays
+/// reachable.
+fn a_site_oidc_provider_starts_its_own_sign_in(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, |core| {
+        core.answer(
+            "account.login_config",
+            check::<agent_relay_desktop_core::contract::method::AccountLoginConfig>(json!({
+                "available": true,
+                "email_link": false,
+                "password": true,
+                "oidc_name": "Google",
+                "methods_line": "Sign in with Google or a password in your browser.",
+            })),
+        );
+    });
+    case.pump(|case| !buttons(case.app.window(), "Continue with a password").is_empty());
+    assert_eq!(buttons(case.app.window(), "Continue with Google").len(), 1);
+    assert!(buttons(case.app.window(), "Continue in browser").is_empty());
+    assert!(buttons(case.app.window(), "Continue with Microsoft").is_empty());
+    assert!(case
+        .window_labels()
+        .iter()
+        .any(|label| label == "Sign in with Google or a password in your browser."));
+    buttons(case.app.window(), "Continue with Google")[0].emit_clicked();
+    case.pump(|case| !case.called("account.sign_in").is_empty());
+    let request = &case.called("account.sign_in")[0];
+    assert_eq!(request["flow"], "browser");
+    assert_eq!(request["provider"], "oidc");
 }
 
 /// A site without a login configuration keeps Google and Microsoft.
@@ -7249,6 +7287,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "a_self_host_login_config_opens_the_sites_own_sign_in_page",
         a_self_host_login_config_opens_the_sites_own_sign_in_page,
+    ),
+    (
+        "a_site_oidc_provider_starts_its_own_sign_in",
+        a_site_oidc_provider_starts_its_own_sign_in,
     ),
     (
         "an_unavailable_login_config_keeps_the_provider_buttons",

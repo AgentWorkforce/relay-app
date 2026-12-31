@@ -17,7 +17,11 @@ pub(super) struct SignInScroll {
 
 impl App {
     pub fn sign_in_with_provider(&self, provider: SignInProvider) {
-        self.inner.sign_in_provider.set(provider);
+        // A site's OIDC sign-in is not remembered: the hosted site has none,
+        // so a later sign-in there keeps the last Google or Microsoft.
+        if provider != SignInProvider::Oidc {
+            self.inner.sign_in_provider.set(provider);
+        }
         self.start_sign_in(false, None, Some(provider));
     }
 

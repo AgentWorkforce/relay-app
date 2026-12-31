@@ -1,9 +1,11 @@
 //! What a self-host site's login configuration adds to the sign-in screen:
-//! its logo and organisation name under the Agent Relay lockup, and its own
-//! sign-in page in the browser in place of Google and Microsoft, naming the
-//! methods it allows. A password, when the site allows one, is typed on that
-//! page in the browser, never here. Without a configuration the screen is
-//! as it always was. The Mac's `SignInView` matches these.
+//! its logo and organisation name under the Agent Relay lockup, and in place
+//! of Google and Microsoft its own Microsoft and OIDC sign-ins, each started
+//! directly, and its own sign-in page in the browser for an email link or a
+//! password, naming the methods it allows. A password, when the site allows
+//! one, is typed on that page in the browser, never here. Without a
+//! configuration the screen is as it always was. The Mac's `SignInView`
+//! matches these.
 
 use super::app::App;
 use super::google_glyph::{google_glyph, microsoft_glyph};
@@ -91,26 +93,37 @@ impl App {
         Some(row)
     }
 
-    /// The sign-in buttons: the site's own page in the browser when its
-    /// login configuration names its methods, else Google and Microsoft.
+    /// The sign-in buttons: the site's own Microsoft and OIDC sign-ins and
+    /// its own page in the browser when its login configuration names its
+    /// methods, else Google and Microsoft.
     pub(super) fn sign_in_choices(&self, starting: bool) -> gtk::Box {
         let enabled = self.bridge().offers(AccountSignIn::NAME) && !starting;
         let choices = vbox(12, &[]);
         if let Some(config) = self.site_login_config() {
             // Microsoft, when the site has it configured, opens the site's
             // own Microsoft sign-in, above the site's page.
-            if let Some(microsoft) = config.microsoft_name.as_deref() {
-                let button = sign_in_button(Some(SignInProvider::Microsoft), Some(microsoft));
+            // So does its OIDC provider, named as the site names it.
+            let providers = [
+                (SignInProvider::Microsoft, config.microsoft_name.as_deref()),
+                (SignInProvider::Oidc, config.oidc_name.as_deref()),
+            ];
+            for (provider, name) in providers {
+                let Some(name) = name else { continue };
+                let button = sign_in_button(Some(provider), Some(name));
                 button.set_sensitive(enabled);
-                let sign_in = self.on(|app| app.sign_in_with_provider(SignInProvider::Microsoft));
+                let sign_in = self.on(move |app| app.sign_in_with_provider(provider));
                 button.connect_clicked(move |_| sign_in());
                 choices.append(&button);
             }
-            let button = sign_in_button(None, None);
-            button.set_sensitive(enabled);
-            let sign_in = self.on(|app| app.sign_in(false, None));
-            button.connect_clicked(move |_| sign_in());
-            choices.append(&button);
+            // The site's own page, for an email link or a password, or the
+            // only way in when the site names no provider.
+            if let Some(label) = site_page_label(&config) {
+                let button = labelled_button(None, &label);
+                button.set_sensitive(enabled);
+                let sign_in = self.on(|app| app.sign_in(false, None));
+                button.connect_clicked(move |_| sign_in());
+                choices.append(&button);
+            }
             if let Some(methods) = config.methods_line {
                 choices.append(&text(&methods, &["secondary", "signin-methods"]).wrapped());
             }
@@ -127,8 +140,8 @@ impl App {
     }
 
     /// The provider a sign-in names: on a self-host site only its own
-    /// Microsoft sign-in when that button was clicked, else the site's own
-    /// page; elsewhere the provider clicked, else the `last` one.
+    /// Microsoft or OIDC sign-in when that button was clicked, else the
+    /// site's own page; elsewhere the provider clicked, else the `last` one.
     pub(super) fn sign_in_provider_for(
         &self,
         chosen: Option<SignInProvider>,
@@ -212,19 +225,22 @@ impl App {
     }
 }
 
-/// The provider a sign-in on a self-host site names: Microsoft when it was
-/// chosen and the site has it configured, else none (the site's own page).
+/// The provider a sign-in on a self-host site names: Microsoft or its OIDC
+/// provider when it was chosen and the site has it configured, else none
+/// (the site's own page).
 pub(super) fn site_provider(
     config: &LoginConfig,
     chosen: Option<SignInProvider>,
 ) -> Option<SignInProvider> {
-    chosen.filter(|provider| {
-        *provider == SignInProvider::Microsoft && config.microsoft_name.is_some()
+    chosen.filter(|provider| match provider {
+        SignInProvider::Microsoft => config.microsoft_name.is_some(),
+        SignInProvider::Oidc => config.oidc_name.is_some(),
+        SignInProvider::Google => false,
     })
 }
 
 /// The label a sign-in button shows: a provider's, or the site's page. A
-/// site names its own Microsoft sign-in, as `name`.
+/// site names its own Microsoft and OIDC sign-ins, as `name`.
 pub(super) fn sign_in_label(provider: Option<SignInProvider>, name: Option<&str>) -> String {
     if let (Some(_), Some(name)) = (provider, name) {
         return format!("Continue with {name}");
@@ -232,14 +248,50 @@ pub(super) fn sign_in_label(provider: Option<SignInProvider>, name: Option<&str>
     match provider {
         Some(SignInProvider::Google) => "Continue with Google",
         Some(SignInProvider::Microsoft) => "Continue with Microsoft",
+        Some(SignInProvider::Oidc) => "Continue with single sign-on",
         None => "Continue in browser",
     }
     .into()
 }
 
+/// The label of the button opening the site's own page: what that page
+/// offers when the site's Microsoft or OIDC sign-in has its own button,
+/// "Continue in browser" when it is the only way in, and none when the page
+/// offers nothing the buttons above do not. The Mac's
+/// `ProviderSignInButton.sitePageLabel` matches.
+pub(super) fn site_page_label(config: &LoginConfig) -> Option<String> {
+    let direct = config.microsoft_name.is_some() || config.oidc_name.is_some();
+    match (config.email_link, config.password) {
+        _ if !direct => Some("Continue in browser".into()),
+        (true, true) => Some("Continue with an email link or password".into()),
+        (true, false) => Some("Continue with an email link".into()),
+        (false, true) => Some("Continue with a password".into()),
+        (false, false) => None,
+    }
+}
+
+/// Whether a site's OIDC provider is Google, shown with the Google mark as
+/// the site's own sign-in page shows it.
+pub(super) fn is_google(name: Option<&str>) -> bool {
+    name == Some("Google")
+}
+
+/// The glyph a sign-in button shows: Google's and Microsoft's, and Google's
+/// for a site's OIDC provider named Google.
+fn glyph(provider: Option<SignInProvider>, name: Option<&str>) -> Option<gtk::Widget> {
+    match provider? {
+        SignInProvider::Google => Some(google_glyph(18).upcast()),
+        SignInProvider::Microsoft => Some(microsoft_glyph(18).upcast()),
+        SignInProvider::Oidc if is_google(name) => Some(google_glyph(18).upcast()),
+        SignInProvider::Oidc => None,
+    }
+}
+
 fn sign_in_button(provider: Option<SignInProvider>, name: Option<&str>) -> gtk::Button {
-    let label = sign_in_label(provider, name);
-    let label = label.as_str();
+    labelled_button(glyph(provider, name), &sign_in_label(provider, name))
+}
+
+fn labelled_button(glyph: Option<gtk::Widget>, label: &str) -> gtk::Button {
     let button = gtk::Button::new();
     widgets::action_cursor(&button);
     button.add_css_class("primary");
@@ -247,10 +299,8 @@ fn sign_in_button(provider: Option<SignInProvider>, name: Option<&str>) -> gtk::
     super::zoom::size(&button, -1, 50);
     let content = hbox(12, &[]);
     content.set_halign(gtk::Align::Center);
-    match provider {
-        Some(SignInProvider::Google) => content.append(&google_glyph(18)),
-        Some(SignInProvider::Microsoft) => content.append(&microsoft_glyph(18)),
-        None => {}
+    if let Some(glyph) = glyph {
+        content.append(&glyph);
     }
     content.append(&gtk::Label::new(Some(label)));
     button.set_child(Some(&content));
@@ -380,6 +430,54 @@ mod tests {
     }
 
     #[test]
+    fn a_site_names_its_own_oidc_sign_in() {
+        assert_eq!(
+            sign_in_label(Some(SignInProvider::Oidc), Some("Google")),
+            "Continue with Google"
+        );
+        assert_eq!(
+            sign_in_label(Some(SignInProvider::Oidc), Some("Example SSO")),
+            "Continue with Example SSO"
+        );
+        assert!(is_google(Some("Google")));
+        assert!(!is_google(Some("Example SSO")));
+        assert!(!is_google(None));
+    }
+
+    #[test]
+    fn the_site_page_is_offered_for_an_email_link_or_password() {
+        let site = |microsoft: bool, oidc: bool, email_link: bool, password: bool| LoginConfig {
+            available: true,
+            microsoft_name: microsoft.then(|| "Microsoft".into()),
+            oidc_name: oidc.then(|| "Google".into()),
+            email_link,
+            password,
+            ..LoginConfig::default()
+        };
+        // With no provider of its own, the page is the only way in.
+        for (email_link, password) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(
+                site_page_label(&site(false, false, email_link, password)).as_deref(),
+                Some("Continue in browser")
+            );
+        }
+        assert_eq!(
+            site_page_label(&site(false, true, false, true)).as_deref(),
+            Some("Continue with a password")
+        );
+        assert_eq!(
+            site_page_label(&site(true, false, true, false)).as_deref(),
+            Some("Continue with an email link")
+        );
+        assert_eq!(
+            site_page_label(&site(true, true, true, true)).as_deref(),
+            Some("Continue with an email link or password")
+        );
+        assert_eq!(site_page_label(&site(true, true, false, false)), None);
+        assert_eq!(site_page_label(&site(false, true, false, false)), None);
+    }
+
+    #[test]
     fn a_site_sign_in_names_only_its_configured_microsoft() {
         let with = LoginConfig {
             available: true,
@@ -395,6 +493,25 @@ mod tests {
         assert_eq!(site_provider(&with, None), None);
         assert_eq!(site_provider(&with, Some(SignInProvider::Google)), None);
         assert_eq!(site_provider(&without, microsoft), None);
+    }
+
+    #[test]
+    fn a_site_sign_in_names_only_its_configured_oidc() {
+        let with = LoginConfig {
+            available: true,
+            oidc_name: Some("Google".into()),
+            ..LoginConfig::default()
+        };
+        let without = LoginConfig {
+            available: true,
+            microsoft_name: Some("Microsoft".into()),
+            ..LoginConfig::default()
+        };
+        let oidc = Some(SignInProvider::Oidc);
+        assert_eq!(site_provider(&with, oidc), oidc);
+        assert_eq!(site_provider(&with, None), None);
+        assert_eq!(site_provider(&with, Some(SignInProvider::Microsoft)), None);
+        assert_eq!(site_provider(&without, oidc), None);
     }
 
     #[test]
