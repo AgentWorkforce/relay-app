@@ -82,7 +82,7 @@ class MacChecks(unittest.TestCase):
         self.assertIn("environment: fast-path", jobs["source"])
         for name, slot in routed.items():
             self.assertRegex(jobs[name], r"needs: (?:\[)?source\b")
-            self.assertIn(f"github.ref == 'refs/heads/main' && vars.CI_{slot}_RUNNER ||", jobs[name])
+            self.assertIn(f"github.ref == 'refs/heads/main' && !startsWith(inputs.ref, 'refs/pull/') && needs.source.outputs.sha == github.sha && vars.CI_{slot}_RUNNER ||", jobs[name])
 
 
     def test_dispatch_does_not_queue_behind_builds(self):
@@ -168,6 +168,15 @@ class MacChecks(unittest.TestCase):
         for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW=""),
                      dict(MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")):
             self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
+
+    def test_fast_path_contention(self):
+        def read(path):
+            if path.startswith("workflows/"):
+                run = 3 if "fast-path" in path else 2
+                return {"total_count": 1, "workflow_runs": [{"id": run}]}
+            self.assertEqual(path, "runs/3/jobs?per_page=100")
+            return {"total_count": 1, "jobs": [{"status": "queued", "labels": ["pool"]}]}
+        self.assertFalse(available("2", "pool", read))
 
     def test_pool_contention(self):
         def free(jobs, other=1):
