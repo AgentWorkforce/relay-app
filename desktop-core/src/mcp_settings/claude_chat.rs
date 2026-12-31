@@ -14,13 +14,10 @@ impl Installer {
         }
         #[cfg(windows)]
         {
-            let roaming = (!self.helper.development_scope())
-                .then(|| std::env::var_os("APPDATA"))
-                .flatten()
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| self.home.join("AppData/Roaming"));
-            Some(roaming.join("Claude/claude_desktop_config.json"))
+            if self.helper.development_scope() {
+                return None;
+            }
+            crate::claude_desktop::native_config_path(&self.home)
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
@@ -70,7 +67,7 @@ impl Installer {
         }
         let path = self
             .claude_chat_path()
-            .ok_or("Native Claude Chat is unavailable on this platform.")?;
+            .ok_or("Claude Desktop's configuration is unavailable or ambiguous. Keep one supported Claude Desktop profile, then try again.")?;
         if !self.helper.ensure() || !self.helper.usable() {
             return Err(
                 "Agent Relay's native helper is unavailable. Repair Agent Relay, then try again."

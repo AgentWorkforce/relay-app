@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: Claude Desktop Chat setup recognizes the Microsoft Store app.** Agent Relay now offers the Chat provider and updates its Store configuration instead of a separate unused folder. Classic installations keep their configuration; ambiguous or redirected profiles are left unchanged.
+
 - **macOS: Claude Desktop Chat uses the same current sign-in as history capture.** An old credentials file with an empty or expired token no longer blocks the current Claude Code Keychain sign-in from verifying a native Chat reply. Explicit credential-file selections and failed reads still refuse; no credentials are rewritten.
 
 - **macOS and Windows: reply on Relay from each Claude Desktop Chat.** Choose **Claude Desktop Chat** in Providers and reopen Claude Desktop. Each registered Chat sends text messages as its own Relay agent; pending calls receive their completion in the same Chat. Claude cloud-session sharing and a matching Claude account sign-in are required. Native Chat setup is unavailable on Linux.
