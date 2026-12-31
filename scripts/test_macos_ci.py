@@ -58,6 +58,33 @@ class LinuxMatrixChecks(unittest.TestCase):
 
 
 class MacChecks(unittest.TestCase):
+    def test_snapshot_builds_restore_without_saving_branch_scoped_caches(self):
+        actions = re.findall(
+            r"^        uses: (\./\.github/actions/(?:swift-cache|rust-lane-cache|windows-toolchain|windows-build-cache)|Swatinem/rust-cache@\S+)(?: #.*)?\n"
+            r"        with:\n((?:          .*\n)+)", CI, re.M)
+        self.assertEqual(len(actions), 13)
+        for action, inputs in actions:
+            key = "save-if" if action.startswith("Swatinem/") else "save"
+            self.assertIn(key + ": ${{ !startsWith(github.ref, 'refs/heads/ci/') }}", inputs, action)
+
+    def test_fast_path_uses_check_slots_only_after_approval_on_main(self):
+        workflow = (ROOT / ".github/workflows/fast-path.yml").read_text()
+        jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)*)", workflow.split("jobs:", 1)[1], re.M))
+        routed = {
+            "macos-swift-tests": "MACOS_CHECKS_HEAVY",
+            "macos-core-tests": "MACOS_CHECKS_SECONDARY",
+            "linux-core": "LINUX_CHECKS",
+            "probe": "LINUX_CHECKS",
+            "linux-tests": "LINUX_CHECKS_2204",
+            "linux-package": "LINUX_CHECKS_2204",
+        }
+        self.assertEqual({name for name, job in jobs.items() if "vars.CI_" in job}, set(routed))
+        self.assertIn("environment: fast-path", jobs["source"])
+        for name, slot in routed.items():
+            self.assertRegex(jobs[name], r"needs: (?:\[)?source\b")
+            self.assertIn(f"github.ref == 'refs/heads/main' && !startsWith(inputs.ref, 'refs/pull/') && needs.source.outputs.sha == github.sha && vars.CI_{slot}_RUNNER ||", jobs[name])
+
+
     def test_dispatch_does_not_queue_behind_builds(self):
         changes = CI.split("  changes:\n", 1)[1].split("    permissions:", 1)[0]
         self.assertIn("runs-on: &coordination ubuntu-latest", changes)
@@ -116,7 +143,7 @@ class MacChecks(unittest.TestCase):
         self.assertNotIn("CI_MACOS_CHECKS_OVERFLOW_RUNNER", RELEASE)
 
     def test_overflow_respects_signal_and_selected_lanes(self):
-        overflow = "blacksmith-6vcpu-macos-15"
+        overflow = "macos-15"
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", MACOS_OVERFLOW=overflow,
                    GITHUB_RUN_ID="2", GITHUB_RUN_ATTEMPT="1", MINI_IDLE_AT="1800000000", WANT_SWIFT="true",
                    WANT_PACKAGE="true", WANT_CORE="true")
@@ -138,8 +165,19 @@ class MacChecks(unittest.TestCase):
         for key in ("runner", "core_runner", "swift_runner"):
             self.assertIn("runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix." + key + " }}", CI)
         self.assertNotIn("retry_runner", matrix(intel="true")[0])
-        for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW="")):
+        for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW=""),
+                     dict(MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")):
             self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
+
+    def test_fast_path_contention(self):
+        def read(path):
+            if path.startswith("workflows/"):
+                run = 1 if "fast-path" in path else 2
+                return {"total_count": 1, "workflow_runs": [{"id": run}]}
+            self.assertEqual(path, "runs/1/jobs?per_page=100")
+            return {"total_count": 1, "jobs": [{"status": "queued", "labels": ["pool"]}]}
+        self.assertFalse(available("2", "pool", read))
+        self.assertTrue(available("2", "other-pool", read))
 
     def test_pool_contention(self):
         def free(jobs, other=1):
@@ -169,7 +207,7 @@ class MacChecks(unittest.TestCase):
         self.assertFalse(available("2", "pool", lambda _: {"total_count": 6, "workflow_runs": [{"id": 2}]}))
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", GITHUB_RUN_ATTEMPT="1",
                    GITHUB_RUN_ID="2", MINI_IDLE_AT="1800000000", WANT_PACKAGE="true",
-                   MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")
+                   MACOS_OVERFLOW="macos-15")
         rows = matrix("pool")
         timestamps = iter([1800000119, 1800000120])
         route(rows, env, lambda: next(timestamps),

@@ -672,6 +672,7 @@ jobs:
       - name: Cache the Swift release build
         uses: ./.github/actions/swift-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           arch: ${{ matrix.arch }}
           lane: package
 
@@ -683,6 +684,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: package
@@ -827,6 +829,7 @@ jobs:
       - name: Cache the Swift test build
         uses: ./.github/actions/swift-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           arch: ${{ matrix.arch }}
           lane: tests
 
@@ -878,6 +881,7 @@ jobs:
         if: (github.run_attempt == '1' || !matrix.retry_runner) && matrix.swift_runner != vars.CI_MACOS_CHECKS_HEAVY_RUNNER && matrix.swift_runner != vars.CI_MACOS_CHECKS_ARM64_RUNNER
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           legacy-key: probe-${{ matrix.arch }}-macos
           workspace: desktop-core
           lane: native-visibility
@@ -937,6 +941,7 @@ jobs:
       - name: Cache the probe build
         uses: ./.github/actions/rust-lane-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           legacy-key: probe-${{ matrix.arch }}-macos
           lane: tests
           discard-profile: release
@@ -1004,12 +1009,14 @@ jobs:
         id: toolchain
         uses: ./.github/actions/windows-toolchain
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           msystem: ${{ matrix.msystem }}
 
       - name: Cache the Cargo release dependencies
         id: build-cache
         uses: ./.github/actions/windows-build-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           arch: ${{ matrix.arch }}
           profile: release
           toolchain: ${{ steps.toolchain.outputs.identity }}
@@ -1189,12 +1196,14 @@ jobs:
         id: toolchain
         uses: ./.github/actions/windows-toolchain
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           msystem: ${{ matrix.target.msystem }}
 
       - name: Cache the Cargo test dependencies
         id: build-cache
         uses: ./.github/actions/windows-build-cache
         with:
+          save: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
           arch: ${{ matrix.target.arch }}
           profile: debug
           lane: ${{ matrix.suite == 'GUI tests' && 'gui' || 'shared' }}

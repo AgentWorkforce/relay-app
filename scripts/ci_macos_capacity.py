@@ -6,6 +6,7 @@ or missing capacity sends trusted jobs to the configured overflow provider.
 import json
 import os
 import subprocess
+import sys
 import time
 
 
@@ -20,14 +21,19 @@ def available(run_id, pool, read):
     """Bound the lookup and prefer overflow if the queue view is incomplete."""
     try:
         active = set()
+        desktop = set()
         # A queued workflow can already have running jobs.
-        for status in ("queued", "in_progress"):
-            runs = read(f"workflows/desktop-ci.yml/runs?status={status}&per_page=5")
-            if runs["total_count"] != len(runs["workflow_runs"]):
-                return False
-            active.update(int(run["id"]) for run in runs["workflow_runs"])
+        for workflow in ("desktop-ci", "fast-path"):
+            for status in ("queued", "in_progress"):
+                runs = read(f"workflows/{workflow}.yml/runs?status={status}&per_page=5")
+                if runs["total_count"] != len(runs["workflow_runs"]):
+                    return False
+                ids = {int(run["id"]) for run in runs["workflow_runs"]}
+                active.update(ids)
+                if workflow == "desktop-ci":
+                    desktop.update(ids)
         current = int(run_id)
-        if current not in active or len(active) > 5:
+        if current not in desktop or len(active) > 5:
             return False
         for other in sorted(active - {current}):
             result = read(f"runs/{other}/jobs?per_page=100")
@@ -37,7 +43,7 @@ def available(run_id, pool, read):
             if any(job["status"] != "completed" and pool in job["labels"] for job in jobs):
                 return False
             # Give earlier runs first choice while their matrix is being built.
-            if other < current and not any(
+            if other in desktop and other < current and not any(
                     job["name"] == "Changed components" and job["status"] == "completed"
                     for job in jobs):
                 return False
@@ -51,8 +57,10 @@ def route(rows, env=os.environ, clock=time.time, read=actions):
         row["swift_runner"] = row["runner"]
 
     overflow = env.get("MACOS_OVERFLOW", "")
+    if overflow and overflow != "macos-15":
+        print("::warning::Unsupported macOS overflow runner. Using static routing.", file=sys.stderr)
     pool = env.get("MACOS_POOL", "")
-    if (overflow != "blacksmith-6vcpu-macos-15" or not pool
+    if (overflow != "macos-15" or not pool
             or env.get("MACOS_X64_CHECKS") != pool or env.get("INTEL_ONLY") == "true"):
         return
 

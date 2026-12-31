@@ -62,25 +62,30 @@ The general x64 runner must be native Intel.
 For automatic overflow, set both `CI_MACOS_CHECKS_ARM64_RUNNER` and
 `CI_MACOS_CHECKS_X64_RUNNER` to the same disposable guest pool. Obtain owner
 approval for hosted spending on the intended refs, including unmerged CI
-snapshots and review branches, before the provider trial. After it passes,
+snapshots and review branches, before enabling overflow. After approval,
 set `CI_MACOS_CHECKS_OVERFLOW_RUNNER` to
-`blacksmith-6vcpu-macos-15`. The controller reports idle capacity through
+`macos-15`. The controller reports idle capacity through
 `CI_MINI_IDLE_AT` (Unix seconds). A signal less than two minutes old lets one
 selected job use the pool, preferring x64 packaging. CI checks other active
-Desktop CI runs for queued or running pool jobs. An earlier run still
+Desktop CI and fast-path runs for queued or running pool jobs. An earlier run still
 choosing its runners, a busy pool or an incomplete queue check sends the
 jobs to overflow. The check cannot reserve a runner.
-Other selected jobs run in parallel on Blacksmith. Without a fresh signal,
+Other selected jobs run in parallel on GitHub-hosted macOS. Without a fresh signal,
 all selected macOS checks use overflow on the first attempt.
 
-Automatic overflow is limited to six Blacksmith macOS jobs per workflow
+Automatic overflow is limited to six GitHub-hosted macOS jobs per workflow
 run. Reruns use the configured mini pool, including retries of individual
 jobs. A new dispatch has its own limit. There is no combined budget across
 runs. No running job moves.
 
 Unset the overflow variable to resume static routing. This only applies to
 direct Desktop CI runs on main pushes or manually dispatched trusted refs.
-The separate fast-path review gate, nightly checks and signing are unchanged.
+Fast-path runs from main checking the exact dispatch commit (excluding
+`refs/pull/` inputs) use the heavy and secondary Mac check runners
+and the Linux x64 check runners directly for unsigned native work. Other
+fast-path commits use GitHub-hosted runners. The
+approval job, shell checks, Windows and summary stay GitHub-hosted. Nightly
+checks and signing keep their own routing.
 
 The general macOS variables also choose the runners that sign and notarize release
 disk images; after changing one, publish a beta release and check its images
@@ -331,9 +336,10 @@ The Swift build cache stays enabled.
 macOS and Linux Rust caches also separate package and test lanes. Linux's
 GTK/library and real-core steps share the `tests` cache and setup, avoiding
 duplicate GTK builds when both are selected. Parallel package/test jobs save
-their own dependency builds. On temporary `ci/` snapshots, Probe, Linux core,
-GTK tests and Linux packaging only restore Rust caches. This avoids writing
-large entries scoped to a single snapshot. A new lane can seed itself from the
+their own dependency builds. On temporary `ci/` snapshots, Swift builds,
+Rust builds and Windows Cargo sources and dependency builds only restore caches. These short-lived branches cannot share new
+entries with later snapshots. Skipping uploads saves time and protects
+reusable entries on main from eviction. A new lane can seed itself from the
 previous shared cache, using the complete historical key with read-only saves.
 A marker restored with the lane cache prevents an older shared seed from
 replacing a newer lane cache, including a partial lockfile match. Package
