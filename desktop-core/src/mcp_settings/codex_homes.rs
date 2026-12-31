@@ -41,15 +41,16 @@ impl Installer {
                         config: config.clone(),
                         shared: true,
                     },
-                    None => CodexHome {
-                        config: CodexConfig {
-                            home: dir.path.clone(),
-                            sqlite_home: dir.path.clone(),
-                            executable: self.codex.executable.clone(),
-                            ipc_socket: dir.path.join("ipc/ipc.sock"),
-                        },
-                        shared: false,
-                    },
+                    None => {
+                        let mut config = self.codex.clone();
+                        config.home = dir.path.clone();
+                        config.sqlite_home = dir.path.clone();
+                        config.ipc_socket = dir.path.join("ipc/ipc.sock");
+                        CodexHome {
+                            config,
+                            shared: false,
+                        }
+                    }
                 },
             )
             .collect()
