@@ -98,8 +98,10 @@ import Vision
     }
 
     func testMetadataAndMessageStatesAreReadable() async throws {
-        let defaults = UserDefaults(suiteName: "session-presentation-test")!
-        defer { defaults.removePersistentDomain(forName: "session-presentation-test") }
+        // A suite of its own, so widths saved by another run cannot move the columns.
+        let suite = "session-presentation-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let model = AppModel(manageSystemServices: false, defaults: defaults)
         for column in [SessionColumn.harness, .model, .reasoning, .created] { model.sessionColumns.setVisible(true, for: column) }
         for column in [SessionColumn.status, .project, .updated] { model.sessionColumns.setVisible(false, for: column) }
@@ -114,22 +116,30 @@ import Vision
             }.padding(.horizontal, 20)
             SessionRowHost(model: model, relay: RelayModel(client: CoreClient(socketPath: "/tmp/session-presentation-unused.sock")), row: row, selected: .constant(false), open: {})
         }.padding(.vertical, 20).background(CloudTheme.background))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1450, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
+        // Exactly the row's width, so the session cell takes no spare space
+        // and the columns sit where the crops below expect them.
+        let width = model.sessionColumns.minimumWidth
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        host.frame = NSRect(x: 0, y: 0, width: 1450, height: 180)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 180)
         try await Task.sleep(for: .milliseconds(100))
         host.layoutSubtreeIfNeeded()
         let bitmap = try SessionRenderFixture.bitmap(for: host)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        // Keep the right-hand metadata labels at their rendered scale rather
-        // than reducing them together with the entire wide row.
-        request.regionOfInterest = CGRect(x: 0.5, y: 0, width: 0.5, height: 0.65)
-        try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
-        let words = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        for label in ["gpt-6", "high", RelativeTime.string(for: row.createdAt), "Codex"] {
+        // Recognize each metadata column on its own. Vision drops or misreads
+        // short labels such as "gpt-6" when one region spans several columns.
+        for (column, label) in [(SessionColumn.model, "gpt-6"), (.reasoning, "high"),
+                                (.created, RelativeTime.string(for: row.createdAt)), (.harness, "Codex")] {
+            let start = CGFloat(44 + 4 + 24 + 16) + model.sessionColumns.visible.prefix { $0 != column }.reduce(0) {
+                $0 + model.sessionColumns.width(for: $1) + 16
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.regionOfInterest = CGRect(x: (start - 8) / host.bounds.width, y: 0,
+                width: (model.sessionColumns.width(for: column) + 16) / host.bounds.width, height: 0.65)
+            try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
+            let words = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
             XCTAssertTrue(words.contains(label), "Missing or clipped: \(label): \(words)")
         }
         // Recognize the small controls in their own region rather than scaling
