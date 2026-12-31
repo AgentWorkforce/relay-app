@@ -1,0 +1,40 @@
+[package]
+name = "agent-relay-desktop-probe"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "FSL-1.1-ALv2"
+
+# The one package of the core that is compiled with the build's version and
+# Git revision (build.rs): a new version or commit rebuilds this executable's
+# few lines and links it, and reuses the build output of the library and of
+# relay's core (docs/workspace-layout.md, "Version stamping"). It is a member
+# of desktop-core's workspace, so `--manifest-path desktop-core/Cargo.toml
+# --bin agent-relay-desktop-probe` builds it, with desktop-core's lockfile.
+
+[[bin]]
+name = "agent-relay-desktop-probe"
+path = "src/main.rs"
+
+[dependencies]
+agent-relay-desktop-core = { path = ".." }
+
+# The tests here run the executable itself. They take relay's core and
+# RelayHistory from the library (`agent_relay_desktop_core::agent_relay_node`,
+# `::ai_hist`), so those pins stay in desktop-core/Cargo.toml alone.
+[dev-dependencies]
+# These tests build the library with `test-site`, as its own do.
+agent-relay-desktop-core = { path = "..", features = ["test-site"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
+fs2 = "0.4"
+libc = "0.2"
+notify = "8"
+rusqlite = { version = "0.41", features = ["backup", "bundled", "hooks"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "=0.25.1", default-features = false, features = ["signal", "process", "fs", "user"] }

@@ -5333,7 +5333,7 @@ async fn access_me_tells_cloud_the_release_platform_and_applied_policy_revision(
     };
     let agent = format!(
         "AgentRelayDesktop/{} ({platform})",
-        agent_relay_node::VERSION
+        agent_relay_node::version()
     );
     let reads = reads();
     assert_eq!(
@@ -5378,7 +5378,7 @@ async fn access_me_tells_cloud_the_release_platform_and_applied_policy_revision(
         })
         .collect();
     assert!(!others.is_empty());
-    let relay_node_agent = format!("AgentRelayDesktop/{}", agent_relay_node::VERSION);
+    let relay_node_agent = format!("AgentRelayDesktop/{}", agent_relay_node::version());
     for request in others {
         assert_eq!(request.policy_revision, None, "{}", request.path);
         assert_eq!(

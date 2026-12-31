@@ -38,7 +38,7 @@ disagree with the version, so the version is the only input.
   bundle's `CFBundleShortVersionString`, which `scripts/build-app.sh
   --version` sets.
 - Linux and Windows: `beta_features::enabled()` in `gtk/src/beta_features.rs`.
-  It reads `agent_relay_node::VERSION`, which `scripts/build-gtk.sh` and
+  It reads `agent_relay_node::version()`, which `scripts/build-gtk.sh` and
   `scripts/build-windows.sh` set from the release version.
 
 Both check every case in `shared/beta-features/cases.json`

@@ -189,7 +189,7 @@ fn feed_verify_answers_one_json_line_and_its_exit_status() {
     use std::io::Write;
 
     let manifest: Value = serde_json::from_str(include_str!(
-        "fixtures/desktop-feed/manifest/valid-stable.json"
+        "../../tests/fixtures/desktop-feed/manifest/valid-stable.json"
     ))
     .unwrap();
     let key = SigningKey::from_bytes(&[7; 32]);

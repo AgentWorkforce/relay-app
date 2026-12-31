@@ -1,68 +1,23 @@
 #[path = "build_site_telemetry.rs"]
 mod build_site_telemetry;
-#[path = "build_version.rs"]
-mod build_version;
 #[allow(dead_code)]
 #[path = "src/history/operator_policy/settings.rs"]
 mod policy_settings;
 #[path = "src/history/destination/direct_s3/storage_origins.rs"]
 mod storage_origins;
-#[path = "windows_resources.rs"]
-mod windows_resources;
 
-use std::{env, fs, process::Command};
+use std::{env, fs};
 
-fn git(arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git").args(arguments).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-/// The RelayHistory release session history reports, and the same version
-/// the core stamps, for the app's Windows file properties.
+/// The RelayHistory release session history reports, and the build's checks.
+/// Nothing here reads the build's version or Git revision: the executable's
+/// package stamps those (`probe/build.rs`), so this library's build output is
+/// reused from one version to the next.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     history_version();
     site_telemetry();
     policy_defaults();
     upload_storage_origins();
-    // Only Windows executables carry a version; elsewhere nothing here is used.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
-    println!("cargo:rerun-if-env-changed=AGENT_RELAY_PROBE_VERSION");
-    println!("cargo:rerun-if-changed=../CHANGELOG.md");
-    println!("cargo:rerun-if-changed=windows_resources.rs");
-    println!("cargo:rerun-if-changed=build_version.rs");
-    // A new commit changes the development version, as in the core's script.
-    for arguments in [
-        ["rev-parse", "--git-path", "HEAD"],
-        ["rev-parse", "--git-path", "index"],
-    ] {
-        if let Some(path) = git(&arguments) {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
-    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        if let Some(path) = git(&["rev-parse", "--git-path", &reference]) {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
-    let revision = git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into());
-    let changelog = fs::read_to_string("../CHANGELOG.md").expect("desktop changelog");
-    let base = changelog
-        .lines()
-        .find_map(|line| line.strip_prefix("## v"))
-        .expect("desktop release heading")
-        .trim();
-    let version = env::var("AGENT_RELAY_PROBE_VERSION")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| build_version::development_version(base, &revision));
-    let product = windows_resources::product_name();
-    windows_resources::embed(&version, &product, &format!("{product} Helper"));
 }
 
 /// A build for its own site refuses a PostHog host or key, and every build

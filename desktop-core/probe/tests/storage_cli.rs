@@ -2,6 +2,7 @@
 //! only: fixture owner-open runs in a separate explicitly isolated process.
 #![cfg(unix)]
 
+use agent_relay_desktop_core::ai_hist;
 use agent_relay_desktop_core::history::delivery;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -95,6 +96,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
             .parent()
             .unwrap()
             .join("target");

@@ -100,7 +100,7 @@ pub const UPDATE_REQUIRED: &str =
 /// this build replaces. A collector from before builds were recorded, or with
 /// a version this build cannot order, counts as older. So does a collector of
 /// this build's release that recorded no build revision
-/// (`agent_relay_node::BUILD_REVISION`, the Git revision it was built from),
+/// (`agent_relay_node::build_revision()`, the Git revision it was built from),
 /// as builds from before revisions were recorded did. One that recorded
 /// another revision is another build of this release, and is outdated only
 /// when `replace_same_release`: this build owns the default core
@@ -124,18 +124,18 @@ pub fn outdated(directory: &Path, replace_same_release: bool) -> bool {
     let version = runtime["version"].as_str();
     match (
         version.and_then(release),
-        release(agent_relay_node::VERSION),
+        release(agent_relay_node::version()),
     ) {
         (Some(collector), Some(this)) => match collector.cmp(&this) {
             std::cmp::Ordering::Less => true,
             std::cmp::Ordering::Greater => false,
             std::cmp::Ordering::Equal => {
                 runtime["revision"].as_str().is_none_or(|revision| {
-                    replace_same_release && revision != agent_relay_node::BUILD_REVISION
-                }) || (this.prerelease == ["dev"] && version != Some(agent_relay_node::VERSION))
+                    replace_same_release && revision != agent_relay_node::build_revision()
+                }) || (this.prerelease == ["dev"] && version != Some(agent_relay_node::version()))
             }
         },
-        _ => version != Some(agent_relay_node::VERSION),
+        _ => version != Some(agent_relay_node::version()),
     }
 }
 /// Whether a newer build than this one last ran the collector, so it may have
@@ -143,7 +143,7 @@ pub fn outdated(directory: &Path, replace_same_release: bool) -> bool {
 pub fn newer_build(directory: &Path) -> bool {
     match (
         collector_version(directory).as_deref().and_then(release),
-        release(agent_relay_node::VERSION),
+        release(agent_relay_node::version()),
     ) {
         (Some(collector), Some(this)) => collector > this,
         _ => false,

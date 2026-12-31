@@ -500,7 +500,7 @@ pub fn catalog_for_setup(directory: &Path) {
 /// All/new setup has already captured before creating its baseline. Selected
 /// setup stays shallow unless --once makes this the only capture opportunity.
 pub fn finish_setup(directory: &Path, config: &Config, once: bool) -> Result<()> {
-    retry_verdict_of_another_build(directory, &config.job_id, agent_relay_node::VERSION)?;
+    retry_verdict_of_another_build(directory, &config.job_id, agent_relay_node::version())?;
     if once && super::bridge::mode(config) == crate::contract::account::SharingMode::Selected {
         cycle_with_stop(directory, config, Arc::new(AtomicBool::new(false)), true)?.result()
     } else {
@@ -848,7 +848,7 @@ pub fn run_background(directory: &Path, startup_id: &str) -> Result<()> {
     // cause instead of restarting an uploader that exits while starting.
     while !stopping(&stop.cancelled) {
         let Err(error) =
-            retry_verdict_of_another_build(directory, &config.job_id, agent_relay_node::VERSION)
+            retry_verdict_of_another_build(directory, &config.job_id, agent_relay_node::version())
         else {
             // The store opens: this run reports at once, before capture or
             // delivery has run. The startup sweep runs beside the first
@@ -3181,13 +3181,13 @@ mod tests {
         assert_eq!(release("2026.10.4-dev+aaaa"), release("2026.10.4-dev+ffff"));
         assert!(release("2026.10.4-dev+ffff") < release("2026.10.4"));
         assert!(release("2026.10.4-dev+ffff") < release("2026.10.4-rc.1"));
-        if agent_relay_node::VERSION.contains("-dev+") {
+        if agent_relay_node::version().contains("-dev+") {
             let dir = tempfile::tempdir().unwrap();
-            let base = agent_relay_node::VERSION.split('+').next().unwrap();
+            let base = agent_relay_node::version().split('+').next().unwrap();
             save_json(
                 &dir.path().join("runtime.json"),
                 &json!({"version": format!("{base}+another-revision"),
-                    "revision": agent_relay_node::BUILD_REVISION}),
+                    "revision": agent_relay_node::build_revision()}),
             )
             .unwrap();
             // The development rule holds for every build, default core or not.
@@ -3203,14 +3203,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for ready in [true, false] {
             let record = claims::launch_record("run", ready);
-            assert_eq!(record["version"], agent_relay_node::VERSION);
-            assert_eq!(record["revision"], agent_relay_node::BUILD_REVISION);
+            assert_eq!(record["version"], agent_relay_node::version());
+            assert_eq!(record["revision"], agent_relay_node::build_revision());
             assert_eq!(record["ready"], ready);
             save_json(&dir.path().join("runtime.json"), &record).unwrap();
             assert!(!outdated(dir.path(), true));
         }
         let mut record = claims::launch_record("run", true);
-        record["revision"] = json!(format!("{}-other", agent_relay_node::BUILD_REVISION));
+        record["revision"] = json!(format!("{}-other", agent_relay_node::build_revision()));
         save_json(&dir.path().join("runtime.json"), &record).unwrap();
         assert!(outdated(dir.path(), true));
         assert!(!outdated(dir.path(), false));

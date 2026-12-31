@@ -25,7 +25,7 @@ pub(super) fn detail(
     message: Option<String>,
     checked: Option<String>,
 ) -> String {
-    let version = agent_relay_node::VERSION;
+    let version = agent_relay_node::version();
     match state {
         UpdateState::Idle => format!("You’re running version {version}."),
         UpdateState::Checking => if include_beta {

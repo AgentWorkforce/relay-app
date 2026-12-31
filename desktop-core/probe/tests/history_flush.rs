@@ -1,6 +1,7 @@
 //! `history flush`: the hosted sandbox's teardown upload with a push-only
 //! `rth_*` session Cloud already exchanged. The real binary, a synthetic
 //! provider tree and a loopback receiver; no Agent Relay Cloud exists here.
+#[path = "../../tests/support"]
 mod support {
     pub mod fake_history;
 }

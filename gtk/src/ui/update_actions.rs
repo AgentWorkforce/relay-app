@@ -126,7 +126,7 @@ impl App {
                         Ok(Some(release)) => {
                             state.update_state = if updates::is_newer(
                                 &release.version,
-                                agent_relay_node::VERSION,
+                                agent_relay_node::version(),
                             ) {
                                 UpdateState::Available
                             } else {

@@ -5,6 +5,7 @@
 //! appends that many lines one after another and prints the latency of each
 //! from the write to the receiver's acknowledgment, with p50 and p95;
 //! `LIVE_CAPTURE_BINARY` measures another build of the probe instead.
+use agent_relay_desktop_core::ai_hist;
 use agent_relay_desktop_core::history::delivery::{self, DeliveryJobConfig, ExportSelection};
 use agent_relay_desktop_core::history::destination;
 use serde_json::{json, Value};

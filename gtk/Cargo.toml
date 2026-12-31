@@ -144,7 +144,15 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # post-quantum X25519MLKEM768 key exchange first.
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "759b16dceb207463be5ad677f5cb04e20fc1229d", default-features = false }
+# 7c93cd1 is relay #2624 on relay main ec221be. #2624 takes the version out
+# of the library: `agent_relay_node::version()` reports what the executable
+# stamps at start-up, so a new desktop version reuses this crate's build
+# output (docs/workspace-layout.md, "Version stamping"). Re-pin to the commit
+# that lands on relay main. ec221be is 71 commits past 759b16d: #2532 adds
+# the `aside` session kind and `aside_open_to_deliver`, which Desktop names
+# but does not show a setting for yet; #2590 adds `observe` and a session
+# list's `discovering`, which Desktop does not read yet.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "7c93cd1195f596eb3bceb92472d254a87022445b", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

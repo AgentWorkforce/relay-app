@@ -14,6 +14,8 @@ fn source_fixture_worker() {
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
+        .parent()
+        .unwrap()
         .join("target");
     assert!(root.starts_with(&target));
     assert!(!root.is_symlink());
@@ -128,6 +130,8 @@ struct SnapshotFixture {
 impl SnapshotFixture {
     fn new() -> Self {
         let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
             .parent()
             .unwrap()
             .join("target");

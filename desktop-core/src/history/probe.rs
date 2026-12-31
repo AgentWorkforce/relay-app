@@ -51,7 +51,7 @@ use std::{
 #[derive(Parser)]
 #[command(
     name = "agent-relay-probe",
-    version = agent_relay_node::VERSION,
+    version = agent_relay_node::version(),
     propagate_version = true,
     about = "Connect coding sessions to Agent Relay Cloud"
 )]
@@ -853,7 +853,7 @@ mod tests {
         save_json(
             &directory.join("runtime.json"),
             &serde_json::json!({"startup_id":"live","ready":true,"version":version,
-                "revision":agent_relay_node::BUILD_REVISION}),
+                "revision":agent_relay_node::build_revision()}),
         )
         .unwrap();
         let directory = directory.to_owned();
@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn setup_takes_over_a_live_collector_and_restarts_it_when_setup_fails() {
         let directory = tempfile::tempdir().unwrap();
-        let collector = fake_collector(directory.path(), agent_relay_node::VERSION);
+        let collector = fake_collector(directory.path(), agent_relay_node::version());
         let started = std::cell::Cell::new(0);
         let error = with_collector(
             directory.path(),
@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn a_collector_that_cannot_be_restarted_is_the_reported_failure() {
         let directory = tempfile::tempdir().unwrap();
-        let collector = fake_collector(directory.path(), agent_relay_node::VERSION);
+        let collector = fake_collector(directory.path(), agent_relay_node::version());
         let error = with_collector(
             directory.path(),
             false,

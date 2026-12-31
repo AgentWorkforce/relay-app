@@ -2,7 +2,7 @@
 //! non-MCP calls return before opening a socket or signing any identity.
 #![cfg(target_os = "macos")]
 
-use agent_relay_node::relay::copilot::{CopilotConfig, CopilotSettings};
+use agent_relay_desktop_core::agent_relay_node::relay::copilot::{CopilotConfig, CopilotSettings};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};

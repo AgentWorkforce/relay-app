@@ -1,3 +1,5 @@
+#[path = "../desktop-core/build_stamp.rs"]
+mod build_stamp;
 #[path = "../desktop-core/build_version.rs"]
 mod build_version;
 mod cobrand_mark;
@@ -7,16 +9,7 @@ mod windows_resources;
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
 };
-
-fn git(arguments: &[&str]) -> Option<String> {
-    let output = Command::new("git").args(arguments).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
 
 /// The build's site profile, as far as it is the app's own
 /// (docs/workspace-layout.md, "Site profiles"): the product name it shows,
@@ -253,43 +246,25 @@ fn crates() {
     fs::write(out.join("crates.json"), json).expect("write crates.json");
 }
 
-/// The same version the core stamps, for the app's Windows file properties.
+/// The app's build profile and resolved core crates, and the build's version
+/// and Git revision (`desktop-core/build_stamp.rs`), which `agent-relay`
+/// stamps into the core at start-up and Windows shows in the file properties.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../desktop-core/build_stamp.rs");
+    println!("cargo:rerun-if-changed=../desktop-core/build_version.rs");
+    println!("cargo:rerun-if-changed=../desktop-core/windows_resources.rs");
     let product = profile();
     crates();
-    // Only Windows executables carry a version; elsewhere nothing below is used.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
+    let repository = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
+    let identity = build_stamp::identity(&repository);
+    println!("cargo:rustc-env=RELAY_DESKTOP_VERSION={}", identity.version);
+    println!(
+        "cargo:rustc-env=RELAY_DESKTOP_REVISION={}",
+        identity.revision
+    );
+    // Only Windows executables carry resources.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_resources::embed(&identity.version, &product, &product);
     }
-    println!("cargo:rerun-if-env-changed=AGENT_RELAY_PROBE_VERSION");
-    println!("cargo:rerun-if-changed=../CHANGELOG.md");
-    println!("cargo:rerun-if-changed=../desktop-core/windows_resources.rs");
-    println!("cargo:rerun-if-changed=../desktop-core/build_version.rs");
-    // A new commit changes the development version, as in the core's script.
-    for arguments in [
-        ["rev-parse", "--git-path", "HEAD"],
-        ["rev-parse", "--git-path", "index"],
-    ] {
-        if let Some(path) = git(&arguments) {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
-    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        if let Some(path) = git(&["rev-parse", "--git-path", &reference]) {
-            println!("cargo:rerun-if-changed={path}");
-        }
-    }
-    let revision = git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| "unknown".into());
-    let changelog = fs::read_to_string("../CHANGELOG.md").expect("desktop changelog");
-    let base = changelog
-        .lines()
-        .find_map(|line| line.strip_prefix("## v"))
-        .expect("desktop release heading")
-        .trim();
-    let version = env::var("AGENT_RELAY_PROBE_VERSION")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| build_version::development_version(base, &revision));
-    windows_resources::embed(&version, &product, &product);
 }

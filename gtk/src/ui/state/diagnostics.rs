@@ -49,7 +49,7 @@ impl State {
         let mut sections = diagnostics_sections(DiagnosticsInput {
             snapshot: self.snapshot.as_ref(),
             connected: self.core_connected,
-            app_version: agent_relay_node::VERSION,
+            app_version: agent_relay_node::version(),
             crates: CoreCrates::built().as_ref(),
             platform,
             service: self

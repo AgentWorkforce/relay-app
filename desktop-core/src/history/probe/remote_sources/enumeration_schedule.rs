@@ -69,5 +69,5 @@ fn login_changed_since(host: &Host, at_ms: i64) -> bool {
 
 /// Whether the last listing was recorded by this version.
 fn listed_by_this_version(db: &Path) -> bool {
-    last_enumeration(db).version.as_deref() == Some(agent_relay_node::VERSION)
+    last_enumeration(db).version.as_deref() == Some(agent_relay_node::version())
 }

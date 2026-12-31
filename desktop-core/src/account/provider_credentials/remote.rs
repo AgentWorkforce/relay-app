@@ -195,6 +195,6 @@ pub(super) async fn refresh(
 }
 async fn supported(binding: &Binding, token: &Secret) -> bool {
     super::super::mcp_auth::hosted_read(&binding.site_url,token,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-relay-desktop-providers","version":agent_relay_node::VERSION}
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-relay-desktop-providers","version":agent_relay_node::version()}
     }})).await.is_ok_and(|reply|reply["result"]["capabilities"]["experimental"]["com.agentrelay/desktop-provider-credentials"]["version"].as_u64()==Some(1))
 }

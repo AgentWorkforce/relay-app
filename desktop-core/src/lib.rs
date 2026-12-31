@@ -2,6 +2,12 @@
 //! setup and session history, added to the public core through its plugin
 //! hooks.
 
+/// Relay's core and RelayHistory, as this library pins them: the
+/// executable's package (`probe/`) and its tests name them through here, so
+/// each pin stays in one manifest.
+pub use agent_relay_node;
+pub use ai_hist;
+
 pub mod account;
 pub mod account_methods;
 pub mod account_usage;

@@ -1,12 +1,26 @@
 //! Agent Relay Desktop's `agent-relay-probe`: the public core's command line
 //! with the private layer's plugins and commands, and the session collector's.
 
+//!
+//! This package alone is compiled with the build's version and Git revision
+//! (`build.rs`); `main` stamps them into the core before anything reads them.
+
 use agent_relay_desktop_core::{
-    account, claude_attestation, command_line, feed_headers, feed_verify, history, mcp_headers,
+    account, agent_relay_node, claude_attestation, command_line, feed_headers, feed_verify,
+    history, mcp_headers,
 };
+use agent_relay_node::build_info::{self, BuildInfo};
 use agent_relay_node::relay::daemon::{self, PluginBuilder};
 
 fn main() {
+    let build = BuildInfo {
+        version: env!("RELAY_DESKTOP_VERSION"),
+        revision: env!("RELAY_DESKTOP_REVISION"),
+    };
+    if let Err(refused) = build_info::stamp(build) {
+        eprintln!("agent-relay-probe {}: {refused}", build.version);
+        std::process::exit(1);
+    }
     let given: Vec<String> = std::env::args().skip(1).collect();
     let arguments = command_line::without_relay_word(given.clone());
     // Offline maintenance never enters install/profile/account/daemon startup.

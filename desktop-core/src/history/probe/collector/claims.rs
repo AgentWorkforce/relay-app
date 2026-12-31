@@ -24,5 +24,5 @@ pub(crate) fn ensure_no_live_newer_claim(directory: &Path) -> Result<()> {
 /// builds of one release apart (`claims::outdated`).
 pub(super) fn launch_record(startup_id: &str, ready: bool) -> serde_json::Value {
     json!({"startup_id":startup_id,"pid":std::process::id(),"ready":ready,
-        "version":agent_relay_node::VERSION,"revision":agent_relay_node::BUILD_REVISION})
+        "version":agent_relay_node::version(),"revision":agent_relay_node::build_revision()})
 }

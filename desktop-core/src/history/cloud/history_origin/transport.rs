@@ -13,12 +13,12 @@ pub(super) fn agent() -> ureq::AgentBuilder {
 /// History service and its listed storage origins), so History can tell
 /// which desktop release each computer runs: `agent-relay-desktop/<version>
 /// <os>`. Requests made elsewhere (the enrollment-key exchange, telemetry)
-/// keep their own. The version is `agent_relay_node::VERSION`, which relay's build
+/// keep their own. The version is `agent_relay_node::version()`, which relay's build
 /// script stamps with this repository's release (`.cargo/config.toml`,
 /// `tests/build_metadata.rs`): the version the app shows and telemetry
 /// reports as `desktop_version`, in the core and the probe alike.
 pub(crate) fn user_agent() -> String {
-    user_agent_for(agent_relay_node::VERSION, crate::telemetry::platform())
+    user_agent_for(agent_relay_node::version(), crate::telemetry::platform())
 }
 
 fn user_agent_for(version: &str, os: &str) -> String {

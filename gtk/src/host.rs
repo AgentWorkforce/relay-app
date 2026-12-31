@@ -48,7 +48,7 @@ impl HostOptions {
     pub fn bundled(probe: Option<PathBuf>) -> HostOptions {
         HostOptions {
             probe,
-            version: Some(agent_relay_node::VERSION.to_string()),
+            version: Some(agent_relay_node::version().to_string()),
             replace_older_core:
                 agent_relay_desktop_core::executable_identity::app_replaces_older_core(),
             ..HostOptions::default()

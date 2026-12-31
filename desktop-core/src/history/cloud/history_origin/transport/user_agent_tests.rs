@@ -66,7 +66,7 @@ fn the_user_agent_names_the_desktop_release_and_os() {
     assert_eq!(os, "linux");
     assert_eq!(
         user_agent(),
-        format!("agent-relay-desktop/{} {os}", agent_relay_node::VERSION)
+        format!("agent-relay-desktop/{} {os}", agent_relay_node::version())
     );
 }
 

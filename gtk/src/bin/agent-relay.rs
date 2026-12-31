@@ -21,6 +21,16 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    // Before anything reads the version: the core's library is compiled
+    // without one, and this package's build script stamps this build's.
+    let build = agent_relay_node::build_info::BuildInfo {
+        version: env!("RELAY_DESKTOP_VERSION"),
+        revision: env!("RELAY_DESKTOP_REVISION"),
+    };
+    if let Err(refused) = agent_relay_node::build_info::stamp(build) {
+        eprintln!("Agent Relay {}: {refused}", build.version);
+        return ExitCode::FAILURE;
+    }
     agent_relay_node::platform::adopt_profile_home();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.iter().any(|argument| argument == "--headless") {

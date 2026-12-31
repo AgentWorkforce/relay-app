@@ -4326,8 +4326,8 @@ mod tests {
             assert!(collector::outdated(dir.path(), default_core));
             save_json(
                 &runtime,
-                &json!({"startup_id":"1-1","pid":1,"ready":true,"version":agent_relay_node::VERSION,
-                    "revision":agent_relay_node::BUILD_REVISION}),
+                &json!({"startup_id":"1-1","pid":1,"ready":true,"version":agent_relay_node::version(),
+                    "revision":agent_relay_node::build_revision()}),
             )
             .unwrap();
             assert!(!collector::outdated(dir.path(), default_core));
@@ -4361,10 +4361,10 @@ mod tests {
             }
             save_json(&runtime, &value).unwrap();
         };
-        let this = agent_relay_node::VERSION;
-        let other = format!("{}-other", agent_relay_node::BUILD_REVISION);
+        let this = agent_relay_node::version();
+        let other = format!("{}-other", agent_relay_node::build_revision());
         for default_core in [true, false] {
-            record(this, Some(agent_relay_node::BUILD_REVISION));
+            record(this, Some(agent_relay_node::build_revision()));
             assert!(!collector::outdated(dir.path(), default_core));
             record(this, Some(&other));
             assert_eq!(collector::outdated(dir.path(), default_core), default_core);
@@ -4375,7 +4375,7 @@ mod tests {
             assert!(!collector::outdated(dir.path(), default_core));
             record("999999.0.0", None);
             assert!(!collector::outdated(dir.path(), default_core));
-            record("0.0.1", Some(agent_relay_node::BUILD_REVISION));
+            record("0.0.1", Some(agent_relay_node::build_revision()));
             assert!(collector::outdated(dir.path(), default_core));
         }
     }

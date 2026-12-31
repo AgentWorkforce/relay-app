@@ -59,7 +59,7 @@ impl Account {
         }
         let site = &check.target.site_url;
         let reply = super::hosted_read(site, token, json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-            "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-relay-desktop-capability","version":agent_relay_node::VERSION}
+            "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent-relay-desktop-capability","version":agent_relay_node::version()}
         }})).await.map_err(|error| if super::hosted_mcp_absent(site, &error) {
             RpcError::new(ErrorKind::Refused, super::hosted_mcp_absent_message(site))
         } else {

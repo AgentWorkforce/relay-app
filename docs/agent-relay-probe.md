@@ -15,8 +15,10 @@ how they are parsed stay in `ai-hist`.
 
 `--version`, `status --json`'s `probe_version` and the `cli_version` it reports
 are the desktop release the binary ships in: `scripts/build-probe.sh` stamps
-`AGENT_RELAY_PROBE_VERSION` at build time. A plain `cargo build` reports the
-crate version.
+`AGENT_RELAY_PROBE_VERSION` at build time. A plain `cargo build` reports a
+development version, `<newest CHANGELOG.md release>-dev+<Git revision>`. Only
+the executable's own package (`desktop-core/probe`) is compiled with either
+(docs/workspace-layout.md, "Version stamping").
 
 ## Build and run
 
@@ -684,7 +686,7 @@ cargo test --manifest-path desktop-core/Cargo.toml --lib --locked -- history::cl
 ```
 
 `cargo test --manifest-path desktop-core/Cargo.toml --locked` tests the whole
-desktop layer on the pinned core. `desktop-core/tests/live_capture.rs` runs the collector against a synthetic home and
+desktop layer on the pinned core. `desktop-core/probe/tests/live_capture.rs` runs the collector against a synthetic home and
 a loopback receiver and requires a transcript line to be acknowledged within
 seconds; `LIVE_CAPTURE_APPENDS=10` prints the latency of each of ten appends
 with p50 and p95, `LIVE_CAPTURE_BINARY` measures another build, and the

@@ -68,9 +68,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-relay-desktop-probe"
+version = "0.0.0"
+dependencies = [
+ "agent-relay-desktop-core",
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek",
+ "fs2",
+ "libc",
+ "nix",
+ "notify",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=759b16dceb207463be5ad677f5cb04e20fc1229d#759b16dceb207463be5ad677f5cb04e20fc1229d"
+source = "git+https://github.com/AgentWorkforce/relay?rev=7c93cd1195f596eb3bceb92472d254a87022445b#7c93cd1195f596eb3bceb92472d254a87022445b"
 dependencies = [
  "anyhow",
  "atomicwrites",

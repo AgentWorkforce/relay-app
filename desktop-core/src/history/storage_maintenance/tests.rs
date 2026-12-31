@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn offline_dispatch_is_before_all_normal_startup() {
-    let source = include_str!("../../bin/agent-relay-desktop-probe.rs");
+    let source = include_str!("../../../probe/src/main.rs");
     let position = source.find("storage_maintenance::dispatch").unwrap();
     for startup in [
         "executable_identity::capture_at_start()",
