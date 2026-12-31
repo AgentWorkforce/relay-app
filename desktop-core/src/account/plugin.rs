@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 mod connect_seats;
+mod owner_refusals;
 mod sign_in_calls;
 mod usage_calls;
 use sign_in_calls::claude_sign_in_call;
@@ -256,7 +257,7 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = coordination_call(&self.0, method, raw.clone()).await {
                 return Some(answer);
             }
-            if let Some(answer) = owner_refusal_call(core, method, raw.clone()).await {
+            if let Some(answer) = owner_refusals::call(core, method, raw.clone()).await {
                 return Some(answer);
             }
             crate::account_methods::account_call(core, &self.0, method, raw).await
@@ -267,35 +268,6 @@ impl MethodExtension for AccountMethods {
     /// (`docs/service-callers-auth.md`, `connection_closed`).
     fn connection_closed(&self, context: &CallContext) {
         self.0.service_callers.callers.connection_closed(context);
-    }
-}
-
-async fn owner_refusal_call(
-    core: &Arc<Core>,
-    method: &str,
-    raw: Value,
-) -> Option<Result<Value, RpcError>> {
-    use agent_relay_node::relay::protocol::ErrorKind;
-    let identities = crate::desktop_identity::Identities::new(core.clone());
-    match method {
-        method::OwnerRefusalsPending::NAME => Some(
-            answer::<method::OwnerRefusalsPending, _>(raw, |_| async move {
-                identities
-                    .pending_owner_refusals()
-                    .map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        method::OwnerRefusalsAcknowledge::NAME => Some(
-            answer::<method::OwnerRefusalsAcknowledge, _>(raw, |request| async move {
-                identities
-                    .acknowledge_owner_refusal(&request.id)
-                    .map(|_| Done {})
-                    .map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        _ => None,
     }
 }
 
