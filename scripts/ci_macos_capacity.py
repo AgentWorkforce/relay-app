@@ -6,6 +6,7 @@ or missing capacity sends trusted jobs to the configured overflow provider.
 import json
 import os
 import subprocess
+import sys
 import time
 
 
@@ -21,11 +22,12 @@ def available(run_id, pool, read):
     try:
         active = set()
         # A queued workflow can already have running jobs.
-        for status in ("queued", "in_progress"):
-            runs = read(f"workflows/desktop-ci.yml/runs?status={status}&per_page=5")
-            if runs["total_count"] != len(runs["workflow_runs"]):
-                return False
-            active.update(int(run["id"]) for run in runs["workflow_runs"])
+        for workflow in ("desktop-ci", "fast-path"):
+            for status in ("queued", "in_progress"):
+                runs = read(f"workflows/{workflow}.yml/runs?status={status}&per_page=5")
+                if runs["total_count"] != len(runs["workflow_runs"]):
+                    return False
+                active.update(int(run["id"]) for run in runs["workflow_runs"])
         current = int(run_id)
         if current not in active or len(active) > 5:
             return False
@@ -51,6 +53,8 @@ def route(rows, env=os.environ, clock=time.time, read=actions):
         row["swift_runner"] = row["runner"]
 
     overflow = env.get("MACOS_OVERFLOW", "")
+    if overflow and overflow != "macos-15":
+        print("::warning::Unsupported macOS overflow runner. Using static routing.", file=sys.stderr)
     pool = env.get("MACOS_POOL", "")
     if (overflow != "macos-15" or not pool
             or env.get("MACOS_X64_CHECKS") != pool or env.get("INTEL_ONLY") == "true"):
