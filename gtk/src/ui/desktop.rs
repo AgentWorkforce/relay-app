@@ -10,6 +10,8 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(not(windows))]
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// A question asked before something hard to undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +57,7 @@ impl Confirmation {
 }
 
 pub type Answer = Pin<Box<dyn Future<Output = bool>>>;
+pub type NoticeSubmitted = Pin<Box<dyn Future<Output = bool>>>;
 pub type Asked = Pin<Box<dyn Future<Output = Response>>>;
 pub type SessionOpened =
     Pin<Box<dyn Future<Output = Result<crate::session_navigation::Outcome, String>>>>;
@@ -81,12 +84,9 @@ pub trait Desktop {
     /// Shows the core's notification; clicking it opens its link, else the
     /// window.
     fn notify(&self, notification: &CoreNotification);
-    /// Whether the owner-refusal notice was submitted to the OS. A pending
-    /// notice stays queued when a platform reports submission failure.
-    fn notify_owner_refusal(&self, notification: &CoreNotification) -> bool {
-        self.notify(notification);
-        true
-    }
+    /// Completes only after the OS accepts the owner-refusal notice. Tests
+    /// implement this directly to control success and failure.
+    fn notify_owner_refusal(&self, notification: CoreNotification, id: String) -> NoticeSubmitted;
     /// Asks `confirmation` over `parent`; the button that answered.
     fn ask(&self, parent: &gtk::Window, confirmation: Confirmation) -> Asked;
     /// [`Desktop::ask`], answered by the action or not.
@@ -106,6 +106,8 @@ mod windows;
 /// The desktop the app runs on.
 pub struct System {
     pub application: gtk::Application,
+    #[cfg(not(windows))]
+    owner_notice_ids: Rc<RefCell<HashMap<String, u32>>>,
     /// Notification clicks, which Windows reports off the main thread.
     #[cfg(windows)]
     activations: windows::Activations,
@@ -117,6 +119,8 @@ impl System {
     pub fn new(application: &gtk::Application) -> System {
         System {
             application: application.clone(),
+            #[cfg(not(windows))]
+            owner_notice_ids: Rc::default(),
             #[cfg(windows)]
             activations: windows::activations(application),
         }
@@ -153,9 +157,27 @@ impl Desktop for System {
         self.platform_notify(notification)
     }
 
-    #[cfg(windows)]
-    fn notify_owner_refusal(&self, notification: &CoreNotification) -> bool {
-        windows::notify(&self.activations, notification)
+    fn notify_owner_refusal(&self, notification: CoreNotification, id: String) -> NoticeSubmitted {
+        #[cfg(windows)]
+        {
+            let _ = id;
+            let submitted = windows::notify(&self.activations, &notification);
+            Box::pin(async move { submitted })
+        }
+        #[cfg(not(windows))]
+        {
+            let ids = self.owner_notice_ids.clone();
+            Box::pin(async move {
+                let replaces = ids.borrow().get(&id).copied().unwrap_or(0);
+                match linux_owner_notice(&notification, replaces).await {
+                    Some(server_id) => {
+                        ids.borrow_mut().insert(id, server_id);
+                        true
+                    }
+                    None => false,
+                }
+            })
+        }
     }
 
     fn ask(&self, parent: &gtk::Window, confirmation: Confirmation) -> Asked {
@@ -227,6 +249,42 @@ impl Desktop for System {
     fn quit(&self) {
         self.application.quit();
     }
+}
+
+#[cfg(not(windows))]
+async fn linux_owner_notice(notification: &CoreNotification, replaces: u32) -> Option<u32> {
+    use gtk::glib::variant::ToVariant;
+    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
+    let title = if notification.title.is_empty() {
+        crate::build_profile::PRODUCT_NAME
+    } else {
+        &notification.title
+    };
+    let parameters = (
+        crate::build_profile::PRODUCT_NAME,
+        replaces,
+        "",
+        title,
+        notification.body.as_str(),
+        Vec::<String>::new(),
+        HashMap::<String, gtk::glib::Variant>::new(),
+        -1i32,
+    )
+        .to_variant();
+    let reply = bus
+        .call_future(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            Some(&parameters),
+            None,
+            gio::DBusCallFlags::NONE,
+            5_000,
+        )
+        .await
+        .ok()?;
+    reply.get::<(u32,)>().map(|(id,)| id)
 }
 
 #[cfg(not(windows))]

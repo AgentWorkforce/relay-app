@@ -1646,7 +1646,11 @@ final class AppModel {
             invalidated(invalidation.what)
         case .notify(let notification):
             if notification.title == "Agent Relay could not verify a chat owner" {
-                Task { await pollOwnerRefusals() }
+                if client.offers(CoreMethod.ownerRefusalsPending) {
+                    Task { await pollOwnerRefusals() }
+                } else {
+                    show(notification)
+                }
             } else {
                 show(notification)
             }
@@ -1668,11 +1672,17 @@ final class AppModel {
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        let ownerRefusalAccountChanged = beforeAccount?.siteUrl != snapshot.account.siteUrl
+            || beforeAccount?.workspaceId != snapshot.account.workspaceId
+            || beforeAccount?.person?.id != snapshot.account.person?.id
+        if ownerRefusalAccountChanged || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
             requestIdentityStartedAtMs = Int(Date().timeIntervalSince1970 * 1000)
+        }
+        if ownerRefusalAccountChanged && isCoreConnected {
+            Task { await pollOwnerRefusals() }
         }
         previousPhase = after
         if snapshot.account.state.isFailure {
@@ -1764,8 +1774,28 @@ final class AppModel {
     @ObservationIgnored private var ownerRefusalPollRunning = false
     @ObservationIgnored private var ownerRefusalPollAgain = false
 
+    private struct OwnerRefusalContext: Equatable {
+        let connection: Int
+        let identity: UInt64
+        let site: String?
+        let workspace: String?
+        let person: String?
+    }
+
+    private var ownerRefusalContext: OwnerRefusalContext? {
+        guard isCoreConnected, let account = core?.account else { return nil }
+        return OwnerRefusalContext(
+            connection: connectionRevision,
+            identity: requestIdentityRevision,
+            site: account.siteUrl,
+            workspace: account.workspaceId,
+            person: account.person?.id
+        )
+    }
+
     private func pollOwnerRefusals() async {
-        guard isCoreConnected else { return }
+        guard client.offers(CoreMethod.ownerRefusalsPending),
+              let context = ownerRefusalContext else { return }
         if ownerRefusalPollRunning {
             ownerRefusalPollAgain = true
             return
@@ -1778,13 +1808,13 @@ final class AppModel {
                 Task { await pollOwnerRefusals() }
             }
         }
-        let revision = connectionRevision
         do {
             let pending = try await client.ownerRefusalsPending()
-            guard revision == connectionRevision else { return }
+            guard ownerRefusalContext == context else { return }
             for notice in pending.notices {
-                guard revision == connectionRevision, !Task.isCancelled else { return }
-                guard await showOwnerRefusal(notice) else { continue }
+                guard ownerRefusalContext == context, !Task.isCancelled else { return }
+                guard await showOwnerRefusal(notice, context: context) else { continue }
+                guard ownerRefusalContext == context else { return }
                 _ = try await client.ownerRefusalsAcknowledge(
                     OwnerRefusalAcknowledgeParams(id: notice.id)
                 )
@@ -1794,13 +1824,14 @@ final class AppModel {
         }
     }
 
-    private func showOwnerRefusal(_ notice: OwnerRefusalNotice) async -> Bool {
-        guard notificationsAvailable else { return false }
+    private func showOwnerRefusal(_ notice: OwnerRefusalNotice, context: OwnerRefusalContext) async -> Bool {
+        guard notificationsAvailable, ownerRefusalContext == context else { return false }
         let center = UNUserNotificationCenter.current()
         do {
             let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            guard ownerRefusalContext == context else { return false }
             await reportNotificationDisplay()
-            guard granted else { return false }
+            guard granted, ownerRefusalContext == context else { return false }
             let content = UNMutableNotificationContent()
             content.title = notice.title
             content.body = notice.body
@@ -1808,7 +1839,7 @@ final class AppModel {
             try await center.add(UNNotificationRequest(
                 identifier: notice.id, content: content, trigger: nil
             ))
-            return true
+            return ownerRefusalContext == context
         } catch {
             return false
         }
@@ -1839,6 +1870,7 @@ final class AppModel {
             guard core != nil else { continue }
             await refreshVisibleState()
             await reportNotificationDisplay()
+            await pollOwnerRefusals()
         }
     }
 

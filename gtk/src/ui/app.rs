@@ -91,6 +91,9 @@ pub(super) struct Inner {
     /// Reads in flight by name, each with the ticket of the call that owns
     /// the entry, and the read to run again once each ends.
     in_flight: RefCell<HashMap<&'static str, u64>>,
+    owner_refusal_polling: Cell<bool>,
+    owner_refusal_again: Cell<bool>,
+    owner_refusal_submitted: RefCell<HashSet<String>>,
     next_ticket: Cell<u64>,
     rerun: RefCell<HashMap<&'static str, Action>>,
     pub(super) claude_delivery_changes: Cell<usize>,
@@ -139,6 +142,9 @@ impl App {
                 signing: RefCell::new(None),
                 sign_in_scroll: RefCell::new(None),
                 in_flight: RefCell::default(),
+                owner_refusal_polling: Cell::new(false),
+                owner_refusal_again: Cell::new(false),
+                owner_refusal_submitted: RefCell::default(),
                 next_ticket: Cell::new(0),
                 rerun: RefCell::default(),
                 sign_in_provider: Cell::new(SignInProvider::Google),
@@ -428,7 +434,13 @@ impl App {
             BridgeEvent::Invalidated(invalidation) => self.invalidated(invalidation.what),
             BridgeEvent::Notify(notification) => {
                 if notification.title == "Agent Relay could not verify a chat owner" {
-                    self.poll_owner_refusals();
+                    if self.inner.bridge.offers(
+                        agent_relay_desktop_core::contract::method::OwnerRefusalsPending::NAME,
+                    ) {
+                        self.poll_owner_refusals();
+                    } else {
+                        self.notify(&notification);
+                    }
                 } else {
                     self.notify(&notification);
                 }
@@ -446,6 +458,9 @@ impl App {
             refresh_coordination,
         } = self.update_state(|state| accept_status(state, snapshot));
         self.reconcile_connected_account_view(retire_account_view, refresh_coordination);
+        if refresh_coordination {
+            self.poll_owner_refusals();
+        }
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,
@@ -464,6 +479,19 @@ impl App {
         self.inner.desktop.notify(notification);
     }
 
+    fn owner_refusal_context(&self) -> Option<(u64, u64, Option<String>, Option<String>, Option<String>)> {
+        self.with_state(|state| {
+            let account = state.account();
+            state.core_connected.then_some((
+                state.generation,
+                state.request_identity_revision,
+                account.site_url,
+                account.workspace_id,
+                account.person.and_then(|person| person.id),
+            ))
+        })
+    }
+
     fn poll_owner_refusals(&self) {
         use agent_relay_desktop_core::contract::method::{
             OwnerRefusalsAcknowledge, OwnerRefusalsPending,
@@ -471,23 +499,54 @@ impl App {
         if !self.inner.bridge.offers(OwnerRefusalsPending::NAME) {
             return;
         }
-        self.call::<OwnerRefusalsPending>(NoParams {}, |app, result| {
-            let Ok(result) = result else { return };
-            for notice in result.notices {
-                let submitted = app.inner.desktop.notify_owner_refusal(&CoreNotification {
-                    title: notice.title,
-                    body: notice.body,
-                    link: Some(notice.link),
-                });
-                if submitted {
-                    app.call::<OwnerRefusalsAcknowledge>(
-                        agent_relay_desktop_core::contract::owner_refusals::OwnerRefusalAcknowledgeParams {
-                            id: notice.id,
-                        },
-                        |_, _| {},
-                    );
+        let Some(context) = self.owner_refusal_context() else { return };
+        if self.inner.owner_refusal_polling.replace(true) {
+            self.inner.owner_refusal_again.set(true);
+            return;
+        }
+        self.call::<OwnerRefusalsPending>(NoParams {}, move |app, result| {
+            let app = app.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(result) = result {
+                    for notice in result.notices {
+                        if app.owner_refusal_context() != Some(context.clone()) { break; }
+                        let id = notice.id;
+                        let submitted = if app.inner.owner_refusal_submitted.borrow().contains(&id) {
+                            true
+                        } else {
+                            let submitted = app.inner.desktop.notify_owner_refusal(
+                                CoreNotification {
+                                    title: notice.title,
+                                    body: notice.body,
+                                    link: Some(notice.link),
+                                },
+                                id.clone(),
+                            ).await;
+                            if submitted {
+                                app.inner.owner_refusal_submitted.borrow_mut().insert(id.clone());
+                            }
+                            submitted
+                        };
+                        if !submitted || app.owner_refusal_context() != Some(context.clone()) {
+                            break;
+                        }
+                        let bridge = app.inner.bridge.clone();
+                        let receipt = id.clone();
+                        let acknowledged = app.inner.runtime.spawn(async move {
+                            bridge.call::<OwnerRefusalsAcknowledge>(
+                                agent_relay_desktop_core::contract::owner_refusals::OwnerRefusalAcknowledgeParams { id: receipt },
+                            ).await
+                        }).await.is_ok_and(|result| result.is_ok());
+                        if acknowledged {
+                            app.inner.owner_refusal_submitted.borrow_mut().remove(&id);
+                        }
+                    }
                 }
-            }
+                app.inner.owner_refusal_polling.set(false);
+                if app.inner.owner_refusal_again.replace(false) {
+                    app.poll_owner_refusals();
+                }
+            });
         });
     }
 
@@ -861,6 +920,9 @@ impl App {
             self.refresh_settings_delivery(page);
         }
         self.notification_display_tick(ticks);
+        if ticks % 6 == 0 {
+            self.poll_owner_refusals();
+        }
     }
 
     // Account.
