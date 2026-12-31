@@ -51,7 +51,8 @@ fn ok(data: Value) -> Result<(u16, Vec<u8>), ()> {
 
 #[test]
 fn forwards_frames_with_only_the_binding_and_reports_close_at_eof() {
-    let (posted, post) = core(|v| {
+    let (started, observed) = std::sync::mpsc::channel();
+    let (posted, post) = core(move |v| {
         if v.get("closed").is_some() {
             return ok(Value::Null);
         }
@@ -59,12 +60,20 @@ fn forwards_frames_with_only_the_binding_and_reports_close_at_eof() {
         if request.get("id").is_none() {
             return ok(Value::Null);
         }
+        started.send(()).unwrap();
         ok(json!({"jsonrpc":"2.0","id":request["id"],"result":{"pending":true}}))
     });
     let out = Output(Arc::default());
     let capture = out.clone();
     let input = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"send_relay_message\",\"arguments\":{\"to\":\"p\",\"text\":\"t\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n";
-    serve(std::io::Cursor::new(&input[..]), out, binding(), post).unwrap();
+    let input = SaturatedInput {
+        input: std::io::Cursor::new(input.to_vec()),
+        control_offset: (input.iter().position(|b| *b == b'\n').unwrap() + 1) as u64,
+        started: observed,
+        workers: 1,
+        gated: false,
+    };
+    serve(input, out, binding(), post).unwrap();
     let rows = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     let rows: Vec<Value> = rows
         .lines()
@@ -308,6 +317,7 @@ struct SaturatedInput {
     input: std::io::Cursor<Vec<u8>>,
     control_offset: u64,
     started: std::sync::mpsc::Receiver<()>,
+    workers: usize,
     gated: bool,
 }
 impl std::io::Read for SaturatedInput {
@@ -318,7 +328,7 @@ impl std::io::Read for SaturatedInput {
 impl std::io::BufRead for SaturatedInput {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
         if !self.gated && self.input.position() >= self.control_offset {
-            for _ in 0..MAX_IN_FLIGHT {
+            for _ in 0..self.workers {
                 self.started
                     .recv_timeout(Duration::from_secs(5))
                     .map_err(|_| {
@@ -382,6 +392,7 @@ fn ninth_cancellation_and_eof_reach_core_while_eight_requests_are_blocked() {
         input: std::io::Cursor::new(frames),
         control_offset,
         started: observed,
+        workers: MAX_IN_FLIGHT,
         gated: false,
     };
     let worker = std::thread::spawn(move || serve(input, Output(Arc::default()), binding(), post));
@@ -441,6 +452,7 @@ fn failed_control_does_not_join_blocked_workers(cancel: bool) {
         input: std::io::Cursor::new(frames),
         control_offset,
         started: observed,
+        workers: MAX_IN_FLIGHT,
         gated: false,
     };
     let worker = std::thread::spawn(move || {

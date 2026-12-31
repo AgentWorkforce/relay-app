@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Chat can reconnect its native helper after Agent Relay restarts.** A helper that already completed setup restores its protocol handshake only after a definite uninitialized response. Pending calls and calls with an unconfirmed outcome are never repeated.
+
 - **macOS and Windows: Claude Chat sends have one bounded queue wait.** Work that outlives a cancelled queue request cannot be admitted later. When a native response is lost, Agent Relay reports an unconfirmed outcome and asks you not to repeat the call.
 
 - **Windows: Claude Desktop history discovery stays available when native setup cannot safely choose a configuration.** Redirected app-data folders and other Claude Store profiles remain discoverable for shared history. Native setup still requires one supported, safe configuration; an ambiguous removal leaves every configuration unchanged and explains why.

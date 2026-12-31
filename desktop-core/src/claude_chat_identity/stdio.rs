@@ -109,6 +109,9 @@ fn write(output: &mut impl Write, value: &Value) -> Result<(), ()> {
 
 type Post = Arc<dyn Fn(&[u8]) -> Result<(u16, Vec<u8>), ()> + Send + Sync>;
 
+mod recovery;
+use recovery::Recovery;
+
 #[derive(Clone, Copy)]
 enum FrameFailure {
     Input,
@@ -126,14 +129,20 @@ struct Forwarding<W> {
     workers: Vec<std::thread::JoinHandle<()>>,
     binding: Binding,
     post: Post,
+    recovery: Arc<Recovery>,
 }
 impl<W: Write + Send + 'static> Forwarding<W> {
     fn control(&self, request: &Value) -> Result<bool, FrameFailure> {
         if request.get("id").is_some() {
             return Ok(false);
         }
-        control_ack((self.post)(&envelope(&self.binding, request)))
-            .map_err(|_| FrameFailure::Control)?;
+        if request["method"] == "notifications/cancelled" {
+            self.recovery.cancel(&request["params"]["requestId"]);
+        }
+        if control_ack((self.post)(&envelope(&self.binding, request))).is_err() {
+            self.recovery.close();
+            return Err(FrameFailure::Control);
+        }
         Ok(true)
     }
 
@@ -181,15 +190,16 @@ impl<W: Write + Send + 'static> Forwarding<W> {
                 continue;
             }
             drop(live);
+            self.recovery.scheduled(&request);
             self.workers.retain(|worker| !worker.is_finished());
-            let (output, active, post, binding) = (
+            let (output, active, recovery, binding) = (
                 self.output.clone(),
                 self.active.clone(),
-                self.post.clone(),
+                self.recovery.clone(),
                 self.binding.clone(),
             );
             self.workers.push(std::thread::spawn(move || {
-                let response = reply(&request["id"], post(&envelope(&binding, &request)));
+                let response = reply(&request["id"], recovery.forward(&binding, &request));
                 if let Ok(mut output) = output.lock() {
                     let _ = write(&mut *output, &response);
                 }
@@ -213,14 +223,17 @@ pub(crate) fn serve(
     binding: Binding,
     post: Post,
 ) -> Result<(), ()> {
+    let recovery = Arc::new(Recovery::new(post.clone()));
     let mut forwarding = Forwarding {
         output: Arc::new(Mutex::new(output)),
         active: Arc::new(Mutex::new(BTreeSet::new())),
         workers: Vec::new(),
         binding,
         post,
+        recovery,
     };
     let served = forwarding.frames(input);
+    forwarding.recovery.close();
     // Do not spend another socket timeout on close after losing a control ACK,
     // or wait on workers that may be blocked writing to Claude's closed stdout.
     if matches!(served, Err(FrameFailure::Control)) {
