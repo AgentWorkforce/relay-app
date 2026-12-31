@@ -116,7 +116,7 @@ class MacChecks(unittest.TestCase):
         self.assertNotIn("CI_MACOS_CHECKS_OVERFLOW_RUNNER", RELEASE)
 
     def test_overflow_respects_signal_and_selected_lanes(self):
-        overflow = "blacksmith-6vcpu-macos-15"
+        overflow = "macos-15"
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", MACOS_OVERFLOW=overflow,
                    GITHUB_RUN_ID="2", GITHUB_RUN_ATTEMPT="1", MINI_IDLE_AT="1800000000", WANT_SWIFT="true",
                    WANT_PACKAGE="true", WANT_CORE="true")
@@ -138,7 +138,8 @@ class MacChecks(unittest.TestCase):
         for key in ("runner", "core_runner", "swift_runner"):
             self.assertIn("runs-on: ${{ github.run_attempt != '1' && matrix.retry_runner || matrix." + key + " }}", CI)
         self.assertNotIn("retry_runner", matrix(intel="true")[0])
-        for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW="")):
+        for opts in (dict(INTEL_ONLY="true"), dict(MACOS_POOL="other"), dict(MACOS_OVERFLOW=""),
+                     dict(MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")):
             self.assertEqual(placed(**opts), [["heavy", "heavy", "secondary"], ["pool"] * 3])
 
     def test_pool_contention(self):
@@ -169,7 +170,7 @@ class MacChecks(unittest.TestCase):
         self.assertFalse(available("2", "pool", lambda _: {"total_count": 6, "workflow_runs": [{"id": 2}]}))
         env = dict(MACOS_POOL="pool", MACOS_X64_CHECKS="pool", GITHUB_RUN_ATTEMPT="1",
                    GITHUB_RUN_ID="2", MINI_IDLE_AT="1800000000", WANT_PACKAGE="true",
-                   MACOS_OVERFLOW="blacksmith-6vcpu-macos-15")
+                   MACOS_OVERFLOW="macos-15")
         rows = matrix("pool")
         timestamps = iter([1800000119, 1800000120])
         route(rows, env, lambda: next(timestamps),
