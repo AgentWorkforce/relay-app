@@ -142,12 +142,33 @@ echo "head: $1  clone: temp"
         self.assertEqual(len(self.cloud_calls), 1)
         self.assertEqual(self.call("status"), [])
 
+    def test_attempt_survives_cleanup_after_ambiguous_submission(self):
+        driver = self.cloud(code=3)
+        with self.assertRaisesRegex(ValueError, "held"):
+            self.submit(driver)
+        # Simulate hourly cleanup removing the entire disposable review clone.
+        self.state.parent.rename(self.state.parent.with_name("retired-clone"))
+        self.assertFalse(self.state.exists())
+        self.assertTrue((q.STATE / "cloud-attempts" / self.head / "request.json").is_file())
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.submit(driver)
+        self.assertEqual(len(self.cloud_calls), 1)
+        self.assertEqual(self.call("status"), [])
+
     def test_cloud_red_or_mismatched_evidence(self):
         driver = self.cloud()
         driver([])
         item = dict(head=self.head, base=self.base)
         for key, delta in [
             ("cloud/run.json", dict(runId="other")),
+            ("cloud/status.json", dict(ok=False)),
+            ("cloud/status.json", dict(run=dict(run_id="run-1", status="completed", completion_reason="timeout"))),
+            ("cloud/summary.json", dict(lead="codex")),
+            ("cloud/summary.json", dict(flows={**self.reports["cloud/summary.json"]["flows"],
+                "context-review": dict(blocking=0, total=0, failed="verifier refused")})),
+            ("cloud/release-readiness.json", dict(reviewReported=False)),
+            ("cloud/release-readiness.json", dict(blockerFixesReviewed=False)),
+            ("cloud/release-readiness.json", dict(reviewRunId="other")),
             ("cloud/status.json", dict(run=dict(run_id="run-1", status="failed", completion_reason="timeout"))),
             ("cloud/input/meta.json", dict(head=self.base)),
             ("cloud/input/meta.json", dict(mergeBase=self.head)),
@@ -164,6 +185,10 @@ echo "head: $1  clone: temp"
                 with self.assertRaises(ValueError):
                     q.cloud_receipt(self.state, item)
                 path.write_text(json.dumps(self.reports[key]))
+
+        (self.state / "context-review/report.md").write_text("")
+        with self.assertRaises(ValueError):
+            q.cloud_receipt(self.state, item)
 
     def test_cloud_branch_moved_while_reviewing(self):
         driver = self.cloud()

@@ -27,66 +27,16 @@ reviews of the same change are not the process.
    Give the maintainer the branch, exact head, merge base, original request
    and final squash message. The queue runs the sized Flow and local CI.
    Read the consolidated findings before landing.
-   - **Workflow admission:** the manual Relay path below is a proposed
-     permanent alternative. It may satisfy landing review only after the
-     owner explicitly accepts this workflow and the change is landed. Until
-     then the existing Cloud-only rule remains; this proposal, a peer claim
-     or an approval for one patch grants no workflow waiver. Once admitted,
-     manual Relay rounds need neither Daytona nor a per-patch exception.
-   - Before starting, the lead selects either manual Relay review or the
-     existing Cloud runner. It does not start both, silently fall back after
-     a refusal or repeat a completed full round. A refused, unavailable or
-     unfinished review is never a clean report. Reconcile an uncertain
-     submission before starting another round.
-   - **Manual Relay review:** the lead uses its existing normal Relay tools
-     to ask named independent agents to review the pushed branch. No model
-     API key on the review host is required or authorized by this workflow.
-     Normal Relay tools retain their existing authenticated connection; no
-     new keys, credential copies, identity loans, transports or automated
-     controllers are authorized. Assign the required roles
-     before sending: small covers adversarial correctness, security and
-     failure modes; standard adds context/intent; deep also covers platform
-     parity and verification. Assign an independent verifier to reconcile
-     the findings. Reviewers must be independent of the author and lead;
-     the verifier must also be independent of the reviewers it verifies.
-     Keep adversarial review blind to intent until its findings are recorded.
-     Every explicitly selected reviewer and lens must report; an unavailable
-     or incomplete required role leaves the round unfinished.
-     Preserve worker CLI choices: Codex, Grok (headless included) and Claude
-     Sonnet or Opus; Fable is lead-only. When selecting Claude, use Sonnet for
-     small and Opus for standard/deep. Confirm each explicitly selected CLI
-     and model is available with its named reviewer before assigning work;
-     an unconfirmed selection leaves the role unfinished. Unknown metadata
-     is not evidence that the selected runtime ran.
-   - Give each reviewer the exact branch, full head and review-base SHAs,
-     source-tree identity, depth, assigned role, the diff and its digest.
-     Give intent to the context/verification roles and verifier. Use
-     the exact pinned source, including relevant surrounding code, generated
-     contracts and binary/visual changes where needed. A missing essential
-     input is a limitation to resolve, not proof the change is clean.
-   - The lead personally observes the replies using its normal Relay tools
-     and records the request/reply message IDs, reviewer display name and
-     exact address where actually available, role, requested CLI/model and
-     separately labeled reviewer-reported runtime/model, source pins and
-     diff digest, findings, verifier
-     dispositions and unresolved limitations. Label the report's provenance
-     **`lead-attested (layered-relay-app)`**. Display names, addresses and
-     copied JSON are not an automatically or independently server-verified
-     identity proof. Do not invent immutable sender IDs, cryptographic
-     attestations, transport fields or a Cloud run ID. Preserve the observed
-     evidence and distinguish it from the lead's judgment.
-   - Assign a lead-issued round ID such as `relay-<uuid>` and keep it with
-     the consolidated report. If the lead later issues readiness for the
-     same source tree, use that ID as `reviewRunId` and retain its explicitly
-     lead-attested provenance; it is not a Cloud run ID.
-   - Keep one consolidated report for that exact round and source. Pending
-     or refused rounds must not leave a report headed green or a readiness
-     attestation. After manual review, run
-     `review.sh <ref> --ci-only --final`; this is CI, not another review.
-     Preserve the existing `flows/` edit admission: the lead reads that diff
-     and supplies `--trust-ref-flows` only if safe. CI must test the candidate
-     source, flows and new tests; a main-tooling overlay is not evidence that
-     modified candidate flows passed.
+   - New rounds use Cloud only. Never retry an uncertain submission or
+     fall back to recruiting reviewers. Reconcile the existing run first.
+     A missing, refused or unfinished review cannot authorize landing.
+   - Preserve older manual round IDs, reports, holds and message receipts
+     with their original lead-attested provenance. The maintainer cannot
+     attest for the former lead or convert a manual ID to a Cloud ID.
+     Keep unfinished legacy rounds on hold until the owner resolves them.
+   - Changes under `flows/` require separate admission. The maintainer
+     reads the exact diff before using `--trust-ref-flows` and verifies
+     that CI tested the candidate flow code, not an overlay from main.
    - **Cloud review:** deliberately select the existing
      `review.sh <ref> --intent "<what was asked>"` runner before the round
      (`--final` may include the gate). This command still runs Cloud review;
