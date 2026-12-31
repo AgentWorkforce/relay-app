@@ -1,6 +1,6 @@
 use super::super::transport::Admission;
+use super::diagnostic::{self, Stage};
 use super::*;
-use diagnostic::Stage;
 
 impl Manager {
     async fn runtime(&self, core: &Arc<Core>) -> Arc<Runtime> {

@@ -1,5 +1,5 @@
+use super::diagnostic::{self, Stage};
 use super::*;
-use diagnostic::Stage;
 
 impl Host for NativeHost {
     fn scope(&self) -> Option<Scope> {
