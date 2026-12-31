@@ -147,7 +147,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
 # #2610: reviewed native direct-text dispatch; no socket identity override.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "86aea4b6e549fec06f9561badd0abba992604a51", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "fe2050640db5cdc4a86abc6fbab7352a12f41e9f", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
