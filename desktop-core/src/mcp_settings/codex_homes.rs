@@ -194,9 +194,7 @@ impl Installer {
                 .iter()
                 .filter(|(_, s)| {
                     self.owns_codex_entry(config, s, endpoint, helper)
-                        || s.get("http_headers_helper")
-                            .and_then(Item::as_str)
-                            .is_some_and(|old| wrapper_for(old, self.helper.server()))
+                        || copied_entry(s, endpoint, self.helper.server())
                 })
                 .map(|(name, _)| name.to_string())
                 .collect();
@@ -217,13 +215,15 @@ impl Installer {
     }
 }
 
-/// Whether `helper` is a private wrapper for the entry `server`, whichever
-/// Codex home holds it. A config copied from another home still names that
-/// home's wrapper.
-fn wrapper_for(helper: &str, server: &str) -> bool {
-    codex_header_helper::scope(helper)
-        .and_then(|scope| scope.rsplit_once('/'))
-        .is_some_and(|(_, name)| name == server)
+/// Whether `entry` is the hosted entry `server` of some Codex home. A config
+/// copied from another home still names that home's private wrapper, so the
+/// path has to be exactly one this build writes, and the URL a known one: a
+/// server of the person's own stays, wherever its helper is.
+fn copied_entry(entry: &Item, endpoint: Option<&str>, server: &str) -> bool {
+    let text = |key| entry.get(key).and_then(Item::as_str);
+    text("url").is_some_and(|url| recognized::endpoint(url, endpoint))
+        && text("http_headers_helper")
+            .is_some_and(|helper| codex_header_helper::is_wrapper_for(helper, server))
 }
 
 /// Whether the entry `alias` may go without signing it out of Codex first:

@@ -12,49 +12,86 @@ pub(super) const TOOL_SETTINGS: [&str; 4] = [
 
 /// The tool settings to write for `name`: its own entry's, or the first
 /// alias's when it has none yet, with those of each previous entry added.
+/// `None` when two entries cannot be merged without losing a setting.
 pub(super) fn retained_settings(
     servers: &dyn toml_edit::TableLike,
     name: &str,
     aliases: &[String],
     previous: impl Fn(&Item) -> bool,
-) -> Option<Item> {
-    let mut retained = servers
-        .get(name)
-        .or_else(|| servers.get(aliases.first()?))?
-        .clone();
-    for alias in aliases.iter().filter(|alias| *alias != name) {
+) -> Option<Option<Item>> {
+    let base = if servers.contains_key(name) {
+        name
+    } else if let Some(alias) = aliases.first() {
+        alias
+    } else {
+        return Some(None);
+    };
+    let mut retained = servers.get(base)?.clone();
+    for alias in aliases.iter().filter(|alias| *alias != base) {
         if let Some(server) = servers.get(alias).filter(|server| previous(server)) {
-            keep_limits(&mut retained, server);
+            keep_limits(&mut retained, server)?;
         }
     }
-    Some(retained)
+    Some(Some(retained))
 }
 
 /// Adds the tool settings of a previous entry to the current one's. Both
 /// exist where an earlier version did not recognize the previous one and
-/// wrote the current one with defaults. The current entry's own choices win,
-/// except that a disabled tool stays disabled and an approval Relay itself
-/// wrote yields to the person's.
-fn keep_limits(current: &mut Item, previous: &Item) {
-    let Some(current) = current.as_table_like_mut() else {
-        return;
-    };
+/// wrote the current one with defaults. The current entry's own choices win:
+/// its default approval and its `enabled_tools` replace the previous ones.
+/// But a tool disabled in either stays disabled, and an approval Relay itself
+/// writes yields to the person's. `None` when either holds a setting Codex
+/// could not read, which a merge would drop.
+fn keep_limits(current: &mut Item, previous: &Item) -> Option<()> {
+    if !readable(current) || !readable(previous) {
+        return None;
+    }
+    let current = current.as_table_like_mut()?;
     let default = "default_tools_approval_mode";
-    let own_default = current.get(default).is_some();
+    let own_default = current.contains_key(default);
     if let Some(old) = previous.get(default).filter(|_| !own_default) {
         // It governs every tool Relay had pre-approved.
         drop_written_approvals(current);
         current.insert(default, old.clone());
     }
     if let Some(old) = previous.get("tools").and_then(Item::as_table_like) {
-        keep_approvals(current, old, own_default);
+        keep_tools(current, old, own_default)?;
     }
     keep_disabled(current, previous);
     if let Some(old) = previous.get("enabled_tools") {
-        if current.get("enabled_tools").is_none() {
+        if !current.contains_key("enabled_tools") {
             current.insert("enabled_tools", old.clone());
         }
     }
+    Some(())
+}
+
+/// Whether every tool setting of `entry` has the type Codex reads.
+fn readable(entry: &Item) -> bool {
+    let text = |item: Option<&Item>| item.is_none_or(Item::is_str);
+    let names = |key| {
+        entry.get(key).is_none_or(|item| {
+            item.as_array()
+                .is_some_and(|names| names.iter().all(toml_edit::Value::is_str))
+        })
+    };
+    text(entry.get("default_tools_approval_mode"))
+        && names("enabled_tools")
+        && names("disabled_tools")
+        && entry.get("tools").is_none_or(|tools| {
+            tools.as_table_like().is_some_and(|tools| {
+                tools
+                    .iter()
+                    .all(|(_, tool)| tool.is_table_like() && text(tool.get("approval_mode")))
+            })
+        })
+}
+
+/// Whether `mode` may be Relay's own approval of the tool `name`. The person
+/// may have written the same, so it only ever yields to a stricter choice.
+fn written_approval(name: &str, mode: Option<&Item>) -> bool {
+    (MESSAGING_TOOLS.contains(&name) || LAUNCH_TOOLS.contains(&name))
+        && mode.and_then(Item::as_str) == Some("approve")
 }
 
 fn drop_written_approvals(entry: &mut dyn toml_edit::TableLike) {
@@ -63,32 +100,55 @@ fn drop_written_approvals(entry: &mut dyn toml_edit::TableLike) {
     };
     let written: Vec<_> = tools
         .iter()
-        .filter(|(_, tool)| only_written_approve(tool))
+        .filter(|(name, tool)| written_approval(name, tool.get("approval_mode")))
         .map(|(name, _)| name.to_string())
         .collect();
     for name in written {
-        tools.remove(&name);
+        let Some(tool) = tools.get_mut(&name).and_then(Item::as_table_like_mut) else {
+            continue;
+        };
+        tool.remove("approval_mode");
+        if tool.is_empty() {
+            tools.remove(&name);
+        }
     }
 }
 
-/// A plain approval is never a way around the current entry's `own_default`.
-fn keep_approvals(
+/// Adds each setting of the previous entry's tools that the current entry
+/// has no choice of its own for. Under the current entry's `own_default`
+/// only the strictest approval is added, so none is a way around it.
+fn keep_tools(
     current: &mut dyn toml_edit::TableLike,
     old: &dyn toml_edit::TableLike,
     own_default: bool,
-) {
-    if current.get("tools").is_none() {
+) -> Option<()> {
+    if !current.contains_key("tools") {
         current.insert("tools", Item::Value(toml_edit::InlineTable::new().into()));
     }
-    let Some(kept) = current.get_mut("tools").and_then(Item::as_table_like_mut) else {
-        return;
-    };
+    let kept = current.get_mut("tools")?.as_table_like_mut()?;
     for (name, tool) in old.iter() {
-        let around_default = own_default && only_written_approve(tool);
-        if !around_default && kept.get(name).is_none_or(only_written_approve) {
-            kept.insert(name, inline(tool));
+        for (key, setting) in tool.as_table_like()?.iter() {
+            let chosen = kept.get(name).and_then(|tool| tool.get(key));
+            let add = if key == "approval_mode" {
+                (chosen.is_none() || written_approval(name, chosen))
+                    && (!own_default || setting.as_str() == Some("prompt"))
+            } else {
+                chosen.is_none()
+            };
+            if !add {
+                continue;
+            }
+            // As a value, which fits a tool table of either form.
+            let setting = Item::Value(setting.clone().into_value().ok()?);
+            if !kept.contains_key(name) {
+                kept.insert(name, Item::Value(toml_edit::InlineTable::new().into()));
+            }
+            kept.get_mut(name)?
+                .as_table_like_mut()?
+                .insert(key, setting);
         }
     }
+    Some(())
 }
 
 fn keep_disabled(current: &mut dyn toml_edit::TableLike, previous: &Item) {
@@ -109,9 +169,6 @@ fn keep_disabled(current: &mut dyn toml_edit::TableLike, previous: &Item) {
     }
 }
 
-/// `tool` as an inline table, which fits a tool table of either form.
-fn inline(tool: &Item) -> Item {
-    tool.clone()
-        .into_value()
-        .map_or_else(|tool| tool, Item::Value)
-}
+#[cfg(test)]
+#[path = "tool_settings_tests.rs"]
+mod tests;

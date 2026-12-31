@@ -20,7 +20,7 @@ whose `## Unreleased` section has no bullet stops before building.
 - **macOS, Linux and Windows: urgent notification limits follow the signed-in account.** After switching accounts, Settings shows the hourly notification limit only for the account that reached it.
 
 - **macOS and Linux: removing Agent Relay from Codex leaves another Agent Relay build's setup alone.** With a site's own build and Agent Relay on one computer, uninstalling the Codex setup in one, or no longer sharing a Codex home, could also sign out and remove the other's.
-- **macOS and Linux: Codex tool limits survive an update of a site's own build.** Tools you disabled for Agent Relay in Codex, and approvals you changed, could be lost when the setup moved to its new name. Limits left behind by an earlier update are picked up again.
+- **macOS and Linux: Codex tool limits survive an update of a site's own build.** Tools you disabled for Agent Relay in Codex, and approvals you changed, could be lost when the setup moved to its new name. Limits left behind by an earlier update are picked up again. If both setups chose a default approval or a list of allowed tools, the current one applies. If the old limits cannot be read, the Codex file is left as it is.
 
 ## v2026.12.27
 

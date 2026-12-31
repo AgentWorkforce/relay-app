@@ -94,7 +94,10 @@ fn a_profile_installs_an_antigravity_sidecar_for_its_own_socket() {
         &fs::read(home.join(".gemini/config/sidecars/agent-relay-wake/sidecar.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar", "--profile=devaws"]));
+    assert_eq!(
+        sidecar["args"],
+        serde_json::json!(["antigravity-sidecar", "--profile=devaws"])
+    );
 }
 
 /// The executable a site profile's entries run: its own copy when built to
@@ -392,13 +395,22 @@ fn uninstalling_takes_out_an_entry_copied_from_another_codex_home() {
         &*app.codex.home.to_string_lossy(),
         &*home.join(".codex-before").to_string_lossy(),
     );
+    let wrapper = copied
+        .split('"')
+        .find(|text| text.contains(&format!("/agent-relay-mcp/{NAME}/headers-")))
+        .unwrap()
+        .to_string();
+    // Neither a wrapper's path nor the hosted URL alone makes an entry ours.
+    let copied = format!("{copied}\n[mcp_servers.personal]\nurl = 'https://personal.example/mcp'\nhttp_headers_helper = '{wrapper}'\n[mcp_servers.own-helper]\nurl = 'https://agentrelay.com/cloud/api/v1/mcp/shared-sessions'\nhttp_headers_helper = '/opt/agent-relay-mcp/examples/{NAME}/headers-personal.sh'\n");
     fs::write(&file, copied).unwrap();
     production
         .manage("codex", "uninstall", Some(&b), None)
         .unwrap();
     let doc: toml_edit::DocumentMut = fs::read_to_string(&file).unwrap().parse().unwrap();
     assert!(doc["mcp_servers"].get(NAME).is_none(), "{doc}");
-    assert!(doc["mcp_servers"].get(SERVER).is_some(), "{doc}");
+    for kept in [SERVER, "personal", "own-helper"] {
+        assert!(doc["mcp_servers"].get(kept).is_some(), "{kept}: {doc}");
+    }
 }
 
 #[test]

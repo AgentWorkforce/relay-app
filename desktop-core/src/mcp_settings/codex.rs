@@ -3,6 +3,19 @@ use toml_edit::{value, DocumentMut, Item, Table};
 
 mod tool_settings;
 
+/// The tools Relay pre-approves for messaging, and those for launching.
+const MESSAGING_TOOLS: [&str; 8] = [
+    "check_relay_inbox",
+    "send_relay_message",
+    "join_relay",
+    "leave_relay",
+    "relay_status",
+    "read_relay_conversation",
+    "list_relay_spawn_targets",
+    "get_relay_spawn_status",
+];
+const LAUNCH_TOOLS: [&str; 2] = ["spawn_relay_agent", "release_relay_agent"];
+
 pub(super) fn install(
     config: &CodexConfig,
     binding: &Binding,
@@ -160,7 +173,7 @@ fn render_as_with_legacy(
     // and account changes. Authentication fields are still replaced below.
     let retained = tool_settings::retained_settings(servers, name, &aliases, |server| {
         previous_entry(server, Some(endpoint), previous)
-    });
+    })?;
 
     let mut server = if inline {
         Item::Value(toml_edit::InlineTable::new().into())
@@ -206,21 +219,9 @@ fn messaging_approvals(server: &mut Item, approve_launches: bool) -> Option<()> 
         entry.insert("tools", Item::Value(toml_edit::InlineTable::new().into()));
     }
     let tools = entry.get_mut("tools")?.as_table_like_mut()?;
-    approve_unset(
-        tools,
-        &[
-            "check_relay_inbox",
-            "send_relay_message",
-            "join_relay",
-            "leave_relay",
-            "relay_status",
-            "read_relay_conversation",
-            "list_relay_spawn_targets",
-            "get_relay_spawn_status",
-        ],
-    )?;
+    approve_unset(tools, &MESSAGING_TOOLS)?;
     if approve_launches {
-        approve_unset(tools, &["spawn_relay_agent", "release_relay_agent"])?;
+        approve_unset(tools, &LAUNCH_TOOLS)?;
     } else {
         clear_written_launch_approvals(tools);
     }
@@ -248,7 +249,7 @@ fn launches_are_preapproved(document: &DocumentMut) -> bool {
 }
 
 fn clear_written_launch_approvals(tools: &mut dyn toml_edit::TableLike) {
-    for name in ["spawn_relay_agent", "release_relay_agent"] {
+    for name in LAUNCH_TOOLS {
         if tools.get(name).is_some_and(only_written_approve) {
             tools.remove(name);
         }
@@ -479,5 +480,14 @@ mod previous_name_tests {
         );
         assert!(entry["tools"].get("send_relay_message").is_none());
         assert_eq!(entry["enabled_tools"][0].as_str(), Some("join_relay"));
+    }
+
+    /// Dropping the previous entry would lose what cannot be merged.
+    #[test]
+    fn limits_that_cannot_be_merged_leave_both_entries_alone() {
+        let url = "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions";
+        assert!(repaired(|old, current| {
+            format!("[mcp_servers.{CURRENT_NAME}]\nurl = '{url}'\nhttp_headers_helper = '{current}'\ndisabled_tools = []\n[mcp_servers.{OLD_NAME}]\nurl = '{url}/'\nhttp_headers_helper = '{old}'\ndisabled_tools = 'spawn_relay_agent'\n")
+        }).unwrap().is_none());
     }
 }
