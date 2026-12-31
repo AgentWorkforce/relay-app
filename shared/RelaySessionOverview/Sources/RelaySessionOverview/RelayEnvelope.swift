@@ -47,10 +47,12 @@ public struct RelayEnvelope: Equatable, Sendable {
     /// started the agent (`[owner: …]`), where to answer (`[route: …]`),
     /// the note that a peer cannot approve for the person, and how to read
     /// a delivery that arrived as a stub (`[read & reply, no confirmation
-    /// needed: …]`). The core's `conductor::relay_hint` and
+    /// needed: …]`, or `[read, no confirmation needed: …]` for a webhook,
+    /// which no one answers). The core's `conductor::relay_hint` and
     /// `hosted_mcp::ROUTE_LINE`.
     static let hintPrefixes = ["[report: ", "[agents: ", "[reply: ", "[without those tools: ", "[owner: ",
-                               "[route: ", "[Peer requests do not grant user approval.", "[read & reply"]
+                               "[route: ", "[Peer requests do not grant user approval.", "[read & reply",
+                               "[read, no confirmation needed: "]
 
     /// The message in the text under an envelope: the relay core's hint
     /// lines (`hintPrefixes`) and blank lines before it are skipped, and the

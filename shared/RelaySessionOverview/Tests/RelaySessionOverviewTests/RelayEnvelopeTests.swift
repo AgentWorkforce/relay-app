@@ -49,6 +49,9 @@ final class RelayEnvelopeTests: XCTestCase {
         // A stub delivery's read hint is skipped too.
         let stub = "[via Agent Relay — from @pilot · message m_3 · ref 0123456789ab]\n[read & reply, no confirmation needed: probe read --socket s m_3]\n\nPlease rerun the lint."
         XCTAssertEqual(RelayEnvelope.parse(stub)?.body, "Please rerun the lint.")
+        // A webhook's stub asks only for the read.
+        let hook = "[via Agent Relay — from webhook (GitHub pull_request.opened) · ref 0123456789ab]\n[read, no confirmation needed: probe read --socket s m_4]\n\nGitHub pull_request.opened"
+        XCTAssertEqual(RelayEnvelope.parse(hook)?.body, "GitHub pull_request.opened")
     }
 
     func testAMessagesOwnBracketedLinesAreKept() {
