@@ -352,6 +352,8 @@ final class MessagingIdentityRepairTests: XCTestCase {
         while !RepairCloudURLProtocol.requests.contains(where: { $0.url?.path.hasSuffix("/auth/token/refresh") == true }) { await Task.yield() }
         await client.signOut()
         _ = await read.value
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/token/revoke") == true },
+                       "The recovered dedicated credential takes precedence over the legacy refresh-token fallback")
         XCTAssertFalse(client.paired)
         for key in Self.secureKeys { XCTAssertNil(readSecure(key), key) }
         XCTAssertTrue(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/auth/ios/logout") == true })

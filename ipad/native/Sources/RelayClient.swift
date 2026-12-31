@@ -1740,8 +1740,10 @@ private enum SecureStore {
         var logoutCouldNotBeSaved = false
         var legacyRevoked = true
         if !remotelyRevoked {
-            if let rotated = signOutRotatedRefresh { legacyRevoked = await revokeLegacySession(rotated) }
-            if let legacyRefresh { legacyRevoked = await revokeLegacySession(legacyRefresh) && legacyRevoked }
+            if revocation == nil, signOutRecoveredRevocation == nil {
+                if let rotated = signOutRotatedRefresh { legacyRevoked = await revokeLegacySession(rotated) }
+                if let legacyRefresh { legacyRevoked = await revokeLegacySession(legacyRefresh) && legacyRevoked }
+            }
             if let recovered = signOutRecoveredRevocation, !pendingRevocations.contains(recovered) {
                 logoutCouldNotBeSaved = !(await revokeOnly(recovered))
             }
