@@ -44,7 +44,8 @@ reviews of the same change are not the process.
      token requirement, run ID, reports, sizing, manifest/sync guards and
      worker selection. Claude orchestrates by default; `--lead codex|claude`
      selects the worker CLI and `--lenses` requests other CLIs. The queue
-     selects Claude without additional CLI lenses. Explicitly chosen
+     uses Claude for correctness and verification, Codex for security and
+     Grok for failure modes (Claude if the Grok CLI is absent). Explicitly chosen
      workers must run or be reported unavailable. A Cloud refusal neither
      starts a manual round nor grants permission to skip review.
    - Fix all the findings together and push once, not once per finding. A fix

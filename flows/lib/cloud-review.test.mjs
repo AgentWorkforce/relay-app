@@ -544,3 +544,24 @@ test("the flow's static wallclock is the deep cap; review.sh holds each depth to
   assert.deepEqual([...source.matchAll(/wallclock:\s*"([^"]*)"/g)].map((m) => m[1]), [`${DEPTH_PLANS.deep.cap}m`]);
   assert.equal(Math.max(...Object.values(DEPTH_PLANS).map((p) => p.cap)), DEPTH_PLANS.deep.cap);
 });
+
+test("default rounds split existing slots across CLIs at every depth", async () => {
+  for (const [depth, count] of [["small", 4], ["standard", 6], ["deep", 8]]) {
+    for (const absent of [false, true]) {
+      const { f, agents, events } = fakeCtx(sandbox(absent ? [] : [[/^command -v 'grok'/, "grok"]]));
+      const flows = depth === "small" ? ["adversarial-review"] : ["adversarial-review", "context-review"];
+      const model = "claude-sonnet-5-5";
+      await body(f, { depth, flows, model, dir: "cloud-review" });
+      assert.equal(agents.length, count);
+      for (const { name, options } of agents) {
+        const expected = name.endsWith("-security") ? "codex" :
+          name.endsWith("-failure-modes") && !absent ? "grok" : "claude";
+        assert.equal(options.cli, expected, name);
+        assert.equal(options.model, expected === "claude" ? model : undefined);
+      }
+      const summary = JSON.parse(written(events, "cloud-review/summary.json"));
+      assert.equal(summary.grokAbsent, absent);
+      assert.deepEqual(summary.reviewers, { correctness: "claude", security: "codex", "failure-modes": absent ? "claude" : "grok" });
+    }
+  }
+});

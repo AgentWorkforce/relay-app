@@ -21,7 +21,10 @@ python3 scripts/landing-queue.py submit --branch review/example-fix \
 This runs the installed review driver once against the full commit ID. The
 driver selects depth, submits `flows/cloud-review.flow.ts` to Agent Relay Cloud
 using the repository's pinned Relayflows CLI, and runs local CI. Claude
-reviewers and a verifier run for that request only. The driver uploads the
+handles correctness, context and verification. Codex reviews security. Grok
+reviews failure modes when installed, otherwise Claude takes that slot and
+the summary records the missing CLI. These assignments reuse existing slots.
+A failed required review holds the queue. There is no automatic retry. The driver uploads the
 review source to Cloud. Only submit changes approved for that route. Changes
 to `flows/` need separate admission. No credentials belong in the intent or
 message.

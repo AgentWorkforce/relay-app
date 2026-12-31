@@ -26,8 +26,9 @@
 //                                              Anything but a claude-sonnet-* or claude-opus-* model ends the
 //                                              run needs_human before any reviewer starts: Fable is the
 //                                              persistent lead and never a worker
-//     "lead": "claude" | "codex",              optional, default "claude": every lens of every flow and
-//                                              each verifier runs on this CLI
+//     "lead": "claude" | "codex",              optional, default "claude": verifiers and unassigned lenses use this CLI.
+//                                              Without explicit extras, Claude leads use Codex for security
+//                                              and Grok for failure modes when installed.
 //     "lenses": { "claude": true, "codex": true, "grok": true },  optional extra second-opinion
 //                                              reviewers in adversarial-review; one on the lead's CLI is ignored,
 //                                              and those past the depth's room (none for small, one for
@@ -624,6 +625,7 @@ async function reviewOne(
     flow: ReviewFlow;
     root: string;
     lead: Lead;
+    reviewers: Record<string, string>;
     model?: string;
     preamble: string;
     lenses: readonly Lens[];
@@ -645,9 +647,10 @@ async function reviewOne(
   const failed: string[] = [];
   for (const lens of opts.lenses) {
     const findings = `${dir}/${lens.name}/findings.json`;
+    const cli = opts.reviewers[lens.name] ?? opts.lead;
     const why = await gated(f, `${opts.flow}-${lens.name}`, {
-      cli: opts.lead,
-      ...modelFor(opts.lead, opts.model),
+      cli,
+      ...modelFor(cli, opts.model),
       cwd: `${dir}/${lens.name}`,
       task: reviewerTask(opts.root, opts.preamble, lens, false, reviewerAim),
       timeout: reviewerTimeout,
@@ -746,6 +749,18 @@ export default flow<CloudReviewInput>(
     const mismatch = await inputDescribesTree(f, head);
     if (mismatch !== undefined) return f.done("step_failed", { detail: mismatch });
 
+    // Reassign existing slots, preserving every depth's call count and deadline.
+    // Never retry an attempted review on a different provider.
+    const reviewers: Record<string, string> = {};
+    let grokAbsent = false;
+    if (lead === "claude" && input.lenses === undefined && planned.includes("adversarial-review")) {
+      const grok = await f.run("command -v 'grok'", { onNonZero: "record" });
+      grokAbsent = grok.exitCode !== 0;
+      reviewers.correctness = lead;
+      reviewers.security = "codex";
+      reviewers["failure-modes"] = grokAbsent ? lead : "grok";
+    }
+
     // Outside the checkout, before any reviewer starts: the adversarial fleet
     // runs in the same tree and must not come across what the change was for.
     const intentDir = (await f.run('mktemp -d "${TMPDIR:-/tmp}/relay-context-intent.XXXXXX"')).trim();
@@ -770,6 +785,7 @@ export default flow<CloudReviewInput>(
           flow: name,
           root,
           lead,
+          reviewers,
           model: input.model,
           preamble:
             name === "adversarial-review"
@@ -794,6 +810,8 @@ export default flow<CloudReviewInput>(
     const summary = {
       depth: input.depth,
       lead,
+      reviewers,
+      grokAbsent,
       lenses: extras.run.map((l) => l.name),
       flows: results,
       lensesUnavailable: unavailable,

@@ -48,7 +48,8 @@
 #     same way when it wrote its summary, its failed flows red; it is refused,
 #     exit 3, when no summary came back or the one that did is not in the
 #     shape the flow writes.
-# Every lens and verifier runs on the lead CLI (the report's "Reviewers on"):
+# Without extra lenses a Claude lead uses Codex for security and Grok for
+# failure modes when installed. Other lenses and verifiers use the lead CLI:
 # --lead, else REVIEW_LEAD in secrets.env, else claude. --lenses adds
 # second-opinion reviewers on other CLIs to adversarial-review (one on the
 # lead's CLI is ignored); a depth runs as many as fit its cap (none for small,
@@ -583,6 +584,8 @@ cloud_report() {
   lead_line=$(jq -r --arg lead "$lead" --arg model "${cloud_model:-}" --argjson extra "$cloud_lenses" '
     def on($cli): if $cli == "claude" and $model != "" then "\($cli) on \($model)" else $cli end;
     "Reviewers on: \(on($lead)); extra lenses: \(($extra | keys | map(on(.)) | join(", ")) as $e | if $e == "" then "none" else $e end)"
+    + (if .reviewers.security then "; security: \(.reviewers.security); failure modes: \(.reviewers["failure-modes"])" else "" end)
+    + (if .grokAbsent then " (Grok CLI absent)" else "" end)
     + (if (.lensesUnavailable // []) | length > 0 then "; unavailable: \(.lensesUnavailable | join("; "))" else "" end)' "$summary")
   {
     echo "$head"

@@ -85,7 +85,8 @@ echo "head: $1  clone: temp"
             "cloud/input/meta.json": dict(head=self.head, ref=self.head, mergeBase=self.base, depth="standard"),
             "cloud/run.json": dict(ok=True, runId="run-1"),
             "cloud/status.json": dict(ok=True, run=dict(run_id="run-1", status="completed", completion_reason="success")),
-            "cloud/summary.json": dict(depth="standard", lead="claude", lensesUnavailable=[],
+            "cloud/summary.json": dict(depth="standard", lead="claude", lensesUnavailable=[], grokAbsent=False,
+                                       reviewers={"correctness": "claude", "security": "codex", "failure-modes": "grok"},
                                        flows={n: dict(blocking=0, total=0) for n in names}),
             "cloud/release-readiness.json": dict(sourceTree=tree, reviewRunId="run-1", reviewReported=True,
                                                   openBlockers=0, blockerFixesReviewed=True, localCiPassed=True),
@@ -155,6 +156,14 @@ echo "head: $1  clone: temp"
         self.assertEqual(len(self.cloud_calls), 1)
         self.assertEqual(self.call("status"), [])
 
+    def test_cloud_grok_absent(self):
+        driver = self.cloud()
+        summary = self.reports["cloud/summary.json"]
+        summary["grokAbsent"] = True
+        summary["reviewers"]["failure-modes"] = "claude"
+        self.submit(driver)
+        self.assertEqual(len(self.cloud_calls), 1)
+
     def test_cloud_red_or_mismatched_evidence(self):
         driver = self.cloud()
         driver([])
@@ -164,6 +173,9 @@ echo "head: $1  clone: temp"
             ("cloud/status.json", dict(ok=False)),
             ("cloud/status.json", dict(run=dict(run_id="run-1", status="completed", completion_reason="timeout"))),
             ("cloud/summary.json", dict(lead="codex")),
+            ("cloud/summary.json", dict(reviewers=None)),
+            ("cloud/summary.json", dict(grokAbsent=True)),
+            ("cloud/summary.json", dict(reviewers={"correctness": "claude", "security": "claude", "failure-modes": "grok"})),
             ("cloud/summary.json", dict(flows={**self.reports["cloud/summary.json"]["flows"],
                 "context-review": dict(blocking=0, total=0, failed="verifier refused")})),
             ("cloud/release-readiness.json", dict(reviewReported=False)),

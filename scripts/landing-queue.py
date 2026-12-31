@@ -258,6 +258,12 @@ def cloud_receipt(state, item):
             meta["mergeBase"] == plan["change"]["mergeBase"] == item["base"]
             and meta["depth"] == depth == summary["depth"] and depth in ("small", "standard", "deep")
             and summary["lead"] == "claude", "wrong review scope")
+    reviewers = summary.get("reviewers")
+    absent = summary.get("grokAbsent")
+    require(type(absent) is bool and reviewers == {
+        "correctness": "claude", "security": "codex",
+        "failure-modes": "claude" if absent else "grok",
+    }, "missing or inconsistent mixed review")
     expected = ["adversarial-review"] + ([] if depth == "small" else ["context-review"])
     require(plan["flows"] == expected and set(summary["flows"]) == set(expected)
             and not summary["lensesUnavailable"], "incomplete review")
