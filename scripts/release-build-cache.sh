@@ -44,7 +44,7 @@ identity() {
 
 present() {
   local root="$1" first="${2%% *}"
-  [ -d "$root/$first" ] && [ -n "$(ls -A "$root/$first" 2>/dev/null | head -n 1)" ]
+  [ -d "$root/$first" ] && [ -n "$(find "$root/$first" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]
 }
 
 # Prints exact=true when the artifact for this exact toolchain and
