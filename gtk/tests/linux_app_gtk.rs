@@ -68,6 +68,8 @@ mod tools;
 mod beta_features;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
+#[path = "linux_app_gtk/uploaded_chat.rs"]
+mod uploaded_chat;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -7711,6 +7713,7 @@ fn main() -> ExitCode {
     let selected: Vec<&(&str, Test)> = TESTS
         .iter()
         .chain(pages::TESTS)
+        .chain(uploaded_chat::TESTS)
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
