@@ -1,13 +1,51 @@
 # Preparing a reviewed change for landing
 
-The optional queue prepares one squash at a time on the lead host. It leaves
+The optional queue prepares one squash at a time on the build host. It leaves
 the decision and push to the maintainer under the [existing workflow](maintainer-workflow.md).
 It never pushes main, edits the author's branch, grants a review, changes
 the release policy or publishes an artifact. It requires no new service or key.
 
-## Start a batch
+## Submit a new Cloud review
 
-Use a trusted, dedicated full clone of relay-app on the lead host, with the
+The build host runs the queue as the existing build user. Use the trusted
+checkout and host prerequisites below. Only a maintainer with review authority
+should submit a change. Check for a hold, an existing round or a pending run
+first. Never convert an unfinished manual round into a new Cloud request.
+
+```sh
+python3 scripts/landing-queue.py submit --branch review/example-fix \
+  --head "$REVIEW_HEAD" --base "$MERGE_BASE" --intent "What was requested" \
+  --message "$SQUASH_MESSAGE_FILE"
+```
+
+This runs the installed review driver once against the full commit ID. The
+driver selects depth, submits `flows/cloud-review.flow.ts` to Agent Relay Cloud
+using the repository's pinned Relayflows CLI, and runs local CI. Claude
+reviewers and a verifier run for that request only. The driver uploads the
+review source to Cloud. Only submit changes approved for that route. Changes
+to `flows/` need separate admission. No credentials belong in the intent or
+message.
+
+The queue checks the completed run ID, source, merge base, planned reviews,
+verifier findings and local CI receipt. It queues a clean result and starts
+the final check immediately if first in line and the consumer is free.
+Otherwise use `run --follow` to drain the queue in order. A checked result still
+needs the landing checks below. The source review receipt does not certify
+a different release tree.
+
+Each attempt lives under `~/state/relay-app-landing/cloud-attempts/<head>/`.
+Read `driver.log` there and the reports in `~/reviews/<head>/.relayflow/`.
+The request is recorded before submission, including when the response is
+lost. A refusal, missing evidence, failed review, deferred local CI or moving
+branch stops admission. Reconcile the Cloud run, review findings and any
+deferred CI before using the reviewed-change path below. Never delete an
+attempt to resubmit, substitute a manual round or treat a timeout as approval.
+Use `withdraw <head>` to hold an in-flight submission. This keeps its report
+and does not cancel shared work.
+
+## Enqueue an already reviewed change
+
+Use a trusted, dedicated full clone of relay-app on the build host, with the
 reviewed script from main, Git 2.40+ and Python 3.10+. Use the same clone and
 account throughout. Do not run the script from a submitted change. Use the
 existing host credentials and build admission. Run one foreground consumer
@@ -18,7 +56,7 @@ base, reviewed head, round reference and final squash message from the
 maintainer's records. Include all release and co-author
 trailers from the source commits. Never infer a declaration from the title.
 Check author holds before enqueueing. The round reference is
-a label supplied by the lead and carries no authority.
+a label supplied by the maintainer and carries no authority.
 
 ```sh
 python3 scripts/landing-queue.py enqueue --branch review/example-fix \
@@ -37,7 +75,7 @@ An author push, ambiguous base, merge commit in the topic, or changed flows
 requires maintainer attention. Flow changes retain their separate admission.
 The consumer exits on an empty queue or a blocked decision.
 
-## What the lead verifies
+## What the maintainer verifies
 
 The script composes the reviewed delta onto current main using Git's merge
 engine and makes a single commit with that parent and the supplied message.

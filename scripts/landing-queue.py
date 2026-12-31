@@ -236,9 +236,124 @@ def run(queue, lock):
     return {"state": "empty"}
 
 
+
+def cloud_receipt(state, item):
+    """A successful transport or a zero exit on its own is not a review."""
+    def read(name):
+        return json.loads((state / name).read_text())
+
+    submitted = read("cloud/run.json")
+    run_id = submitted["runId"]
+    status = read("cloud/status.json")
+    run_info = status["run"]
+    require(submitted["ok"] is True and isinstance(run_id, str) and run_id.strip()
+            and status["ok"] is True and run_info["run_id"] == run_id
+            and run_info["status"] == "completed" and run_info["completion_reason"] == "success",
+            "unconfirmed Cloud run")
+    meta = read("cloud/input/meta.json")
+    plan = read("plan/plan.json")
+    summary = read("cloud/summary.json")
+    depth = plan["depth"]
+    require(meta["head"] == meta["ref"] == item["head"] and
+            meta["mergeBase"] == plan["change"]["mergeBase"] == item["base"]
+            and meta["depth"] == depth == summary["depth"] and depth in ("small", "standard", "deep")
+            and summary["lead"] == "claude", "wrong review scope")
+    expected = ["adversarial-review"] + ([] if depth == "small" else ["context-review"])
+    require(plan["flows"] == expected and set(summary["flows"]) == set(expected)
+            and not summary["lensesUnavailable"], "incomplete review")
+    for name in expected:
+        result = summary["flows"][name]
+        findings = read(name + "/report.json")["findings"]
+        require(isinstance(findings, list) and len(findings) == result["total"]
+                and all(f["severity"] in ("minor", "nit") for f in findings),
+                "unreconciled verifier findings")
+        require(not result.get("failed") and type(result["blocking"]) is int and result["blocking"] == 0
+                and type(result["total"]) is int and result["total"] >= 0
+                and (state / name / "report.md").read_text().strip(), "missing or blocking findings")
+    ready = read("cloud/release-readiness.json")
+    require(ready["sourceTree"] == git("rev-parse", item["head"] + "^{tree}")
+            and ready["reviewRunId"] == run_id and ready["reviewReported"] is True
+            and ready["localCiPassed"] is True and ready["blockerFixesReviewed"] is True
+            and type(ready["openBlockers"]) is int and ready["openBlockers"] == 0,
+            "unverified review or local CI")
+    return run_id
+
+
+def submit(args):
+    """One explicit request, one Cloud attempt, then the existing final gate."""
+    head = sha(args.head)
+    intent = args.intent.strip()
+    require(intent and args.branch.startswith("review/") and not args.branch.startswith("review/queue-"),
+            "expected a review branch and intent")
+    git("check-ref-format", "refs/heads/" + args.branch)
+    item = dict(branch=args.branch, head=head, base=sha(args.base), message=Path(args.message).read_text())
+    require(item["message"].strip(), "missing message")
+    main = pins(item)
+    require(not compose(item, main)["proposal"], "resolve and review the changelog first")
+    state = Path.home() / "reviews" / head / ".relayflow"
+    attempts = STATE / "cloud-attempts"
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    attempts.mkdir(mode=0o700, exist_ok=True)
+    attempt = attempts / head
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        require(not any(x["branch"] == args.branch or x["head"] == head for x in load()),
+                "duplicate queue entry")
+        require(not attempt.exists() and not (state / "cloud").exists(),
+                "prior attempt: reconcile before any new review")
+        # Persist before submission. Never infer rejection from a timeout or process death.
+        attempt.mkdir(mode=0o700)
+        with (attempt / "request.json").open("x") as request:
+            json.dump(dict(item, intent=intent), request)
+            request.flush()
+            os.fsync(request.fileno())
+        for directory in (attempt, attempts, STATE):
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    with (attempt / "driver.log").open("x") as log:
+        result = subprocess.run([REVIEW, head, "--intent", intent, "--lead", "claude"],
+                                stdout=log, stderr=subprocess.STDOUT)
+    require(result.returncode == 0, f"Cloud review or CI held, reconcile {attempt}/driver.log")
+    item.update(review=cloud_receipt(state, item), state="queued")
+    # Hourly cleanup can remove the review clone. Keep the verified result
+    # with the attempt, without copying the uploaded source or Cloud URLs.
+    with (attempt / "verified.json").open("x") as receipt:
+        json.dump(dict(item, tree=git("rev-parse", head + "^{tree}"),
+                       summary=json.loads((state / "cloud/summary.json").read_text())), receipt)
+        receipt.flush()
+        os.fsync(receipt.fileno())
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        queue = load()
+        require(not any(x["branch"] == args.branch or x["head"] == head for x in queue),
+                "duplicate queue entry")
+        require(not (attempt / "hold").exists(), "review held during submission")
+        pins(item)
+        queue.append(item)
+        save(queue)
+    # Never advance an unrelated request or run a second consumer.
+    with (STATE / "consumer").open("a") as consumer:
+        try:
+            fcntl.flock(consumer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return item
+        with (STATE / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            queue = load()
+            if queue and queue[0] == item:
+                return run(queue, lock)
+            return next((entry for entry in queue if entry["head"] == head), {"state": "removed"})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    cloud = sub.add_parser("submit")
+    for key in ("branch", "head", "base", "intent", "message"):
+        cloud.add_argument("--" + key, required=True)
     add = sub.add_parser("enqueue")
     for key in ("branch", "head", "base", "review", "message"):
         add.add_argument("--" + key, required=True)
@@ -250,6 +365,13 @@ def main():
     args = parser.parse_args()
     # The gate fetches from this repository even if a different origin was configured.
     validate_origin()
+    if args.command == "submit":
+        try:
+            submitted = submit(args)
+        except (KeyError, TypeError, AttributeError) as error:
+            raise ValueError("incomplete Cloud evidence, reconcile the attempt") from error
+        print(json.dumps(submitted, indent=2))
+        return
     previous = None
     while True:
         result = dispatch(args)
@@ -303,6 +425,11 @@ def dispatch(args):
             save(queue)
         elif args.command in ("retry", "withdraw"):
             item = next((x for x in queue if x["head"] == args.head), None)
+            if args.command == "withdraw" and not item:
+                attempt = STATE / "cloud-attempts" / sha(args.head)
+                require(attempt.is_dir(), "unknown queue entry")
+                (attempt / "hold").touch()
+                return {"head": args.head, "state": "held"}
             require(item, "unknown queue entry")
             if args.command == "withdraw":
                 queue.remove(item)

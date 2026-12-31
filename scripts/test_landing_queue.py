@@ -76,6 +76,126 @@ echo "head: $1  clone: temp"
         q.git("checkout", "-q", "main")
         return self.commit("main", file, content)
 
+    def cloud(self, **changes):
+        # Simulate the installed driver, including the on-disk Flow receipt chain.
+        tree = q.git("rev-parse", self.head + "^{tree}")
+        names = ["adversarial-review", "context-review"]
+        reports = {
+            "plan/plan.json": dict(depth="standard", flows=names, change=dict(mergeBase=self.base)),
+            "cloud/input/meta.json": dict(head=self.head, ref=self.head, mergeBase=self.base, depth="standard"),
+            "cloud/run.json": dict(ok=True, runId="run-1"),
+            "cloud/status.json": dict(ok=True, run=dict(run_id="run-1", status="completed", completion_reason="success")),
+            "cloud/summary.json": dict(depth="standard", lead="claude", lensesUnavailable=[],
+                                       flows={n: dict(blocking=0, total=0) for n in names}),
+            "cloud/release-readiness.json": dict(sourceTree=tree, reviewRunId="run-1", reviewReported=True,
+                                                  openBlockers=0, blockerFixesReviewed=True, localCiPassed=True),
+        }
+        for name in names:
+            reports[name + "/report.json"] = dict(findings=[])
+        self.reports = reports
+        self.state = q.STATE.parent / "reviews" / self.head / ".relayflow"
+        self.cloud_calls = []
+
+        def driver(argv, **kwargs):
+            self.cloud_calls.append(argv)
+            for key, data in reports.items():
+                out = self.state / key
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(json.dumps(data))
+            for name in names:
+                (self.state / name / "report.md").write_text("verified")
+            return subprocess.CompletedProcess(argv, changes.get("code", 0))
+
+        return driver
+
+    def submit(self, driver):
+        original = subprocess.run
+
+        def invoke(argv, **kwargs):
+            if argv[0] == q.REVIEW and "--intent" in argv:
+                return driver(argv, **kwargs)
+            return original(argv, **kwargs)
+
+        with patch.object(Path, "home", return_value=q.STATE.parent), patch.object(subprocess, "run", invoke):
+            return self.call("submit", "--branch", "review/demo", "--head", self.head,
+                             "--base", self.base, "--intent", "review me", "--message", "message")
+
+    def test_cloud_to_exact_squash_once(self):
+        driver = self.cloud()
+        entry = self.submit(driver)
+        self.assertEqual(entry["state"], "checked")
+        self.assertEqual(entry["review"], "run-1")
+        self.assertEqual(self.cloud_calls, [[q.REVIEW, self.head, "--intent", "review me", "--lead", "claude"]])
+        self.assertEqual(Path("../runs").read_text().splitlines(), [entry["candidate"]])
+        self.assertEqual(q.fetch("main"), self.base)
+        self.call("withdraw", self.head)
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.submit(driver)
+        self.assertEqual(len(self.cloud_calls), 1)
+
+    def test_cloud_ambiguous_submission_cannot_retry(self):
+        driver = self.cloud(code=3)
+        with self.assertRaisesRegex(ValueError, "held"):
+            self.submit(driver)
+        with self.assertRaisesRegex(ValueError, "prior attempt"):
+            self.submit(driver)
+        self.assertEqual(len(self.cloud_calls), 1)
+        self.assertEqual(self.call("status"), [])
+
+    def test_cloud_red_or_mismatched_evidence(self):
+        driver = self.cloud()
+        driver([])
+        item = dict(head=self.head, base=self.base)
+        for key, delta in [
+            ("cloud/run.json", dict(runId="other")),
+            ("cloud/status.json", dict(run=dict(run_id="run-1", status="failed", completion_reason="timeout"))),
+            ("cloud/input/meta.json", dict(head=self.base)),
+            ("cloud/input/meta.json", dict(mergeBase=self.head)),
+            ("cloud/summary.json", dict(flows={})),
+            ("cloud/summary.json", dict(lensesUnavailable=["missing"])),
+            ("cloud/release-readiness.json", dict(sourceTree=self.head)),
+            ("cloud/release-readiness.json", dict(localCiPassed=False)),
+            ("cloud/release-readiness.json", dict(openBlockers=1)),
+            ("context-review/report.json", dict(findings=[dict(severity="major")])),
+        ]:
+            with self.subTest(key=key, delta=delta):
+                path = self.state / key
+                path.write_text(json.dumps({**self.reports[key], **delta}))
+                with self.assertRaises(ValueError):
+                    q.cloud_receipt(self.state, item)
+                path.write_text(json.dumps(self.reports[key]))
+
+    def test_cloud_branch_moved_while_reviewing(self):
+        driver = self.cloud()
+
+        def moved(*args, **kwargs):
+            self.commit("review/demo", "file", "new head")
+            return driver(*args, **kwargs)
+
+        with self.assertRaisesRegex(ValueError, "branch changed"):
+            self.submit(moved)
+        self.assertEqual(self.call("status"), [])
+
+    def test_hold_while_cloud_review_is_running(self):
+        driver = self.cloud()
+
+        def hold(*args, **kwargs):
+            self.assertEqual(self.call("withdraw", self.head)["state"], "held")
+            return driver(*args, **kwargs)
+
+        with self.assertRaisesRegex(ValueError, "held during submission"):
+            self.submit(hold)
+        self.assertEqual(self.call("status"), [])
+        self.assertTrue((q.STATE / "cloud-attempts" / self.head / "verified.json").exists())
+
+    def test_cloud_completed_with_blocker(self):
+        driver = self.cloud()
+        self.reports["cloud/summary.json"]["flows"]["context-review"].update(total=1, blocking=1)
+        self.reports["context-review/report.json"]["findings"].append(dict(severity="blocker"))
+        with self.assertRaisesRegex(ValueError, "unreconciled"):
+            self.submit(driver)
+        self.assertEqual(self.call("status"), [])
+
     def test_squash_then_reuse_then_recheck(self):
         self.add()
         with self.assertRaisesRegex(ValueError, "duplicate"):

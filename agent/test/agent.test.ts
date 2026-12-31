@@ -527,3 +527,14 @@ rm -rf .relayflow flows/node_modules
 printf '%s|%s|%s|%s;' "$(git ls-files -v | grep -c '^[a-z]' || true)" "$(grep -c "flows/ overlay" .git/info/exclude || true)" "$(git status --porcelain)" "$(git diff --name-only HEAD origin/main -- flows)"`, "bash", script]).toString();
   assert.equal(out, "|||2;|||2;0|0||;");
 });
+
+test("the build host holds the resident lead and keeps the independent candidate timer", () => {
+  const setup = String(source("setup-lane.sh"));
+  assert.match(setup, /^sudo -H -u agent touch \/home\/agent\/state\/lead\/hold$/m);
+  assert.match(setup, /^systemctl enable --now agent-host-tick\.timer$/m);
+  assert.match(setup, /systemctl disable --now agent-host-share-lead\.timer/);
+  assert.doesNotMatch(setup, /systemctl enable .*agent-host-share-lead/);
+  const kit = String(readFileSync(new URL("../node_modules/@agentworkforce/layered-agent/kit/setup.sh", import.meta.url)));
+  assert.match(kit, /^ConditionPathExists=!\/home\/agent\/state\/lead\/hold$/m);
+  assert.match(kit, /  \/opt\/agent-host\/setup-lane\.sh[\s\S]*systemctl enable --now agent-host-lead\.service/);
+});

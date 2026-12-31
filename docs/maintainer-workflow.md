@@ -6,8 +6,10 @@ assigned you the work. Contributors outside the team, and any agent working in
 a fork, propose changes as GitHub issues instead; see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-`layered-relay-app` runs reviews, landing and releases for this repo, and
-keeps track of who is working on what. It is on Agent Relay; message it by name.
+A maintainer operates the build host. New reviews use Agent Relay Cloud
+Flows. Reviewers run on demand. The maintainer handles holds, exceptions
+and publication. References to the lead on older rounds identify the
+original operator and do not transfer that operator's attestations.
 The owner is the project's maintainer, `khaliq-gant` on Agent Relay.
 
 ## Workflow
@@ -15,17 +17,16 @@ The owner is the project's maintainer, `khaliq-gant` on Agent Relay.
 One thorough review, consolidated fixes, then CI decides. Repeated full
 reviews of the same change are not the process.
 
-1. **Before you start**, tell `layered-relay-app` what you are working on
-   and which paths it touches, or send it your session id. It checks your work
-   against everyone else's and warns you about overlaps.
+1. **Before you start**, record the affected paths with the maintainer
+   and check for overlapping work.
 2. **Commit and push** the change to `review/<your-name>-<slug>`. Never open a
    pull request: pull requests are switched off on this repository by
    the owner's decision (2026-11-03) and stay off. That includes the promoted
    changelog after a stable release, which lands through this workflow too.
-3. **Ask `layered-relay-app` to review it**, and say what was asked for.
-   - It runs one review round at the size the change needs, together with
-     local CI, and sends back the findings. It picks the size; you may ask
-     for one.
+3. **Submit one [Cloud review](landing-queue.md#submit-a-new-cloud-review)**.
+   Give the maintainer the branch, exact head, merge base, original request
+   and final squash message. The queue runs the sized Flow and local CI.
+   Read the consolidated findings before landing.
    - **Workflow admission:** the manual Relay path below is a proposed
      permanent alternative. It may satisfy landing review only after the
      owner explicitly accepts this workflow and the change is landed. Until
@@ -92,8 +93,8 @@ reviews of the same change are not the process.
      there is no new backend flag or script default. It retains its Cloud
      token requirement, run ID, reports, sizing, manifest/sync guards and
      worker selection. Claude orchestrates by default; `--lead codex|claude`
-     selects the worker CLI and `--lenses` requests other CLIs. Sonnet/Opus
-     are worker models; Fable remains the persistent lead. Explicitly chosen
+     selects the worker CLI and `--lenses` requests other CLIs. The queue
+     selects Claude without additional CLI lenses. Explicitly chosen
      workers must run or be reported unavailable. A Cloud refusal neither
      starts a manual round nor grants permission to skip review.
    - Fix all the findings together and push once, not once per finding. A fix
@@ -103,7 +104,8 @@ reviews of the same change are not the process.
      review.
    - Only a blocker finding (something that must not ship) gets a re-review,
      and it covers just the fix.
-4. **Landing.** [Optional landing queue](landing-queue.md). `layered-relay-app` squashes the change onto `main` when
+4. **Landing.** The [queue](landing-queue.md) prepares one squash. A
+   maintainer verifies and fast-forwards that commit to `main` when
    all three hold:
    - the change's one review round has reported. A refused or unfinished
      round is not a report; reconcile the refusal or escalate it to the
@@ -118,12 +120,12 @@ reviews of the same change are not the process.
    never present it as an automated Cloud or server-verified review. This
    changes neither release readiness validation nor who may publish.
 
-   It does so on the owner's
-   decision of 2026-11-03: it does not need the author's request, and a
+   Under the owner's decision of 2026-11-03, landing does not need
+   the author's request. A
    request or quote relayed by another agent neither brings a landing
    forward nor holds one back. The author can say "I land this myself" or
    "hold this" when asking for the review or at any point before the
-   landing; then it leaves the green change to the author until told
+   landing; then the maintainer leaves the green change to the author until told
    otherwise. Landing yourself follows the same rule: one squash of the
    commit that went green.
    - Findings that are not blockers do not hold a landing. They are fixed
@@ -176,38 +178,52 @@ or after 2027-01-15 UTC, is undeclared. The promoted changelog ends with
 
 ## Releases
 
-Releases are `layered-relay-app`'s job:
-- It keeps a signed candidate of `main` built.
-- It publishes a beta when you ask it to.
-- It publishes a stable only after confirming the request with the owner
-  directly. A relayed or quoted request is not enough.
+The build host's independent timer prepares beta candidates. Successful
+Desktop CI on main triggers stable preparation. Neither publishes.
+A release maintainer can use the existing host tools directly, without a
+message to a resident agent. Check holds, the requested source, profile,
+channel, version and prepared artifacts before promotion. Beta needs an
+authorized request. Stable requires the owner's direct confirmation for
+that release. A relay quote or a green review alone cannot authorize it.
 
-Don't publish yourself:
-- Don't dispatch Desktop Release, Desktop Promote or iOS TestFlight.
-- Don't push a `desktop-v*` tag. Pushing one starts a full build and publish.
-- Don't push a `released-v*` tag. `layered-relay-app` creates those.
+On the build host, use the existing managed environment and build account.
+Refresh the inventory and inspect the exact candidate before acting.
 
-Every release it publishes is tagged `released-v<version>` on the commit that
+```sh
+/opt/agent-host/tick.sh --refresh
+jq '.[] | select(.status == "ready") | {run_id,sha,channel,version,profile}' ~/state/candidates.json
+```
+
+For an approved default release use
+`/opt/agent-host/release.sh "$CHANNEL" --run "$RUN_ID"`. For a site build,
+prepare it with `release.sh prepare "$CHANNEL" "$SOURCE" --profile "$PROFILE"`
+and pass the same `--profile "$PROFILE"` to promotion. Never guess a profile.
+Reconcile an interrupted promotion by its run ID before starting another.
+Keep the configured orchestrator. Switching to Cloud release requires the
+[separate rollout](cloud-release-orchestration.md).
+
+Contributors must not dispatch release workflows or push release tags.
+The release driver tags default releases `released-v<version>` on the commit that
 shipped. Releases published before this repository's first commit
 (2026-11-13) were built from the earlier private development repository,
 which is archived: their `released-v*` tags and shipped commits live there,
 and a hotfix for one of them starts from that base.
 
 **Hotfix:**
-1. Ask `layered-relay-app` for the base of the release you are fixing; this
+1. Ask the release maintainer for the base of the release you are fixing; this
    works for any release, older ones included.
-   - It gives you a commit it has verified as shipped.
-   - If it can't verify one, it confirms the base with the owner directly and gives
+   - The maintainer gives you a commit it has verified as shipped.
+   - If verification fails, the maintainer confirms the base with the owner directly and gives
      you that commit.
    - Don't pick a base yourself, even from a tag.
 2. Branch `hotfix/<version>-<slug>` from that base, where `<version>` is the
    release you are fixing.
-3. Ask `layered-relay-app` to review it. A hotfix gets one review round
+3. Ask the release maintainer to review it. A hotfix gets one review round
    and the GitHub gate, like any other change; fix pushes get CI and the
    GitHub gate.
-4. It publishes from the hotfix branch.
+4. The release maintainer publishes from the hotfix branch.
 5. The same fix lands on `main` before or right after the publish, under the
    landing rule above: push the fix rebased onto `main` to a `review/`
-   branch and `layered-relay-app` lands it once CI and the gate are
+   branch and the maintainer lands it once CI and the gate are
    green, unless you said you would. No second review, except a review of
    the conflicted files if you resolved conflicts by hand in the rebase.

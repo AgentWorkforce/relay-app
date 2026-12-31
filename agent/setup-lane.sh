@@ -6,8 +6,7 @@
 #  - ~/reviews (review.sh clones each change there), trusted by Claude Code.
 #  - The candidate tick: every 30 minutes, prepare a release candidate when
 #    main changed (tick.sh).
-#  - The lead's session kept shared to Cloud every 5 minutes
-#    (share-lead-session.sh), since the host shares selected sessions only.
+#  - Keep the retired lead off across bootstrap, wake and health checks.
 #  - Hourly disk cleanup of idle review checkouts and work trees, with a 70%
 #    cap on the root volume (disk-cleanup.sh, as the agent user).
 #  - Disk pressure every 5 minutes: above the 70% cap, prune cargo targets
@@ -21,6 +20,12 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . /opt/agent-host/env
+
+# The kit checks this hold before launching the lead, including on first
+# boot. Never truncate handoff state or follow agent-owned paths as root.
+# Stop an existing lead separately after reconciling active work.
+sudo -H -u agent mkdir -p /home/agent/state/lead
+sudo -H -u agent touch /home/agent/state/lead/hold
 
 # tick.sh, review.sh, release.sh, hotfix.sh and disk-cleanup.sh are not in
 # the user data (EC2's 16 KiB raw cap): they come from main's agent/ in the
@@ -139,26 +144,6 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
-cat > /etc/systemd/system/agent-host-share-lead.service <<'UNIT'
-[Unit]
-Description=relay-app lead session kept shared to Agent Relay Cloud
-After=agent-relay.service
-[Service]
-Type=oneshot
-User=agent
-Environment=HOME=/home/agent
-ExecStart=/opt/agent-host/share-lead-session.sh
-UNIT
-cat > /etc/systemd/system/agent-host-share-lead.timer <<'UNIT'
-[Unit]
-Description=relay-app lead session share check every 5 minutes
-[Timer]
-OnCalendar=*:00/5
-RandomizedDelaySec=30
-Persistent=true
-[Install]
-WantedBy=timers.target
-UNIT
 cat > /etc/systemd/system/agent-host-disk-cleanup.service <<'UNIT'
 [Unit]
 Description=relay-app disk cleanup (idle review checkouts and work trees, 70% cap)
@@ -205,7 +190,9 @@ WantedBy=timers.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now agent-host-tick.timer
-systemctl enable --now agent-host-share-lead.timer
+if systemctl cat agent-host-share-lead.timer >/dev/null 2>&1; then
+  systemctl disable --now agent-host-share-lead.timer
+fi
 systemctl enable --now agent-host-disk-cleanup.timer
 systemctl enable --now agent-host-relay-app-target-pressure.timer
 # Last, so a failed install still leaves the units above in place for the
