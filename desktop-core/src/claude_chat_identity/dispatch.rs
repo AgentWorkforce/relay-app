@@ -122,6 +122,11 @@ fn refused() -> OutboundError {
         "Agent Relay could not verify this native Chat call. No new send was dispatched. Do not repeat an ambiguous send.")
 }
 
+fn refused_at(stage: diagnostic::Stage) -> OutboundError {
+    diagnostic::log(stage);
+    refused()
+}
+
 fn shared(core: &Core) -> bool {
     agent_relay_node::relay::claude_dirs::cloud_sessions_shared(
         &|key| core.config.env.get(key).cloned(),
@@ -401,6 +406,7 @@ impl VerifiedNativeSend for Proof {
 #[path = "dispatch/orchestration_tests.rs"]
 mod orchestration_tests;
 
+mod diagnostic;
 mod host;
 mod route;
 mod worker;

@@ -1,11 +1,15 @@
 use super::*;
+use diagnostic::Stage;
 
 impl Host for NativeHost {
     fn scope(&self) -> Option<Scope> {
-        let runtime = self.0.upgrade()?;
-        let core = runtime.core.upgrade()?;
-        let provider = runtime.selection.lock().ok()?.as_ref()?.provider.clone();
-        scope(&core, &provider)
+        let current = (|| {
+            let runtime = self.0.upgrade()?;
+            let core = runtime.core.upgrade()?;
+            let provider = runtime.selection.lock().ok()?.as_ref()?.provider.clone();
+            scope(&core, &provider)
+        })();
+        diagnostic::required(current, Stage::ScopeChanged)
     }
     fn server(&self) -> String {
         self.0
@@ -15,12 +19,15 @@ impl Host for NativeHost {
     }
     fn pending(&self, pending: Pending) -> bool {
         let Some(runtime) = self.0.upgrade() else {
+            diagnostic::log(Stage::PendingUnavailable);
             return false;
         };
         let Some(journal) = runtime.journal.clone() else {
+            diagnostic::log(Stage::JournalUnavailable);
             return false;
         };
         let Ok(permit) = runtime.operations.clone().try_acquire_owned() else {
+            diagnostic::log(Stage::PendingUnavailable);
             return false;
         };
         let Some(candidates) = runtime
@@ -29,12 +36,14 @@ impl Host for NativeHost {
             .ok()
             .and_then(|mut entries| entries.remove(&pending.reservation_id))
         else {
+            diagnostic::log(Stage::PendingUnavailable);
             return false;
         };
         if journal
             .register(pending.digest, &pending.scope, now_ms())
             .is_err()
         {
+            diagnostic::log(Stage::JournalUnavailable);
             return false;
         }
         let digest = pending.digest;
@@ -60,10 +69,9 @@ impl Host for NativeHost {
     fn call_status(&self, _peer: peer::Incarnation, digest: [u8; 32]) -> Option<Value> {
         let runtime = self.0.upgrade()?;
         let scope = self.scope()?;
-        let status = runtime
-            .journal
-            .as_ref()?
+        let status = diagnostic::required(runtime.journal.as_ref(), Stage::JournalUnavailable)?
             .status(digest, &scope, now_ms())
+            .map_err(|_| diagnostic::log(Stage::JournalUnavailable))
             .ok()?;
         Some(status_result(status))
     }

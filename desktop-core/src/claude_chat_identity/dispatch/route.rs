@@ -1,5 +1,6 @@
 use super::super::transport::Admission;
 use super::*;
+use diagnostic::Stage;
 
 impl Manager {
     async fn runtime(&self, core: &Arc<Core>) -> Arc<Runtime> {
@@ -61,13 +62,15 @@ impl Manager {
     ) -> Result<Value, OutboundError> {
         let core = &outbound.core;
         if uid != agent_relay_node::relay::peer::current_uid() || request.body.len() > 1 << 20 {
-            return Err(refused());
+            return Err(refused_at(Stage::EnvelopeUnavailable));
         }
-        let value: Value = serde_json::from_slice(&request.body).map_err(|_| refused())?;
+        let value: Value = serde_json::from_slice(&request.body)
+            .map_err(|_| refused_at(Stage::EnvelopeUnavailable))?;
         let binding: crate::mcp_settings::Binding =
-            serde_json::from_value(value["binding"].clone()).map_err(|_| refused())?;
+            serde_json::from_value(value["binding"].clone())
+                .map_err(|_| refused_at(Stage::BindingUnavailable))?;
         if !crate::copilot_dispatch::binding_current(core, &binding) {
-            return Err(refused());
+            return Err(refused_at(Stage::BindingUnavailable));
         }
         let runtime = self.runtime(core).await;
         let control =
@@ -75,7 +78,10 @@ impl Manager {
         let peer = runtime
             .verify_peer(core, &binding, pid, uid, control)
             .await?;
-        let transport = runtime.transport.get().ok_or_else(refused)?;
+        let transport = runtime
+            .transport
+            .get()
+            .ok_or_else(|| refused_at(Stage::TransportUnavailable))?;
         let is_call = value["request"]["method"] == "tools/call";
         let send = is_call && value["request"]["params"]["name"] == TOOL;
         let status = is_call && value["request"]["params"]["name"] == STATUS_TOOL;
@@ -141,7 +147,7 @@ impl Runtime {
         })
         .await
         .flatten()
-        .ok_or_else(refused)
+        .ok_or_else(|| refused_at(Stage::PeerUnavailable))
     }
 
     fn capture(
@@ -154,11 +160,11 @@ impl Runtime {
         };
         let captured = candidates(core);
         if captured.is_empty() || captured.len() > MAX_CANDIDATES {
-            return Err(refused());
+            return Err(refused_at(Stage::CandidatesUnavailable));
         }
         self.candidates
             .lock()
-            .map_err(|_| refused())?
+            .map_err(|_| refused_at(Stage::CandidatesUnavailable))?
             .insert(admission.reservation_id(), captured);
         Ok(Some(CandidateLease {
             runtime: self.clone(),
@@ -180,24 +186,40 @@ impl Runtime {
                     .as_ref()
                     .is_some_and(|g| !g.is_current(Instant::now()))
                 {
+                    diagnostic::log(Stage::AdmissionUnavailable);
                     return None;
                 }
-                let login = Arc::new(login(&core)?);
-                let provider = reader(&core).profile(login.as_ref()).ok()?;
+                let login = Arc::new(diagnostic::required(login(&core), Stage::LoginUnavailable)?);
+                let provider = reader(&core)
+                    .profile(login.as_ref())
+                    .map_err(|reason| {
+                        diagnostic::log(Stage::profile(reason));
+                    })
+                    .ok()?;
                 if guard
                     .as_ref()
                     .is_some_and(|g| !g.is_current(Instant::now()))
-                    || !crate::copilot_dispatch::binding_current(&core, &binding)
-                    || scope(&core, &provider).is_none()
                 {
+                    diagnostic::log(Stage::AdmissionUnavailable);
+                    return None;
+                }
+                if !crate::copilot_dispatch::binding_current(&core, &binding) {
+                    diagnostic::log(Stage::BindingUnavailable);
+                    return None;
+                }
+                if scope(&core, &provider).is_none() {
+                    diagnostic::log(Stage::ScopeChanged);
                     return None;
                 }
                 Some(Selection { login, provider })
             })
             .await
-            .flatten()
+            .ok_or_else(|| refused_at(Stage::SelectionUnavailable))?
             .ok_or_else(refused)?;
-        let mut slot = self.selection.lock().map_err(|_| refused())?;
+        let mut slot = self
+            .selection
+            .lock()
+            .map_err(|_| refused_at(Stage::SelectionUnavailable))?;
         if slot
             .as_ref()
             .is_some_and(|old| old.provider != selection.provider)
@@ -220,10 +242,10 @@ impl Runtime {
             return self
                 .transport
                 .get()
-                .ok_or_else(refused)?
+                .ok_or_else(|| refused_at(Stage::TransportUnavailable))?
                 .handle(incarnation, &body, Instant::now())
                 .map(|v| v.unwrap_or(Value::Null))
-                .map_err(|_| refused());
+                .map_err(|_| refused_at(Stage::TransportUnavailable));
         }
         let runtime = self.clone();
         self.blocking(Instant::now() + Duration::from_secs(10), move || {
@@ -244,6 +266,6 @@ impl Runtime {
         })
         .await
         .flatten()
-        .ok_or_else(refused)
+        .ok_or_else(|| refused_at(Stage::TransportUnavailable))
     }
 }
