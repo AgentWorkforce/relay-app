@@ -34,7 +34,19 @@ Khaliq, 2026-12-15 10:25 CET: "owner decisions channel should not be used, the m
 
 ## Review and landing
 
-- Only for maintainer-assigned work explicitly instructed to use `docs/maintainer-workflow.md`: submit a review branch to `layered-relay-app`, resolve findings, and let the owner squash the commit that passes the required CI/GitHub gate onto `main`. Outside contributors follow `CONTRIBUTING.md`, propose GitHub issues, and ignore the maintainer workflow. Pull requests are disabled.
+Pull requests are disabled. Outside contributors follow [CONTRIBUTING.md](CONTRIBUTING.md) and open issues. For maintainer-assigned work under [the maintainer workflow](docs/maintainer-workflow.md), a maintainer operates the build host. The resident lead is retired. Do not message or restart it to obtain a review, merge or release.
+
+1. Push a `review/<your-name>-<slug>` branch. Give the maintainer the request, changed paths, exact head, merge base and squash message. Preserve release declarations and co-author trailers. Check for a hold or existing review before submitting.
+2. Run one independent Cloud review alongside CI. Use the [landing queue](docs/landing-queue.md) from trusted main when its `submit` command is installed. Otherwise the maintainer runs `review.sh "$HEAD_SHA" --intent "$INTENT" --final` once on the build host. Changes to `flows/` require separate admission. Do not run both paths, recruit an ad hoc panel or repeat an uncertain dispatch.
+3. Record the run ID and read the consolidated findings and CI report. A successful Cloud job alone does not establish a clean review. Reconcile missing reviewers, refusals and holds. Fix material findings together and re-review blocker fixes under the maintainer workflow.
+4. The queue prepares a squash. Only an authorized maintainer lands it after independent review, required approvals, local CI and the GitHub gate on the final candidate. Recheck main and the candidate tree before pushing. If main moved, rebuild and retest, and review any manual conflict resolution.
+
+## Desktop distribution
+
+- Merge, preparation and publication are separate decisions. A green main build can prepare a default candidate. It grants no release authority.
+- When **Desktop Distribution** is available on main, designated maintainers use [GitHub Actions](.github/README.md) to select staging or production independently of beta or stable. Prepare from main or a supported full SHA. A change of site or channel requires a fresh candidate. Never use an empty profile as a production shortcut.
+- For publication, verify the exact site, channel, source SHA, Desktop Release candidate run ID, version and trusted review-readiness receipt. Preserve release holds and required owner approvals. Check the promotion and signed feed receipt. Reconcile an interrupted run before any further dispatch.
+- Until that workflow lands, use the approved maintainer release procedure. Existing default, customer and hotfix paths retain their own controls. Agents must not dispatch releases or push release tags.
 
 ## Cross-repo context
 
