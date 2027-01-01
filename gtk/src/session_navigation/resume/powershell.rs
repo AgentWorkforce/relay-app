@@ -18,7 +18,7 @@ $child=[System.Diagnostics.Process]::Start($resume);
 $child.WaitForExit();exit $child.ExitCode
 "#;
 
-pub(in super::super) fn windows_environment_program(command: &SessionResumeCommand) -> Vec<String> {
+pub(in super::super) fn windows_environment_program(command: &SessionOpenCommand) -> Vec<String> {
     let payload = serde_json::json!({
         "executable": STANDARD.encode(&command.executable),
         "arguments": command.args.iter().map(|arg| STANDARD.encode(windows_argument(arg))).collect::<Vec<_>>(),

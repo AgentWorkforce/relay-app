@@ -86,7 +86,7 @@ fn launch(
     };
     let mut p = plan(SessionOpenAction::Resume, target);
     p.can_resume_default = !request.use_default_terminal && origin.is_some();
-    p.command = Some(SessionResumeCommand {
+    p.command = Some(SessionOpenCommand {
         executable,
         args,
         cwd: cwd.to_owned(),

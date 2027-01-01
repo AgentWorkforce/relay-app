@@ -22,11 +22,11 @@ enum SessionTerminalAdapter: String, CaseIterable {
     /// must survive the new login shell too; never inherit a changed override.
     static let providerEnvironmentKeys: Set<String> = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_SQLITE_HOME", "GROK_HOME"]
 
-    static func validEnvironment(_ command: SessionResumeCommand) -> Bool {
+    static func validEnvironment(_ command: SessionOpenCommand) -> Bool {
         command.environment?.keys.allSatisfy(providerEnvironmentKeys.contains) ?? true
     }
 
-    static func shellCommand(_ command: SessionResumeCommand) -> String {
+    static func shellCommand(_ command: SessionOpenCommand) -> String {
         var invocation = [command.executable] + command.args
         if let environment = command.environment {
             invocation = ["/usr/bin/env"] + providerEnvironmentKeys.sorted().flatMap { ["-u", $0] }
@@ -36,7 +36,7 @@ enum SessionTerminalAdapter: String, CaseIterable {
             + invocation.map(SessionOpening.quote).joined(separator: " ")
     }
 
-    func resumeScript(_ command: SessionResumeCommand) -> String? {
+    func resumeScript(_ command: SessionOpenCommand) -> String? {
         let executable = "/bin/zsh -lic \(SessionOpening.quote(Self.shellCommand(command)))"
         let shell = "exec " + executable
         let body: String
@@ -62,7 +62,7 @@ enum SessionTerminalAdapter: String, CaseIterable {
         return "with timeout of 15 seconds\ntell application id \"\(rawValue)\"\n\(body)\nreturn \"dispatched\"\nend tell\nend timeout"
     }
 
-    func arguments(_ command: SessionResumeCommand) -> [String]? {
+    func arguments(_ command: SessionOpenCommand) -> [String]? {
         let shell = ["/bin/zsh", "-lic", Self.shellCommand(command)]
         switch self {
         // The regular GUI launch CLI avoids remote-control socket/config
@@ -74,7 +74,7 @@ enum SessionTerminalAdapter: String, CaseIterable {
         }
     }
 
-    @MainActor func resume(_ command: SessionResumeCommand) async -> String? {
+    @MainActor func resume(_ command: SessionOpenCommand) async -> String? {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: rawValue) else {
             return "The original terminal is unavailable. Install it to resume this session there."
         }

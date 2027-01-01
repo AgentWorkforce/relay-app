@@ -42,11 +42,14 @@ impl Installer {
                         shared: true,
                     },
                     None => CodexHome {
-                        config: CodexConfig {
-                            home: dir.path.clone(),
-                            sqlite_home: dir.path.clone(),
-                            executable: self.codex.executable.clone(),
-                            ipc_socket: dir.path.join("ipc/ipc.sock"),
+                        // The default home's configuration, which carries
+                        // Codex's command line, with this home's paths.
+                        config: {
+                            let mut config = self.codex.clone();
+                            config.home = dir.path.clone();
+                            config.sqlite_home = dir.path.clone();
+                            config.ipc_socket = dir.path.join("ipc/ipc.sock");
+                            config
                         },
                         shared: false,
                     },

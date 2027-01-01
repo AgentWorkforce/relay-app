@@ -91,7 +91,7 @@ fn tty_must_be_exact_and_unique_even_with_same_title() {
 }
 #[test]
 fn structured_resume_preserves_literal_argv_and_original_host() {
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "codex".into(),
         args: vec!["resume".into(), "id';$(touch BAD)".into()],
@@ -112,7 +112,7 @@ fn structured_resume_preserves_literal_argv_and_original_host() {
 }
 #[test]
 fn windows_resume_restores_profile_without_shell_or_existing_live_tab() {
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "codex.exe".into(),
         args: vec!["resume".into(), "id & calc".into()],
@@ -135,7 +135,7 @@ fn windows_resume_restores_profile_without_shell_or_existing_live_tab() {
         .args
         .iter()
         .any(|arg| arg == "cmd.exe" || arg == "/K"));
-    let unix = SessionResumeCommand {
+    let unix = SessionOpenCommand {
         cwd: "/home/me/work".into(),
         ..command
     };
@@ -175,7 +175,7 @@ fn native_window_selection_refuses_closed_reused_and_ambiguous_handles() {
 }
 #[test]
 fn shell_syntax_never_enters_terminal_command_parsing() {
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "claude".into(),
         args: vec!["--resume".into(), "literal; $HOME `cmd` & other".into()],
@@ -194,7 +194,7 @@ fn shell_syntax_never_enters_terminal_command_parsing() {
 }
 #[test]
 fn unknown_runtime_never_falls_back_to_native_terminal() {
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "codex".into(),
         args: vec!["resume".into(), "id".into()],
@@ -239,7 +239,7 @@ fn remote_focus_requires_foreground_owner_or_exact_tty() {
 }
 #[test]
 fn gnome_server_origin_resolves_the_public_client_for_real_distro_layouts() {
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "claude".into(),
         args: vec!["--resume".into(), "id".into()],
@@ -281,7 +281,7 @@ fn windows_terminal_delimiters_cannot_create_an_extra_tab_or_command() {
     let mut original = location();
     original.runtime = Some("windows".into());
     original.host_executable = Some("wt.exe".into());
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "codex.exe".into(),
         args: vec!["resume".into(), "id; new-tab calc.exe".into()],
@@ -382,7 +382,7 @@ fn stopped_claude_gui_handoff_runs_the_provider_cli_directly_on_windows() {
     original.application = "Claude".into();
     original.runtime = Some("windows".into());
     original.host_executable = Some(r"C:\Apps\Claude.exe".into());
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         environment: None,
         executable: "claude".into(),
         args: vec!["--desktop".into(), "--resume".into(), "id".into()],
@@ -392,7 +392,7 @@ fn stopped_claude_gui_handoff_runs_the_provider_cli_directly_on_windows() {
     assert_eq!(actual.executable, "claude");
     assert_eq!(actual.args, command.args);
     assert!(resume_invocation(
-        &SessionResumeCommand {
+        &SessionOpenCommand {
             cwd: "/repo".into(),
             ..command
         },
@@ -519,7 +519,7 @@ fn process_exit_between_remote_listing_and_focus_cancels_dispatch() {
 #[test]
 fn unix_provider_environment_is_restored_inside_the_terminal_child_as_literal_argv() {
     use std::collections::BTreeMap;
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         executable: "codex".into(),
         args: vec!["resume".into(), "id';$(touch BAD)".into()],
         cwd: "/repo".into(),
@@ -540,7 +540,7 @@ fn unix_provider_environment_is_restored_inside_the_terminal_child_as_literal_ar
         "resume".into(),
         "id';$(touch BAD)".into()
     ]));
-    let empty = SessionResumeCommand {
+    let empty = SessionOpenCommand {
         environment: Some(BTreeMap::new()),
         ..command
     };
@@ -558,7 +558,7 @@ fn windows_store_wrapper_encodes_utf16_script_and_keeps_argv_out_of_shell_syntax
     let mut original = location();
     original.runtime = Some("windows".into());
     original.host_executable = Some("wt.exe".into());
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         executable: r"C:\tools’;$HOME\codex.exe".into(),
         args: vec!["resume".into(), "id';& $HOME\"\\".into()],
         cwd: r"C:\repo’;Start-Process calc;#".into(),
@@ -655,7 +655,7 @@ fn windows_store_wrapper_encodes_utf16_script_and_keeps_argv_out_of_shell_syntax
 #[test]
 fn unrelated_environment_variables_cannot_enter_the_resume_wrapper() {
     use std::collections::BTreeMap;
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         executable: "codex".into(),
         args: vec!["resume".into(), "id".into()],
         cwd: "/repo".into(),
@@ -671,7 +671,7 @@ fn unrelated_environment_variables_cannot_enter_the_resume_wrapper() {
 fn unix_environment_wrapper_actually_clears_inherited_store_and_preserves_captured_path() {
     use std::collections::BTreeMap;
     let directory = tempfile::tempdir().unwrap();
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         executable: "/bin/sh".into(),
         args: vec![
             "-c".into(),
@@ -730,7 +730,7 @@ fn windows_encoded_environment_program_runs_an_isolated_process_probe() {
     let store = directory.path().join("state’;Start-Process calc;# $HOME");
     std::fs::create_dir(&store).unwrap();
     let argument = "literal id’;& $HOME\"\\";
-    let command = SessionResumeCommand {
+    let command = SessionOpenCommand {
         executable: std::env::current_exe()
             .unwrap()
             .to_string_lossy()
@@ -773,7 +773,7 @@ fn explicit_default_terminal_plan_keeps_the_captured_provider_store() {
     use std::collections::BTreeMap;
     let mut action = plan(SessionOpenAction::Resume);
     action.location = None;
-    action.command = Some(SessionResumeCommand {
+    action.command = Some(SessionOpenCommand {
         executable: "codex".into(),
         args: vec!["resume".into(), "id".into()],
         cwd: "/repo".into(),

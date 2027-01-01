@@ -19,7 +19,7 @@ enum SessionPlanOutcome: Equatable {
         var focus: @MainActor (SessionLocation) async -> String?
         var show: @MainActor (SessionLocation) -> Bool
         var openLink: @MainActor (URL) -> Bool
-        var resume: @MainActor (SessionResumeCommand, SessionLocation?) async -> String?
+        var resume: @MainActor (SessionOpenCommand, SessionLocation?) async -> String?
 
         static var native: Self {
             Self(isCurrent: SessionLocationLauncher.processIsCurrent,

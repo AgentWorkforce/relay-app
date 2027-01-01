@@ -35,7 +35,7 @@ final class SessionLocationNavigationTests: XCTestCase {
     }
 
     func testOriginalHostResumeCreatesNewSurfaceWithExactArgvAndDirectory() throws {
-        let command = SessionResumeCommand(args: ["resume", "id'$(touch BAD)"], cwd: "/repo's `name`", executable: "codex")
+        let command = SessionOpenCommand(args: ["resume", "id'$(touch BAD)"], cwd: "/repo's `name`", executable: "codex")
         for adapter in SessionTerminalAdapter.allCases {
             if adapter.usesAppleEvents {
                 let script = try XCTUnwrap(adapter.resumeScript(command))
@@ -85,7 +85,7 @@ final class SessionLocationNavigationTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let value = "id'$(printf UNEXPECTED)`printf UNEXPECTED`"
-        let command = SessionResumeCommand(args: ["-c", "printf '%s\\n%s' \"$PWD\" \"$1\"", "fixture", value],
+        let command = SessionOpenCommand(args: ["-c", "printf '%s\\n%s' \"$PWD\" \"$1\"", "fixture", value],
                                            cwd: directory.path, executable: "/bin/sh")
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -106,7 +106,7 @@ final class SessionLocationNavigationTests: XCTestCase {
         try Data("export CLAUDE_CONFIG_DIR='/wrong/store'\n".utf8).write(to: directory.appendingPathComponent(".zshrc"))
         let literal = "/captured store's $(printf WRONG) `printf WRONG`"
         for captured in [["CLAUDE_CONFIG_DIR": literal], [:]] {
-            let command = SessionResumeCommand(args: ["-c", "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\""], cwd: directory.path,
+            let command = SessionOpenCommand(args: ["-c", "printf '%s' \"${CLAUDE_CONFIG_DIR-unset}\""], cwd: directory.path,
                                                environment: captured, executable: "/bin/sh")
             let process = Process(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -122,12 +122,12 @@ final class SessionLocationNavigationTests: XCTestCase {
             XCTAssertEqual(process.terminationStatus, 0)
             XCTAssertEqual(String(decoding: result, as: UTF8.self), captured["CLAUDE_CONFIG_DIR"] ?? "unset")
         }
-        XCTAssertFalse(SessionTerminalAdapter.validEnvironment(SessionResumeCommand(args: [], cwd: directory.path,
+        XCTAssertFalse(SessionTerminalAdapter.validEnvironment(SessionOpenCommand(args: [], cwd: directory.path,
             environment: ["PATH": "/unsupported"], executable: "codex")))
     }
 
     func testInstalledTerminalDictionariesCompileNavigationAndResumeScripts() throws {
-        let command = SessionResumeCommand(args: ["resume", "test-id"], cwd: "/tmp", executable: "codex")
+        let command = SessionOpenCommand(args: ["resume", "test-id"], cwd: "/tmp", executable: "codex")
         for adapter in SessionTerminalAdapter.allCases where adapter.usesAppleEvents {
             guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: adapter.rawValue) != nil else { continue }
             let location = SessionLocation(application: "Terminal", bundleId: adapter.rawValue, observedAtMs: 1, pid: 1, processStart: 1, tty: "/dev/ttys004")

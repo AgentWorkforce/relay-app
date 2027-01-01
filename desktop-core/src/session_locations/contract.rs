@@ -118,7 +118,7 @@ pub enum SessionOpenAction {
     Unavailable,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SessionResumeCommand {
+pub struct SessionOpenCommand {
     pub executable: String,
     pub args: Vec<String>,
     pub cwd: String,
@@ -132,7 +132,7 @@ pub struct SessionOpenPlan {
     pub action: SessionOpenAction,
     pub location: Option<SessionLocation>,
     pub url: Option<String>,
-    pub command: Option<SessionResumeCommand>,
+    pub command: Option<SessionOpenCommand>,
     pub choices: Vec<SessionLocation>,
     pub reason: Option<String>,
     #[serde(default)]

@@ -2,7 +2,7 @@
 //! again immediately before dispatch and never replace a failed focus with resume.
 use agent_relay_desktop_core::session_locations::PROVIDER_ENVIRONMENT_KEYS;
 use agent_relay_desktop_core::session_locations::{
-    SessionLocation, SessionOpenAction, SessionOpenPlan, SessionResumeCommand,
+    SessionLocation, SessionOpenAction, SessionOpenPlan, SessionOpenCommand,
 };
 
 mod focus;

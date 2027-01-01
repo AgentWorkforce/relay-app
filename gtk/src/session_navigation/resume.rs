@@ -6,7 +6,7 @@ pub(super) use powershell::windows_argument;
 pub(super) use powershell::windows_environment_program;
 
 pub fn resume_invocation(
-    command: &SessionResumeCommand,
+    command: &SessionOpenCommand,
     location: Option<&SessionLocation>,
     windows: bool,
 ) -> Result<Invocation, String> {
@@ -33,7 +33,7 @@ pub fn resume_invocation(
     })
 }
 
-fn validate_command(command: &SessionResumeCommand) -> Result<(), String> {
+fn validate_command(command: &SessionOpenCommand) -> Result<(), String> {
     if command.executable.is_empty()
         || command.executable.starts_with('-')
         || command.executable.contains('\0')
@@ -81,7 +81,7 @@ fn validate_directory(cwd: &str, windows: bool) -> Result<(), String> {
 }
 
 fn desktop_handoff(
-    command: &SessionResumeCommand,
+    command: &SessionOpenCommand,
     location: Option<&SessionLocation>,
     windows: bool,
 ) -> Result<Invocation, String> {
@@ -126,7 +126,7 @@ fn terminal_executable(
     )
 }
 
-fn provider_program(command: &SessionResumeCommand, windows: bool) -> Vec<String> {
+fn provider_program(command: &SessionOpenCommand, windows: bool) -> Vec<String> {
     let Some(environment) = &command.environment else {
         return std::iter::once(command.executable.clone())
             .chain(command.args.clone())
@@ -151,7 +151,7 @@ fn provider_program(command: &SessionResumeCommand, windows: bool) -> Vec<String
 
 fn terminal_arguments(
     name: &str,
-    command: &SessionResumeCommand,
+    command: &SessionOpenCommand,
     location: Option<&SessionLocation>,
 ) -> Result<Vec<String>, String> {
     let args = match name {
@@ -167,7 +167,7 @@ fn terminal_arguments(
 }
 
 fn windows_terminal_arguments(
-    command: &SessionResumeCommand,
+    command: &SessionOpenCommand,
     location: Option<&SessionLocation>,
 ) -> Result<Vec<String>, String> {
     let wrapped = command.environment.is_some();

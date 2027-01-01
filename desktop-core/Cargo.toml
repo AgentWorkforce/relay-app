@@ -150,15 +150,18 @@ service-callers-dev-attest = []
 # post-quantum X25519MLKEM768 key exchange first.
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
-# 7c93cd1 is relay #2624 on relay main ec221be. #2624 takes the version out
+# 123404a is relay #2624 as it landed on relay main. #2624 takes the version out
 # of the library: `agent_relay_node::version()` reports what the executable
 # stamps at start-up, so a new desktop version reuses this crate's build
-# output (docs/workspace-layout.md, "Version stamping"). Re-pin to the commit
-# that lands on relay main. ec221be is 71 commits past 759b16d: #2532 adds
+# output (docs/workspace-layout.md, "Version stamping"). Relay main there
+# is about 100 commits past 759b16d: #2532 adds
 # the `aside` session kind and `aside_open_to_deliver`, which Desktop names
 # but does not show a setting for yet; #2590 adds `observe` and a session
 # list's `discovering`, which Desktop does not read yet.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "7c93cd1195f596eb3bceb92472d254a87022445b", default-features = false }
+# #2620 adds `sessions.surfaces` and its own `SessionResumeCommand`, which
+# Desktop does not call yet; Desktop's resume command for `sessions.open_plan`
+# is `SessionOpenCommand`, so the two contract names stay distinct.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "123404ad89731e1fb43227adc4b77e3918675a08", default-features = false }
 # Reviewed native Claude Chat history sources from relayhistory#655, including
 # equal-timestamp cache exclusions. Both crates share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "a2477886e553cf4735514609edd71620fc61a422", features = ["opencode-backup", "git-hooks", "fs-events"] }

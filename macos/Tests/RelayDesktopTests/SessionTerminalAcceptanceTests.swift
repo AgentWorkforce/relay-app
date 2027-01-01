@@ -51,7 +51,7 @@ import XCTest
         XCTAssertNotNil(closedFailure, "A closed target cannot report focus or start a replacement")
 
         try FileManager.default.removeItem(at: firstHelper.appendingPathExtension("ready"))
-        let command = SessionResumeCommand(args: ["resume", "fixture-id'$(printf NOT_EXPANDED)"], cwd: directory.path, executable: firstHelper.path)
+        let command = SessionOpenCommand(args: ["resume", "fixture-id'$(printf NOT_EXPANDED)"], cwd: directory.path, executable: firstHelper.path)
         let plan = SessionOpenPlan(action: .resume, canResumeDefault: false, choices: [], command: command, location: first)
         let executor = SessionPlanExecutor(store: SessionPendingResumeStore(file: directory.appendingPathComponent("pending-resumes.json")))
         let outcome = await executor.execute(key: "fixture:\(marker)", plan: plan) { plan }
@@ -95,7 +95,7 @@ import XCTest
     }
 
     private func launchHelper(_ helper: URL, directory: URL) async throws -> SessionLocation {
-        let command = SessionResumeCommand(args: ["initial"], cwd: directory.path, executable: helper.path)
+        let command = SessionOpenCommand(args: ["initial"], cwd: directory.path, executable: helper.path)
         let error = await SessionTerminalAdapter.terminal.resume(command)
         XCTAssertNil(error)
         return try await readLocation(helper)
