@@ -42,6 +42,9 @@ fn missing() -> Result<(u16, Vec<u8>), ()> {
 #[derive(Clone, Default)]
 struct TestHost(Arc<AtomicUsize>);
 impl Host for TestHost {
+    fn peer_may_be_live(&self, _: &Incarnation) -> bool {
+        true
+    }
     fn scope(&self) -> Option<Scope> {
         Some(Scope {
             site: "https://relay.example".into(),

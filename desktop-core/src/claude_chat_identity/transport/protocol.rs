@@ -185,6 +185,10 @@ impl Transport {
         id: &Value,
         params: &Value,
     ) -> Result<Value, Refusal> {
+        // A helper may only initialize and close, without making a tool call.
+        // Reclaim dead incarnations before testing the bounded connection map;
+        // still-live closed/cancelled peers retain their fences.
+        self.retain_live_peers();
         let requested = params["protocolVersion"].as_str().unwrap_or_default();
         let version = VERSIONS
             .iter()

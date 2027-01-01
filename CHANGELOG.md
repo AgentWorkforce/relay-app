@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Claude Chat helpers can reconnect after repeated restarts.** Helpers that have exited no longer fill the native connection limit when they only completed setup. A helper that is still running keeps its cancellation and close protections.
+
 - **Linux: clicking an ownerless chat warning opens its support link.** The system notice now opens the owner review guidance when clicked, including when the notice was queued before the window connected. A notification service restart cannot make an unrelated notice open the old link.
 - **macOS, Linux and Windows: session uploads follow a workspace whose history server moves.** Agent Relay used to keep retrying the old address until you signed in again. When the old server refuses uploads, or takes none for five minutes, Agent Relay now asks your workspace which server it uses and moves there by itself, for the same organization, workspace and person only. Your sharing choice, selected sessions, exclusions and a pause move with it, also when you sign in again, and shared history uploads again to the new server. An outage moves nothing.
 

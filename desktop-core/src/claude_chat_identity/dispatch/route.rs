@@ -135,13 +135,22 @@ impl Manager {
         let control =
             value["closed"] == true || value["request"]["method"] == "notifications/cancelled";
         let peer = runtime
-            .verify_peer(core, &binding, pid, uid, control, diagnostic::PeerMethod::of(&value), queue.deadline())
+            .verify_peer(
+                core,
+                &binding,
+                pid,
+                uid,
+                control,
+                diagnostic::PeerMethod::of(&value),
+                queue.deadline(),
+            )
             .await?;
         let transport = runtime
             .transport
             .get()
             .ok_or_else(|| refused_at(Stage::TransportUnavailable))?;
-        let is_call = value["request"]["method"] == "tools/call";
+        let method = value["request"]["method"].as_str().unwrap_or_default();
+        let is_call = method == "tools/call";
         let send = is_call && value["request"]["params"]["name"] == TOOL;
         let status = is_call && value["request"]["params"]["name"] == STATUS_TOOL;
         // Reserve the immutable call and its cancellation fence BEFORE any
@@ -182,7 +191,7 @@ impl Manager {
             .reply(
                 peer.incarnation(),
                 request.body.clone(),
-                is_call,
+                method,
                 admission,
                 queue.deadline(),
             )
@@ -341,12 +350,13 @@ impl Runtime {
         self: &Arc<Self>,
         incarnation: peer::Incarnation,
         body: Vec<u8>,
-        is_call: bool,
+        method: &str,
         admission: Option<Admission>,
         deadline: Instant,
     ) -> Result<Value, OutboundError> {
+        // Initialization checks process lifetimes on the bounded worker too.
         // Control frames only mutate in-memory fences, outside request capacity.
-        if !is_call {
+        if !matches!(method, "tools/call" | "initialize") {
             return self
                 .transport
                 .get()
@@ -356,16 +366,14 @@ impl Runtime {
                 .map_err(|_| refused_at(Stage::TransportUnavailable));
         }
         let runtime = self.clone();
+        let initializing = method == "initialize";
         self.blocking(
             deadline.min(Instant::now() + Duration::from_secs(10)),
             move || {
                 let transport = runtime.transport.get()?;
-                transport.retain_live(|incarnation| {
-                    use agent_relay_node::relay::process::ProcessTable;
-                    SystemProcesses::default()
-                        .process(incarnation.helper.0)
-                        .is_some_and(|p| p.start == incarnation.helper.1)
-                });
+                if !initializing {
+                    transport.retain_live_peers();
+                }
                 let handled = match admission {
                     Some(admission) => {
                         transport.handle_reserved(incarnation, &body, Instant::now(), admission)

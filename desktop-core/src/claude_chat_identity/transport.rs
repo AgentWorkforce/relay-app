@@ -50,6 +50,9 @@ const PENDING_REFUSED: &str =
 /// What Core supplies. Every value comes from Core's own authenticated
 /// selection and installer, never from the MCP request.
 pub(crate) trait Host: Send + Sync {
+    /// Keep cancellation tombstones unless the helper incarnation is known
+    /// to have ended. An unavailable process lookup is not proof of death.
+    fn peer_may_be_live(&self, peer: &Incarnation) -> bool;
     /// The current authenticated Relay + Claude provider selection. `None`
     /// refuses the call before any receipt exists.
     fn scope(&self) -> Option<Scope>;
@@ -411,6 +414,10 @@ impl Transport {
         for digest in retired {
             self.host.retired(digest);
         }
+    }
+
+    pub fn retain_live_peers(&self) {
+        self.retain_live(|peer| self.host.peer_may_be_live(peer));
     }
 
     pub fn retain_live(&self, live: impl Fn(&Incarnation) -> bool) {

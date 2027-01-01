@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 #[derive(Default, Clone)]
 struct FakeHost {
+    dead: Arc<Mutex<std::collections::HashSet<Incarnation>>>,
     scope: Arc<Mutex<Option<Scope>>>,
     pending: Arc<Mutex<Vec<Pending>>>,
     retired: Arc<Mutex<Vec<[u8; 32]>>>,
@@ -13,6 +14,9 @@ struct FakeHost {
     statuses: Arc<Mutex<Vec<(Incarnation, [u8; 32], Scope, Value)>>>,
 }
 impl Host for FakeHost {
+    fn peer_may_be_live(&self, peer: &Incarnation) -> bool {
+        !self.dead.lock().unwrap().contains(peer)
+    }
     fn scope(&self) -> Option<Scope> {
         self.scope.lock().unwrap().clone()
     }
@@ -39,6 +43,9 @@ impl Host for FakeHost {
         self.retired.lock().unwrap().push(digest);
     }
 }
+
+#[path = "tests/lifetime.rs"]
+mod lifetime;
 
 fn scope() -> Scope {
     Scope {

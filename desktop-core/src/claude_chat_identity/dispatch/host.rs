@@ -2,6 +2,9 @@ use super::diagnostic::{self, Stage};
 use super::*;
 
 impl Host for NativeHost {
+    fn peer_may_be_live(&self, peer: &peer::Incarnation) -> bool {
+        helper_may_be_live(peer, &SystemProcesses::default())
+    }
     fn scope(&self) -> Option<Scope> {
         let current = (|| {
             let runtime = self.0.upgrade()?;
@@ -92,6 +95,16 @@ impl Host for NativeHost {
     }
 }
 
+fn helper_may_be_live(
+    peer: &peer::Incarnation,
+    processes: &impl agent_relay_node::relay::process::ProcessTable,
+) -> bool {
+    match processes.process(peer.helper.0) {
+        Some(process) => process.start == peer.helper.1 && !processes.zombie(peer.helper.0),
+        None => !processes.process_gone(peer.helper.0),
+    }
+}
+
 fn status_result(status: Value) -> Value {
     json!({"content":[{"type":"text","text":status.to_string()}],
         "structuredContent":status,"isError":false})
@@ -145,6 +158,48 @@ impl Runtime {
 mod blocking_tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn helper_retention_requires_positive_evidence_before_discarding_fences() {
+        use agent_relay_node::relay::process::{FakeProcess, FakeProcesses};
+        let processes = FakeProcesses::default();
+        let peer = peer::Incarnation {
+            helper: (10, 3),
+            launcher: None,
+            runtime: (20, 1),
+        };
+        // An incomplete process lookup must not turn a live cancellation into
+        // a fresh connection. Only a known exit or another start permits it.
+        assert!(helper_may_be_live(&peer, &processes));
+        processes.gone.lock().unwrap().insert(10);
+        assert!(!helper_may_be_live(&peer, &processes));
+        processes.gone.lock().unwrap().clear();
+        processes.insert(
+            10,
+            FakeProcess {
+                start: 3,
+                ..Default::default()
+            },
+        );
+        assert!(helper_may_be_live(&peer, &processes));
+        processes.insert(
+            10,
+            FakeProcess {
+                start: 4,
+                ..Default::default()
+            },
+        );
+        assert!(!helper_may_be_live(&peer, &processes));
+        processes.insert(
+            10,
+            FakeProcess {
+                start: 3,
+                zombie: true,
+                ..Default::default()
+            },
+        );
+        assert!(!helper_may_be_live(&peer, &processes));
+    }
 
     #[test]
     fn journal_recovery_is_a_valid_mcp_tool_result() {
