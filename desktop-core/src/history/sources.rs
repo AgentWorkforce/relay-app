@@ -27,6 +27,7 @@ pub fn session_sources(config: &agent_relay_node::relay::daemon::Config) -> Sess
     SessionSources {
         remote: RemoteSources(vec![Arc::new(Catalogs {
             root: probe_root(config),
+            display: super::claude_chat_display::for_config(config),
             fallback,
         })]),
         hermes: Some(Arc::new(ProviderRoots)),
@@ -42,6 +43,7 @@ pub fn probe_root(config: &agent_relay_node::relay::daemon::Config) -> PathBuf {
 /// The remote sessions the install catalogs under `root` list.
 pub struct Catalogs {
     root: PathBuf,
+    display: Arc<super::claude_chat_display::Cache>,
     fallback: Option<(
         PathBuf,
         std::collections::BTreeMap<String, String>,
@@ -64,13 +66,32 @@ impl RemoteSessions for Catalogs {
     fn sessions(&self, config: &LocalConfig, kind: SessionKind) -> Vec<DiscoveredSession> {
         match kind {
             SessionKind::Devin => super::devin_cloud::discover(&config.devin, &self.root),
-            SessionKind::ClaudeCloud if self.claude_shared() => super::claude_web::discover(
-                &config.claude,
-                &self.root,
-                self.fallback
+            SessionKind::ClaudeCloud if self.claude_shared() => {
+                let fallback = self
+                    .fallback
                     .as_ref()
-                    .map(|(home, env, _)| (home.as_path(), env)),
-            ),
+                    .map(|(home, env, _)| (home.as_path(), env));
+                let mut rows = super::claude_web::discover(&config.claude, &self.root, fallback);
+                if let Some((directory, ids)) = self.display.view() {
+                    let live = config.claude.executable.is_some()
+                        || fallback.is_some_and(|(home, env)| {
+                            crate::claude_sign_in::locate(home, &|key| env.get(key).cloned())
+                                .is_some()
+                        });
+                    super::claude_web::append_display(
+                        &mut rows,
+                        &directory,
+                        live,
+                        chrono::Utc::now().timestamp_millis(),
+                        &ids,
+                    );
+                }
+                rows
+            }
+            SessionKind::ClaudeCloud => {
+                self.display.clear();
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -190,6 +211,7 @@ mod tests {
         dirs.set_cloud_sessions(true).unwrap();
         let source = Catalogs {
             root: home.path().join("probe"),
+            display: Arc::default(),
             fallback: Some((home.path().into(), env, None)),
         };
         (home, source, dirs)
@@ -221,6 +243,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let source = Catalogs {
             root: home.path().into(),
+            display: Arc::default(),
             fallback: None,
         };
         let mut config = LocalConfig::from_env(&|_| None, home.path());

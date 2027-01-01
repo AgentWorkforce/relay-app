@@ -27,7 +27,7 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/account.rs" = 1546
+"src/account.rs" = 1542
 "src/cloud_chat.rs" = 1295
 "src/contractor_access.rs" = 916
 "src/history/cloud.rs" = 776
@@ -137,7 +137,7 @@ rust_roots = ["src"]
 
 [baseline.panic]
 "src/account.rs::Account::adopt_workspace" = 1
-"src/account.rs::Account::announce" = 1
+"src/account/chat_display.rs::Account::announce" = 1
 "src/account.rs::Account::browser_bearer" = 4
 "src/account.rs::Account::choose_workspace" = 1
 "src/account.rs::Account::connect" = 5
@@ -212,7 +212,7 @@ rust_roots = ["src"]
 
 [baseline.bare_panic]
 "src/account.rs::Account::adopt_workspace" = 1
-"src/account.rs::Account::announce" = 1
+"src/account/chat_display.rs::Account::announce" = 1
 "src/account.rs::Account::browser_bearer" = 4
 "src/account.rs::Account::choose_workspace" = 1
 "src/account.rs::Account::connect" = 5
@@ -271,7 +271,7 @@ rust_roots = ["src"]
 [baseline.bare_allow]
 
 [baseline.pub_wrapper]
-"src/account.rs::Account::attach" = 1
+"src/account/chat_display.rs::Account::attach" = 1
 "src/account/construct.rs::Account::new" = 1
 "src/account/plugin.rs::Account::into_plugin" = 1
 "src/claude_attestation.rs::KeySlot::get" = 1

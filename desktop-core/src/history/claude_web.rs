@@ -48,7 +48,7 @@ pub fn discover(
 pub fn discover_at(probe_root: &Path, live: bool, now_ms: i64) -> Vec<DiscoveredSession> {
     let mut found: BTreeMap<String, DiscoveredSession> = BTreeMap::new();
     for install in installs(probe_root) {
-        for session in remote_sessions(&install.join("history.db"), live, now_ms) {
+        for session in remote_sessions(&install.join("history.db"), live, now_ms, &|_| false) {
             // The install that saw the session last has its latest title.
             let key = same_session(&session.target.id).to_string();
             match found.get(&key) {
@@ -60,6 +60,31 @@ pub fn discover_at(probe_root: &Path, live: bool, now_ms: i64) -> Vec<Discovered
         }
     }
     found.into_values().collect()
+}
+
+/// Display-only exemptions come from the current scoped collector receipt.
+/// Read only that catalog, never every retained install. DTOs are not native authority.
+pub(crate) fn append_display(
+    found: &mut Vec<DiscoveredSession>,
+    directory: &Path,
+    live: bool,
+    at: i64,
+    ids: &std::collections::BTreeSet<String>,
+) {
+    for row in remote_sessions(&directory.join("history.db"), live, at, &|id| {
+        ids.iter()
+            .any(|known| same_session(known) == same_session(id))
+    }) {
+        if ids
+            .iter()
+            .any(|id| same_session(id) == same_session(&row.target.id))
+            && !found
+                .iter()
+                .any(|old| same_session(&old.target.id) == same_session(&row.target.id))
+        {
+            found.push(row);
+        }
+    }
 }
 
 /// The probe installs under `probe_root`: a live one carries a
@@ -77,7 +102,12 @@ fn installs(probe_root: &Path) -> Vec<PathBuf> {
 }
 
 /// One install's recent remote Claude rows with a claude.ai session id.
-fn remote_sessions(catalog_db: &Path, live: bool, now_ms: i64) -> Vec<DiscoveredSession> {
+fn remote_sessions(
+    catalog_db: &Path,
+    live: bool,
+    now_ms: i64,
+    validated_chat: &dyn Fn(&str) -> bool,
+) -> Vec<DiscoveredSession> {
     let mut options = StoreOptions::default().db_path(catalog_db);
     options.read_only = true;
     let Ok(store) = SessionStore::open(options) else {
@@ -92,9 +122,10 @@ fn remote_sessions(catalog_db: &Path, live: bool, now_ms: i64) -> Vec<Discovered
         .filter(|row| {
             row.locations.iter().any(|location| location == "remote")
                 && is_claude_session_id(&row.session_id)
-                && row
-                    .last_activity_ms
-                    .is_some_and(|at| now_ms.saturating_sub(at) <= RECENT_MS)
+                && (validated_chat(&row.session_id)
+                    || row
+                        .last_activity_ms
+                        .is_some_and(|at| now_ms.saturating_sub(at) <= RECENT_MS))
         })
         .map(|row| DiscoveredSession {
             target: Target::new(SessionKind::ClaudeCloud, row.session_id.clone()),
@@ -121,6 +152,37 @@ mod tests {
     use super::*;
 
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn only_validated_idle_chat_rows_bypass_display_age() {
+        let root = tempfile::tempdir().unwrap();
+        let now = 20 * DAY_MS;
+        catalog(
+            root.path(),
+            "install",
+            &[
+                ("cse_01IdleChatAbCdEfGh", "Idle Chat", DAY_MS),
+                ("cse_01IdleCodeAbCdEfGh", "Idle Code", DAY_MS),
+                ("cse_01RecentAbCdEfGhIj", "Recent", now),
+            ],
+        );
+        let db = root.path().join("install/history.db");
+        let rows = remote_sessions(&db, true, now, &|id| id == "cse_01IdleChatAbCdEfGh");
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|row| row.target.id == "cse_01IdleChatAbCdEfGh"));
+        assert!(!rows
+            .iter()
+            .any(|row| row.target.id == "cse_01IdleCodeAbCdEfGh"));
+        let unchanged = remote_sessions(&db, true, now, &|_| false);
+        assert_eq!(unchanged.len(), 1);
+        assert_eq!(unchanged[0].target.id, "cse_01RecentAbCdEfGhIj");
+        // Inclusion does not claim an injector exists.
+        assert!(remote_sessions(&db, false, now, &|_| true)
+            .iter()
+            .all(|row| !row.live));
+    }
 
     /// Writes `rows` (id, title, last activity) as one install's remote
     /// `claude-web` observations under `root`.

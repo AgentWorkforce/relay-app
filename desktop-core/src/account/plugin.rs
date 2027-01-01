@@ -45,7 +45,6 @@ pub(super) fn mcp_installer(
     installer
 }
 
-
 /// The claims folder every Agent Relay build on this computer shares, in
 /// the person's own home on every platform, whichever build's data folder
 /// it runs from.
@@ -230,7 +229,9 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = contractor_answer {
                 return Some(answer);
             }
-            if let Some(answer) = crate::claude_chat_delivery::call(core, context, method, raw.clone()).await {
+            if let Some(answer) =
+                crate::claude_chat_delivery::call(core, context, method, raw.clone()).await
+            {
                 return Some(answer);
             }
             if let Some(answer) = claude_sign_in_call(core, context, method, raw.clone()).await {
@@ -439,7 +440,9 @@ impl AccountPlugin for Plugin {
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
         if request.path == "/claude-chat/mcp" && request.method == "POST" {
-            return Some(Box::pin(self.0.native_claude_chat.route(outbound, pid, uid, request)));
+            return Some(Box::pin(
+                self.0.native_claude_chat.route(outbound, pid, uid, request),
+            ));
         }
         let server = agent_relay_node::relay::hosted_mcp::server_for(outbound.core.config());
         if let Some(fields) = codex_join_request(&server, request) {
@@ -528,7 +531,7 @@ impl AccountPlugin for Plugin {
     /// follows Upload policy (`history::auto_connect`).
     fn person_changed_settings(&self, changes: &serde_json::Map<String, Value>) {
         use agent_relay_node::relay::claude_dirs::{cloud_sessions_on_here, CLOUD_SETTING};
-        self.0.relay_uploads.auto_connect.person_changed(changes);
+        self.0.display_settings_changed(changes);
         if changes.get(CLOUD_SETTING) == Some(&Value::Bool(true)) {
             crate::claude_keychain::ask_access(cloud_sessions_on_here);
         }
