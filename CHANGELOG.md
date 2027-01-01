@@ -14,6 +14,29 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: session uploads follow a workspace whose history server moves.** Agent Relay used to keep retrying the old address until you signed in again. When the old server refuses uploads, or takes none for five minutes, Agent Relay now asks your workspace which server it uses and moves there by itself, for the same organization, workspace and person only. Your sharing choice, selected sessions, exclusions and a pause move with it, also when you sign in again, and shared history uploads again to the new server. An outage moves nothing.
+
+- **macOS and Windows: Uploaded Claude Chat history preserves recorded block kinds.** When the history reader supplies native block metadata, thinking and tool calls keep their own presentation instead of appearing as ordinary replies. Older responses keep the existing classification.
+
+- **macOS and Windows: Claude Desktop chats offer an uploaded copy when the local transcript is unavailable.** Choose “Read uploaded copy” to see the explicitly labeled shared conversation, or return to the local reader. Local reading and live updates stay the default; newer changes reach the uploaded copy after upload.
+
+- **macOS and Windows: Claude Chat can reconnect its native helper after Agent Relay restarts.** A helper that already completed setup restores its protocol handshake only after a definite uninitialized response. Pending calls and calls with an unconfirmed outcome are never repeated.
+
+- **macOS and Windows: Claude Chat sends have one bounded queue wait.** Work that outlives a cancelled queue request cannot be admitted later. When a native response is lost, Agent Relay reports an unconfirmed outcome and asks you not to repeat the call.
+
+- **Windows: Claude Desktop history discovery stays available when native setup cannot safely choose a configuration.** Redirected app-data folders and other Claude Store profiles remain discoverable for shared history. Native setup still requires one supported, safe configuration; an ambiguous removal leaves every configuration unchanged and explains why.
+- **macOS and Windows: Claude Chat access explains its shared cloud-history setting.** The switch also controls Claude Code cloud-session discovery and uploads using the shared Claude Code sign-in. Sign-in requests show an attention status even when the last scan succeeded.
+- **Linux and Windows: unsupported Claude Chat settings stay stable during upload updates.** A retained unsupported provider selection no longer repeatedly redraws the page.
+
+- **macOS and Windows: Claude Desktop Chat setup guides access and sign-in before the first scan.** Allow chat access, complete Claude sign-in if needed, and find your chats after the first successful scan. On macOS, **Check Claude access** repeats the normal permission request without changing your sharing choices. Existing-history sharing and each chat’s **Receive messages** control stay unchanged.
+
+- **Windows: Claude Desktop Chat setup recognizes the Microsoft Store app.** Agent Relay now offers the Chat provider and updates its Store configuration instead of a separate unused folder. Classic installations keep their configuration; ambiguous or redirected profiles are left unchanged.
+
+- **macOS: Claude Desktop Chat uses the same current sign-in as history capture.** An old credentials file with an empty or expired token no longer blocks the current Claude Code Keychain sign-in from verifying a native Chat reply. Explicit credential-file selections and failed reads still refuse; no credentials are rewritten.
+
+- **macOS and Windows: reply on Relay from each Claude Desktop Chat.** Choose **Claude Desktop Chat** in Providers and reopen Claude Desktop. Each registered Chat sends text messages as its own Relay agent; pending calls receive their completion in the same Chat. Claude cloud-session sharing and a matching Claude account sign-in are required. Native Chat setup is unavailable on Linux.
+- **macOS and Windows: connect Claude Chat with less setup.** Selecting Claude Desktop Chat installs its local helper and shows the matching Cloud or AWS plugin. **Continue in Claude** opens Claude’s Plugins page; setup instructions and a copyable marketplace address are available if Agent Relay is missing. Claude still asks each person to connect their account; organization owners can install the plugin by default.
+
 - **macOS, Linux and Windows: ownerless chats get a system notification after an update.** When Cloud cannot verify a local agent's owner, Activity and a system notification name the affected chat and direct a workspace owner or administrator to review it. Identity sync does not delete the local registration or its message history.
 - **macOS, Linux and Windows: a self-hosted site's single sign-on has its own sign-in button.** When the site sets up an OIDC provider, the sign-in screen shows **Continue with** and the provider's name in place of **Continue in browser**, with the Google mark when the provider is Google, and starts that sign-in directly. When the site also allows a password or an email link, a button such as **Continue with a password** opens the site's sign-in page.
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.

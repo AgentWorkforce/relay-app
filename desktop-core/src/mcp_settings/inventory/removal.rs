@@ -9,6 +9,7 @@ impl Installer {
         id: &str,
         binding: Option<&Binding>,
     ) -> Result<(), String> {
+        if id == claude_chat::ID { return self.remove_claude_chat(); }
         if id == "cursor" {
             self.set_cursor_hooks(false)?;
         }

@@ -5,6 +5,8 @@ mod external;
 mod presentation;
 pub(super) mod provider_status;
 mod status_reads;
+mod selection;
+pub(super) use selection::{chosen_provider, claude_health_provider};
 mod view;
 
 use gtk4::prelude::WidgetExt;

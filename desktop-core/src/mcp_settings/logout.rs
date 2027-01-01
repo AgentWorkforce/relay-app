@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub(super) fn run(config: &CodexConfig, alias: &str) -> bool {
-    let Some(executable) = &config.executable else {
+    let Some(executable) = config.executable() else {
         return false;
     };
     let mut command = Command::new(executable);

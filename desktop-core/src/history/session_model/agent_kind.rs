@@ -19,6 +19,7 @@ pub fn kind_label(kind: SessionKind) -> &'static str {
         SessionKind::Omp => "Oh My Pi",
         SessionKind::Antigravity => "Antigravity",
         SessionKind::External => "External session",
+        SessionKind::Aside => "Aside",
     }
 }
 
@@ -98,16 +99,31 @@ mod kind_label_tests {
 
     #[test]
     fn hosted_kind_label_names_a_cursor_editor_chat_cursor() {
-        assert_eq!(hosted_kind_label(SessionKind::CursorCli, Some("Cursor")), "Cursor");
-        assert_eq!(hosted_kind_label(SessionKind::CursorCli, None), "Cursor CLI");
-        assert_eq!(hosted_kind_label(SessionKind::Codex, Some("Cursor")), "Codex");
-        assert_eq!(hosted_kind_label(SessionKind::Codex, Some("conductor")), "Codex in Conductor");
+        assert_eq!(
+            hosted_kind_label(SessionKind::CursorCli, Some("Cursor")),
+            "Cursor"
+        );
+        assert_eq!(
+            hosted_kind_label(SessionKind::CursorCli, None),
+            "Cursor CLI"
+        );
+        assert_eq!(
+            hosted_kind_label(SessionKind::Codex, Some("Cursor")),
+            "Codex"
+        );
+        assert_eq!(
+            hosted_kind_label(SessionKind::Codex, Some("conductor")),
+            "Codex in Conductor"
+        );
     }
 
     #[test]
     fn kind_label_names_factory_droid() {
         assert_eq!(kind_label(SessionKind::Droid), "Factory Droid");
         assert_eq!(kind_icon_source(SessionKind::Droid), "droid");
-        assert_eq!(source_name(kind_icon_source(SessionKind::Droid)), "Factory Droid");
+        assert_eq!(
+            source_name(kind_icon_source(SessionKind::Droid)),
+            "Factory Droid"
+        );
     }
 }

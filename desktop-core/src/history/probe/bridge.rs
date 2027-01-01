@@ -5,8 +5,11 @@
 pub(super) mod openclaw_upgrade;
 mod selection_validation;
 mod sharing_plan;
+mod destination_move;
+pub(super) use destination_move::{change_pending, move_now, plan_move};
 use sharing_plan::make_plan;
 mod sharing_entry;
+pub use sharing_entry::describe_sharing;
 use sharing_entry::{newer_sharing_entry, sharing_entry};
 #[cfg(test)]
 mod consent_tests;
@@ -507,14 +510,6 @@ fn mark_pending(
         .and_modify(|active| *active |= leased)
         .or_insert(leased);
 }
-/// How a person is told what `mode` shares.
-pub fn describe_sharing(mode: SharingMode) -> &'static str {
-    match mode {
-        SharingMode::All => "all sessions, including ones from before setup",
-        SharingMode::New => "only sessions started after setup",
-        SharingMode::Selected => "only the sessions you selected",
-    }
-}
 /// The sharing of every install under `root` matching `options`. With an
 /// account and workspace it names exactly that install (on `--site-url`, or
 /// the site this build is made for) and fails when it is not set up here.
@@ -629,6 +624,9 @@ struct ChangePlan {
     delta: Option<(Vec<SessionIdentity>, bool)>,
     #[serde(default)]
     cloud_selection: Option<CloudSelection>,
+    /// The History this plan moves the install away from, when it is a move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moved_from: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct CloudSelection {
@@ -838,7 +836,7 @@ fn apply_plan_with_cloud(
     }
     plan.config.job_id = job.job_id;
     save_json(&directory.join("selected.json"), &plan.selected)?;
-    save_json(&directory.join("config.json"), &plan.config)?;
+    destination_move::save_config(directory, &plan)?;
     fs::remove_file(directory.join("sharing-change.json"))?;
     Ok(())
 }
@@ -883,6 +881,7 @@ fn retain_signed_out_install(directory: &Path) -> Result<()> {
 mod tests {
     use super::super::control::{compact_value, pause, retry_value};
     mod oops_window;
+    mod destination_move;
     #[test]
     fn preview_contains_titles_without_upload_permission_or_transcript_data() {
         let response = super::preview_response(&[super::Preview {

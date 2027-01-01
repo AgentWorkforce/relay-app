@@ -6,6 +6,7 @@ impl Account {
     /// Signs out: forgets and revokes the Cloud session, stops every
     /// uploader command, and disconnects this computer's install.
     pub async fn sign_out(&self) -> Result<(), RpcError> {
+        self.native_claude_chat.invalidate();
         // Cancelling setup releases its credential lease before waiting for
         // refresh maintenance. Sign-out must not wait for a stuck child.
         self.prepare_sign_out();

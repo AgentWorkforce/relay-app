@@ -23,6 +23,9 @@ pub(super) use crate::history::delivery_status::{
 #[cfg(test)]
 pub(super) use claims::newer_build_live;
 mod delivery_loop;
+mod renewal;
+#[cfg(test)]
+use renewal::{ask_at_most_every, recover_authentication};
 mod detached;
 mod stop_watch;
 use stop_watch::StopWatch;
@@ -569,7 +572,9 @@ fn deliver_captured_on(
                 && job.config.mapping_version == destination::MAPPING_VERSION,
             "delivery config mismatch"
         );
-        recover_authentication_of(&conn, directory, config, &job, || renew_session(config))?;
+        if renewal::renew_or_move(&conn, directory, config, &job, before_exit)? {
+            return Ok(());
+        }
     }
     // The receiver retries batches while an older managed uploader is active
     // (`legacy_uploader_active`) or the check cannot finish (`transient`);
@@ -599,112 +604,6 @@ fn deliver_captured_on(
         status.pending_records
     );
     Ok(())
-}
-/// A job blocked because its `rth_*` session died resumes by itself when Agent
-/// Relay's own sign-in can issue a new session, so an unattended machine does
-/// not need anyone to log in again. Otherwise the job stays blocked on
-/// `authentication_required`, and why renewal failed is kept in
-/// `renewal.json` for `status --json` to report.
-#[cfg(test)]
-fn recover_authentication(
-    conn: &Connection,
-    directory: &Path,
-    config: &Config,
-    renew: impl FnOnce() -> Result<Renewal>,
-) -> Result<()> {
-    let job = delivery::job_check(conn, &config.job_id)?;
-    recover_authentication_of(conn, directory, config, &job, renew)
-}
-/// [`recover_authentication`] for the job the pass already read.
-fn recover_authentication_of(
-    conn: &Connection,
-    directory: &Path,
-    config: &Config,
-    job: &delivery::JobCheck,
-    renew: impl FnOnce() -> Result<Renewal>,
-) -> Result<()> {
-    if job.state != "blocked" || job.failure.as_deref() != Some("authentication_required") {
-        return Ok(());
-    }
-    match renew() {
-        Ok(Renewal::Renewed(_)) => {
-            // The receiver kept the dead session between passes.
-            receiver_state().forget_session();
-            record_renewal_failure(directory, None);
-            delivery::retry_job(conn, &config.job_id)?;
-        }
-        Ok(Renewal::Busy) => {}
-        Ok(Renewal::Failed(failure)) => {
-            // Logged once per cause, not on every pass that finds it.
-            if record_renewal_failure(directory, Some(failure)) {
-                let _ = writeln!(std::io::stderr(), "{}", renewal_failure_message(failure));
-            }
-        }
-        // Keep diagnostics free of URLs, credentials and response bodies.
-        Err(_) => {
-            let _ = writeln!(
-                std::io::stderr(),
-                "Upload sign-in could not be renewed from Agent Relay. Sign in again to resume uploads."
-            );
-        }
-    }
-    Ok(())
-}
-/// Records `failure` (`None` clears it); `true` when it changed.
-fn record_renewal_failure(directory: &Path, failure: Option<RenewalFailure>) -> bool {
-    if renewal_failure(directory) == failure {
-        return false;
-    }
-    match failure {
-        Some(failure) => {
-            let _ = save_json(
-                &directory.join(RENEWAL_REPORT),
-                &json!({"failure": failure.code(), "at_ms": now()}),
-            );
-        }
-        None => {
-            let _ = fs::remove_file(directory.join(RENEWAL_REPORT));
-        }
-    }
-    true
-}
-/// Least gap between asking Cloud to renew, so a Cloud that keeps refusing
-/// is not asked on every pass. Finding no sign-in, or another process
-/// rotating the session, asks nothing, so neither starts the gap: a session
-/// the core has just refreshed renews on the next pass.
-const RENEWAL_INTERVAL: Duration = Duration::from_secs(5 * 60);
-fn renew_session(config: &Config) -> Result<Renewal> {
-    static LAST_ASKED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-    let api_url = cloud::cloud_api_url(Some(&format!("{}/cloud", config.site_url)))?;
-    let Some(bearer) = cloud::renewal_bearer(&api_url) else {
-        return Ok(Renewal::Failed(RenewalFailure::NoCloudSession));
-    };
-    ask_at_most_every(&LAST_ASKED, RENEWAL_INTERVAL, || {
-        cloud::renew_workspace_session(
-            &api_url,
-            &bearer,
-            &config.workspace_id,
-            &config.history_url,
-            &config.org_id,
-        )
-    })
-}
-/// Runs `ask` unless Cloud was last asked within `interval`; a `Busy`
-/// answer asked nothing, so it leaves the last time as it was.
-fn ask_at_most_every(
-    last_asked: &std::sync::Mutex<Option<Instant>>,
-    interval: Duration,
-    ask: impl FnOnce() -> Result<Renewal>,
-) -> Result<Renewal> {
-    let mut last = last_asked.lock().unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|at| at.elapsed() < interval) {
-        return Ok(Renewal::Busy);
-    }
-    let renewal = ask()?;
-    if !matches!(renewal, Renewal::Busy) {
-        *last = Some(Instant::now());
-    }
-    Ok(renewal)
 }
 pub fn print_status(directory: &Path) -> Result<()> {
     humanln!(
@@ -905,6 +804,7 @@ pub fn run_background(directory: &Path, startup_id: &str) -> Result<()> {
     // The capture thread ends on the same stop request, after its in-flight
     // sweep; the collector lock is released only once it has.
     drop(capture);
+    renewal::finish_move(directory);
     save_json(
         &directory.join("runtime.json"),
         &claims::launch_record(startup_id, false),

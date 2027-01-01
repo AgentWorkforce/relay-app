@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 mod antigravity;
 mod claude_hook;
+mod claude_chat;
+pub mod claude_plugin;
 mod codex;
 mod codex_header_helper;
 mod codex_homes;
@@ -299,6 +301,9 @@ impl Installer {
             Err(error) => return vec![error],
         };
         let mut warnings = self.install_native(binding, &selected);
+        if selected.iter().any(|id| id == claude_chat::ID) {
+            if let Err(error) = self.install_claude_chat(binding) { warnings.push(error); }
+        }
         if let Some(Err(error)) = selected
             .iter()
             .any(|id| id == "cursor")

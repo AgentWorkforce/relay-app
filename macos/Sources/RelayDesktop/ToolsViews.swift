@@ -69,6 +69,10 @@ struct ToolsList: View {
                                 .buttonStyle(AgentRelayPrimaryButtonStyle())
                                 .disabled(tools.isWorking)
                         }
+                        // Ticking Claude Desktop Chat shows its Claude plugin step right away.
+                        if tool.id == "claude-chat", tool.supported, tools.selectedIDs.contains(tool.id) {
+                            ClaudeChatPluginHandoff(plugin: ClaudeChatPlugin.forSite(model.siteURL))
+                        }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.zoomPadding(.vertical, 14)
             }

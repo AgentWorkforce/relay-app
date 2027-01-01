@@ -7,6 +7,21 @@
 //! shared conversation caches are passed to relayhistory separately for Chat
 //! history. Cookies and the desktop app's login files are never opened here.
 use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+mod windows;
+
+#[cfg(windows)]
+fn windows_layout(home: &Path) -> windows::Layout {
+    windows::Layout::discover(home, &|key| {
+        (!cfg!(test)).then(|| std::env::var(key).ok()).flatten()
+    })
+}
+
+/// The unambiguous native configuration for this Windows Claude install.
+#[cfg(windows)]
+pub(crate) fn native_config_path(home: &Path) -> Option<PathBuf> {
+    windows_layout(home).config
+}
 
 /// The desktop app's data folder on macOS for the person whose home is
 /// `home`: `~/Library/Application Support/Claude`. Only its `claude-code`
@@ -18,7 +33,9 @@ pub fn app_dir(home: &Path) -> PathBuf {
 
 /// Where the desktop app is installed when it is, for the person whose home
 /// is `home`: `/Applications/Claude.app` or `~/Applications/Claude.app` on
-/// macOS, `%LOCALAPPDATA%\AnthropicClaude` on Windows. Linux has no build
+/// macOS, `%LOCALAPPDATA%\AnthropicClaude` for classic Windows installs.
+/// [`installed`] also recognizes the official Windows Store profile.
+/// Linux has no build
 /// of the desktop app, so nothing is listed there. Tests look only under
 /// `home` (no system `/Applications`, no `%LOCALAPPDATA%`), so they never
 /// see this computer's app.
@@ -33,11 +50,11 @@ pub fn install_locations(home: &Path) -> Vec<PathBuf> {
     }
     #[cfg(windows)]
     {
-        vec![std::env::var_os("LOCALAPPDATA")
+        let local = std::env::var_os("LOCALAPPDATA")
             .filter(|dir| !dir.is_empty() && !cfg!(test))
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Local"))
-            .join("AnthropicClaude")]
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        vec![local.join("AnthropicClaude")]
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -49,9 +66,16 @@ pub fn install_locations(home: &Path) -> Vec<PathBuf> {
 /// Whether Claude's desktop app is installed for the person whose home is
 /// `home`. Only checks that its bundle or install folder exists.
 pub fn installed(home: &Path) -> bool {
-    install_locations(home)
-        .iter()
-        .any(|location| std::fs::metadata(location).is_ok_and(|meta| meta.is_dir()))
+    #[cfg(windows)]
+    {
+        windows_layout(home).installed
+    }
+    #[cfg(not(windows))]
+    {
+        install_locations(home)
+            .iter()
+            .any(|location| std::fs::metadata(location).is_ok_and(|meta| meta.is_dir()))
+    }
 }
 
 /// Makes this platform's desktop app install under `home`, as a test sees
@@ -115,31 +139,7 @@ fn conversation_cache_dirs_with(home: &Path, env: &dyn Fn(&str) -> Option<String
     }
     #[cfg(windows)]
     {
-        let base = |key: &str, fallback: &str| {
-            env(key)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .unwrap_or_else(|| home.join(fallback))
-        };
-        let mut roots = vec![base("APPDATA", "AppData/Roaming").join("Claude")];
-        if let Ok(entries) =
-            std::fs::read_dir(base("LOCALAPPDATA", "AppData/Local").join("Claude-Data"))
-        {
-            roots.extend(
-                entries
-                    .flatten()
-                    .filter(|e| e.file_name().to_string_lossy().starts_with("claude_"))
-                    .filter_map(|e| {
-                        e.file_type()
-                            .ok()
-                            .filter(|t| t.is_dir() && !t.is_symlink())
-                            .map(|_| e.path())
-                    }),
-            );
-        }
-        roots.sort();
-        roots.dedup();
-        roots
+        windows::Layout::discover(home, env).caches
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {

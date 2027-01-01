@@ -13,7 +13,7 @@ mod flush;
 mod history;
 mod history_destination;
 use history_destination::{
-    cloud_named_origin, move_destination, saved_destination, start_generation, SavedDestination,
+    cloud_named_origin, saved_destination, start_generation, SavedDestination,
 };
 mod install_sharing;
 use install_sharing::{records_unchosen, setup_sharing};
@@ -556,19 +556,14 @@ fn connect(
     }
     let conn = crate::history::delivery::open_db(&db_path)?;
     let config = match install {
-        SavedDestination::Moved(config) => {
-            let moved_from = config.history_url.clone();
-            let mut config =
-                move_destination(&conn, config, &history_url, sharing_mode, include_existing)?;
+        SavedDestination::Moved(mut config) => {
             config.workspace_name = workspace_name.or(config.workspace_name);
             config.account_email = who.email;
             config.account_name = who.name;
             config.account_avatar_url = who.avatar_url;
             config.acknowledge_uninspected_schedules = options.acknowledge_uninspected_schedules;
-            save_json(&directory.join("config.json"), &config)?;
-            // The old History's session is not used again.
-            cloud::remove_auth(&moved_from)?;
-            config
+            // `setup_sharing` keeps a saved install's sharing choice.
+            bridge::move_now(&conn, &directory, config, &history_url)?
         }
         SavedDestination::Same(mut config) => {
             config.workspace_name = workspace_name.or(config.workspace_name);
@@ -588,7 +583,7 @@ fn connect(
             config
         }
         SavedDestination::Fresh => {
-            let job_id = start_generation(&conn, &account, sharing_mode, include_existing, true)?;
+            let job_id = start_generation(&conn, &account, sharing_mode, include_existing)?;
             // Cloud named a stage outside the defaults: the workspace's own
             // RelayHistory. Record that it came from Cloud.
             let cloud_history_origin = cloud_named_origin(&history_url, &site);

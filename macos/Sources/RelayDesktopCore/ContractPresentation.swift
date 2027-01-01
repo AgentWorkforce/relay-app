@@ -141,6 +141,7 @@ extension SessionKind {
         case .omp: return "Oh My Pi"
         case .antigravity: return "Antigravity"
         case .external: return "External session"
+        case .aside: return "Aside"
         case .unknown(let kind): return kind
         }
     }
@@ -172,6 +173,7 @@ extension SessionKind {
         case .omp: return "omp"
         case .antigravity: return "antigravity"
         case .external: return "external"
+        case .aside: return "aside"
         case .unknown(let kind): return kind
         }
     }
@@ -219,7 +221,7 @@ extension Target {
         // Every route names a session by its harness's own id.
         case .codex, .claudeTerminal, .grok, .grokOpen, .opencode, .opencodeOpen, .museOpen, .devin, .copilot, .cursorCli, .antigravity:
             return "\(kind.source):\(id)"
-        case .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .external, .unknown: return nil
+        case .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .external, .aside, .unknown: return nil
         }
     }
 }
