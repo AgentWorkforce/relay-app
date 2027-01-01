@@ -15,7 +15,7 @@
 //! /wait agent-relay --headless`) to keep the prompt until the core ends.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use agent_relay_app::{install, updates};
+use agent_relay_app::{install, launch, updates};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
@@ -23,6 +23,11 @@ use std::process::{Command, ExitCode};
 fn main() -> ExitCode {
     agent_relay_node::platform::adopt_profile_home();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let attach_only = launch::attach_only(&arguments);
+    if attach_only && arguments.iter().any(|argument| matches!(argument.as_str(), "--headless" | "--install-launcher")) {
+        eprintln!("--attach-only opens the window and cannot install a launcher or run headless.");
+        return ExitCode::from(2);
+    }
     if arguments.iter().any(|argument| argument == "--headless") {
         return headless(&arguments);
     }
@@ -39,7 +44,9 @@ fn main() -> ExitCode {
     // The launcher entry follows the running per-user install; it is a
     // convenience and never stops the app.
     if let (Ok(exe), Ok(host)) = (install::current_exe(), updates::Host::system()) {
-        let _ = updates::ensure_launcher(&exe, &host);
+        if !attach_only {
+            let _ = updates::ensure_launcher(&exe, &host);
+        }
     }
     window()
 }

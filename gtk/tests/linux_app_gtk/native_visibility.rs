@@ -154,6 +154,7 @@ pub fn production_discovery_renders_and_native_switch_registers(runtime: &tokio:
             let opened = Instant::now();
             let native = NativeApp(App::new(Options {
                 bridge: BridgeOptions {
+                attach_only: false,
                     socket: host.directory.path().join("core.sock"),
                     host: None,
                     service: None,

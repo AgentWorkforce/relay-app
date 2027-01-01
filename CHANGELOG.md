@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Linux and Windows: advanced testing can attach the window to a separately managed Core.** Start with `--attach-only` and the selected Core socket. The window does not start or replace a Core, manage its background service or startup settings, or stop it when quitting.
+
 - **macOS and Windows: Claude Chat helpers can reconnect after repeated restarts.** Helpers that have exited no longer fill the native connection limit when they only completed setup. A helper that is still running keeps its cancellation and close protections.
 
 - **Linux: clicking an ownerless chat warning opens its support link.** The system notice now opens the owner review guidance when clicked, including when the notice was queued before the window connected. A notification service restart cannot make an unrelated notice open the old link.

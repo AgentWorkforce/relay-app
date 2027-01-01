@@ -8,7 +8,7 @@ impl App {
     /// deliberately removed the GUI entry. Never disable an enabled service
     /// while repairing those old registrations.
     pub(super) fn reconcile_startup(&self) {
-        if self.inner.updating.get()
+        if self.inner.bridge.attach_only() || self.inner.updating.get()
             || self.prefs().get(UNIFIED_STARTUP).and_then(|v| v.as_bool()) == Some(true)
         {
             return;

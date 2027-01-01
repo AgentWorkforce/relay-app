@@ -212,7 +212,7 @@ impl App {
 
     /// One startup choice owns both the tray app and the upload service.
     pub fn change_autostart(&self, enabled: bool) {
-        if self.inner.updating.get() {
+        if self.inner.bridge.attach_only() || self.inner.updating.get() {
             return;
         }
         self.startup_choice_made();

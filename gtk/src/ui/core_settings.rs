@@ -48,6 +48,7 @@ impl App {
     }
 
     fn load_login_item(&self) {
+        if self.inner.bridge.attach_only() { return; }
         self.once::<agent_relay_desktop_core::contract::method::LoginItemStatus>(
             "login_item",
             NoParams {},
