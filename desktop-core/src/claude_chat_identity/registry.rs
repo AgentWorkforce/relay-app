@@ -14,6 +14,8 @@ use std::{
 
 mod queue;
 pub(crate) use queue::QueueGate;
+mod current;
+pub(crate) use current::CurrentFailure;
 
 const TTL: Duration = Duration::from_secs(30);
 const COMPLETION_TTL: Duration = Duration::from_secs(10 * 60);
@@ -57,21 +59,6 @@ pub(crate) struct Reservation {
 }
 
 impl Reservation {
-    fn live(&self, now: Instant) -> bool {
-        self.connection.is_open()
-            && self.epoch.load(Ordering::SeqCst) == self.generation
-            && !self.is_cancelled()
-            && self
-                .queue
-                .as_ref()
-                .is_none_or(|queue| queue.is_current(now))
-    }
-    pub fn is_current(&self, now: Instant) -> bool {
-        self.live(now) && now < self.deadline
-    }
-    pub fn completion_is_current(&self, now: Instant) -> bool {
-        self.live(now) && now < self.completion_deadline
-    }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(queue) = &self.queue {
@@ -116,17 +103,6 @@ pub(crate) struct Call {
 pub(crate) struct Taken {
     pub call: Call,
     reservation: Reservation,
-}
-
-impl Taken {
-    pub fn is_current(&self, scope: &Scope, now: Instant) -> bool {
-        self.call.scope == *scope && self.reservation.is_current(now)
-    }
-    /// A known send result may be delivered after the admission deadline, but
-    /// never after cancellation, teardown, scope/epoch change or completion TTL.
-    pub fn completion_is_current(&self, scope: &Scope, now: Instant) -> bool {
-        self.call.scope == *scope && self.reservation.completion_is_current(now)
-    }
 }
 
 struct Entry {

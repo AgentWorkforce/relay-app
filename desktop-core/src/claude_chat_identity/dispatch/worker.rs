@@ -153,6 +153,7 @@ impl Verification {
             session: matched.session.clone(),
             candidate: matched.candidate.clone(),
             key,
+            trace: diagnostic::proof::Trace::default(),
         }))
     }
 }
@@ -205,10 +206,13 @@ impl Runtime {
             .unwrap_or_default();
         let key = format!("native-chat-v1-{}", hex(&digest));
         let proof = verification.proof(&matched, key.clone());
-        if proof.current_session(&core, &request, &key).is_err()
-            || journal
-                .begin_dispatch(digest, &matched.witness, now_ms())
-                .is_err()
+        if proof.current_session(&core, &request, &key).is_err() {
+            proof.0.trace.log(&digest);
+            return;
+        }
+        if journal
+            .begin_dispatch(digest, &matched.witness, now_ms())
+            .is_err()
         {
             return;
         }
@@ -218,7 +222,11 @@ impl Runtime {
         let result = match answer {
             Ok(value) => json!({"state":"completed", "from":value["from"],
                 "message_id":value["message_id"], "to":value["to"]}),
-            Err(_) => json!({"state":"unconfirmed"}),
+            Err(error) => {
+                diagnostic::send_error(&error, &digest);
+                proof.0.trace.log(&digest);
+                json!({"state":"unconfirmed"})
+            }
         };
         // Persist the known result independently of the original verification TTL.
         if journal.record_result(digest, &result, now_ms()).is_err() {
@@ -236,6 +244,7 @@ impl Runtime {
     ) {
         use agent_relay_node::relay::inject::InjectOutcome;
         if proof.completion_session(core).is_err() {
+            proof.0.trace.log(&digest);
             return;
         }
         let Ok(attempt) = journal.begin_notice(digest, now_ms()) else {
@@ -249,6 +258,7 @@ impl Runtime {
                 .injector
                 .inject(&session.target, attempt.key(), attempt.text())
         } else {
+            proof.0.trace.log(&digest);
             InjectOutcome::Refused("native authority changed".into())
         };
         let _ = journal.settle_notice(attempt, &outcome, now_ms());

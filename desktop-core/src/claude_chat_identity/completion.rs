@@ -251,6 +251,15 @@ impl Journal {
     /// bounded scalar metadata is saved; raw errors, text and arguments never are.
     pub fn record_result(&self, digest: [u8; 32], value: &Value, now_ms: u64) -> Result<(), Error> {
         let result = safe_result(value);
+        if value.get("state").and_then(Value::as_str) == Some("completed")
+            && result.get("state").and_then(Value::as_str) != Some("completed")
+        {
+            let correlation_hash = correlation_id(&Sha256::digest(digest).into());
+            agent_relay_node::relay::diagnostics::write(format_args!(
+                "[claude-native] dispatch phase=ok_malformed_result kind=completed_shape reason=invalid_completed_receipt correlation_hash={correlation_hash}"
+            ));
+        }
+
         self.change(|state| {
             let record = record_mut(state, &digest)?;
             if record.stage != Stage::Dispatching {

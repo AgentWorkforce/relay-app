@@ -259,28 +259,7 @@ fn selected_login(
 mod login_tests;
 
 fn scope(core: &Core, provider: &ProviderAccount) -> Option<Scope> {
-    if !core.plugins.cloud.may_sync_identities() || !shared(core) {
-        return None;
-    }
-    let account = core.plugins.cloud.account()?;
-    let current = login(core)?;
-    if current.fingerprint() != provider.login {
-        return None;
-    }
-    Some(Scope {
-        site: account.site_url,
-        user: account.user_id?,
-        workspace: account.workspace_id,
-        generation: core.plugins.cloud.identity_sync_generation(),
-        // Bind the complete credential digest, not a truncated generation.
-        provider_account: format!(
-            "{}:{}:{}",
-            provider.account,
-            provider.organization,
-            hex(&provider.login)
-        ),
-        provider_generation: 0,
-    })
+    proof::scope_checked(core, provider).ok()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -336,58 +315,7 @@ struct VerifiedCall {
     candidate: Candidate,
     key: String,
     peer: peer::Incarnation,
-}
-
-impl Proof {
-    fn completion_session(&self, core: &Core) -> Result<DiscoveredSession, OutboundError> {
-        self.current(core, true)
-    }
-
-    fn current(&self, core: &Core, completion: bool) -> Result<DiscoveredSession, OutboundError> {
-        let call = &self.0;
-        let fence = || {
-            let current = scope(core, &call.provider)?;
-            if !crate::copilot_dispatch::binding_current(core, &call.binding)
-                || !registration_current(core, &call.candidate)
-                || !peer_live(&call.peer)
-            {
-                return None;
-            }
-            let current_call = if completion {
-                call.taken.completion_is_current(&current, Instant::now())
-            } else {
-                call.taken.is_current(&current, Instant::now())
-            };
-            current_call.then_some(())
-        };
-        fence().ok_or_else(refused)?;
-        let current_expected = expected(core, &call.binding).ok_or_else(refused)?;
-        if current_expected.helper != call.expected.helper
-            || current_expected.arguments != call.expected.arguments
-        {
-            return Err(refused());
-        }
-        let peer = peer::verify(
-            &SystemProcesses::default(),
-            &SystemSignatures,
-            &call.expected,
-            call.peer.helper.0,
-            agent_relay_node::relay::peer::current_uid(),
-        )
-        .map_err(|_| refused())?;
-        if peer.incarnation() != call.peer {
-            return Err(refused());
-        }
-        let session = core
-            .plugins
-            .sessions
-            .find_session(&call.session.target)
-            .filter(|s| s.live)
-            .ok_or_else(refused)?;
-        // Discovery may block: do not carry an earlier authorization across it.
-        fence().ok_or_else(refused)?;
-        Ok(session)
-    }
+    trace: diagnostic::proof::Trace,
 }
 
 impl VerifiedNativeSend for Proof {
@@ -398,9 +326,14 @@ impl VerifiedNativeSend for Proof {
         key: &str,
     ) -> Result<DiscoveredSession, OutboundError> {
         if key != self.0.key || self.0.taken.call.arguments != Value::Object(request.clone()) {
+            self.0.trace.record(
+                diagnostic::proof::Mode::Admission,
+                diagnostic::proof::Phase::RequestBinding,
+                diagnostic::proof::Reason::RequestChanged,
+            );
             return Err(refused());
         }
-        self.current(core, false)
+        self.current(core, diagnostic::proof::Mode::Admission)
     }
 }
 
@@ -410,5 +343,6 @@ mod orchestration_tests;
 
 mod diagnostic;
 mod host;
+mod proof;
 mod route;
 mod worker;
