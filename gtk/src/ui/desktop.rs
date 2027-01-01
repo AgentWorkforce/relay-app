@@ -10,8 +10,6 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::future::Future;
 use std::pin::Pin;
-#[cfg(not(windows))]
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// A question asked before something hard to undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,12 +100,14 @@ pub trait Desktop {
 
 #[cfg(windows)]
 mod windows;
+#[cfg(not(windows))]
+mod owner_notice;
 
 /// The desktop the app runs on.
 pub struct System {
     pub application: gtk::Application,
     #[cfg(not(windows))]
-    owner_notice_ids: Rc<RefCell<HashMap<String, u32>>>,
+    owner_notice: owner_notice::OwnerNotice,
     /// Notification clicks, which Windows reports off the main thread.
     #[cfg(windows)]
     activations: windows::Activations,
@@ -120,7 +120,7 @@ impl System {
         System {
             application: application.clone(),
             #[cfg(not(windows))]
-            owner_notice_ids: Rc::default(),
+            owner_notice: owner_notice::OwnerNotice::new(application),
             #[cfg(windows)]
             activations: windows::activations(application),
         }
@@ -166,17 +166,7 @@ impl Desktop for System {
         }
         #[cfg(not(windows))]
         {
-            let ids = self.owner_notice_ids.clone();
-            Box::pin(async move {
-                let replaces = ids.borrow().get(&id).copied().unwrap_or(0);
-                match linux_owner_notice(&notification, replaces).await {
-                    Some(server_id) => {
-                        ids.borrow_mut().insert(id, server_id);
-                        true
-                    }
-                    None => false,
-                }
-            })
+            self.owner_notice.notify(notification, id)
         }
     }
 
@@ -249,42 +239,6 @@ impl Desktop for System {
     fn quit(&self) {
         self.application.quit();
     }
-}
-
-#[cfg(not(windows))]
-async fn linux_owner_notice(notification: &CoreNotification, replaces: u32) -> Option<u32> {
-    use gtk::glib::variant::ToVariant;
-    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
-    let title = if notification.title.is_empty() {
-        crate::build_profile::PRODUCT_NAME
-    } else {
-        &notification.title
-    };
-    let parameters = (
-        crate::build_profile::PRODUCT_NAME,
-        replaces,
-        "",
-        title,
-        notification.body.as_str(),
-        Vec::<String>::new(),
-        HashMap::<String, gtk::glib::Variant>::new(),
-        -1i32,
-    )
-        .to_variant();
-    let reply = bus
-        .call_future(
-            Some("org.freedesktop.Notifications"),
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "Notify",
-            Some(&parameters),
-            None,
-            gio::DBusCallFlags::NONE,
-            5_000,
-        )
-        .await
-        .ok()?;
-    reply.get::<(u32,)>().map(|(id,)| id)
 }
 
 #[cfg(not(windows))]
