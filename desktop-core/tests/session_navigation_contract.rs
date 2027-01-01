@@ -2,6 +2,7 @@ use agent_relay_desktop_core::session_locations::{
     planner::{resolve, Platform},
     SessionLocationReport, SessionOpenRequest,
 };
+use agent_relay_node::relay::contract::agents::SessionSurfaces;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,6 +12,8 @@ struct Case {
     platform: String,
     request: SessionOpenRequest,
     report: SessionLocationReport,
+    /// What the core answers to `sessions.surfaces` for the session.
+    surfaces: SessionSurfaces,
     expected: Value,
 }
 
@@ -27,9 +30,9 @@ fn shared_session_navigation_scenarios() {
             "linux" => Platform::Linux,
             value => panic!("Unknown test platform: {value}"),
         };
-        let plan = resolve(&case.request, &case.report, platform);
+        let plan = resolve(&case.request, &case.report, &case.surfaces, platform);
         let actual = serde_json::to_value(&plan).unwrap();
-        for key in ["action", "url", "command", "can_resume_default"] {
+        for key in ["action", "url", "command", "reason", "can_resume_default"] {
             if let Some(expected) = case.expected.get(key) {
                 assert_eq!(&actual[key], expected, "{}: {key}", case.name);
             }

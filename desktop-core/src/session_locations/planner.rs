@@ -1,6 +1,16 @@
 //! One policy for every desktop shell. A plan describes an attempted action;
 //! only the native adapter can report whether focus or launch was verified.
+//!
+//! The core's `sessions.surfaces` says how a session opens in its harness:
+//! its links, its resume command, and why one is missing. This adds what the
+//! core does not know: the exact pane and host application (`hosts`), the
+//! terminal a session last ran in (`store`), what each platform can focus,
+//! and a stricter proof that the session has stopped (`providers`).
 use super::*;
+use agent_relay_node::relay::contract::agents::{
+    SessionResumeCommand, SessionSurface, SessionSurfaceKind, SessionSurfaces,
+};
+use std::collections::BTreeMap;
 
 mod stopped;
 
@@ -56,16 +66,18 @@ fn link(url: String, location: Option<SessionLocation>) -> SessionOpenPlan {
     p.url = Some(url);
     p
 }
-fn desktop_link(request: &SessionOpenRequest, report: &SessionLocationReport) -> Option<String> {
-    match request.source.as_str() {
-        "codex" => {
-            let mut url = url::Url::parse("codex://threads/").ok()?;
-            url.path_segments_mut().ok()?.push(&request.session_id);
-            Some(url.into())
-        }
-        "claude" => report.desktop_link.clone(),
-        _ => None,
-    }
+fn surface(surfaces: &SessionSurfaces, kind: SessionSurfaceKind) -> Option<&SessionSurface> {
+    surfaces.surfaces.iter().find(|s| s.kind == kind)
+}
+/// The link of an available surface.
+fn url(surfaces: &SessionSurfaces, kind: SessionSurfaceKind) -> Option<String> {
+    surface(surfaces, kind)
+        .filter(|s| s.available)
+        .and_then(|s| s.url.clone())
+}
+/// The link that brings a running session forward in its app.
+fn focus_link(report: &SessionLocationReport, surfaces: &SessionSurfaces) -> Option<String> {
+    url(surfaces, SessionSurfaceKind::Focus).or_else(|| report.desktop_link.clone())
 }
 fn terminal(location: &SessionLocation) -> bool {
     location.tty.is_some()
@@ -78,6 +90,7 @@ fn terminal(location: &SessionLocation) -> bool {
 pub fn resolve(
     request: &SessionOpenRequest,
     report: &SessionLocationReport,
+    surfaces: &SessionSurfaces,
     platform: Platform,
 ) -> SessionOpenPlan {
     if !report.supported {
@@ -104,25 +117,23 @@ pub fn resolve(
         report.current.first()
     };
     if let Some(current) = selected {
-        return current_plan(request, report, platform, current);
+        return current_plan(report, surfaces, platform, current);
     }
     if report.running {
-        if request.source == "claude" {
-            if let Some(url) = report.desktop_link.clone() {
-                return link(url, None);
-            }
+        if let Some(url) = focus_link(report, surfaces) {
+            return link(url, None);
         }
         return unavailable("This session is running, but its exact window cannot be located. No new session was started.");
     }
     if report.owner_state.as_deref() != Some("stopped") {
         return unavailable(report.reason.clone().unwrap_or_else(||"The process state is unknown. Refresh after local process observations become available; no new session was started.".into()));
     }
-    stopped::resolve(request, report, platform)
+    stopped::resolve(request, report, surfaces, platform)
 }
 
 fn current_plan(
-    request: &SessionOpenRequest,
     report: &SessionLocationReport,
+    surfaces: &SessionSurfaces,
     platform: Platform,
     current: &SessionLocation,
 ) -> SessionOpenPlan {
@@ -132,12 +143,10 @@ fn current_plan(
     if terminal(current) {
         return terminal_plan(current, platform);
     }
-    if matches!(current.application.as_str(), "Codex" | "Claude")
-        || (request.source == "claude" && report.desktop_link.is_some())
-    {
-        if let Some(url) = desktop_link(request, report) {
-            return link(url, Some(current.clone()));
-        }
+    if let Some(url) = focus_link(report, surfaces) {
+        return link(url, Some(current.clone()));
+    }
+    if matches!(current.application.as_str(), "Codex" | "Claude") {
         return unavailable("The session is running in its desktop application, but its provider-owned session link is unavailable. No new session was started.");
     }
     unavailable("This session has a running background owner without a navigable window. No new session was started.")
@@ -157,32 +166,6 @@ fn absolute_directory(path: &str, platform: Platform) -> bool {
                     && matches!(path.as_bytes()[2], b'/' | b'\\'))
         }
     }
-}
-
-fn resume_environment(
-    origin: Option<&SessionLocation>,
-    platform: Platform,
-) -> Result<Option<std::collections::BTreeMap<String, String>>, &'static str> {
-    let Some(origin) = origin else {
-        return Ok(None);
-    };
-    if origin.provider_environment_known == Some(false)
-        || (origin.provider_environment_known == Some(true)
-            && origin.provider_environment.is_none())
-    {
-        return Err("The original provider storage environment could not be read. Resume from its original configured terminal; starting with a different store is unavailable.");
-    }
-    if let Some(environment) = &origin.provider_environment {
-        if environment.iter().any(|(key, path)| {
-            !PROVIDER_ENVIRONMENT_KEYS.contains(&key.as_str())
-                || !absolute_directory(path, platform)
-        }) {
-            return Err(
-                "The original provider storage paths cannot be safely restored on this platform.",
-            );
-        }
-    }
-    Ok(origin.provider_environment.clone())
 }
 
 fn terminal_plan(current: &SessionLocation, platform: Platform) -> SessionOpenPlan {

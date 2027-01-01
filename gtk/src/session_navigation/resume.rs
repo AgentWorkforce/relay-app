@@ -13,9 +13,6 @@ pub fn resume_invocation(
     validate_command(command)?;
     validate_runtime(location.and_then(|l| l.runtime.as_deref()), windows)?;
     validate_directory(&command.cwd, windows)?;
-    if command.args.first().is_some_and(|arg| arg == "--desktop") {
-        return desktop_handoff(command, location, windows);
-    }
     let terminal = terminal_executable(location, windows)?;
     let name = terminal
         .rsplit(['/', '\\'])
@@ -78,28 +75,6 @@ fn validate_directory(cwd: &str, windows: bool) -> Result<(), String> {
     } else {
         Err("The original working directory is unavailable in this runtime.".into())
     }
-}
-
-fn desktop_handoff(
-    command: &SessionOpenCommand,
-    location: Option<&SessionLocation>,
-    windows: bool,
-) -> Result<Invocation, String> {
-    if !windows || !location.is_some_and(|host| host.application == "Claude") {
-        return Err("Claude Desktop handoff is unavailable for this original application.".into());
-    }
-    Ok(Invocation {
-        executable: command.executable.clone(),
-        args: command.args.clone(),
-        cwd: Some(command.cwd.clone()),
-        environment: command
-            .environment
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
-        clear_provider_environment: command.environment.is_some(),
-    })
 }
 
 fn terminal_executable(

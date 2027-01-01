@@ -165,9 +165,12 @@ default-members = [".", "app"]
 # but does not show a setting for yet; #2590 adds `observe` and a session
 # list's `discovering`, which Desktop does not read yet.
 # #2620 adds `sessions.surfaces` and its own `SessionResumeCommand`, which
-# Desktop does not call yet; Desktop's resume command for `sessions.open_plan`
-# is `SessionOpenCommand`, so the two contract names stay distinct.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "123404ad89731e1fb43227adc4b77e3918675a08", default-features = false }
+# `sessions.open_plan` reads; Desktop's own resume command is
+# `SessionOpenCommand`, so the two contract names stay distinct.
+# b41f87c0 is a commit of relay #2652, not merged yet (`running` is false for
+# a recent Codex thread shown to have no process; a focus surface names its process).
+# Move to the relay main commit that has it before this lands.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "b41f87c0a35afad6eed2092e42dbf70e78cb3ba7", default-features = false }
 
 [dependencies]
 agent-relay-node.workspace = true

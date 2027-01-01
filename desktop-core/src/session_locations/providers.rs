@@ -68,12 +68,14 @@ pub(super) fn owners(
         .collect()
 }
 
+/// The link to a session's record in Claude Desktop on Windows and Linux. The
+/// core finds these records on macOS only, where `sessions.surfaces` has the
+/// link and this finds nothing; remove it once the core reads the others.
+///
 /// Claude Desktop's local_* identity differs from its cliSessionId. Only the
 /// provider's record establishes that mapping; titles and cwd never do.
-pub(super) fn claude_link(config: &LocalConfig, id: &str) -> Option<String> {
-    let roots = claude_metadata_roots(config, planner::Platform::current(), &|key| {
-        std::env::var(key).ok()
-    });
+pub(super) fn claude_link(id: &str) -> Option<String> {
+    let roots = claude_metadata_roots(planner::Platform::current(), &|key| std::env::var(key).ok());
     let matches: HashSet<_> = roots
         .iter()
         .filter_map(|root| claude_desktop_id(root, id))
@@ -183,18 +185,13 @@ fn process_start_ms(
     }
 }
 
-/// The explicit provider configuration always wins. On Windows the public
-/// messaging core has no app_sessions path, so private navigation resolves the
-/// Electron data directory itself. Linux reads only an existing XDG record;
-/// finding it does not claim that a desktop URL handler is installed.
+/// Where Claude Desktop keeps its records on the platforms whose folder the
+/// core does not know. Linux reads only an existing XDG record; finding it
+/// does not claim that a desktop URL handler is installed.
 pub(super) fn claude_metadata_roots(
-    config: &LocalConfig,
     platform: planner::Platform,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<std::path::PathBuf> {
-    if let Some(root) = config.claude.app_sessions.as_ref().and_then(|p| p.parent()) {
-        return vec![root.join("claude-code-sessions")];
-    }
     let root = match platform {
         planner::Platform::Windows => env("APPDATA")
             .map(std::path::PathBuf::from)

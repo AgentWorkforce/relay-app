@@ -29,9 +29,6 @@ enum SessionPlanOutcome: Equatable {
                      guard SessionTerminalAdapter.validEnvironment(command) else {
                          return "This provider’s captured environment is unsupported. No session was started."
                      }
-                     if URL(fileURLWithPath: command.executable).lastPathComponent == "claude", command.args.first == "--desktop" {
-                         return await SessionDesktopLauncher.launch(SessionTerminalAdapter.shellCommand(command))
-                     }
                      let bundle = location?.bundleId ?? SessionTerminalAdapter.terminal.rawValue
                      guard let adapter = SessionTerminalAdapter(rawValue: bundle) else {
                          return "Resuming in \(location?.application ?? bundle) is unavailable. Relay has not started this session in another terminal."
@@ -128,8 +125,7 @@ enum SessionPlanOutcome: Equatable {
             return .failed(plan.reason ?? "Choose the session’s current location.")
         }
         let bundle = plan.location?.bundleId ?? SessionTerminalAdapter.terminal.rawValue
-        let terminalResume = plan.action == .resume && plan.command?.args.first != "--desktop"
-        if plan.action == .focus || terminalResume {
+        if plan.action == .focus || plan.action == .resume {
             if let error = await operations.authorize(bundle) { return .failed(error) }
         }
         // Permission dialogs can outlive the process. Re-plan afterward; never

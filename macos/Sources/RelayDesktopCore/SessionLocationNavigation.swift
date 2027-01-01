@@ -12,9 +12,7 @@ public enum SessionLocationNavigation {
         case .focus: return "Open in \(plan.location?.application ?? "original terminal")"
         case .showApplication: return "Show \(plan.location?.application ?? "application")"
         case .openLink: return plan.url?.hasPrefix("codex:") == true ? "Open in Codex" : "Open in Claude"
-        case .resume:
-            if plan.command?.args.contains("--desktop") == true { return "Open in Claude" }
-            return "Resume in \(plan.location?.application ?? "Terminal")"
+        case .resume: return "Resume in \(plan.location?.application ?? "Terminal")"
         case .choose: return "Open running session"
         case .unavailable: return "Session opening unavailable"
         case .unknown: return "Session opening unavailable"

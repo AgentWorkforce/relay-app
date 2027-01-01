@@ -75,7 +75,7 @@ struct SessionOpenButton: View {
                             SessionOpenActionLabel(
                                 title: opening ? "Opening session…" : SessionLocationNavigation.title(plan),
                                 source: row.source,
-                                terminal: (plan.action == .resume && plan.command?.args.contains("--desktop") != true)
+                                terminal: plan.action == .resume
                                     || ((plan.action == .focus || plan.action == .showApplication) && plan.location?.tty != nil)
                             )
                         }

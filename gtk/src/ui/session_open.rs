@@ -63,17 +63,7 @@ fn title(plan: &SessionOpenPlan) -> String {
                 "Open in Claude".into()
             }
         }
-        SessionOpenAction::Resume => {
-            if plan
-                .command
-                .as_ref()
-                .is_some_and(|command| command.args.iter().any(|arg| arg == "--desktop"))
-            {
-                "Open in Claude".into()
-            } else {
-                format!("Resume in {}", application.unwrap_or("Terminal"))
-            }
-        }
+        SessionOpenAction::Resume => format!("Resume in {}", application.unwrap_or("Terminal")),
         SessionOpenAction::Choose => "Open running session".into(),
         SessionOpenAction::Unavailable => "Session opening unavailable".into(),
     }

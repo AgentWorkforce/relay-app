@@ -76,16 +76,25 @@ fn provider_store_paths_survive_persistence_and_both_resume_hosts() {
         for default_terminal in [false, true] {
             let mut request = open_request(source);
             request.use_default_terminal = default_terminal;
-            let plan = planner::resolve(&request, &report, planner::Platform::MacOS);
+            let plan = resolve(&request, &report, planner::Platform::MacOS);
             assert_eq!(plan.action, SessionOpenAction::Resume);
-            assert_eq!(plan.command.unwrap().environment, Some(environment.clone()));
+            // This provider's own store is the core's answer, and its default
+            // when the core names none; the others' are the original's.
+            let mut expected = environment.clone();
+            expected.retain(|key, _| !key.to_lowercase().starts_with(source));
+            if source == "codex" {
+                for key in ["CODEX_HOME", "CODEX_SQLITE_HOME"] {
+                    expected.insert(key.into(), "/home/me/.codex".into());
+                }
+            }
+            assert_eq!(plan.command.unwrap().environment, Some(expected));
             assert_eq!(plan.location.is_none(), default_terminal);
         }
     }
 }
 
 #[test]
-fn unreadable_original_environment_refuses_resume_even_in_a_different_terminal() {
+fn an_unreadable_original_environment_resumes_with_the_store_the_core_found() {
     let table = processes();
     table.unreadable_environment.lock().unwrap().insert(30);
     let origin = from_process(&table, 501, 30).unwrap();
@@ -93,13 +102,15 @@ fn unreadable_original_environment_refuses_resume_even_in_a_different_terminal()
     assert_eq!(origin.provider_environment, None);
     let mut report = stopped_report();
     report.latest = Some(origin);
+    let mut surfaces = stopped_surfaces("claude");
+    let store = BTreeMap::from([("CLAUDE_CONFIG_DIR".to_owned(), "/private/claude".to_owned())]);
+    surfaces.surfaces[1].command.as_mut().unwrap().env = store.clone();
     for default_terminal in [false, true] {
         let mut request = open_request("claude");
         request.use_default_terminal = default_terminal;
-        let plan = planner::resolve(&request, &report, planner::Platform::MacOS);
-        assert_eq!(plan.action, SessionOpenAction::Unavailable);
-        assert!(!plan.can_resume_default);
-        assert!(plan.reason.unwrap().contains("storage environment"));
+        let plan = planner::resolve(&request, &report, &surfaces, planner::Platform::MacOS);
+        assert_eq!(plan.action, SessionOpenAction::Resume);
+        assert_eq!(plan.command.unwrap().environment, Some(store.clone()));
     }
 }
 
@@ -123,24 +134,12 @@ fn effective_defaults_follow_original_home_and_override_precedence() {
 }
 
 #[test]
-fn known_empty_environment_is_distinct_from_legacy_and_invalid_capture() {
+fn known_empty_environment_is_distinct_from_invalid_capture() {
     let empty = captured(&[]);
     assert_eq!(empty.provider_environment, Some(BTreeMap::new()));
     assert_eq!(empty.provider_environment_known, Some(true));
-    let mut report = stopped_report();
-    report.latest = Some(empty);
-    let plan = planner::resolve(&open_request("claude"), &report, planner::Platform::MacOS);
-    assert_eq!(plan.command.unwrap().environment, Some(BTreeMap::new()));
-    report.latest = Some(pane("macos-tty"));
-    let plan = planner::resolve(&open_request("claude"), &report, planner::Platform::MacOS);
-    assert_eq!(plan.command.unwrap().environment, None);
     let invalid = captured(&[("CODEX_HOME", "~/unknown-home")]);
     assert_eq!(invalid.provider_environment_known, Some(false));
-    report.latest = Some(invalid);
-    assert_eq!(
-        planner::resolve(&open_request("claude"), &report, planner::Platform::MacOS).action,
-        SessionOpenAction::Unavailable
-    );
 }
 
 #[test]
@@ -151,38 +150,32 @@ fn stopped_desktop_link_has_an_explicit_alternative_but_live_link_never_does() {
     origin.resume_capability = Some("desktop".into());
     let mut report = stopped_report();
     report.latest = Some(origin.clone());
-    report.desktop_link = Some("claude://code/continue?session=local_exact".into());
+    let recorded = recorded_surfaces();
     let mut request = open_request("claude");
-    let plan = planner::resolve(&request, &report, planner::Platform::MacOS);
+    let plan = planner::resolve(&request, &report, &recorded, planner::Platform::MacOS);
     assert_eq!(plan.action, SessionOpenAction::OpenLink);
     assert!(plan.can_resume_default);
     assert!(plan.location.is_none());
     request.use_default_terminal = true;
-    let plan = planner::resolve(&request, &report, planner::Platform::MacOS);
+    let plan = planner::resolve(&request, &report, &recorded, planner::Platform::MacOS);
     assert_eq!(plan.action, SessionOpenAction::Resume);
-    assert_eq!(
-        plan.command.unwrap().environment,
-        origin.provider_environment
-    );
     report.running = true;
     report.current = vec![origin];
-    let plan = planner::resolve(&request, &report, planner::Platform::MacOS);
+    let running = running_surfaces(recorded.surfaces[0].url.as_deref());
+    let plan = planner::resolve(&request, &report, &running, planner::Platform::MacOS);
     assert_eq!(plan.action, SessionOpenAction::OpenLink);
     assert!(!plan.can_resume_default);
     assert!(plan.command.is_none());
 }
 
 #[test]
-fn mapped_link_with_unknown_capture_cannot_offer_a_store_changing_fallback() {
-    let mut report = stopped_report();
-    report.latest = Some(SessionLocation {
-        application: "Claude".into(),
-        provider_environment_known: Some(false),
-        cwd: Some("/project".into()),
-        ..Default::default()
-    });
-    report.desktop_link = Some("claude://code/continue?session=local_exact".into());
-    let plan = planner::resolve(&open_request("claude"), &report, planner::Platform::MacOS);
+fn a_link_offers_no_terminal_fallback_the_core_refuses() {
+    let report = stopped_report();
+    let mut surfaces = recorded_surfaces();
+    surfaces.surfaces[1].available = false;
+    surfaces.surfaces[1].command = None;
+    let request = open_request("claude");
+    let plan = planner::resolve(&request, &report, &surfaces, planner::Platform::MacOS);
     assert_eq!(plan.action, SessionOpenAction::OpenLink);
     assert!(!plan.can_resume_default);
 }

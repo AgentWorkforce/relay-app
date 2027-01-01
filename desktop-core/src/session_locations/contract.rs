@@ -76,7 +76,8 @@ pub struct SessionLocationReport {
     pub current: Vec<SessionLocation>,
     /// Last observed locations survive process exit and core restarts. Never focus these.
     pub previous: Vec<SessionLocation>,
-    /// A provider-owned desktop identity mapped from this CLI session.
+    /// The link to this CLI session's record in Claude Desktop, on Windows and
+    /// Linux. On macOS `sessions.surfaces` has it, and this is `null`.
     pub desktop_link: Option<String>,
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +124,7 @@ pub struct SessionOpenCommand {
     pub args: Vec<String>,
     pub cwd: String,
     /// Some(map), including empty, clears PROVIDER_ENVIRONMENT_KEYS before
-    /// applying these paths. None retains legacy current-configuration behavior.
+    /// applying these paths. None keeps the launcher's own configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<BTreeMap<String, String>>,
 }

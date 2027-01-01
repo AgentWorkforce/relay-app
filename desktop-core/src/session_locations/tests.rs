@@ -1,5 +1,6 @@
 use super::providers::claude_desktop_id;
 use super::*;
+use agent_relay_node::relay::contract::agents::SessionSurfaces;
 use agent_relay_node::relay::contract::Method;
 use agent_relay_node::relay::daemon::{Core, MethodExtension};
 use agent_relay_node::relay::process::{FakeProcess, FakeProcesses};
@@ -249,8 +250,10 @@ fn a_report_serializes_as_the_sample_the_mac_app_decodes() {
 }
 
 fn test_core(locations: SessionLocations, home: &std::path::Path) -> Arc<Core> {
-    use agent_relay_node::relay::daemon::Config;
-    let config = Config {
+    core_with_table(locations, core_config(home), Arc::new(processes()))
+}
+fn core_config(home: &std::path::Path) -> agent_relay_node::relay::daemon::Config {
+    agent_relay_node::relay::daemon::Config {
         paths: agent_relay_node::relay::paths::CorePaths::for_socket(home.join("core.sock"))
             .unwrap(),
         home: home.into(),
@@ -261,8 +264,7 @@ fn test_core(locations: SessionLocations, home: &std::path::Path) -> Arc<Core> {
         rediscover_every: std::time::Duration::from_secs(3600),
         push_timing: Default::default(),
         delivery_timing: Default::default(),
-    };
-    core_with_table(locations, config, Arc::new(processes()))
+    }
 }
 fn core_with_table(
     locations: SessionLocations,
@@ -357,6 +359,59 @@ fn open_request(source: &str) -> SessionOpenRequest {
         use_default_terminal: false,
     }
 }
+fn surfaces_of(value: serde_json::Value) -> SessionSurfaces {
+    serde_json::from_value(value).unwrap()
+}
+/// What the core answers for a stopped session of `source`, in no folder of
+/// its own.
+fn stopped_surfaces(source: &str) -> SessionSurfaces {
+    let id = open_request(source).session_id;
+    let (app, args, env) = match source {
+        "codex" => (
+            Some(format!("codex://threads/{id}")),
+            ["resume", &id],
+            json!({"CODEX_HOME": "/home/me/.codex", "CODEX_SQLITE_HOME": "/home/me/.codex"}),
+        ),
+        "claude" => (
+            Some(format!("claude://resume?session={id}")),
+            ["--resume", &id],
+            json!({}),
+        ),
+        _ => (None, ["--resume", &id], json!({})),
+    };
+    let mut surfaces = vec![];
+    if let Some(url) = app {
+        surfaces.push(json!({"kind": "app", "label": "Resume", "available": true, "url": url}));
+    }
+    surfaces.push(json!({"kind": "terminal", "label": "Resume in the terminal", "available": true,
+        "command": {"argv": [format!("/tools with space/{source}"), args[0], args[1]], "directory": null, "env": env}}));
+    surfaces_of(json!({"running": false, "surfaces": surfaces}))
+}
+/// What it answers for one that runs, in its app when there is a link.
+fn running_surfaces(url: Option<&str>) -> SessionSurfaces {
+    surfaces_of(json!({"running": true, "surfaces": [
+        {"kind": "focus", "label": "Go to session", "available": url.is_some(), "url": url},
+        {"kind": "terminal", "label": "Resume in the terminal", "available": false, "reason": "in_use",
+         "detail": "This session is open on this computer now. Go to it instead."}]}))
+}
+/// The surfaces of a Claude session its desktop app has a record of.
+fn recorded_surfaces() -> SessionSurfaces {
+    let mut surfaces = stopped_surfaces("claude");
+    surfaces.surfaces[0].url = Some("claude://code/continue?session=local_exact".into());
+    surfaces
+}
+fn resolve(
+    request: &SessionOpenRequest,
+    report: &SessionLocationReport,
+    platform: planner::Platform,
+) -> SessionOpenPlan {
+    let surfaces = if report.running {
+        running_surfaces(None)
+    } else {
+        stopped_surfaces(&request.source)
+    };
+    planner::resolve(request, report, &surfaces, platform)
+}
 fn stopped_report() -> SessionLocationReport {
     SessionLocationReport {
         supported: true,
@@ -385,7 +440,7 @@ fn pane(capability: &str) -> SessionLocation {
 }
 #[test]
 fn planner_has_one_cross_platform_policy_for_capabilities_and_explicit_limitations() {
-    use planner::{resolve, Platform::*};
+    use planner::Platform::*;
     for (platform, capability, expected) in [
         (MacOS, "macos-tty", SessionOpenAction::Focus),
         (Linux, "kitty", SessionOpenAction::Focus),
@@ -412,7 +467,7 @@ fn planner_has_one_cross_platform_policy_for_capabilities_and_explicit_limitatio
 }
 #[test]
 fn planner_never_reopens_unknown_or_background_owned_sessions() {
-    use planner::{resolve, Platform::*};
+    use planner::Platform::*;
     let mut r = stopped_report();
     r.owner_state = Some("unknown".into());
     assert_eq!(
@@ -439,7 +494,7 @@ fn planner_never_reopens_unknown_or_background_owned_sessions() {
 }
 #[test]
 fn planner_choices_revalidate_process_boot_and_pane_identity() {
-    use planner::{resolve, Platform};
+    use planner::Platform;
     let mut r = stopped_report();
     r.running = true;
     let first = pane("kitty");
@@ -471,7 +526,7 @@ fn planner_choices_revalidate_process_boot_and_pane_identity() {
 }
 #[test]
 fn planner_prefers_latest_terminal_host_and_preserves_real_argument_boundaries() {
-    use planner::{resolve, Platform};
+    use planner::Platform;
     let mut r = stopped_report();
     let original = pane("kitty");
     let mut latest = original.clone();
@@ -479,57 +534,81 @@ fn planner_prefers_latest_terminal_host_and_preserves_real_argument_boundaries()
     latest.application = "WezTerm".into();
     r.original = Some(original);
     r.latest = Some(latest.clone());
-    r.desktop_link = Some("claude://code/continue?session=local_old".into());
     let mut request = open_request("claude");
     request.prefer_terminal = true;
-    let p = resolve(&request, &r, Platform::MacOS);
+    let mut surfaces = recorded_surfaces();
+    let p = planner::resolve(&request, &r, &surfaces, Platform::MacOS);
     assert_eq!(p.action, SessionOpenAction::Resume);
     assert_eq!(p.location, Some(latest));
     let cmd = p.command.unwrap();
-    assert_eq!(cmd.executable, "claude");
+    assert_eq!(cmd.executable, "/tools with space/claude");
     assert_eq!(cmd.args, vec!["--resume", &request.session_id]);
     assert_eq!(cmd.cwd, "/latest project/'quoted'");
+    // The folder the core resumes in comes before one only observed here.
+    surfaces.surfaces[1].command.as_mut().unwrap().directory = Some("/core's folder".into());
+    let p = planner::resolve(&request, &r, &surfaces, Platform::MacOS);
+    assert_eq!(p.command.unwrap().cwd, "/core's folder");
 }
 #[test]
-fn planner_links_use_provider_identity_and_cannot_focus_stale_processes() {
-    use planner::{resolve, Platform};
+fn planner_links_come_from_the_core_and_cannot_focus_stale_processes() {
+    use planner::Platform;
     let mut r = stopped_report();
-    r.desktop_link = Some("claude://code/continue?session=local_exact".into());
-    let p = resolve(&open_request("claude"), &r, Platform::MacOS);
-    assert_eq!(p.url, r.desktop_link);
+    let recorded = recorded_surfaces();
+    let p = planner::resolve(&open_request("claude"), &r, &recorded, Platform::MacOS);
+    assert_eq!(p.url, recorded.surfaces[0].url);
     assert!(p.location.is_none());
     assert!(p.command.is_none());
-    let mut request = open_request("codex");
-    request.session_id = "thread/id ?#".into();
-    assert_eq!(
-        resolve(&request, &r, Platform::MacOS).url.as_deref(),
-        Some("codex://threads/thread%2Fid%20%3F%23")
-    );
     r.latest = Some(pane("macos-tty"));
-    assert_eq!(
-        resolve(&open_request("claude"), &r, Platform::MacOS).action,
-        SessionOpenAction::Resume
-    );
+    let p = planner::resolve(&open_request("claude"), &r, &recorded, Platform::MacOS);
+    assert_eq!(p.action, SessionOpenAction::Resume);
 }
 #[test]
-fn planner_explains_missing_claude_mapping_while_session_runs() {
-    use planner::{resolve, Platform};
+fn a_desktop_record_only_this_app_finds_replaces_the_cores_import_link() {
+    use planner::Platform;
     let mut r = stopped_report();
-    r.running = true;
-    r.current = vec![SessionLocation {
-        application: "Claude".into(),
-        pid: 40,
-        process_start: 41,
-        ..Default::default()
-    }];
-    let p = resolve(&open_request("claude"), &r, Platform::MacOS);
+    r.desktop_link = Some("claude://code/continue?session=local_windows".into());
+    let request = open_request("claude");
+    for platform in [Platform::Windows, Platform::Linux] {
+        assert_eq!(resolve(&request, &r, platform).url, r.desktop_link);
+        let mut running = r.clone();
+        running.running = true;
+        assert_eq!(resolve(&request, &running, platform).url, r.desktop_link);
+    }
+    // It never reopens a session the core refuses to.
+    let refused = running_surfaces(None);
+    let p = planner::resolve(&request, &r, &refused, Platform::Linux);
     assert_eq!(p.action, SessionOpenAction::Unavailable);
-    assert!(p.reason.unwrap().contains("provider-owned"));
-    r.desktop_link = Some("claude://code/continue?session=local_exact".into());
-    assert_eq!(
-        resolve(&open_request("claude"), &r, Platform::MacOS).action,
-        SessionOpenAction::OpenLink
-    );
+    assert_eq!(p.reason, refused.surfaces[1].detail);
+    assert!(!p.can_resume_default);
+}
+#[test]
+fn planner_explains_a_missing_desktop_link_while_session_runs() {
+    use planner::Platform;
+    for (source, application, url) in [
+        (
+            "claude",
+            "Claude",
+            "claude://code/continue?session=local_exact",
+        ),
+        ("codex", "Codex", "codex://threads/id"),
+    ] {
+        let mut r = stopped_report();
+        r.running = true;
+        r.current = vec![SessionLocation {
+            application: application.into(),
+            pid: 40,
+            process_start: 41,
+            ..Default::default()
+        }];
+        let p = resolve(&open_request(source), &r, Platform::MacOS);
+        assert_eq!(p.action, SessionOpenAction::Unavailable);
+        assert!(p.reason.unwrap().contains("provider-owned"));
+        let surfaces = running_surfaces(Some(url));
+        let p = planner::resolve(&open_request(source), &r, &surfaces, Platform::MacOS);
+        assert_eq!(p.action, SessionOpenAction::OpenLink);
+        assert_eq!(p.url.as_deref(), Some(url));
+        assert_eq!(p.location.unwrap().pid, 40);
+    }
 }
 #[test]
 fn original_survives_pruning_and_latest_survives_restart_and_boot_reuse() {
@@ -587,13 +666,17 @@ fn late_observation_cannot_replace_newer_resume_host_directory_or_environment() 
     let db = database(dir.path()).unwrap();
     let (original, latest) = origins(&db, "codex", "id").unwrap();
     assert_eq!(latest, Some(newer.clone()));
-    assert_eq!(history(&db, "codex", "id").unwrap(), vec![newer.clone(), older]);
+    assert_eq!(
+        history(&db, "codex", "id").unwrap(),
+        vec![newer.clone(), older]
+    );
     let mut report = stopped_report();
     report.original = original;
     report.latest = latest;
-    let mut request = open_request("codex");
+    // Another provider's store comes from the observation alone.
+    let mut request = open_request("claude");
     request.prefer_terminal = true;
-    let plan = planner::resolve(&request, &report, planner::Platform::Linux);
+    let plan = resolve(&request, &report, planner::Platform::Linux);
     assert_eq!(plan.action, SessionOpenAction::Resume);
     assert_eq!(plan.location, Some(newer.clone()));
     let command = plan.command.unwrap();
@@ -756,10 +839,8 @@ fn protected_system_process_does_not_block_a_positively_exited_recorded_owner() 
 fn cross_platform_claude_records_use_native_data_roots_and_canonical_mapping() {
     for platform in [planner::Platform::Windows, planner::Platform::Linux] {
         let dir = tempfile::tempdir().unwrap();
-        let mut config = LocalConfig::from_env(&|_| None, dir.path());
-        config.claude.app_sessions = None;
         let base = dir.path().join("data");
-        let roots = providers::claude_metadata_roots(&config, platform, &|key| {
+        let roots = providers::claude_metadata_roots(platform, &|key| {
             matches!(key, "APPDATA" | "XDG_CONFIG_HOME")
                 .then(|| base.to_string_lossy().into_owned())
         });
@@ -777,6 +858,11 @@ fn cross_platform_claude_records_use_native_data_roots_and_canonical_mapping() {
         );
         assert!(providers::claude_desktop_id(&roots[0], "cli-unrelated").is_none());
     }
+}
+#[test]
+fn claude_records_on_macos_are_the_cores_to_find() {
+    let roots = providers::claude_metadata_roots(planner::Platform::MacOS, &|_| Some("/x".into()));
+    assert!(roots.is_empty());
 }
 #[test]
 fn windows_and_linux_gui_ancestry_does_not_confuse_the_claude_cli_with_desktop() {
@@ -802,7 +888,7 @@ fn windows_and_linux_gui_ancestry_does_not_confuse_the_claude_cli_with_desktop()
 }
 #[test]
 fn explicit_default_terminal_retry_cannot_bypass_running_or_unknown_checks() {
-    use planner::{resolve, Platform};
+    use planner::Platform;
     let mut request = open_request("claude");
     request.use_default_terminal = true;
     let mut r = stopped_report();
@@ -826,7 +912,7 @@ fn explicit_default_terminal_retry_cannot_bypass_running_or_unknown_checks() {
 }
 #[test]
 fn relative_or_unknown_directories_cannot_become_resume_commands() {
-    use planner::{resolve, Platform};
+    use planner::Platform;
     let mut request = open_request("claude");
     request.prefer_terminal = true;
     let r = stopped_report();
@@ -846,7 +932,6 @@ fn relative_or_unknown_directories_cannot_become_resume_commands() {
 
 #[tokio::test]
 async fn open_plan_bridge_revalidates_the_choice_against_the_current_process_table() {
-    use agent_relay_node::relay::daemon::Config;
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let mut local = LocalConfig::from_env(&|_| None, home);
@@ -871,21 +956,9 @@ async fn open_plan_bridge_revalidates_the_choice_against_the_current_process_tab
             .insert("KITTY_LISTEN_ON".into(), "unix:/tmp/test-kitty.sock".into());
     }
     table.trust("/tools/codex");
-    let config = Config {
-        paths: agent_relay_node::relay::paths::CorePaths::for_socket(home.join("core.sock"))
-            .unwrap(),
-        home: home.into(),
-        app_data_dir: home.join("app-data"),
-        env: Default::default(),
-        version: "test".into(),
-        host_name: "Test Desk.local".into(),
-        rediscover_every: std::time::Duration::from_secs(3600),
-        push_timing: Default::default(),
-        delivery_timing: Default::default(),
-    };
     let core = core_with_table(
         SessionLocations::new(Some((local, home.join("origins")))),
-        config,
+        core_config(home),
         table.clone(),
     );
     let mut request = open_request("codex");
@@ -957,13 +1030,11 @@ fn old_store_backfill_runs_once_and_retains_earliest_and_latest_observations() {
 }
 
 #[test]
-fn claude_registry_app_owner_maps_cli_id_and_reopens_without_a_stale_pid_target() {
+fn claude_registry_app_owner_reopens_without_a_stale_pid_target() {
     use agent_relay_node::relay::process::StartClock;
     let dir = tempfile::tempdir().unwrap();
     let mut config = LocalConfig::from_env(&|_| None, dir.path());
     config.uid = 501;
-    let app_root = dir.path().join("Claude");
-    config.claude.app_sessions = Some(app_root.join("local-agent-mode-sessions"));
     let table = FakeProcesses {
         clock: Some(StartClock::Ticks),
         ..Default::default()
@@ -991,22 +1062,18 @@ fn claude_registry_app_owner_maps_cli_id_and_reopens_without_a_stale_pid_target(
     let id = "550e8400-e29b-41d4-a716-446655440000";
     std::fs::create_dir_all(config.claude.registry()).unwrap();
     std::fs::write(config.claude.registry().join("30.json"),json!({"sessionId":id,"pid":30,"procStart":"31","messagingSocketPath":"/tmp/fake-claude.sock","kind":"interactive","entrypoint":"claude-desktop"}).to_string()).unwrap();
-    let account = app_root.join("claude-code-sessions/org/account");
-    std::fs::create_dir_all(&account).unwrap();
-    std::fs::write(
-        account.join("mapping.json"),
-        json!({"sessionId":"local_real","cliSessionId":id,"isArchived":false}).to_string(),
-    )
-    .unwrap();
     let r = report(&config, &dir.path().join("origins"), &table, "claude", id).unwrap();
     assert!(r.running);
     assert_eq!(r.current[0].application, "Claude");
     assert!(r.current[0].tty.is_none());
-    let plan = planner::resolve(&open_request("claude"), &r, planner::Platform::MacOS);
-    assert_eq!(
-        plan.url.as_deref(),
-        Some("claude://code/continue?session=local_real")
+    let link = "claude://code/continue?session=local_exact";
+    let plan = planner::resolve(
+        &open_request("claude"),
+        &r,
+        &running_surfaces(Some(link)),
+        planner::Platform::MacOS,
     );
+    assert_eq!(plan.url.as_deref(), Some(link));
     assert_eq!(plan.location.unwrap().pid, 30);
     {
         let mut processes = table.processes.lock().unwrap();
@@ -1016,7 +1083,12 @@ fn claude_registry_app_owner_maps_cli_id_and_reopens_without_a_stale_pid_target(
     }
     let ended = report(&config, &dir.path().join("origins"), &table, "claude", id).unwrap();
     assert_eq!(ended.owner_state.as_deref(), Some("stopped"));
-    let plan = planner::resolve(&open_request("claude"), &ended, planner::Platform::MacOS);
+    let plan = planner::resolve(
+        &open_request("claude"),
+        &ended,
+        &recorded_surfaces(),
+        planner::Platform::MacOS,
+    );
     assert_eq!(plan.action, SessionOpenAction::OpenLink);
     assert!(plan.location.is_none());
     assert!(plan.can_resume_default);
@@ -1026,46 +1098,78 @@ fn stopped_unsupported_original_host_advertises_only_a_safe_explicit_alternative
     let mut r = stopped_report();
     r.latest = Some(pane("tmux"));
     let request = open_request("claude");
-    let p = planner::resolve(&request, &r, planner::Platform::Linux);
+    let p = resolve(&request, &r, planner::Platform::Linux);
     assert_eq!(p.action, SessionOpenAction::Unavailable);
     assert!(p.can_resume_default);
     assert!(p.command.is_none());
     r.owner_state = Some("unknown".into());
-    assert!(!planner::resolve(&request, &r, planner::Platform::Linux).can_resume_default);
+    assert!(!resolve(&request, &r, planner::Platform::Linux).can_resume_default);
     r.owner_state = Some("stopped".into());
     r.latest.as_mut().unwrap().runtime = Some("wsl".into());
-    assert!(!planner::resolve(&request, &r, planner::Platform::Linux).can_resume_default);
+    assert!(!resolve(&request, &r, planner::Platform::Linux).can_resume_default);
 }
 
 #[test]
-fn missing_claude_mapping_respects_platform_handoff_capability_and_terminal_preference() {
-    use planner::{resolve, Platform::*};
+fn an_app_session_without_a_record_opens_through_the_cores_link_unless_a_terminal_is_chosen() {
+    use planner::Platform::*;
     let mut r = stopped_report();
     r.latest = Some(SessionLocation {
         application: "Claude".into(),
         cwd: Some("/project".into()),
-        runtime: Some("linux".into()),
         ..Default::default()
     });
-    let mut request = open_request("claude");
-    let p = resolve(&request, &r, Linux);
-    assert_eq!(p.action, SessionOpenAction::Unavailable);
-    assert!(p.can_resume_default);
-    request.use_default_terminal = true;
-    let p = resolve(&request, &r, Linux);
+    for platform in [MacOS, Linux] {
+        let mut request = open_request("claude");
+        let p = resolve(&request, &r, platform);
+        assert_eq!(p.action, SessionOpenAction::OpenLink);
+        assert_eq!(p.url, stopped_surfaces("claude").surfaces[0].url);
+        assert!(p.can_resume_default);
+        request.prefer_terminal = true;
+        let p = resolve(&request, &r, platform);
+        assert_eq!(p.action, SessionOpenAction::Resume);
+        assert_eq!(p.command.unwrap().args[0], "--resume");
+        assert!(p.location.is_none());
+    }
+    // One that never ran in the app resumes in a terminal.
+    r.latest = None;
+    let p = resolve(&open_request("claude"), &r, MacOS);
     assert_eq!(p.action, SessionOpenAction::Resume);
-    assert_eq!(p.command.unwrap().args[0], "--resume");
-    assert!(p.location.is_none());
-    request.use_default_terminal = false;
-    r.latest.as_mut().unwrap().runtime = Some("macos".into());
-    let p = resolve(&request, &r, MacOS);
-    assert_eq!(p.action, SessionOpenAction::Resume);
-    assert_eq!(p.command.unwrap().args[0], "--desktop");
-    request.prefer_terminal = true;
-    let p = resolve(&request, &r, MacOS);
-    assert_eq!(p.action, SessionOpenAction::Resume);
-    assert_eq!(p.command.unwrap().args[0], "--resume");
-    assert!(p.location.is_none());
+}
+
+#[tokio::test]
+async fn open_plan_bridge_asks_the_core_how_a_stopped_session_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let id = "550e8400-e29b-41d4-a716-446655440000";
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    Connection::open(home.join(".codex/state_5.sqlite"))
+        .unwrap()
+        .execute_batch(&format!(
+            "create table threads (id text primary key, rollout_path text, source text, cwd text,
+               title text, updated_at integer, archived integer not null default 0);
+             insert into threads (id, source, cwd, archived) values ('{id}', 'cli', '/work', 1);"
+        ))
+        .unwrap();
+    let mut local = LocalConfig::from_env(&|_| None, home);
+    local.uid = 501;
+    let table = FakeProcesses::default();
+    table.insert(
+        10,
+        FakeProcess {
+            uid: 501,
+            start: 11,
+            executable: Some("/usr/bin/other".into()),
+            ..Default::default()
+        },
+    );
+    let locations = SessionLocations::new(Some((local, home.join("origins"))));
+    let core = core_with_table(locations, core_config(home), Arc::new(table));
+    let request = serde_json::to_value(open_request("codex")).unwrap();
+    let answer = call(&core, SessionsOpenPlan::NAME, request).await.unwrap();
+    let plan: SessionOpenPlan = serde_json::from_value(answer).unwrap();
+    // Only the core reads Codex's catalog, where this thread is archived.
+    assert_eq!(plan.action, SessionOpenAction::Unavailable);
+    assert!(plan.reason.unwrap().contains("archived"));
 }
 
 #[test]
@@ -1091,11 +1195,11 @@ fn tmux_server_is_a_verified_host_for_the_socket_and_pane_adapter() {
     r.running = true;
     r.current = vec![l];
     assert_eq!(
-        planner::resolve(&open_request("codex"), &r, planner::Platform::Linux).action,
+        resolve(&open_request("codex"), &r, planner::Platform::Linux).action,
         SessionOpenAction::Focus
     );
     assert_eq!(
-        planner::resolve(&open_request("codex"), &r, planner::Platform::MacOS).action,
+        resolve(&open_request("codex"), &r, planner::Platform::MacOS).action,
         SessionOpenAction::Unavailable
     );
 }

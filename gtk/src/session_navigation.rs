@@ -192,13 +192,6 @@ pub fn execute_with(plan: &SessionOpenPlan, host: &dyn Host) -> Result<Outcome, 
             }
         }
         SessionOpenAction::Resume => {
-            if cfg!(all(windows, not(target_arch = "x86_64")))
-                && plan.command.as_ref().is_some_and(|command| {
-                    command.args.first().is_some_and(|arg| arg == "--desktop")
-                })
-            {
-                return Err("Claude Desktop handoff requires x64 Windows. Choose an explicit terminal resume instead.".into());
-            }
             let default_host;
             let location = if let Some(location) = plan.location.as_ref() {
                 Some(location)

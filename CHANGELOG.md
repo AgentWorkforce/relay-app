@@ -14,6 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: recent Codex chats that are no longer open read as finished.** A recent chat that no running Codex has open used to look idle. It now reads **Finished** in the session list and **Ended** in Chat, where the **Running** filter leaves it out and you can read it but not message it. Open the chat in Codex to message it again.
+- **macOS, Linux and Windows: Open uses the same links and resume commands as the rest of Agent Relay.** When a session cannot be reopened, such as one whose saved chat is gone, Open now says why instead of starting a command that fails.
+
 - **Linux and Windows: a late urgent-notifications answer for an account that has left is ignored.** When you signed out, or the app reconnected, while Agent Relay was reporting what your system lets it show, the answer could arrive afterwards and replace the status line and switch under **Urgent coordination system notifications** for the next account.
 - **Linux and Windows: Coordination settings reload after a reconnect or account switch.** The app clears the displayed settings and errors, then reloads them once the current account is confirmed. Late refresh replies leave recent saves intact.
 

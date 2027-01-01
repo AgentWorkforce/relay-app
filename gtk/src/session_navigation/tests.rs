@@ -376,31 +376,6 @@ fn process_evidence_rejects_reuse_other_users_exec_changes_zombies_and_reboot() 
         Some("boot-a")
     ));
 }
-#[test]
-fn stopped_claude_gui_handoff_runs_the_provider_cli_directly_on_windows() {
-    let mut original = location();
-    original.application = "Claude".into();
-    original.runtime = Some("windows".into());
-    original.host_executable = Some(r"C:\Apps\Claude.exe".into());
-    let command = SessionOpenCommand {
-        environment: None,
-        executable: "claude".into(),
-        args: vec!["--desktop".into(), "--resume".into(), "id".into()],
-        cwd: r"C:\repo".into(),
-    };
-    let actual = resume_invocation(&command, Some(&original), true).unwrap();
-    assert_eq!(actual.executable, "claude");
-    assert_eq!(actual.args, command.args);
-    assert!(resume_invocation(
-        &SessionOpenCommand {
-            cwd: "/repo".into(),
-            ..command
-        },
-        Some(&location()),
-        false
-    )
-    .is_err());
-}
 struct Tmux {
     commands: RefCell<Vec<Invocation>>,
     listings: RefCell<std::collections::VecDeque<String>>,

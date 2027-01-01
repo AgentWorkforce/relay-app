@@ -1,7 +1,8 @@
 # Returning to a local session
 
 The desktop asks `sessions.open_plan` for a fresh decision when a person clicks
-Open. The core returns one of `focus`, `show_application`, `open_link`, `resume`,
+Open. The app's core reads `sessions.surfaces` for the links and commands each
+harness has, and returns one of `focus`, `show_application`, `open_link`, `resume`,
 `choose`, or `unavailable`. Swift and GTK execute that decision through native
 adapters. A failed focus or link never automatically becomes a second agent
 process.
@@ -11,15 +12,20 @@ process.
 | Module | Responsibility |
 | --- | --- |
 | `desktop-core/src/session_locations/store.rs` | Durable original and latest observations, legacy migration, bounded history |
-| `desktop-core/src/session_locations/providers.rs` | Provider session ownership, Claude desktop identity mapping, liveness evidence |
+| relay's `sessions.surfaces` | App links, resume commands, their folder and provider store, and why a surface is unavailable |
+| `desktop-core/src/session_locations/providers.rs` | Provider session ownership, liveness evidence, Claude desktop records on Windows and Linux |
 | `desktop-core/src/session_locations/hosts.rs` | Process ancestry, host identity, terminal endpoints, supported capabilities |
-| `desktop-core/src/session_locations/planner.rs` | Shared policy, selected-target revalidation, structured resume commands |
+| `desktop-core/src/session_locations/planner.rs` | Which surface fits where the session is or last ran, selected-target revalidation |
 | `macos/Sources/RelayDesktop/SessionPlanExecutor.swift` | In-flight exclusion, permission handling, final process checks, execution outcomes |
 | `macos/Sources/RelayDesktop/SessionTerminalAdapter.swift` | New-window launch through each supported terminal's API |
 | `gtk/src/session_navigation.rs` | Injectable Linux/Windows native execution and structured launch arguments |
 | `gtk/src/session_navigation/windows.rs` | Verified HWND selection and Windows URL dispatch |
 
-Keep provider policy in the planner. A new terminal needs host recognition,
+Keep each harness's links and resume arguments in relay, never in the planner.
+Two exceptions remain outside `sessions.open_plan`: an agent Agent Relay
+spawned opens through `SessionOpening` (Take Over, and Codex threads its own
+app server hosts), and Windows and Linux map Claude desktop records here,
+because the core reads them on macOS only. A new terminal needs host recognition,
 capability evidence, an execution adapter, and tests using that terminal's real
 response shape. Adding an executable name alone does not establish exact pane
 navigation support.
@@ -34,11 +40,12 @@ Capture reads only the identity
 variables a host adapter needs; it does not save an environment dump.
 
 Observed provider storage overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`CODEX_SQLITE_HOME`, `GROK_HOME`) travel with the structured resume command.
-A known empty override map clears inherited overrides in the new terminal;
-an unreadable original environment cannot silently become the default account.
-Legacy origins without capture metadata retain the current configuration
-behavior, rather than claiming a historical environment was verified.
+`CODEX_SQLITE_HOME`, `GROK_HOME`) are kept with each observation. The resume
+command takes the session's own provider's from `sessions.surfaces`, which
+names the store the session is kept in and leaves out a default one; the other
+providers' come from the observation. The map always travels with the command,
+so an empty one clears inherited overrides in the new terminal. An original
+environment that could not be read therefore no longer blocks a resume.
 
 The first observation remains provenance. The latest verified host determines
 where a stopped session resumes, including a session moved between a terminal
@@ -53,8 +60,9 @@ current liveness evidence and a known working directory.
 
 Claude's desktop `local_…` identity differs from its CLI session ID. Only
 provider-owned metadata may join them; matching a title or project directory
-does not. Invalid or ambiguous mappings do not become guessed links. A mapped
-desktop link and a CLI-to-desktop handoff are separate operations.
+does not. Invalid or ambiguous mappings do not become guessed links. Without a
+record, the core's link (`claude://resume`) imports the session into Claude
+Desktop; the planner uses it only for a session that last ran there.
 
 ## Native capabilities
 
@@ -99,7 +107,8 @@ executor tests inject process evidence and platform operations. They cover:
 
 - same title and directory in different panes;
 - reused PIDs, changed boot identities, moved sessions and refreshed timestamps;
-- ambiguous Claude identities and exact Codex URL escaping;
+- ambiguous Claude identities, and the import link only where it belongs;
+- surfaces the core reports unavailable, with its reason;
 - stopped versus unknown owners and background processes;
 - original versus latest host, explicit fallback, and preserved argument boundaries;
 - permission denial, stale targets after permission prompts, and concurrent clicks;

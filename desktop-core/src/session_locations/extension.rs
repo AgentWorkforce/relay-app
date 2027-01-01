@@ -5,11 +5,13 @@ use super::{
     observe, planner, report, unavailable, SessionLocationReport, SessionOpenPlan,
     SessionOpenRequest, SessionsLocation, SessionsOpenPlan,
 };
-use agent_relay_node::relay::contract::agents::SessionTitleIdentity;
+use agent_relay_node::relay::contract::agents::{
+    SessionSurfaces, SessionSurfacesParams, SessionTitleIdentity,
+};
 use agent_relay_node::relay::contract::{answer, Availability, Method, MethodSpec};
 use agent_relay_node::relay::daemon::{CallContext, Core, MethodExtension};
 use agent_relay_node::relay::local::LocalConfig;
-use agent_relay_node::relay::local_methods::discovered_sessions;
+use agent_relay_node::relay::local_methods::{self, discovered_sessions};
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError, Topic};
 use agent_relay_node::relay::session_titles::validate_identity;
 use futures_util::future::BoxFuture;
@@ -62,10 +64,12 @@ impl SessionLocations {
     }
     async fn open_plan(
         &self,
-        core: &Core,
+        core: &Arc<Core>,
         params: SessionOpenRequest,
     ) -> Result<SessionOpenPlan, RpcError> {
         validate_identity(&params.source, &params.session_id)?;
+        // Before the location, whose process check is then the newest.
+        let surfaces = surfaces(core, &params).await?;
         let report = self
             .locate(
                 core,
@@ -78,9 +82,36 @@ impl SessionLocations {
         Ok(planner::resolve(
             &params,
             &report,
+            &surfaces,
             planner::Platform::current(),
         ))
     }
+}
+
+/// How the core says the session opens in its own harness.
+async fn surfaces(
+    core: &Arc<Core>,
+    request: &SessionOpenRequest,
+) -> Result<SessionSurfaces, RpcError> {
+    let params = serde_json::to_value(SessionSurfacesParams {
+        source: request.source.clone(),
+        session_id: request.session_id.clone(),
+    });
+    let unreadable = |_| {
+        RpcError::new(
+            ErrorKind::Internal,
+            "Could not read how this session opens.",
+        )
+    };
+    let answer = local_methods::call(core, "sessions.surfaces", params.map_err(unreadable)?)
+        .await
+        .ok_or_else(|| {
+            RpcError::new(
+                ErrorKind::Internal,
+                "The local core cannot say how this session opens.",
+            )
+        })??;
+    serde_json::from_value(answer).map_err(unreadable)
 }
 
 impl MethodExtension for SessionLocations {

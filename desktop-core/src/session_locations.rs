@@ -49,9 +49,7 @@ pub fn report(
             })
         })
         .collect();
-    let desktop_link = (source == "claude")
-        .then(|| claude_link(config, id))
-        .flatten();
+    let desktop_link = (source == "claude").then(|| claude_link(id)).flatten();
     let owner_state = if running {
         "running"
     } else {
