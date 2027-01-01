@@ -16,6 +16,7 @@ mod queue;
 pub(crate) use queue::QueueGate;
 mod current;
 pub(crate) use current::CurrentFailure;
+mod provider_rotation;
 
 const TTL: Duration = Duration::from_secs(30);
 const COMPLETION_TTL: Duration = Duration::from_secs(10 * 60);
@@ -51,7 +52,7 @@ pub(crate) struct Reservation {
     deadline: Instant,
     completion_deadline: Instant,
     epoch: Arc<AtomicU64>,
-    generation: u64,
+    generation: Arc<AtomicU64>,
     cancelled: Arc<AtomicBool>,
     consumed: Arc<AtomicBool>,
     issued: Arc<AtomicBool>,
@@ -167,7 +168,7 @@ impl Registry {
             deadline: now + TTL,
             completion_deadline: now + COMPLETION_TTL,
             epoch: self.epoch.clone(),
-            generation: self.epoch.load(Ordering::SeqCst),
+            generation: Arc::new(AtomicU64::new(self.epoch.load(Ordering::SeqCst))),
             cancelled: Arc::new(AtomicBool::new(false)),
             consumed: Arc::new(AtomicBool::new(false)),
             issued: Arc::new(AtomicBool::new(false)),

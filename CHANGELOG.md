@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: A Claude sign-in refresh no longer rejects the next native Chat send merely because the provider login changed.** Older pending calls remain revoked, and cancellation, sign-out and the original verification deadlines still apply.
+
 - **macOS, Linux and Windows: Uploaded transcript reads answer within one shared time budget.** Indexing delays remain distinct from network timeouts, and a sign-in refresh already in progress can finish safely without starting another transcript request after the read expires.
 
 - **macOS and Windows: Previously used Claude Desktop chats stay available for explicit selection.** Recently validated chats can appear even after a week of inactivity. Receive messages and upload remain separate choices.

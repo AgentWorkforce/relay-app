@@ -31,7 +31,7 @@ impl Reservation {
         if !self.connection.is_open() {
             return Err(CurrentFailure::ConnectionClosed);
         }
-        if self.epoch.load(Ordering::SeqCst) != self.generation {
+        if self.epoch.load(Ordering::SeqCst) != self.generation.load(Ordering::SeqCst) {
             return Err(CurrentFailure::EpochChanged);
         }
         if self.is_cancelled() {

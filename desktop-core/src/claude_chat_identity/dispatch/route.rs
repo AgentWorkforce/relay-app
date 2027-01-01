@@ -292,6 +292,7 @@ impl Runtime {
     ) -> Result<(), OutboundError> {
         let core = core.clone();
         let binding = binding.clone();
+        let transition_guard = guard.clone();
         let selection = self
             .blocking(
                 deadline.min(Instant::now() + Duration::from_secs(10)),
@@ -340,7 +341,9 @@ impl Runtime {
             .as_ref()
             .is_some_and(|old| old.provider != selection.provider)
         {
-            self.registry.invalidate();
+            if !self.registry.rotate_provider(transition_guard.as_ref()) {
+                return Err(refused_at(Stage::AdmissionUnavailable));
+            }
         }
         *slot = Some(selection);
         Ok(())
