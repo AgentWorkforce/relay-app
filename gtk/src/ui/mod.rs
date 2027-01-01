@@ -126,6 +126,7 @@ pub(crate) fn now_ms() -> i64 {
 
 /// Runs the window until the person quits.
 pub fn run() -> ExitCode {
+    let attach_only = crate::launch::attach_only(&std::env::args().skip(1).collect::<Vec<_>>());
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("agent-relay")
@@ -152,7 +153,7 @@ pub fn run() -> ExitCode {
         move |application| {
             glib::set_prgname(Some("agent-relay"));
             glib::set_application_name(crate::build_profile::PRODUCT_NAME);
-            match start(application, &handle) {
+            match start(application, &handle, attach_only) {
                 Ok(started) => {
                     *app.borrow_mut() = Some(started);
                     *hold.borrow_mut() = Some(application.hold());
@@ -174,6 +175,10 @@ pub fn run() -> ExitCode {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect();
             if let Some(app) = app.borrow().as_ref() {
+                if crate::launch::attach_only(&arguments) != app.bridge().attach_only() {
+                    eprintln!("Quit the existing Agent Relay window before changing --attach-only mode.");
+                    return glib::ExitCode::FAILURE;
+                }
                 app.command_line(&arguments);
             }
             glib::ExitCode::SUCCESS
@@ -226,16 +231,17 @@ fn allow_first_instance_to_come_forward() {
     }
 }
 
-fn start(application: &gtk::Application, runtime: &tokio::runtime::Handle) -> anyhow::Result<App> {
+fn start(application: &gtk::Application, runtime: &tokio::runtime::Handle, attach_only: bool) -> anyhow::Result<App> {
     let home = agent_relay_node::relay::paths::home()?;
     let exe = install::current_exe()?;
     let service = Arc::new(BackgroundService::default());
-    let bridge = BridgeOptions::standard(
+    let mut bridge = BridgeOptions::standard(
         &home,
         |name| std::env::var(name).ok(),
         install::current_bundled_probe(),
         service.clone(),
     )?;
+    if attach_only { bridge = BridgeOptions::attached(bridge.socket); }
     let window = gtk::ApplicationWindow::new(application);
     // The decoration continues the global header's color (theme.rs).
     window.add_css_class("workspace");

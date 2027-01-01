@@ -7,6 +7,12 @@
 use crate::updates::is_newer;
 use std::path::{Path, PathBuf};
 
+/// Explicitly leave all core and startup lifecycle management to the caller.
+/// The option is process-local and is never saved as a preference.
+pub fn attach_only(arguments: &[String]) -> bool {
+    arguments.iter().any(|argument| argument == "--attach-only")
+}
+
 const LAUNCHED_VERSION: &str = "--launched-version=";
 const LAUNCHED_EXE: &str = "--launched-exe=";
 
@@ -87,6 +93,15 @@ pub fn without_launch_arguments(arguments: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_only_is_an_explicit_exact_launch_flag() {
+        assert!(!attach_only(&[]));
+        assert!(attach_only(&["--attach-only".into(), "--background".into()]));
+        assert!(!attach_only(&["--attach-only=false".into()]));
+        assert!(!attach_only(&["agentrelay://x?attach-only".into()]));
+    }
+
 
     #[test]
     fn a_link_of_any_scheme_but_the_webs_goes_to_the_core() {

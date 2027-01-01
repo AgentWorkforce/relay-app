@@ -44,6 +44,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
+#[path = "linux_app_gtk/attach_only.rs"]
+mod attach_only;
 #[path = "linux_app_gtk/cobrand.rs"]
 mod cobrand;
 #[path = "linux_app_gtk/auto_connect.rs"]
@@ -723,6 +725,16 @@ impl Case {
         service: Arc<FakeService>,
         seed: impl FnOnce(&mut Preferences),
     ) -> Case {
+        Case::seeded_mode(runtime, prepare, service, seed, false)
+    }
+
+    fn seeded_mode(
+        runtime: &tokio::runtime::Runtime,
+        prepare: impl FnOnce(&FakeCore),
+        service: Arc<FakeService>,
+        seed: impl FnOnce(&mut Preferences),
+        attach_only: bool,
+    ) -> Case {
         // Short enough for a socket path on macOS; Windows has no /tmp.
         let directory = tempfile::Builder::new()
             .prefix("gtk")
@@ -758,6 +770,7 @@ impl Case {
         let tray = RecordingTray::default();
         let app = App::new(Options {
             bridge: BridgeOptions {
+                attach_only,
                 socket,
                 host: None,
                 service: None,
@@ -7756,6 +7769,7 @@ fn main() -> ExitCode {
         .iter()
         .chain(pages::TESTS)
         .chain(uploaded_chat::TESTS)
+        .chain(attach_only::TESTS)
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)

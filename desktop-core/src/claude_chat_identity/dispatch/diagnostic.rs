@@ -2,7 +2,11 @@
 use super::provider;
 
 mod peer;
+pub(super) mod proof;
+mod send;
+pub(super) mod verification;
 pub(super) use peer::{verify as verify_peer, Method as PeerMethod, Outcome as PeerOutcome};
+pub(super) use send::error as send_error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {

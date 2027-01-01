@@ -17,6 +17,7 @@ impl App {
     /// takes over: this instance relaunches into it with the launch's own
     /// arguments.
     pub fn command_line(&self, arguments: &[String]) {
+        if self.inner.bridge.attach_only() != launch::attach_only(arguments) { return; }
         let newer = launch::newer_launch(arguments, agent_relay_node::VERSION)
             .filter(|launcher| launcher.is_file());
         if let Some(launcher) = newer {
@@ -49,6 +50,9 @@ impl App {
     /// hosts stops first. Returns only when the launcher could not start,
     /// with the bridge back up, so this version stays usable.
     pub(super) fn relaunch_into(&self, launcher: &Path, arguments: &[String]) -> io::Result<()> {
+        if self.inner.bridge.attach_only() {
+            return Err(io::Error::other("Attach-only mode does not replace the app or core."));
+        }
         let bridge = self.bridge().clone();
         self.inner
             .runtime

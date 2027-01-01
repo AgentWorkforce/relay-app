@@ -43,6 +43,10 @@ use tokio::time::Instant;
 
 mod error;
 mod framing;
+mod options;
+pub use options::BridgeOptions;
+#[cfg(test)]
+mod attach_only_tests;
 mod lifecycle;
 mod recovery;
 
@@ -253,31 +257,6 @@ pub enum BridgeEvent {
     SignIn(Box<SignInReport>),
 }
 
-/// Where the bridge finds the core and what it may start.
-pub struct BridgeOptions {
-    pub socket: PathBuf,
-    /// `None`: only attach to a core someone else runs.
-    pub host: Option<HostOptions>,
-    /// Started, when enabled, before a core is hosted.
-    pub service: Option<Arc<dyn UserService>>,
-}
-
-impl BridgeOptions {
-    /// `AGENT_RELAY_CORE_SOCKET` or `~/.agentworkforce/desktop/core.sock`,
-    /// hosting the bundled core and starting the systemd unit.
-    pub fn standard(
-        home: &Path,
-        env: impl Fn(&str) -> Option<String>,
-        probe: Option<PathBuf>,
-        service: Arc<dyn UserService>,
-    ) -> anyhow::Result<BridgeOptions> {
-        Ok(BridgeOptions {
-            socket: CorePaths::resolve(None, env, home)?.socket,
-            host: Some(HostOptions::bundled(probe)),
-            service: Some(service),
-        })
-    }
-}
 
 #[derive(Default)]
 struct Shared {
@@ -317,9 +296,13 @@ impl Bridge {
     /// Starts following the core on `runtime`; events arrive on the
     /// returned receiver until [`Bridge::stop`].
     pub fn start(
-        options: BridgeOptions,
+        mut options: BridgeOptions,
         runtime: &tokio::runtime::Handle,
     ) -> (Bridge, mpsc::Receiver<BridgeEvent>) {
+        if options.attach_only {
+            options.host = None;
+            options.service = None;
+        }
         let bridge = Bridge {
             inner: Arc::new(Inner {
                 options,
@@ -342,6 +325,9 @@ impl Bridge {
     fn stopping(&self) -> bool {
         *self.inner.stopping.borrow()
     }
+
+    /// This window leaves core and service lifecycle to its caller.
+    pub fn attach_only(&self) -> bool { self.inner.options.attach_only }
 
     /// Whether the running core answers `method` (from `hello`).
     pub fn offers(&self, method: &str) -> bool {
@@ -433,7 +419,7 @@ impl Bridge {
                 return Ok(connection);
             }
             Err(ConnectionError::Core(error))
-                if error.kind() == Some(ErrorKind::BridgeVersionMismatch) =>
+                if !self.attach_only() && error.kind() == Some(ErrorKind::BridgeVersionMismatch) =>
             {
                 // A core on another bridge version is a stale one: asked to
                 // stop, its host or systemd starts the installed one.
@@ -447,6 +433,11 @@ impl Bridge {
                         error.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                     ) => {}
+            Err(ConnectionError::Transport(_)) if self.attach_only() => {
+                return Err(CoreError::unavailable_because(
+                    "Attach-only mode could not reach the selected core. Start it separately; this app will not start or replace it.",
+                ).into());
+            }
             Err(error) => return Err(error),
         }
         let socket = &self.inner.options.socket;
@@ -710,6 +701,7 @@ pub(super) mod tests {
 
     fn attach(path: &Path) -> (Bridge, Recorder) {
         let options = BridgeOptions {
+            attach_only: false,
             socket: path.to_path_buf(),
             host: None,
             service: None,

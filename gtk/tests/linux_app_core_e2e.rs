@@ -217,6 +217,7 @@ async fn the_app_hosts_the_core_and_drives_it() {
     let home = Home::new(&relaycast);
     let socket = home.socket();
     let options = BridgeOptions {
+            attach_only: false,
         socket: socket.clone(),
         host: Some(HostOptions {
             probe: Some(home.isolated(&probe)),
