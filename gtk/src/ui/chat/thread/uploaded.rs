@@ -173,14 +173,20 @@ impl App {
         }
     }
 
-    fn current_uploaded(&self, generation: u64, scope: &Scope) -> bool {
+    // A numeric thread generation can recur after an account switch replaces
+    // the shell. A callback may affect only the reader with its original scope.
+    fn owns_uploaded(&self, generation: u64, scope: &Scope) -> bool {
         self.with_chat(|chat| {
             let reader = &chat.thread.uploaded;
             chat.thread.generation.get() == generation
                 && reader.active.get()
-                && !reader.expired.get()
                 && reader.bound.borrow().as_ref() == Some(scope)
         }) == Some(true)
+    }
+
+    fn current_uploaded(&self, generation: u64, scope: &Scope) -> bool {
+        self.owns_uploaded(generation, scope)
+            && self.with_chat(|chat| !chat.thread.uploaded.expired.get()) == Some(true)
             && self.uploaded_scope().as_ref() == Some(scope)
     }
 
@@ -209,7 +215,7 @@ impl App {
         generation: u64,
         mut pages: UploadedChatPages,
     ) {
-        if self.with_chat(|chat| chat.thread.generation.get()) != Some(generation) {
+        if !self.owns_uploaded(generation, &scope) {
             return;
         }
         if !self.current_uploaded(generation, &scope) {
@@ -223,7 +229,7 @@ impl App {
             limit: Some(200),
         };
         self.call::<method::SessionsCloudTranscript>(params, move |app, result| {
-            if app.with_chat(|chat| chat.thread.generation.get()) != Some(generation) {
+            if !app.owns_uploaded(generation, &scope) {
                 return;
             }
             if !app.current_uploaded(generation, &scope) {

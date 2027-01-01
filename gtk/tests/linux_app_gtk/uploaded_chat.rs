@@ -279,6 +279,9 @@ fn uploaded_chat_refresh_discards_a_held_response(runtime: &tokio::runtime::Runt
 
 fn uploaded_chat_account_roundtrip_expires_the_held_copy(runtime: &tokio::runtime::Runtime) {
     let case = fixture(runtime);
+    let original_shell = case.app.shell().unwrap();
+    assert!(original_shell.pages.chat.selected.borrow().is_none());
+    let original_epoch = case.app.with_state(|state| state.request_identity_revision);
     let (held, answer) = Held::answer("Stale account A");
     case.answer("sessions.cloud_transcript", answer);
     open_local(&case, A);
@@ -296,6 +299,13 @@ fn uploaded_chat_account_roundtrip_expires_the_held_copy(runtime: &tokio::runtim
                 .is_some_and(|person| person.id.as_deref() == Some("user_2"))
         })
     });
+    let b_shell = case.app.shell().unwrap();
+    assert!(!Rc::ptr_eq(&original_shell, &b_shell));
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert_eq!(
+        case.app.with_state(|state| state.request_identity_revision),
+        original_epoch.wrapping_add(1)
+    );
     case.set_state(workspace_snapshot());
     case.pump(|case| {
         case.app.with_state(|state| {
@@ -306,22 +316,67 @@ fn uploaded_chat_account_roundtrip_expires_the_held_copy(runtime: &tokio::runtim
                 .is_some_and(|person| person.id.as_deref() == Some("user_1"))
         })
     });
+    let returned_shell = case.app.shell().unwrap();
+    assert!(!Rc::ptr_eq(&b_shell, &returned_shell));
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert_eq!(
+        case.app.with_state(|state| state.request_identity_revision),
+        original_epoch.wrapping_add(2)
+    );
+    assert!(returned_shell.pages.chat.selected.borrow().is_none());
+    // Each fresh shell starts at generation zero. One selection and one
+    // uploaded read intentionally recreate the old reader's numeric generation.
+    // Its scope epoch, rather than the current account tuple alone, differs.
+    case.answer(
+        "sessions.cloud_transcript",
+        page(&[entry("new-account", "Fresh account A copy")], None),
+    );
+    open_in_chat(&case, &row(A));
+    case.pump(|case| action_visible(case, UPLOADED_CHAT_ACTION));
+    read_uploaded(&case);
+    case.pump(|case| {
+        body(case).contains(&"Fresh account A copy".to_string())
+            && case.app.pending_callbacks() == 1
+    });
     held.release();
     drain(&case);
     assert!(!body(&case).contains(&"Stale account A".to_string()));
+    assert!(
+        body(&case).contains(&"Fresh account A copy".to_string()),
+        "the retired reader cannot invalidate a fresh reader with the same numeric generation"
+    );
+    assert!(!case
+        .window_labels()
+        .iter()
+        .any(|label| label.contains(UPLOADED_CHAT_SCOPE_CHANGED)));
+    assert_eq!(case.called("sessions.cloud_transcript").len(), 2);
+    assert_no_policy_changes(&case);
+}
+
+fn uploaded_chat_retained_view_reconnect_keeps_expiry_sticky(runtime: &tokio::runtime::Runtime) {
+    let case = fixture(runtime);
+    let shell = case.app.shell().unwrap();
+    let generation = case.app.with_state(|state| state.generation);
+    let (held, answer) = Held::answer("Stale before reconnect");
+    case.answer("sessions.cloud_transcript", answer);
+    open_local(&case, A);
+    read_uploaded(&case);
+    held.wait(&case);
+    // Exercise the real connection-event handler while the fake Core stays
+    // private. Reconnect retains this shell but advances its connection epoch.
+    case.app.on_connection(false, None);
+    case.app.on_connection(true, None);
+    assert!(Rc::ptr_eq(&shell, &case.app.shell().unwrap()));
+    assert_ne!(case.app.with_state(|state| state.generation), generation);
+    held.release();
+    drain(&case);
+    assert!(!body(&case).contains(&"Stale before reconnect".to_string()));
     assert!(case
         .window_labels()
         .iter()
         .any(|label| label.contains(UPLOADED_CHAT_SCOPE_CHANGED)));
-    // Same-row Refresh cannot silently rebind the expired copy, even after A returns.
-    case.app
-        .shell()
-        .unwrap()
-        .pages
-        .sessions
-        .transcript
-        .refresh
-        .emit_clicked();
+    // Refresh of this retained row cannot silently rebind its expired copy.
+    shell.pages.sessions.transcript.refresh.emit_clicked();
     drain(&case);
     read_uploaded(&case);
     drain(&case);
@@ -401,6 +456,10 @@ pub(super) const TESTS: &[(&str, Test)] = &[
     (
         "uploaded_chat_account_roundtrip_expires_the_held_copy",
         uploaded_chat_account_roundtrip_expires_the_held_copy,
+    ),
+    (
+        "uploaded_chat_retained_view_reconnect_keeps_expiry_sticky",
+        uploaded_chat_retained_view_reconnect_keeps_expiry_sticky,
     ),
     (
         "uploaded_chat_returning_local_resumes_normal_follow",
