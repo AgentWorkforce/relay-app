@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: Uploaded transcript reads answer within one shared time budget.** Indexing delays remain distinct from network timeouts, and a sign-in refresh already in progress can finish safely without starting another transcript request after the read expires.
+
 - **macOS and Windows: Previously used Claude Desktop chats stay available for explicit selection.** Recently validated chats can appear even after a week of inactivity. Receive messages and upload remain separate choices.
 
 - **Linux and Windows: advanced testing can attach the window to a separately managed Core.** Start with `--attach-only` and the selected Core socket. The window does not start or replace a Core, manage its background service or startup settings, or stop it when quitting.

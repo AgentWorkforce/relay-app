@@ -149,6 +149,7 @@ pub struct Account {
     pub(crate) copilot_dispatch: Arc<crate::copilot_dispatch::Registry>,
     pub(crate) native_claude_chat: crate::claude_chat_identity::Manager,
     core: OnceLock<Weak<Core>>,
+    pub(crate) transcript_reads: Arc<tokio::sync::Semaphore>,
     chat_display: OnceLock<Arc<crate::history::claude_chat_display::Cache>>,
     /// The site this build signs in to: the one it was made for
     /// (`links::built_in_site_url`, `AGENT_RELAY_SITE_URL` at build time).
@@ -1284,16 +1285,6 @@ impl Account {
         );
         self.signed_in().await;
         Ok(())
-    }
-
-    /// This account's contractor access.
-    pub(crate) fn contractors(
-        &self,
-        core: &Arc<Core>,
-    ) -> Arc<crate::contractor_access::ContractorAccess> {
-        self.contractors
-            .get_or_init(|| crate::contractor_access::for_core(core))
-            .clone()
     }
 
     /// After the uploader connects: the person's contractor access, and on

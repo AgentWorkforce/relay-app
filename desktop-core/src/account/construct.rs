@@ -11,6 +11,7 @@ impl Account {
             copilot_dispatch: Default::default(),
             native_claude_chat: Default::default(),
             core: OnceLock::new(),
+            transcript_reads: Arc::new(tokio::sync::Semaphore::new(4)),
             chat_display: OnceLock::new(),
             site_url: built_in_site_url().to_string(),
             env_token: env
@@ -59,5 +60,17 @@ impl Account {
             relay_node_mint: Default::default(),
             relay_node_held: Mutex::default(),
         }
+    }
+}
+
+impl Account {
+    /// This account's contractor access.
+    pub(crate) fn contractors(
+        &self,
+        core: &Arc<Core>,
+    ) -> Arc<crate::contractor_access::ContractorAccess> {
+        self.contractors
+            .get_or_init(|| crate::contractor_access::for_core(core))
+            .clone()
     }
 }

@@ -155,7 +155,12 @@ mod overview_tests {
 }
 
 /// Answers `method`, or `None` when this module has no such method.
-pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<Value, RpcError>> {
+pub async fn call(
+    core: &Arc<Core>,
+    account: &crate::account::plugin::AccountMethods,
+    method: &str,
+    raw: &Value,
+) -> Option<Result<Value, RpcError>> {
     if let Some(result) = cursor_cloud::call(core, method, raw).await {
         return Some(result);
     }
@@ -190,7 +195,7 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
         }
         method::SessionsCloudTranscript::NAME => {
             answer::<method::SessionsCloudTranscript, _>(raw.clone(), |request| {
-                cloud_transcript::read(core, request)
+                cloud_transcript::read(core, &account.0, request)
             })
             .await
         }

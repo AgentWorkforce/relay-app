@@ -27,7 +27,7 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/account.rs" = 1542
+"src/account.rs" = 1535
 "src/cloud_chat.rs" = 1295
 "src/contractor_access.rs" = 916
 "src/history/cloud.rs" = 776
