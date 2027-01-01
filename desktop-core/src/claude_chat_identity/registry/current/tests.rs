@@ -72,7 +72,10 @@ fn failed_guards_keep_the_existing_short_circuit_priority_before_expiry() {
         call.check_current(&current, expired, false),
         Err(CurrentFailure::EpochChanged)
     );
-    call.reservation.generation = call.reservation.epoch.load(Ordering::SeqCst);
+    call.reservation.generation.store(
+        call.reservation.epoch.load(Ordering::SeqCst),
+        Ordering::SeqCst,
+    );
     assert_eq!(
         call.check_current(&current, expired, false),
         Err(CurrentFailure::Cancelled)

@@ -46,6 +46,8 @@ impl Host for FakeHost {
 
 #[path = "tests/lifetime.rs"]
 mod lifetime;
+#[path = "tests/provider_rotation.rs"]
+mod provider_rotation;
 
 fn scope() -> Scope {
     Scope {
