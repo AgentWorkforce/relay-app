@@ -2720,6 +2720,7 @@ routes. See [Linux terminal setup](../linux/README.md#finish-setup-over-ssh) and
 | `agent-relay-node` (relay's `crates/relay-node`) | The public core, messaging only: discovery, delivery, spawning, the bridge. It works from a workspace key and runs with no account. It is not in this repository: `desktop-core` and `gtk` pin it by git to a relay commit. |
 | `desktop-core/` | The private layer: `Account`, Cloud sign-in (browser sign-in in `browser_login.rs`; device sign-in comes from the core), auth health, provider credentials, `mcp_settings`, `mcp-headers`, Claude attestation, the terminal setup wizard, and session history (`src/history`: capture, the upload queue and RelayHistory transport, the session catalog and view models, retention, the uploader, session naming, and the Devin Cloud and Claude Code on the web sessions the catalogs list), and session locations (`src/session_locations`: `sessions.location`). Its `agent-relay-desktop-probe` binary ships as `agent-relay-probe` and runs both the core's commands and the collector's. It also holds the build-version helpers `gtk/build.rs` shares and the test fakes (`tests/support/`) both crates' integration tests use. |
 | `desktop-core/probe/` | `agent-relay-desktop-probe`, the core's executable: `main`, the build's version stamp, its Windows file properties, and the tests that run the executable. A member of `desktop-core`'s workspace, on its lockfile. |
+| `gtk/app/` | The package of the app's executables, `agent-relay` and `agent-relay-fake-core` (sources in `gtk/src/bin`), with the build's version stamp, its Windows file properties, and the tests that run the executables. A member of `gtk`'s workspace, on its lockfile. |
 | `gtk/` | The Linux and Windows app. It takes the session view models from `desktop-core`. |
 
 `AccountPlugin`, `SessionPolicy`, `MethodExtension`, `SettingsExtension`,
@@ -2781,18 +2782,24 @@ report what the executable stamped at start-up
 a library test, reports relay's `<crate version>-dev+unstamped`.
 
 `desktop-core/build_stamp.rs` reads the version and revision for a build
-script. `desktop-core/probe/build.rs` and `gtk/build.rs` are its only callers:
-each passes them to its own executable (`agent-relay-desktop-probe`,
+script. `desktop-core/probe/build.rs` and `gtk/app/build.rs` are its only
+callers: each passes them to its own executable (`agent-relay-desktop-probe`,
 `agent-relay`), whose `main` stamps them first, and to its Windows file
 properties. A new executable must stamp in the same way, with a test that its
 `--version` reports the stamp (`probe/tests/build_identity.rs`).
 
-A version-only change therefore rebuilds `agent-relay-desktop-probe`'s own
-package and links it. Do not read the version in a library's build script or
-make a library depend on a crate that does: that puts the whole library, and
-everything that depends on it, back in every release's build. The `gtk`
-library still shares a package with `agent-relay`, so it is rebuilt with the
-version.
+A version-only change therefore rebuilds only the two executables' packages,
+`desktop-core/probe` and `gtk/app`, and links them. Do not read the version in
+a library's build script or make a library depend on a crate that does: that
+puts the whole library, and everything that depends on it, back in every
+release's build. `gtk/build.rs` bakes the site profile into the app's library
+and must not read the version.
+
+`gtk/app` owns `agent-relay` and `agent-relay-fake-core` and the two tests
+that run them (`linux_app_hosting`, `linux_app_core_e2e`); their sources stay
+in `gtk/src/bin` and `gtk/tests`. It is a default member of `gtk`'s workspace,
+so commands given `gtk/Cargo.toml` reach it. `agent-relay-node` is pinned once
+for both packages, under `[workspace.dependencies]` in `gtk/Cargo.toml`.
 
 ### Native session locations
 

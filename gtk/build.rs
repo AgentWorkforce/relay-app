@@ -1,8 +1,6 @@
-#[path = "../desktop-core/build_stamp.rs"]
-mod build_stamp;
-#[path = "../desktop-core/build_version.rs"]
-mod build_version;
 mod cobrand_mark;
+// Only the product name; `app/build.rs` embeds the Windows resources.
+#[allow(dead_code)]
 #[path = "../desktop-core/windows_resources.rs"]
 mod windows_resources;
 
@@ -20,7 +18,7 @@ use std::{
 /// compile-time variable (`env!`, `src/build_profile.rs`) or, for the mark,
 /// as `$OUT_DIR/mark.svg`. The site and link scheme are the core's
 /// (`AGENT_RELAY_SITE_URL`, `AGENT_RELAY_URL_SCHEME`), read by its build.
-fn profile() -> String {
+fn profile() {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let product = windows_resources::product_name();
     println!("cargo:rustc-env=DESKTOP_PRODUCT_NAME={product}");
@@ -139,7 +137,6 @@ fn profile() -> String {
     );
     fs::write(out.join("mark.svg"), data).expect("write the mark");
     cobrand(&out, &profile_id);
-    product
 }
 
 /// A co-branded build's customer (docs/workspace-layout.md, "Site
@@ -246,25 +243,12 @@ fn crates() {
     fs::write(out.join("crates.json"), json).expect("write crates.json");
 }
 
-/// The app's build profile and resolved core crates, and the build's version
-/// and Git revision (`desktop-core/build_stamp.rs`), which `agent-relay`
-/// stamps into the core at start-up and Windows shows in the file properties.
+/// The app's build profile and resolved core crates. The build's version
+/// and Git revision are not read here: the library is compiled without them,
+/// and `app/build.rs` stamps the executable.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../desktop-core/build_stamp.rs");
-    println!("cargo:rerun-if-changed=../desktop-core/build_version.rs");
     println!("cargo:rerun-if-changed=../desktop-core/windows_resources.rs");
-    let product = profile();
+    profile();
     crates();
-    let repository = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
-    let identity = build_stamp::identity(&repository);
-    println!("cargo:rustc-env=RELAY_DESKTOP_VERSION={}", identity.version);
-    println!(
-        "cargo:rustc-env=RELAY_DESKTOP_REVISION={}",
-        identity.revision
-    );
-    // Only Windows executables carry resources.
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        windows_resources::embed(&identity.version, &product, &product);
-    }
 }

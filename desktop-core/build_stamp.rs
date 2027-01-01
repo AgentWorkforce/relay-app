@@ -1,6 +1,6 @@
 //! This build's version and Git revision, for the build scripts of the
 //! packages whose executables report them (`probe/build.rs`, the app's
-//! `gtk/build.rs`). The libraries are compiled without either, so their
+//! `gtk/app/build.rs`). The libraries are compiled without either, so their
 //! build output is reused from one version to the next
 //! (docs/workspace-layout.md, "Version stamping").
 

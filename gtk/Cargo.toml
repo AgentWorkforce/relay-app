@@ -4,19 +4,24 @@ version = "0.0.0"
 publish = false
 edition = "2021"
 license = "FSL-1.1-ALv2"
+autobins = false
+autotests = false
 
 [lib]
 name = "agent_relay_app"
 path = "src/lib.rs"
 
-[[bin]]
-name = "agent-relay"
-path = "src/bin/agent-relay.rs"
-required-features = ["production-binaries"]
+# The executables (src/bin) and the tests that run them (linux_app_hosting,
+# linux_app_core_e2e) belong to the `app` package below, the only one
+# compiled with the build's version (docs/workspace-layout.md, "Version
+# stamping"), so nothing here is discovered by directory.
+[[test]]
+name = "cobrand_mark"
+path = "tests/cobrand_mark.rs"
 
-[[bin]]
-name = "agent-relay-fake-core"
-path = "src/bin/agent-relay-fake-core.rs"
+[[test]]
+name = "linux_package"
+path = "tests/linux_package.rs"
 
 [[test]]
 name = "linux_app_gtk"
@@ -32,9 +37,16 @@ production-binaries = []
 # The GTK window; without it only the view models and hosting build.
 gtk = ["dep:gtk4", "dep:ksni"]
 
+# `app` holds the executables. It is a default member, so commands given
+# this manifest (`--bin agent-relay`, `--test linux_app_hosting`, `--bins`)
+# still reach them, with this lockfile.
 [workspace]
+members = ["app"]
+default-members = [".", "app"]
 
-[dependencies]
+# Pinned once here for both packages; scripts/apply-crate-overrides.sh
+# rewrites this line.
+[workspace.dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
 # 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
 # 40c8438: #2528 (CLI-managed Devin question hook), f5ba2d6: #2534
@@ -153,6 +165,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # but does not show a setting for yet; #2590 adds `observe` and a session
 # list's `discovering`, which Desktop does not read yet.
 agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "7c93cd1195f596eb3bceb92472d254a87022445b", default-features = false }
+
+[dependencies]
+agent-relay-node.workspace = true
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

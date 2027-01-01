@@ -772,3 +772,11 @@ fn without_the_window_the_app_points_at_headless() {
     assert_eq!(code, 1);
     assert!(stderr.contains("--headless"), "{stderr}");
 }
+
+/// The executables' package is the one compiled with the build's version and
+/// Git revision (`app/build.rs`), which `agent-relay` stamps at start-up.
+#[test]
+fn the_executables_package_is_stamped_with_the_build_identity() {
+    assert!(option_env!("RELAY_DESKTOP_VERSION").is_some_and(|version| !version.is_empty()));
+    assert!(option_env!("RELAY_DESKTOP_REVISION").is_some_and(|revision| !revision.is_empty()));
+}

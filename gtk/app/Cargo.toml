@@ -1,0 +1,61 @@
+[package]
+name = "agent-relay-desktop-app"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "FSL-1.1-ALv2"
+autobins = false
+autotests = false
+
+# The one package of the app that is compiled with the build's version and
+# Git revision (build.rs): a new version or commit rebuilds these executables'
+# few lines and links them, and reuses the build output of the app's library
+# and of the cores (docs/workspace-layout.md, "Version stamping"). It is a
+# member of gtk's workspace, so `--manifest-path gtk/Cargo.toml --bin
+# agent-relay` builds it, with gtk's lockfile. The sources stay beside the
+# library's, in gtk/src/bin and gtk/tests.
+
+[[bin]]
+name = "agent-relay"
+path = "../src/bin/agent-relay.rs"
+required-features = ["production-binaries"]
+
+[[bin]]
+name = "agent-relay-fake-core"
+path = "../src/bin/agent-relay-fake-core.rs"
+
+# These run the executables, which Cargo hands only to their own package's
+# tests.
+[[test]]
+name = "linux_app_hosting"
+path = "../tests/linux_app_hosting.rs"
+
+[[test]]
+name = "linux_app_core_e2e"
+path = "../tests/linux_app_core_e2e.rs"
+
+[features]
+# As in the library: harness-only runs opt out with --no-default-features.
+default = ["production-binaries"]
+production-binaries = []
+gtk = ["agent-relay-app/gtk"]
+
+[dependencies]
+agent-relay-app = { path = "..", default-features = false }
+agent-relay-node.workspace = true
+tokio = { version = "1", features = ["full"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+agent-relay-desktop-core = { path = "../../desktop-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+futures-util = "0.3"
+serde_json = "1"
+tempfile = "3"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+url = "2"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

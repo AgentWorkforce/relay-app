@@ -343,3 +343,12 @@ fn the_updater_installs_the_packaged_tarball() {
         "{entry}"
     );
 }
+
+/// The app's library is compiled without a version or Git revision, so its
+/// build output is reused from one version to the next: only the executables'
+/// package is stamped (`app/build.rs`, `linux_app_hosting.rs`).
+#[test]
+fn the_library_carries_no_build_identity_of_its_own() {
+    assert!(option_env!("RELAY_DESKTOP_VERSION").is_none());
+    assert!(option_env!("RELAY_DESKTOP_REVISION").is_none());
+}

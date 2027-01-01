@@ -58,7 +58,7 @@ class CargoTargetSelection(unittest.TestCase):
         metadata = json.loads(
             cargo(REPO / "gtk/Cargo.toml", "metadata", "--no-deps", "--format-version", "1")
         )
-        package = next(package for package in metadata["packages"] if package["name"] == "agent-relay-app")
+        package = next(package for package in metadata["packages"] if package["name"] == "agent-relay-desktop-app")
         cls.features = package["features"]
         cls.binaries = {
             target["name"]: target for target in package["targets"] if "bin" in target["kind"]

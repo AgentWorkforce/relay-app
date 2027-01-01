@@ -33,7 +33,7 @@
 # rsvg-convert; no binary asset is checked in. When this script builds the
 # executables it embeds the icon, the version and the product name in them
 # (AGENT_RELAY_WINDOWS_ICON and DESKTOP_PRODUCT_NAME, read by
-# desktop-core/probe/build.rs and gtk/build.rs), and a co-branded app the
+# desktop-core/probe/build.rs and gtk/app/build.rs), and a co-branded app the
 # customer it says it is "for" under the lockup (DESKTOP_COBRAND_MARK and
 # DESKTOP_COBRAND_NAME, read by gtk/build.rs), whose name it records beside
 # the app it stages (agent-relay-cobrand-name.txt).
