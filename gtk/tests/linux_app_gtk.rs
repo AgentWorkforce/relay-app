@@ -913,16 +913,19 @@ impl Drop for Case {
     fn drop(&mut self) {
         self.app.shutdown();
         self.runtime.block_on(self.core.stop());
+        // Shutdown settles callbacks on this main loop. Keep their widgets
+        // alive until the final drain; they must not render into a window
+        // that has already been destroyed.
+        let end = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < end {
+            dispatch_one();
+        }
         self.app.window().destroy();
         // Each app puts its stylesheet on the one display; left there, a
         // few hundred cases make every later widget's style several times
         // slower to work out, past the waits of the cases that draw
         // hundreds of rows.
         self.app.styling().remove();
-        let end = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < end {
-            dispatch_one();
-        }
     }
 }
 
