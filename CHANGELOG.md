@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Windows: Uploaded Claude Chat history preserves recorded block kinds.** When the history reader supplies native block metadata, thinking and tool calls keep their own presentation instead of appearing as ordinary replies. Older responses keep the existing classification.
+
 - **macOS and Windows: Claude Desktop chats offer an uploaded copy when the local transcript is unavailable.** Choose “Read uploaded copy” to see the explicitly labeled shared conversation, or return to the local reader. Local reading and live updates stay the default; newer changes reach the uploaded copy after upload.
 
 - **macOS and Windows: Claude Chat can reconnect its native helper after Agent Relay restarts.** A helper that already completed setup restores its protocol handshake only after a definite uninitialized response. Pending calls and calls with an unconfirmed outcome are never repeated.
