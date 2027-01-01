@@ -203,7 +203,7 @@ impl MethodExtension for AccountMethods {
                     .call(context, method, raw)
                     .await;
             }
-            if let Some(answer) = crate::provider_methods::call(core, method, &raw).await {
+            if let Some(answer) = crate::provider_methods::call(core, self, method, &raw).await {
                 return Some(answer);
             }
             if let Some(answer) = crate::cloud_chat::call(core, method, raw.clone()).await {

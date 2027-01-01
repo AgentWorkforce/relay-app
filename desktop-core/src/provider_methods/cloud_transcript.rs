@@ -6,9 +6,11 @@ use super::*;
 use crate::contract::cloud_transcript::{CloudTranscriptPage, CloudTranscriptParams};
 use agent_relay_node::relay::cloud_session::CloudAccess;
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
-use agent_relay_node::relay::workspace::Secret;
 use agent_relay_node::relay::{cloud_http, cloud_session};
 use std::time::Duration;
+mod budget;
+mod fetch;
+use budget::Budget;
 
 /// The page size when none is asked for, and the most Cloud gives.
 const DEFAULT_LIMIT: u32 = 200;
@@ -34,16 +36,34 @@ pub(super) const STILL_INDEXING: &str =
 
 pub(super) async fn read(
     core: &Arc<Core>,
+    account: &Arc<crate::account::Account>,
     request: CloudTranscriptParams,
 ) -> Result<CloudTranscriptPage, RpcError> {
-    let query = events_query(core, &request)?;
-    let cloud = &core.plugins.cloud;
-    let response = read_with_retries(
-        |_| fetch(cloud.as_ref(), &query),
-        |wait| tokio::time::sleep(wait),
-    )
-    .await?;
-    page(&response)
+    let weak = Arc::downgrade(core);
+    let account = account.clone();
+    let lane = account.transcript_reads.clone();
+    let runtime = tokio::runtime::Handle::current();
+    budget::run(lane, move |budget| {
+        runtime.block_on(async move {
+            budget.check()?;
+            let scope = fetch::Scope::capture(&account, weak.clone())?;
+            let query = {
+                let core = weak.upgrade().ok_or_else(budget::expired)?;
+                events_query(&core, &request)?
+            };
+            scope.check(&account)?;
+            let response = read_with_budget(
+                |_| fetch::fetch(&account, &scope, &query, &budget),
+                |wait| tokio::time::sleep(wait),
+                &budget,
+            )
+            .await?;
+            budget.check()?;
+            scope.check(&account)?;
+            page(&response)
+        })
+    })
+    .await
 }
 
 /// `…/reflex/sessions/:id/events?order=desc&limit=…[&source=…][&cursor=…]`.
@@ -97,40 +117,6 @@ pub(super) enum Fetched {
     Failed(RpcError),
 }
 
-/// One GET with the account's bearer, kept as an answer so a
-/// `session_partial` reason in the body is seen (the plain request path
-/// keeps only a 5xx's status). A refused bearer is renewed once. Without a
-/// held credential the plain request path answers.
-async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
-    let Some((site, bearer)) = cloud.credential(None).await else {
-        return match cloud.request("GET", query.to_string(), None).await {
-            Ok(value) => Fetched::Page(value),
-            Err(error) => Fetched::Failed(overview_error(error)),
-        };
-    };
-    let send = |site: String, bearer: Secret| async move {
-        cloud_http::send_with_retry_after(
-            "GET",
-            format!("{}{query}", cloud_session::api_base(&site)),
-            Some(bearer.expose().to_string()),
-            None,
-            cloud_session::REQUEST_TIMEOUT,
-        )
-        .await
-    };
-    let mut answer = send(site, bearer.clone()).await;
-    if matches!(&answer, Ok((first, _)) if first.status == 401) {
-        answer = match cloud.credential(Some(bearer)).await {
-            Some((site, renewed)) => send(site, renewed).await,
-            None => return Fetched::Failed(overview_error(CloudError::Rejected)),
-        };
-    }
-    match answer {
-        Ok((answer, retry_after)) => classify(&answer, retry_after),
-        Err(unreachable) => Fetched::Failed(overview_error(CloudError::from(unreachable))),
-    }
-}
-
 /// A Cloud answer (and its `Retry-After`) as a page, `Indexing`, or the
 /// error the plain request path would have given.
 pub(super) fn classify(answer: &cloud_http::Answer, retry_after: Option<Duration>) -> Fetched {
@@ -158,9 +144,10 @@ pub(super) fn is_session_partial(status: u16, body: &Value) -> bool {
 /// `PARTIAL_WAITS.len()` times: after the `Retry-After` Cloud asked for
 /// (1–10 s), else the matching `PARTIAL_WAITS` entry. After the last it
 /// answers `STILL_INDEXING`, carrying the last asked delay as its retry-after.
-pub(super) async fn read_with_retries<F, Fut, S, SFut>(
+async fn read_with_budget<F, Fut, S, SFut>(
     mut fetch: F,
     mut sleep: S,
+    budget: &Budget,
 ) -> Result<Value, RpcError>
 where
     F: FnMut(usize) -> Fut,
@@ -170,6 +157,7 @@ where
 {
     let mut last_asked = None;
     for attempt in 0..=PARTIAL_WAITS.len() {
+        budget.check()?;
         match fetch(attempt).await {
             Fetched::Page(value) => return Ok(value),
             Fetched::Failed(error) => return Err(error),
@@ -181,6 +169,9 @@ where
                 let wait = asked.map_or(*fallback, |asked| {
                     asked.clamp(MIN_ASKED_WAIT, MAX_ASKED_WAIT)
                 });
+                if wait >= budget.remaining()? {
+                    break;
+                }
                 sleep(wait).await;
             }
         }
@@ -188,6 +179,17 @@ where
     let mut error = RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING);
     error.retry_after_secs = last_asked.map(|asked| asked.as_secs().max(1));
     Err(error)
+}
+
+#[cfg(test)]
+async fn read_with_retries<F, Fut, S, SFut>(fetch: F, sleep: S) -> Result<Value, RpcError>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = Fetched>,
+    S: FnMut(Duration) -> SFut,
+    SFut: std::future::Future<Output = ()>,
+{
+    read_with_budget(fetch, sleep, &Budget::new()).await
 }
 
 /// Cloud's events page as transcript entries.
@@ -234,9 +236,9 @@ fn entry(event: &Value) -> Option<LocalTranscriptEntry> {
     let content = event["content"].as_str().unwrap_or_default();
     // Preserve recorded block metadata when the reader supplies it. Unknown or
     // absent values keep the existing legacy classification below.
-    let native_kind = event["nativeKind"].as_str().filter(|kind| {
-        matches!(*kind, "text" | "thinking" | "tool_use" | "tool_result")
-    });
+    let native_kind = event["nativeKind"]
+        .as_str()
+        .filter(|kind| matches!(*kind, "text" | "thinking" | "tool_use" | "tool_result"));
     let kind = native_kind.unwrap_or_else(|| match kind_of {
         "tool_use" | "tool_call" => "tool_use",
         "tool_result" => "tool_result",
@@ -384,8 +386,14 @@ mod tests {
             "actorRole": "assistant", "toolName": "SyntheticTool",
             "content": "Synthetic content", "ts": "2026-11-26T18:29:24Z"});
         assert_eq!(entry_kind(&base), "tool_use");
-        for value in [Value::Null, json!("reasoning"), json!("unknown"), json!(1),
-            json!({}), json!(["thinking"])] {
+        for value in [
+            Value::Null,
+            json!("reasoning"),
+            json!("unknown"),
+            json!(1),
+            json!({}),
+            json!(["thinking"]),
+        ] {
             let mut event = base.clone();
             event["nativeKind"] = value;
             assert_eq!(entry_kind(&event), entry_kind(&base));
@@ -595,5 +603,58 @@ mod tests {
         };
         let asked = Some(Duration::from_secs(9));
         assert!(matches!(classify(&answer, asked), Fetched::Indexing(got) if got == asked));
+    }
+    #[tokio::test(start_paused = true)]
+    async fn partial_wait_does_not_retry_early_when_it_cannot_fit_the_shared_budget() {
+        let budget = Budget::new();
+        let mut calls = 0;
+        let mut sleeps = 0;
+        let error = read_with_budget(
+            |_| {
+                calls += 1;
+                async {
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                    Fetched::Indexing(Some(Duration::from_secs(10)))
+                }
+            },
+            |wait| {
+                sleeps += 1;
+                tokio::time::sleep(wait)
+            },
+            &budget,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 2);
+        assert_eq!(sleeps, 1);
+        assert_eq!(error.message, STILL_INDEXING);
+        assert_eq!(error.retry_after_secs, Some(10));
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_network_deadline_after_partial_is_not_reported_as_indexing() {
+        let budget = Budget::new();
+        let mut calls = 0;
+        let error = read_with_budget(
+            |_| {
+                calls += 1;
+                let first = calls == 1;
+                let budget = budget.clone();
+                async move {
+                    if first {
+                        Fetched::Indexing(None)
+                    } else {
+                        tokio::time::sleep(Duration::from_secs(27)).await;
+                        Fetched::Failed(budget.check().unwrap_err())
+                    }
+                }
+            },
+            tokio::time::sleep,
+            &budget,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 2);
+        assert_ne!(error.message, STILL_INDEXING);
+        assert_eq!(error.retry_after_secs, None);
     }
 }

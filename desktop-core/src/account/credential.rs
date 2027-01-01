@@ -3,7 +3,7 @@
 //! gate-only install enrols its agents at relaygate with.
 
 use super::Account;
-use agent_relay_node::relay::cloud_session::CloudAccess;
+use agent_relay_node::relay::cloud_session::{CloudAccess, CloudError};
 use agent_relay_node::relay::workspace::Secret;
 
 impl Account {
@@ -14,20 +14,28 @@ impl Account {
         &self,
         refused: Option<Secret>,
     ) -> Option<(String, Secret)> {
-        let site = self.account()?.site_url;
+        self.pinned_credential_result(refused).await.ok()
+    }
+
+    /// Typed Desktop read seam: a transient renewal failure is not sign-out.
+    pub(crate) async fn pinned_credential_result(
+        &self,
+        refused: Option<Secret>,
+    ) -> Result<(String, Secret), CloudError> {
+        let site = self.account().ok_or(CloudError::SignedOut)?.site_url;
         let bearer = match refused {
             Some(refused) => {
                 let renewed = self.renew(&site, &refused).await;
                 self.note_credential(&renewed);
-                renewed.ok()?.access_token
+                renewed?.access_token
             }
             None => {
                 let bearer = self.request_bearer(&site).await;
                 self.note_credential(&bearer);
-                bearer.ok()?.0
+                bearer?.0
             }
         };
-        Some((site, bearer))
+        Ok((site, bearer))
     }
 
     /// The device token (`CloudAccess::device_token`): the bearer the next
