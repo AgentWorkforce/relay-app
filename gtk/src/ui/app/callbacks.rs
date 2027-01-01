@@ -1,4 +1,6 @@
-//! Counts callbacks without keeping the app or its window alive.
+//! Delivers core answers and counts callbacks without keeping the app or its window alive.
+use super::{App, CoreError, Method};
+use gtk4::glib;
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -16,6 +18,43 @@ impl Drop for PendingCallback {
         if let Some(count) = self.0.upgrade() {
             count.set(count.get() - 1);
         }
+    }
+}
+
+impl App {
+    /// Core-call callbacks still outstanding, including unnamed reads.
+    /// The count ends after the callback runs, or if its future is dropped.
+    pub fn pending_callbacks(&self) -> usize {
+        self.inner.pending_callbacks.get()
+    }
+
+    /// Calls `M` on the core; `done` runs on the main thread with the
+    /// answer.
+    pub(in crate::ui) fn call<M>(
+        &self,
+        params: M::Params,
+        done: impl FnOnce(&App, Result<M::Result, CoreError>) + 'static,
+    ) where
+        M: Method + 'static,
+        M::Params: Send + 'static,
+        M::Result: Send + 'static,
+    {
+        let pending = PendingCallback::start(&self.inner.pending_callbacks);
+        let bridge = self.inner.bridge.clone();
+        let answer = self
+            .inner
+            .runtime
+            .spawn(async move { bridge.call::<M>(params).await });
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let _pending = pending;
+            let result = answer
+                .await
+                .unwrap_or_else(|_| Err(CoreError::unavailable()));
+            if let Some(app) = weak.upgrade() {
+                done(&app, result);
+            }
+        });
     }
 }
 

@@ -10,7 +10,6 @@ use super::desktop::{Answer, Confirmation, Desktop};
 
 mod actions;
 mod callbacks;
-use callbacks::PendingCallback;
 mod connection;
 mod content;
 mod invalidated;
@@ -235,12 +234,6 @@ impl App {
         reads
     }
 
-    /// Core-call callbacks still outstanding, including unnamed reads.
-    /// The count ends after the callback runs, or if its future is dropped.
-    pub fn pending_callbacks(&self) -> usize {
-        self.inner.pending_callbacks.get()
-    }
-
     // Lifecycle.
 
     // The command line of this instance or a later launch: `ui::launch`.
@@ -300,35 +293,6 @@ impl App {
     }
 
     // Calls.
-
-    /// Calls `M` on the core; `done` runs on the main thread with the
-    /// answer.
-    pub(super) fn call<M>(
-        &self,
-        params: M::Params,
-        done: impl FnOnce(&App, Result<M::Result, CoreError>) + 'static,
-    ) where
-        M: Method + 'static,
-        M::Params: Send + 'static,
-        M::Result: Send + 'static,
-    {
-        let pending = PendingCallback::start(&self.inner.pending_callbacks);
-        let bridge = self.inner.bridge.clone();
-        let answer = self
-            .inner
-            .runtime
-            .spawn(async move { bridge.call::<M>(params).await });
-        let weak = self.downgrade();
-        glib::spawn_future_local(async move {
-            let _pending = pending;
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err(CoreError::unavailable()));
-            if let Some(app) = weak.upgrade() {
-                done(&app, result);
-            }
-        });
-    }
 
     /// Calls `M` for the account view shown now. An answer that arrives
     /// after that view is gone is dropped, so nothing it would start (a
