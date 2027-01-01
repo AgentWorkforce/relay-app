@@ -4,7 +4,7 @@ use super::*;
 impl App {
     pub(super) fn retry_core(&self) {
         self.update_state(|state| state.core_error = None);
-        self.show_loading(None);
+        self.render();
         if self.inner.bridge.attach_only() {
             self.inner.bridge.restart();
         } else {
