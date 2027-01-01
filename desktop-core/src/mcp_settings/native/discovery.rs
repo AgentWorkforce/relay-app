@@ -152,7 +152,7 @@ impl Installer {
             return self.native_detected(id);
         }
         match id {
-            "codex" => self.codex.executable().is_some() || self.codex.home.is_dir(),
+            "codex" => self.codex.executable.is_some() || self.codex.home.is_dir(),
             "claude" => self.claude.executable.is_some() || self.claude.home.is_dir(),
             super::super::claude_chat::ID => crate::claude_desktop::installed(&self.home),
             "opencode" => self.opencode.installed(),

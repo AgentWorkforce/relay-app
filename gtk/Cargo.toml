@@ -119,9 +119,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # owner's fresh DM to a person-opened Antigravity chat through its hook inbox
 # instead of refusing it (delivery/session_text/
 # source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
-# Candidate-only pin for public Core #2619: route native Chat MCP to Desktop.
-# Unmerged; this branch is not release-ready. Core #2610 is merged. Pin 6c500d5 includes
-# merged Claude Chat delivery support (#2554/#2562).
+# Merged Core #2610/#2619 provide verified native Chat dispatch and MCP startup.
+# This pin also retains #2629 per-delivery refusal settlement, without the
+# separate, unmerged Codex startup work. Both Core manifests move together.
 # Move it in desktop-core and gtk together.
 # Core pin adaptation, f0db014..6c500d5 (35 commits, including changelogs):
 # #2564/#2565: first-turn questions use existing Desktop question contracts.
@@ -147,7 +147,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
 # #2610: reviewed native direct-text dispatch; no socket identity override.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0061aea60dd3bc6d235f3df53cd810741538a7e3", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "150014baf7a4d95b1867fe74e6dd341ed885a6d9", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

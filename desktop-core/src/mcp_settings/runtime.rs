@@ -300,7 +300,7 @@ impl Installer {
             reload,
             |report| runtime.unsettled(report),
             |reload, timeout| {
-                let executable = self.codex.executable().ok_or(())?;
+                let executable = self.codex.executable.as_ref().ok_or(())?;
                 let mut stream = SystemRunner
                     .proxy_in_home(executable, &self.codex.home, &self.codex.sqlite_home)
                     .map_err(|_| ())?;
