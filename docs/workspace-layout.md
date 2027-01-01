@@ -1452,6 +1452,29 @@ until that total is available. **Live Agents on Relay: N** has a green dot when
 N is greater than zero and a grey dot otherwise. Updates remain available
 in Settings and the account menu; request failures remain in Diagnostics.
 
+### Attaching the GTK window to a separately managed Core
+
+For advanced local testing on Linux and Windows, start the intended Core
+separately with its explicit `--socket` and `--app-data-dir`, then run the
+matching GTK app with `--attach-only` and `AGENT_RELAY_CORE_SOCKET` naming that
+same socket. `RELAY_DESKTOP_PROBE` may select the matching bundled helper; it
+does not select the data directory. Use the normal signed-in operating-system
+account and the helper built for the intended site. This mode does not change
+account, workspace, provider or peer-verification requirements.
+
+Quit an existing GTK window normally before changing modes, selected sockets
+or profiles. Its application ID is shared: a second launch cannot retarget the
+running window to another socket, and a launch with a different mode is refused. Attach-only mode skips launcher registration, startup
+migration and background-service management. Startup controls and managed app
+updates are unavailable. It never hosts, replaces or stops the Core, even on a
+missing socket, incompatible greeting, retry or quit. An unavailable Core is
+reported in the window; start or repair that separately managed Core yourself.
+The flag is process-local; launches without it keep normal startup behavior.
+
+macOS remains the native LaunchAgent-managed reference. This GTK-only advanced
+testing flag adds no macOS launch mode and is not a substitute for a separately
+installed coexisting product profile.
+
 ### Reading a local session
 
 Click any session row to open its local conversation, whether or not it is uploaded.

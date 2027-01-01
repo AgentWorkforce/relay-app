@@ -11,7 +11,7 @@ impl App {
     /// agents connected instead.
     pub fn quit(&self) {
         let signed_in = self.with_state(|state| state.account_connected());
-        if !signed_in || self.prefs().keeps_agents_connected_after_quit() {
+        if self.inner.bridge.attach_only() || !signed_in || self.prefs().keeps_agents_connected_after_quit() {
             self.inner.desktop.quit();
             return;
         }
@@ -48,6 +48,9 @@ impl App {
     }
 
     pub(super) fn background_service_row(&self) -> gtk::Box {
+        if self.inner.bridge.attach_only() {
+            return settings_row("Background service", "Attach-only mode leaves the selected core and startup settings unchanged.", "system-run-symbolic", None, &[]).0;
+        }
         let (state, error) =
             self.with_state(|state| (state.service_state, state.service_error.clone()));
         let keeps_connected = self.prefs().keeps_agents_connected_after_quit();
@@ -96,6 +99,7 @@ impl App {
     }
 
     pub fn refresh_service(&self) {
+        if self.inner.bridge.attach_only() { return; }
         let service = self.inner.service.clone();
         self.blocking(
             move || service.state(),
@@ -114,7 +118,7 @@ impl App {
     }
 
     pub fn change_keep_connected(&self, enabled: bool) {
-        if self.inner.updating.get() {
+        if self.inner.bridge.attach_only() || self.inner.updating.get() {
             return;
         }
         let _ = self

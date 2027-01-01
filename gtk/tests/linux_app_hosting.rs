@@ -242,6 +242,7 @@ fn host(
     service: Option<Arc<dyn UserService>>,
 ) -> (Bridge, Events) {
     let options = BridgeOptions {
+            attach_only: false,
         socket: socket.to_path_buf(),
         host: Some(HostOptions {
             probe,
@@ -360,6 +361,7 @@ async fn a_core_left_running_on_another_version_is_replaced() {
     let (_directory, socket) = directory();
     let pid = leave_a_core_running(&socket).await;
     let options = BridgeOptions {
+            attach_only: false,
         socket: socket.clone(),
         host: Some(HostOptions {
             probe: Some(FAKE.into()),
@@ -386,6 +388,7 @@ async fn a_core_left_running_on_another_version_is_replaced() {
 
 fn replacing(socket: &Path, probe: Option<PathBuf>, version: &str) -> (Bridge, Events) {
     let options = BridgeOptions {
+            attach_only: false,
         socket: socket.to_path_buf(),
         host: Some(HostOptions {
             probe,

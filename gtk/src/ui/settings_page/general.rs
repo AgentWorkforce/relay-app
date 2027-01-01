@@ -40,7 +40,7 @@ impl App {
             "Start Agent Relay in the system tray and its background service when you log in. When off, neither starts at login.",
             "system-shutdown-symbolic",
             login_item.unwrap_or(false),
-            login_item.is_some(),
+            !self.inner.bridge.attach_only() && login_item.is_some(),
             move |enabled| {
                 if let Some(app) = weak.upgrade() {
                     app.change_autostart(enabled);
@@ -53,8 +53,8 @@ impl App {
             "Keep agents connected after quitting",
             "When off, quitting Agent Relay disconnects your agents and stops uploads until you open it again.",
             "system-run-symbolic",
-            self.prefs().keeps_agents_connected_after_quit(),
-            true,
+            self.inner.bridge.attach_only() || self.prefs().keeps_agents_connected_after_quit(),
+            !self.inner.bridge.attach_only(),
             move |enabled| {
                 if let Some(app) = weak.upgrade() {
                     app.change_keep_connected(enabled);
