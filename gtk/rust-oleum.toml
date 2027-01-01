@@ -27,8 +27,7 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/bridge.rs" = 505
-"src/ui/app.rs" = 752
+"src/ui/app.rs" = 746
 "src/ui/messages.rs" = 639
 "src/ui/session_controls.rs" = 655
 "src/ui/sessions_page.rs" = 1744
@@ -154,7 +153,7 @@ rust_roots = ["src"]
 "src/ui/widgets/upload_activity.rs::upload_activity_icon" = 1
 
 [baseline.pub_wrapper]
-"src/bridge.rs::BridgeOptions::standard" = 1
+"src/bridge/options.rs::BridgeOptions::standard" = 1
 "src/models/session_search_cache.rs::LocalSessionSearchCache::get" = 1
 "src/service.rs::Systemd::new" = 1
 "src/service/windows.rs::LogonTask::new" = 1

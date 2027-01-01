@@ -96,6 +96,7 @@ impl App {
     /// Looks for a newer release; unless `user` asked, only while automatic
     /// checks are on.
     pub fn check_updates(&self, user: bool) {
+        if self.inner.bridge.attach_only() { return; }
         if self.with_state(|state| state.update_state.busy()) {
             return;
         }
@@ -154,6 +155,7 @@ impl App {
     /// About's update button: checks, or installs the available release as
     /// this install updates.
     pub fn update_action(&self) {
+        if self.inner.bridge.attach_only() { return; }
         let (state, release, kind) = self.with_state(|state| {
             (
                 state.update_state,

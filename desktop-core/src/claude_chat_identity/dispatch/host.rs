@@ -55,6 +55,9 @@ impl Host for NativeHost {
             .registry
             .commit_queue(&pending.digest, Instant::now())
         {
+            let trace = diagnostic::verification::Trace::default();
+            trace.record(diagnostic::verification::Reason::QueueCommitRefused);
+            trace.log(&pending.digest);
             let _ = journal.terminal_no_dispatch(pending.digest, "unavailable", now_ms());
             runtime.registry.cancel(&pending.digest);
             return false;

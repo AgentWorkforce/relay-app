@@ -26,7 +26,7 @@ impl Bridge {
     /// Without, it stops: one this app hosts, and one an earlier run left
     /// running, but never the systemd unit's or one started by hand.
     pub async fn quit(&self, keep_core: bool) {
-        if keep_core {
+        if keep_core || self.attach_only() {
             self.close().await;
             self.inner.hosted.detach(&self.inner.options.socket);
             return;
@@ -84,7 +84,7 @@ impl Bridge {
     /// Stops the core an earlier run left running, if it answers, and waits
     /// for it to free the socket.
     pub(super) async fn stop_left_behind(&self) {
-        if !self.left_behind().await {
+        if self.attach_only() || !self.left_behind().await {
             return;
         }
         let socket = &self.inner.options.socket;
@@ -104,6 +104,7 @@ impl Bridge {
     /// on Windows, one of an older release however it was started
     /// ([`Bridge::replaced_older_core`]).
     pub(super) async fn unusable_core(&self) -> bool {
+        if self.attach_only() { return false; }
         if self.inner.retiring.load(Ordering::SeqCst) {
             return true;
         }
@@ -133,6 +134,7 @@ impl Bridge {
     /// Sends `daemon.shutdown`, which needs no handshake. False when no
     /// core answers on the socket.
     pub(super) async fn ask_core_to_stop(&self) -> bool {
+        if self.attach_only() { return false; }
         let Ok(mut connection) = Connection::open(&self.inner.options.socket).await else {
             return false;
         };

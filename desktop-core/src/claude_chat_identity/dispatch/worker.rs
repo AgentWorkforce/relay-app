@@ -1,4 +1,5 @@
 use super::super::evidence::Witness;
+use super::diagnostic::verification::{Reason, Trace};
 use super::*;
 
 struct Verification {
@@ -10,6 +11,7 @@ struct Verification {
     expected: PeerExpected,
     peer: peer::Incarnation,
     deadline: Instant,
+    trace: Arc<Trace>,
 }
 
 struct Matched {
@@ -19,28 +21,35 @@ struct Matched {
 }
 
 impl Verification {
-    fn new(runtime: &Runtime, pending: &Pending) -> Option<Self> {
-        let core = runtime.core.upgrade()?;
-        let taken = runtime
-            .registry
-            .take_for_verification(
-                &pending.digest,
-                pending.connection.clone(),
-                &pending.scope,
-                Instant::now(),
-            )
-            .ok()?;
-        let (login, provider) = runtime.selection.lock().ok().and_then(|slot| {
-            let selected = slot.as_ref()?;
-            Some((selected.login.clone(), selected.provider.clone()))
-        })?;
-        let account = core.plugins.cloud.account()?;
+    fn new(runtime: &Runtime, pending: &Pending, trace: Arc<Trace>) -> Option<Self> {
+        let core = trace.required(runtime.core.upgrade(), Reason::CoreUnavailable)?;
+        let taken = trace.required(
+            runtime
+                .registry
+                .take_for_verification(
+                    &pending.digest,
+                    pending.connection.clone(),
+                    &pending.scope,
+                    Instant::now(),
+                )
+                .ok(),
+            Reason::AdmissionUnavailable,
+        )?;
+        let (login, provider) = trace.required(
+            runtime.selection.lock().ok().and_then(|slot| {
+                let selected = slot.as_ref()?;
+                Some((selected.login.clone(), selected.provider.clone()))
+            }),
+            Reason::SelectionUnavailable,
+        )?;
+        let account = trace.required(core.plugins.cloud.account(), Reason::AccountUnavailable)?;
         let binding = crate::mcp_settings::Binding {
             site_url: account.site_url,
             workspace_id: account.workspace_id,
-            account_id: account.user_id?,
+            account_id: trace.required(account.user_id, Reason::AccountUserUnavailable)?,
         };
-        let expected = expected(&core, &binding)?;
+        let expected =
+            trace.required(expected(&core, &binding), Reason::ExpectedHelperUnavailable)?;
         Some(Self {
             core,
             taken: Arc::new(taken),
@@ -50,15 +59,24 @@ impl Verification {
             expected,
             peer: pending.peer,
             deadline: pending.issued_at + BUDGET,
+            trace,
         })
     }
 
     fn current(&self) -> bool {
-        scope(&self.core, &self.provider).is_some_and(|scope| {
-            peer_live(&self.peer)
-                && Instant::now() < self.deadline
-                && self.taken.is_current(&scope, Instant::now())
-        })
+        self.trace
+            .required(scope(&self.core, &self.provider), Reason::ScopeUnavailable)
+            .is_some_and(|scope| {
+                self.trace.check(peer_live(&self.peer), Reason::PeerNotLive)
+                    && self
+                        .trace
+                        .check(Instant::now() < self.deadline, Reason::VerificationExpired)
+                    && self
+                        .taken
+                        .check_current(&scope, Instant::now(), false)
+                        .map_err(|reason| self.trace.record(Reason::Taken(reason)))
+                        .is_ok()
+            })
     }
 
     async fn read_candidate(
@@ -66,18 +84,30 @@ impl Verification {
         candidate: &Candidate,
         digest: [u8; 32],
     ) -> Result<Option<Matched>, ()> {
-        if !self.current() || !registration_current(&self.core, candidate) {
+        if !self.current()
+            || !self.trace.check(
+                registration_current(&self.core, candidate),
+                Reason::RegistrationChanged,
+            )
+        {
             return Err(());
         }
         // Source discovery runs outside the store lock, on the blocking actor.
         let session = self
-            .core
-            .plugins
-            .sessions
-            .find_session(&candidate.target)
-            .filter(|s| s.live)
+            .trace
+            .required(
+                self.core
+                    .plugins
+                    .sessions
+                    .find_session(&candidate.target)
+                    .filter(|s| s.live),
+                Reason::SessionAbsentOrNotLive,
+            )
             .ok_or(())?;
-        if !registration_current(&self.core, candidate) {
+        if !self.trace.check(
+            registration_current(&self.core, candidate),
+            Reason::RegistrationChanged,
+        ) {
             return Err(());
         }
         let login = self.login.clone();
@@ -109,10 +139,18 @@ impl Verification {
             read,
         )
         .await
-        .map_err(|_| ())?
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
-        if !self.current() || !registration_current(&self.core, candidate) {
+        .map_err(|_| self.trace.record(Reason::WitnessTimeout))?
+        .map_err(|_| self.trace.record(Reason::WitnessJoinFailed))?
+        .map_err(|refusal| {
+            self.trace
+                .record(Reason::Provider(diagnostic::Stage::profile(refusal)))
+        })?;
+        if !self.current()
+            || !self.trace.check(
+                registration_current(&self.core, candidate),
+                Reason::RegistrationChanged,
+            )
+        {
             return Err(());
         }
         match result {
@@ -122,7 +160,10 @@ impl Verification {
                 witness,
             })),
             Witnessed::Waiting => Ok(None),
-            Witnessed::Incomplete => Err(()),
+            Witnessed::Incomplete => {
+                self.trace.record(Reason::WitnessIncomplete);
+                Err(())
+            }
         }
     }
 
@@ -135,6 +176,7 @@ impl Verification {
         for candidate in candidates {
             if let Some(matched) = self.read_candidate(candidate, digest).await? {
                 if found.is_some() {
+                    self.trace.record(Reason::Ambiguous);
                     return Err(());
                 }
                 found = Some(matched);
@@ -153,6 +195,7 @@ impl Verification {
             session: matched.session.clone(),
             candidate: matched.candidate.clone(),
             key,
+            trace: diagnostic::proof::Trace::default(),
         }))
     }
 }
@@ -165,7 +208,10 @@ impl Runtime {
         pending: Pending,
         candidates: Vec<Candidate>,
     ) {
-        self.verify_operation(&pending, candidates).await;
+        let trace = Arc::new(Trace::default());
+        self.verify_operation(&pending, candidates, trace.clone())
+            .await;
+        trace.log(&pending.digest);
         if let Some(journal) = &self.journal {
             // Only changes Pending: known dispatch/results cannot be overwritten.
             let _ = journal.terminal_no_dispatch(pending.digest, "unavailable", now_ms());
@@ -173,8 +219,13 @@ impl Runtime {
         self.registry.complete(&pending.digest);
     }
 
-    async fn verify_operation(&self, pending: &Pending, candidates: Vec<Candidate>) {
-        let Some(verification) = Verification::new(self, pending) else {
+    async fn verify_operation(
+        &self,
+        pending: &Pending,
+        candidates: Vec<Candidate>,
+        trace: Arc<Trace>,
+    ) {
+        let Some(verification) = Verification::new(self, pending, trace) else {
             return;
         };
         while verification.current() {
@@ -191,9 +242,13 @@ impl Runtime {
     }
 
     async fn dispatch_known(&self, digest: [u8; 32], verification: Verification, matched: Matched) {
-        let Some(journal) = &self.journal else { return };
+        let Some(journal) = &self.journal else {
+            verification.trace.record(Reason::JournalUnavailable);
+            return;
+        };
         let core = verification.core.clone();
         let Some(outbound) = self.outbound(&core) else {
+            verification.trace.record(Reason::OutboundUnavailable);
             return;
         };
         let request = verification
@@ -204,12 +259,17 @@ impl Runtime {
             .cloned()
             .unwrap_or_default();
         let key = format!("native-chat-v1-{}", hex(&digest));
+        let trace = verification.trace.clone();
         let proof = verification.proof(&matched, key.clone());
-        if proof.current_session(&core, &request, &key).is_err()
-            || journal
-                .begin_dispatch(digest, &matched.witness, now_ms())
-                .is_err()
+        if proof.current_session(&core, &request, &key).is_err() {
+            proof.0.trace.log(&digest);
+            return;
+        }
+        if journal
+            .begin_dispatch(digest, &matched.witness, now_ms())
+            .is_err()
         {
+            trace.record(Reason::DispatchCommitRefused);
             return;
         }
         let answer = outbound
@@ -218,7 +278,11 @@ impl Runtime {
         let result = match answer {
             Ok(value) => json!({"state":"completed", "from":value["from"],
                 "message_id":value["message_id"], "to":value["to"]}),
-            Err(_) => json!({"state":"unconfirmed"}),
+            Err(error) => {
+                diagnostic::send_error(&error, &digest);
+                proof.0.trace.log(&digest);
+                json!({"state":"unconfirmed"})
+            }
         };
         // Persist the known result independently of the original verification TTL.
         if journal.record_result(digest, &result, now_ms()).is_err() {
@@ -236,6 +300,7 @@ impl Runtime {
     ) {
         use agent_relay_node::relay::inject::InjectOutcome;
         if proof.completion_session(core).is_err() {
+            proof.0.trace.log(&digest);
             return;
         }
         let Ok(attempt) = journal.begin_notice(digest, now_ms()) else {
@@ -249,6 +314,7 @@ impl Runtime {
                 .injector
                 .inject(&session.target, attempt.key(), attempt.text())
         } else {
+            proof.0.trace.log(&digest);
             InjectOutcome::Refused("native authority changed".into())
         };
         let _ = journal.settle_notice(attempt, &outcome, now_ms());

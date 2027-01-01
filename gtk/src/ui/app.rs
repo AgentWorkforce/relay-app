@@ -594,12 +594,6 @@ impl App {
         self.replace(&self.welcome(&panel));
     }
 
-    fn retry_core(&self) {
-        self.update_state(|state| state.core_error = None);
-        self.show_loading(None);
-        let service = self.inner.service.clone();
-        self.blocking(move || service.start(), |app, _| app.inner.bridge.restart());
-    }
 
     fn refresh_preview(&self) {
         if !self
