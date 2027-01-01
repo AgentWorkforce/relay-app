@@ -156,7 +156,7 @@ dependencies = [
 [[package]]
 name = "ai-hist"
 version = "0.66.2"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=a2477886e553cf4735514609edd71620fc61a422#a2477886e553cf4735514609edd71620fc61a422"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3#e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1371,7 +1371,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 [[package]]
 name = "history-provider-sources"
 version = "0.66.2"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=a2477886e553cf4735514609edd71620fc61a422#a2477886e553cf4735514609edd71620fc61a422"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3#e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3"
 dependencies = [
  "ai-hist",
  "anyhow",

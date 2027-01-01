@@ -20,11 +20,15 @@ mod claude_records;
 #[cfg(test)]
 mod cursor_tests;
 mod diagnostic;
+mod display_inventory;
 mod enumeration_report;
 mod enumeration_schedule;
+pub use display_inventory::last_enumeration;
+use display_inventory::{claude_marker, fresh_claude, mark_enumerated};
 pub use enumeration_report::{ConnectorReport, Enumeration};
 pub(crate) mod sign_in_reasons;
 use enumeration_schedule::due_for;
+mod discover;
 mod hydrate;
 mod pacing;
 mod sweep;
@@ -298,41 +302,6 @@ impl<'h, 'a> Pass<'h, 'a> {
         }
     }
 
-    /// One connector's listing, as source observations.
-    fn discover(&self, connector: &str) -> Result<Vec<SourceObservation>> {
-        let home = self.connector_home(connector)?;
-        direct(connector, || {
-            let provider = history_provider_sources::remote::provider_with_claude_app_data(
-                home,
-                connector,
-                INSTANCE,
-                Some(10_000),
-                &self.claude_app_data(connector),
-            )?;
-            provider.check_available(home)?;
-            // Enumeration takes the public engine context; this ephemeral
-            // connection cannot touch the catalog.
-            let conn = rusqlite::Connection::open_in_memory()?;
-            let env = DiscoveryEnv::with_roots(
-                &conn,
-                home.to_path_buf(),
-                home.join("unused-opencode.db"),
-            );
-            let mut observations = Vec::new();
-            for candidate in provider.enumerate(&env, Some(10_000))? {
-                if let Some(mut session) = provider.read_shallow(&env.scan(), None, &candidate)? {
-                    session.source_stamp = Some(candidate.stamp.clone());
-                    session.locations = vec!["remote".into()];
-                    observations.push(SourceObservation {
-                        session,
-                        raw_locator: Some(candidate.locator),
-                    });
-                }
-            }
-            Ok(observations)
-        })
-    }
-
     /// One session's evidence through its connector, scrubbed: the only
     /// evidence a hydration applies to the session store.
     fn acquire(
@@ -366,6 +335,11 @@ impl<'h, 'a> Pass<'h, 'a> {
         })?;
         self.scrubbed(connector, &observation.key.session_id, evidence)
     }
+}
+
+struct Discovered {
+    observations: Vec<SourceObservation>,
+    chats: Option<Vec<history_provider_sources::remote::ValidatedClaudeChat>>,
 }
 
 /// A connector driven directly, its failure erased to the helper's code
@@ -414,8 +388,25 @@ fn failure_reason(connector: &str, error: &anyhow::Error) -> String {
 /// [`hydrate`] fences against. A connector that fails is recorded and the
 /// others still run.
 fn enumerate_ready(pass: &Pass, store: &SessionStore) -> Result<Enumeration> {
+    enumerate_ready_for(pass, store, false)
+}
+fn enumerate_ready_for(
+    pass: &Pass,
+    store: &SessionStore,
+    claude_only: bool,
+) -> Result<Enumeration> {
     let mut report = Enumeration::default();
     for (connector, source, reach) in reaches(pass.host) {
+        if claude_only && connector != CLAUDE_WEB_CONNECTOR {
+            continue;
+        }
+        if !claude_only && connector == CLAUDE_WEB_CONNECTOR && matches!(reach, Reach::Ready) {
+            if let Some(previous) = fresh_claude(&pass.host.data_dir.join("history.db"), pass.host)
+            {
+                report.connectors.push(previous);
+                continue;
+            }
+        }
         let at_ms = now_ms();
         let entry = |state: &str, sessions: usize, reason: Option<String>| ConnectorReport {
             connector: connector.to_string(),
@@ -425,6 +416,9 @@ fn enumerate_ready(pass: &Pass, store: &SessionStore) -> Result<Enumeration> {
             at_ms,
             last_success_ms: (state == "listed").then_some(at_ms),
         };
+        if connector == CLAUDE_WEB_CONNECTOR && !matches!(reach, Reach::Ready) {
+            crate::history::claude_chat_display::invalidate(&pass.host.data_dir);
+        }
         match reach {
             Reach::Absent => {}
             Reach::Unusable(reason) => {
@@ -461,18 +455,47 @@ fn enumerate_one(
     connector: &'static str,
     source: &str,
 ) -> Result<Result<usize>> {
-    let observations = match pass.discover(connector) {
-        Ok(observations) => observations,
-        Err(error) => return Ok(Err(error)),
+    let mut ticket = (connector == CLAUDE_WEB_CONNECTOR)
+        .then(|| crate::history::claude_chat_display::begin(&pass.host.data_dir, pass.host.home))
+        .flatten();
+    let listed = pass.discover(connector);
+    if listed.is_ok() {
+        if let Some(ticket) = ticket.as_mut() {
+            ticket.validated(now_ms());
+        }
+    }
+    if connector == CLAUDE_WEB_CONNECTOR && listed.is_err() {
+        crate::history::claude_chat_display::invalidate(&pass.host.data_dir);
+    }
+    let mut chats = None;
+    let result = match listed {
+        Err(error) => Ok(Err(error)),
+        Ok(listed) => (|| {
+            withhold_predating_setup(store, source, &listed.observations)?;
+            let summary = store.apply_source_observations(SourceObservationBatch::new(
+                connector,
+                INSTANCE,
+                SessionLocation::Remote,
+                listed.observations,
+            ))?;
+            chats = listed.chats;
+            Ok(Ok(summary.discovered + summary.skipped_unchanged))
+        })(),
     };
-    withhold_predating_setup(store, source, &observations)?;
-    let summary = store.apply_source_observations(SourceObservationBatch::new(
-        connector,
-        INSTANCE,
-        SessionLocation::Remote,
-        observations,
-    ))?;
-    Ok(Ok(summary.discovered + summary.skipped_unchanged))
+    if connector == CLAUDE_WEB_CONNECTOR {
+        let allowed = matches!(reach(pass.host, CLAUDE_WEB_CONNECTOR), Reach::Ready);
+        let _ = crate::history::claude_chat_display::finish(
+            ticket,
+            pass.host.home,
+            if allowed && result.as_ref().is_ok_and(|value| value.is_ok()) {
+                chats.as_deref()
+            } else {
+                None
+            },
+        );
+    }
+
+    result
 }
 
 /// The marker recording when `db` last ran remote enumeration and what each
@@ -489,62 +512,24 @@ fn due(db: &Path) -> bool {
 }
 
 /// The last enumeration's report; empty when none ran or it is unreadable.
-pub fn last_enumeration(db: &Path) -> Enumeration {
-    std::fs::read(marker(db))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
 
 /// Connectors whose last listing failed inside the current interval: not
 /// run again — not even per-session reads — until the next listing is due,
 /// so an expired sign-in costs one attempt per interval, not one per pass
 /// or per session.
 fn held_back(db: &Path) -> BTreeSet<String> {
-    if due(db) {
-        return BTreeSet::new();
-    }
+    let normal_due = due(db);
     last_enumeration(db)
         .connectors
         .into_iter()
-        .filter(|c| c.state == "failed")
+        .filter(|c| {
+            c.state == "failed"
+                && (!normal_due
+                    || (c.connector == CLAUDE_WEB_CONNECTOR
+                        && now_ms().saturating_sub(c.at_ms) < 300_000))
+        })
         .map(|c| c.connector)
         .collect()
-}
-
-/// Stamp the marker after a pass ran, whatever each connector did: its
-/// failures are in the report and wait out the interval.
-fn mark_enumerated(db: &Path, report: &mut Enumeration) -> Result<()> {
-    report.version = Some(agent_relay_node::VERSION.to_string());
-    let previous = last_enumeration(db);
-    let previous_marker_ms = std::fs::metadata(marker(db))
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64);
-    for current in &mut report.connectors {
-        if current.last_success_ms.is_some() {
-            continue;
-        }
-        current.last_success_ms = previous
-            .connectors
-            .iter()
-            .find(|old| old.connector == current.connector)
-            .and_then(|old| {
-                old.last_success_ms.or_else(|| {
-                    if old.state == "listed" {
-                        (old.at_ms > 0).then_some(old.at_ms).or(previous_marker_ms)
-                    } else {
-                        None
-                    }
-                })
-            });
-    }
-    if let Some(parent) = marker(db).parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(marker(db), serde_json::to_vec(report)?)?;
-    Ok(())
 }
 
 /// Whether a discovery scoped to `sources` should drive remote connectors:
@@ -580,8 +565,14 @@ fn enumerate_with(
         return Ok(None);
     }
     let store = super::history::open(db)?;
-    let mut report = enumerate_ready(&Pass::new(host), &store)?;
-    mark_enumerated(db, &mut report)?;
+    let normal = enumeration_schedule::normal_due_for(host, db);
+    let mut report = enumerate_ready_for(&Pass::new(host), &store, !normal)?;
+    if normal {
+        mark_enumerated(db, &mut report)?;
+    } else {
+        report.version = Some(agent_relay_node::VERSION.into());
+        super::save_json(&claude_marker(db), &report)?;
+    }
     Ok(Some(report))
 }
 

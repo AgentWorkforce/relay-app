@@ -13,42 +13,43 @@
 //! retries once when Cloud refuses it.
 
 use crate::browser_login::{BrowserLogin, DeviceLogin, LoginError};
-use agent_relay_node::relay::cloud_session::{self, access_is_fresh, can_refresh, AgentOwner, CloudAccess, CloudAccount, CloudError, Identity};
 use crate::cloud_api::SessionFile;
+use crate::contract::account::Target;
+use crate::history::uploader::{Install, Uploader, UploaderError};
+use crate::telemetry::{
+    self, Telemetry, TelemetryEvent, TelemetryFailure, TelemetryOperation, TelemetryOutcome,
+};
+use agent_relay_node::relay::cloud_session::{
+    self, access_is_fresh, can_refresh, AgentOwner, CloudAccess, CloudAccount, CloudError, Identity,
+};
 use agent_relay_node::relay::contract::account::{SignInLink, SignInReport};
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::links::built_in_site_url;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use agent_relay_node::relay::state::{
-    AccountAction, AccountPerson, AccountStatus, Level, Listing, SignInState,
-    WorkspaceStatus,
+    AccountAction, AccountPerson, AccountStatus, Level, Listing, SignInState, WorkspaceStatus,
 };
 use agent_relay_node::relay::store::CloudSession;
-use crate::telemetry::{
-    self, Telemetry, TelemetryEvent, TelemetryFailure, TelemetryOperation, TelemetryOutcome,
-};
-use crate::history::uploader::{Install, Uploader, UploaderError};
-use crate::contract::account::Target;
 use agent_relay_node::relay::workspace::{validated_base_url, Secret};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
-use std::{path::PathBuf, time::Duration};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::{path::PathBuf, time::Duration};
 
-pub mod plugin;
-mod usage_tracking;
-pub(crate) mod cloud_binding;
+mod chat_display;
 mod cloud_access;
+pub(crate) mod cloud_binding;
 mod construct;
 mod credential;
 mod health;
 mod mcp_auth;
 mod operator_policy;
+pub mod plugin;
 mod profile;
 mod progress;
-mod provider_credentials;
 mod provider_connections;
+mod provider_credentials;
 mod relay_node_credential;
 mod relay_node_token;
 mod service_callers;
@@ -59,8 +60,9 @@ mod site_choices;
 #[cfg(any(test, feature = "test-site"))]
 mod test_site;
 mod upload_failure;
-mod watchers;
+mod usage_tracking;
 mod validation;
+mod watchers;
 mod workspace_recovery;
 pub(crate) use cloud_binding::report as cloud_identity_sync;
 use progress::capture_progress;
@@ -137,7 +139,8 @@ struct Attempt {
 struct Undo {
     session: Option<Option<CloudSession>>,
     workspace: Option<Option<agent_relay_node::relay::store::CloudWorkspace>>,
-    desktop_identity_clears: Option<Option<Vec<agent_relay_node::relay::store::DesktopIdentityClear>>>,
+    desktop_identity_clears:
+        Option<Option<Vec<agent_relay_node::relay::store::DesktopIdentityClear>>>,
     identity: Option<Option<Identity>>,
 }
 
@@ -146,6 +149,7 @@ pub struct Account {
     pub(crate) copilot_dispatch: Arc<crate::copilot_dispatch::Registry>,
     pub(crate) native_claude_chat: crate::claude_chat_identity::Manager,
     core: OnceLock<Weak<Core>>,
+    chat_display: OnceLock<Arc<crate::history::claude_chat_display::Cache>>,
     /// The site this build signs in to: the one it was made for
     /// (`links::built_in_site_url`, `AGENT_RELAY_SITE_URL` at build time).
     /// Nothing at run time changes it; only a test build (the `test-site`
@@ -168,7 +172,8 @@ pub struct Account {
     /// The latest kept-session refusal and its ordering relative to requests.
     session_refusal: Mutex<session_refresh::SessionRefusal>,
     /// One attempt per refused account key and sign-out epoch, including failures.
-    workspace_recovery: tokio::sync::Mutex<Option<(u64, agent_relay_node::relay::workspace::Workspace)>>,
+    workspace_recovery:
+        tokio::sync::Mutex<Option<(u64, agent_relay_node::relay::workspace::Workspace)>>,
     identity: Mutex<Option<Identity>>,
     auth_check: tokio::sync::Mutex<()>,
     mcp_capability: tokio::sync::Mutex<Option<mcp_auth::Capability>>,
@@ -186,8 +191,7 @@ pub struct Account {
     /// Contractor access, made on first use.
     contractors: OnceLock<Arc<crate::contractor_access::ContractorAccess>>,
     /// Turn-end coordination advisories, where this build hands them out.
-    pub(crate) coordination_advisories:
-        OnceLock<Arc<crate::coordination_advisories::Advisories>>,
+    pub(crate) coordination_advisories: OnceLock<Arc<crate::coordination_advisories::Advisories>>,
     /// The workspace operator's upload policy, which the uploader consults.
     pub(crate) operator_policy: Arc<crate::history::operator_policy::OperatorPolicy>,
     /// Operation telemetry, when this daemon reports it.
@@ -240,13 +244,6 @@ fn failed(message: impl Into<String>) -> RpcError {
 }
 
 impl Account {
-    /// Ties the account to the core it serves; called once, by the core.
-    pub fn attach(&self, core: &Arc<Core>) {
-        let _ = self.core.set(Arc::downgrade(core));
-        self.service_callers.attach(core);
-        self.import_legacy_session(core);
-    }
-
     /// The Linux app kept its session in `cloud-session.json`; the store's
     /// `cloudSession` is the one place now. Imported once, then removed.
     fn import_legacy_session(&self, core: &Core) {
@@ -264,36 +261,6 @@ impl Account {
     }
 
     // State.
-
-    /// `status.account`.
-    pub fn status(&self) -> AccountStatus {
-        self.core()
-            .map(|core| core.status().account)
-            .unwrap_or_default()
-    }
-
-    fn update(&self, change: impl FnOnce(&mut AccountStatus)) -> AccountStatus {
-        let Some(core) = self.core() else {
-            return AccountStatus::default();
-        };
-        core.hub
-            .update(|status| change(&mut status.account))
-            .account
-    }
-
-    /// Publishes the sign-in event: the account state plus the link to open.
-    fn announce(&self, status: &AccountStatus) {
-        let link = self.attempt.lock().unwrap().link.clone();
-        self.publish(status, link);
-    }
-
-    fn publish(&self, status: &AccountStatus, link: Option<SignInLink>) {
-        let Some(core) = self.core() else { return };
-        core.hub.sign_in(&SignInReport {
-            account: status.clone(),
-            link: link.unwrap_or_default(),
-        });
-    }
 
     /// Sets the waiting link, for `attempt` only: a stale attempt never
     /// replaces the link the current one shows.
@@ -435,7 +402,14 @@ impl Account {
             if self.uploader.install().is_none() {
                 self.discover().await;
             }
-            if let Some((_, status)) = self.uploader.supervise().await {
+            let observed = self.uploader.supervise().await;
+            if observed.is_none() {
+                if let Some(cache) = self.chat_display.get() {
+                    cache.clear();
+                }
+            }
+            if let Some((_, status)) = observed {
+                self.refresh_chat_display(&status);
                 let summary = |s: &Value| {
                     json!([
                         s["stage"],
@@ -560,7 +534,9 @@ impl Account {
             Ok(None) if quiet() && self.epoch.load(Ordering::SeqCst) == epoch => {
                 // Nothing is attached: analytics leave the last user's id, and
                 // nothing uploads here (`relay_uploads::admitted`).
-                self.telemetry.iter().for_each(|telemetry| telemetry.attach(None));
+                self.telemetry
+                    .iter()
+                    .for_each(|telemetry| telemetry.attach(None));
                 self.relay_uploads.looked_for_install();
             }
             Ok(_) => {}
@@ -759,9 +735,10 @@ impl Account {
     ) {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let session = match start {
-            Start::Continue => self
-                .default_session(attempt, &site, install.target.workspace_id.as_deref())
-                .await,
+            Start::Continue => {
+                self.default_session(attempt, &site, install.target.workspace_id.as_deref())
+                    .await
+            }
             Start::Device(login) => login.poll().await.map_err(login_failure::device_ended),
             Start::Browser(login) => self.browser_session(&login, &site).await,
             Start::Reused(session) => Ok(session),
@@ -910,7 +887,8 @@ impl Account {
                 false,
             ));
         }
-        let choices = match crate::cloud_api::desktop_workspaces(site, &session.access_token).await {
+        let choices = match crate::cloud_api::desktop_workspaces(site, &session.access_token).await
+        {
             Ok(choices) => choices,
             // Older servers keep the browser-owned picker.
             Err(CloudError::Status { status: 404, .. }) => {
@@ -1049,9 +1027,11 @@ impl Account {
                 state: "expired",
                 message: "Browser sign-in timed out. Try again.".into(),
             })?;
-        Ok(crate::cloud_api::exchange_handoff(&handoff, login.verifier())
-            .await
-            .unwrap_or(handoff))
+        Ok(
+            crate::cloud_api::exchange_handoff(&handoff, login.verifier())
+                .await
+                .unwrap_or(handoff),
+        )
     }
 
     async fn connect(
@@ -1776,15 +1756,23 @@ pub fn with_account(
     account.register_coordination_advisories(config, &mut plugins);
     plugins.settings.push(telemetry);
     let app_data = &config.app_data_dir;
-    plugins.settings.push(Arc::new(crate::contractor_access::Setting::new(app_data)));
-    plugins.settings.push(crate::history::history_retention::setting(app_data, &uploader));
+    plugins
+        .settings
+        .push(Arc::new(crate::contractor_access::Setting::new(app_data)));
+    plugins
+        .settings
+        .push(crate::history::history_retention::setting(
+            app_data, &uploader,
+        ));
     plugins.session_policy = Some(Arc::new(crate::history::relay_uploads::UploaderPolicy {
         uploader: uploader.clone(),
         uploads: account.relay_uploads.clone(),
     }));
     plugins.history_version = Some(crate::history::HISTORY_VERSION);
     let _ = account.mcp_config.set(installer);
-    plugins.extensions.push(Arc::new(plugin::AccountMethods(account.clone())));
+    plugins
+        .extensions
+        .push(Arc::new(plugin::AccountMethods(account.clone())));
     plugins.account = Some(account.into_plugin());
     plugins
 }
@@ -1872,9 +1860,7 @@ mod tests {
                 &Default::default(),
                 &dir.path().join("app-data"),
                 Arc::new(Uploader::new(Arc::new(
-                    crate::history::uploader::ProcessRunner::new(
-                        dir.path().join("no-probe"),
-                    ),
+                    crate::history::uploader::ProcessRunner::new(dir.path().join("no-probe")),
                 ))),
             )
         };

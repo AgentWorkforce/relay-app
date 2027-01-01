@@ -13,6 +13,9 @@ use super::*;
 /// A listing another version recorded is due at once: its reasons may not
 /// be this version's, and an update should not wait out its interval.
 pub(super) fn due_for(host: &Host, db: &Path) -> bool {
+    normal_due_for(host, db) || display_inventory::display_due_for(host, db, now_ms())
+}
+pub(super) fn normal_due_for(host: &Host, db: &Path) -> bool {
     due(db)
         || !listed_by_this_version(db)
         || last_enumeration(db).connectors.iter().any(|connector| {

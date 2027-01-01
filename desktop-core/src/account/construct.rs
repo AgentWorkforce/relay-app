@@ -11,6 +11,7 @@ impl Account {
             copilot_dispatch: Default::default(),
             native_claude_chat: Default::default(),
             core: OnceLock::new(),
+            chat_display: OnceLock::new(),
             site_url: built_in_site_url().to_string(),
             env_token: env
                 .get("CLOUD_API_ACCESS_TOKEN")
