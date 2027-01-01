@@ -9,6 +9,7 @@
 use super::desktop::{Answer, Confirmation, Desktop};
 
 mod actions;
+mod callbacks;
 mod connection;
 mod content;
 mod invalidated;
@@ -92,6 +93,7 @@ pub(super) struct Inner {
     /// Reads in flight by name, each with the ticket of the call that owns
     /// the entry, and the read to run again once each ends.
     in_flight: RefCell<HashMap<&'static str, u64>>,
+    pending_callbacks: Rc<Cell<usize>>,
     owner_refusal_polling: Cell<bool>,
     owner_refusal_again: Cell<bool>,
     owner_refusal_submitted: RefCell<HashSet<String>>,
@@ -143,6 +145,7 @@ impl App {
                 signing: RefCell::new(None),
                 sign_in_scroll: RefCell::new(None),
                 in_flight: RefCell::default(),
+                pending_callbacks: Rc::new(Cell::new(0)),
                 owner_refusal_polling: Cell::new(false),
                 owner_refusal_again: Cell::new(false),
                 owner_refusal_submitted: RefCell::default(),
@@ -290,33 +293,6 @@ impl App {
     }
 
     // Calls.
-
-    /// Calls `M` on the core; `done` runs on the main thread with the
-    /// answer.
-    pub(super) fn call<M>(
-        &self,
-        params: M::Params,
-        done: impl FnOnce(&App, Result<M::Result, CoreError>) + 'static,
-    ) where
-        M: Method + 'static,
-        M::Params: Send + 'static,
-        M::Result: Send + 'static,
-    {
-        let bridge = self.inner.bridge.clone();
-        let answer = self
-            .inner
-            .runtime
-            .spawn(async move { bridge.call::<M>(params).await });
-        let weak = self.downgrade();
-        glib::spawn_future_local(async move {
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err(CoreError::unavailable()));
-            if let Some(app) = weak.upgrade() {
-                done(&app, result);
-            }
-        });
-    }
 
     /// Calls `M` for the account view shown now. An answer that arrives
     /// after that view is gone is dropped, so nothing it would start (a
@@ -838,7 +814,7 @@ impl App {
         let name = self.with_state(|state| state.workspace_name());
         let answer = self.confirm(Confirmation::new(
             "Sign out to switch workspace?",
-            &format!("Uploads stop and stay tied to {name}. Sign back in to that workspace to resume without uploading existing history again."),
+            &format!("Uploads stop and stay tied to {name}. Sign back in to that workspace to resume where they stopped. If its history has moved to another server since, existing history uploads again there."),
             "Sign out",
         ).destructive());
         let weak = self.downgrade();

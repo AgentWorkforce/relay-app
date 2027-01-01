@@ -1,5 +1,6 @@
 //! When a running collector must stop by itself: its executable was replaced
-//! on disk, or the saved sharing choice is no longer the one it started with.
+//! on disk, the saved sharing choice is no longer the one it started with, or
+//! it recorded a move to another History, which applies while none runs.
 //!
 //! A collector keeps running the build that launched it and reads the
 //! install's configuration once, when it starts. Replacement normally comes
@@ -12,7 +13,7 @@
 //! disk, which reads the current choice. When in doubt it keeps running: an
 //! unreadable configuration (mid-rewrite) is not a change.
 
-use super::super::bridge::mode;
+use super::super::bridge::{change_pending, mode};
 use super::read_config;
 use crate::contract::account::SharingMode;
 use crate::executable_identity::StartedExecutable;
@@ -23,6 +24,7 @@ use std::path::Path;
 pub(super) enum Reason {
     ExecutableReplaced,
     SharingChanged,
+    HistoryMoved,
 }
 
 impl Reason {
@@ -33,6 +35,9 @@ impl Reason {
             }
             Reason::SharingChanged => {
                 "The saved sharing choice changed; stopping this collector so it restarts with the new choice."
+            }
+            Reason::HistoryMoved => {
+                "The workspace's history server changed; stopping this collector so it restarts there."
             }
         }
     }
@@ -61,6 +66,11 @@ impl Started {
             .is_some_and(StartedExecutable::replaced)
         {
             return Some(Reason::ExecutableReplaced);
+        }
+        // A sharing change records its plan only once the collector stopped, so
+        // one found beside a running collector is the move it recorded.
+        if change_pending(directory) {
+            return Some(Reason::HistoryMoved);
         }
         match read_config(directory) {
             Ok(config) if mode(&config) != self.mode => Some(Reason::SharingChanged),
@@ -119,6 +129,15 @@ mod tests {
         // person chose "only sessions I choose".
         let started = Started::with(None, SharingMode::All);
         assert_eq!(started.superseded(dir.path()), Some(Reason::SharingChanged));
+    }
+
+    #[test]
+    fn a_collector_stops_when_it_recorded_a_move() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &config(SharingMode::Selected));
+        fs::write(dir.path().join("sharing-change.json"), b"{}").unwrap();
+        let started = Started::with(None, SharingMode::Selected);
+        assert_eq!(started.superseded(dir.path()), Some(Reason::HistoryMoved));
     }
 
     #[test]

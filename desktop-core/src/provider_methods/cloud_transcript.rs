@@ -232,14 +232,19 @@ fn entry(event: &Value) -> Option<LocalTranscriptEntry> {
     }
     let tool = event["toolName"].as_str().filter(|name| !name.is_empty());
     let content = event["content"].as_str().unwrap_or_default();
-    let kind = match kind_of {
+    // Preserve recorded block metadata when the reader supplies it. Unknown or
+    // absent values keep the existing legacy classification below.
+    let native_kind = event["nativeKind"].as_str().filter(|kind| {
+        matches!(*kind, "text" | "thinking" | "tool_use" | "tool_result")
+    });
+    let kind = native_kind.unwrap_or_else(|| match kind_of {
         "tool_use" | "tool_call" => "tool_use",
         "tool_result" => "tool_result",
         "thinking" | "reasoning" => "thinking",
         _ if tool.is_some() => "tool_use",
         _ if !persons && recorded_call(content) => "tool_use",
         _ => "text",
-    };
+    });
     let role = match (event["actorRole"].as_str(), kind_of) {
         (_, "tool_result") => "tool_result",
         (Some("user" | "human"), _) | (None, "user") => "user",
@@ -352,6 +357,42 @@ mod tests {
         }
         // A person typing the same shape is still a person's message.
         assert_eq!(entry_kind(&event(call, "user")), "text");
+    }
+
+    #[test]
+    fn recorded_native_kind_precedes_legacy_heuristics_without_changing_other_fields() {
+        let base = json!({"eventId": "synthetic-block", "type": "assistant",
+            "actorRole": "assistant", "content": r#"exec {"input":"synthetic"}"#,
+            "ts": "2026-11-26T18:29:24Z", "contentTruncated": true});
+        let original = entry(&base).unwrap();
+        for kind in ["text", "thinking", "tool_use", "tool_result"] {
+            let mut event = base.clone();
+            event["nativeKind"] = json!(kind);
+            let recorded = entry(&event).unwrap();
+            assert_eq!(recorded.kind, kind);
+            assert_eq!(recorded.id, original.id);
+            assert_eq!(recorded.role, original.role);
+            assert_eq!(recorded.text, original.text);
+            assert_eq!(recorded.timestamp_ms, original.timestamp_ms);
+            assert_eq!(recorded.truncated, original.truncated);
+        }
+    }
+
+    #[test]
+    fn absent_unknown_or_malformed_native_kind_retains_legacy_classification() {
+        let base = json!({"eventId": "synthetic-block", "type": "assistant",
+            "actorRole": "assistant", "toolName": "SyntheticTool",
+            "content": "Synthetic content", "ts": "2026-11-26T18:29:24Z"});
+        assert_eq!(entry_kind(&base), "tool_use");
+        for value in [Value::Null, json!("reasoning"), json!("unknown"), json!(1),
+            json!({}), json!(["thinking"])] {
+            let mut event = base.clone();
+            event["nativeKind"] = value;
+            assert_eq!(entry_kind(&event), entry_kind(&base));
+        }
+        let mut explicit = base;
+        explicit["nativeKind"] = json!("text");
+        assert_eq!(entry_kind(&explicit), "text");
     }
 
     fn entry_kind(event: &Value) -> String {

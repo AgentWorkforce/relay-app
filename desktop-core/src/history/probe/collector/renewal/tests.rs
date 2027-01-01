@@ -1,0 +1,426 @@
+//! When the History an install uploads to stops taking uploads: what makes
+//! the collector ask Cloud, and what it moves for.
+use super::*;
+use crate::history::cloud::tests::{read_http_request, write_http_response};
+use crate::history::probe::history_destination::job_config;
+use crate::history::probe::live::tests::isolated_home;
+use std::sync::Mutex;
+
+/// One HTTP server that answers every request with `answer(method, path)` and
+/// keeps what it was asked and with which bearer.
+struct Server {
+    url: String,
+    asked: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Server {
+    fn start(answer: impl Fn(&str) -> (&'static str, serde_json::Value) + Send + 'static) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (line, headers, _) = read_http_request(&mut stream);
+                let line = line.rsplit_once(' ').unwrap().0.to_owned();
+                let bearer = headers.get("authorization").cloned().unwrap_or_default();
+                let (status, body) = answer(&line);
+                log.lock().unwrap().push((line, bearer));
+                write_http_response(&mut stream, status, &body.to_string());
+            }
+        });
+        Self { url, asked }
+    }
+
+    /// How many requests started with `line`.
+    fn asked(&self, line: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|(l, _)| l.starts_with(line)).count()
+    }
+}
+
+/// How the Cloud under test answers.
+#[derive(Clone)]
+struct Cloud {
+    /// The History it names, and issues sessions for.
+    history: String,
+    org: &'static str,
+    workspace: &'static str,
+    user: &'static str,
+    credentials: (&'static str, &'static str),
+    status: &'static str,
+}
+
+impl Cloud {
+    fn naming(history: &str) -> Self {
+        Self {
+            history: history.to_owned(),
+            org: "org",
+            workspace: "workspace",
+            user: "account",
+            credentials: ("404 Not Found", "history_upload_direct_off"),
+            status: "200 OK",
+        }
+    }
+
+    fn start(self) -> Server {
+        Server::start(move |line| {
+            if line.ends_with("/relayhistory/upload-credentials") {
+                return (self.credentials.0, json!({"error": self.credentials.1}));
+            }
+            let answer = if line.ends_with("/relayhistory/origin") {
+                json!({"workspace": self.workspace, "origin": self.history, "audience": self.history})
+            } else if line.ends_with("/relayhistory/session") {
+                session(self.org, self.workspace, &self.history)
+            } else if line.ends_with("/auth/whoami") {
+                json!({"user": {"id": self.user}})
+            } else {
+                return ("404 Not Found", json!({"error": "not_found"}));
+            };
+            (self.status, answer)
+        })
+    }
+}
+
+fn session(org: &str, workspace: &str, history: &str) -> serde_json::Value {
+    json!({
+        "baseUrl": history, "orgId": org, "workspaceId": workspace,
+        "accessToken": "rth_at_new", "refreshToken": "rth_rt_new",
+        "accessTokenExpiresAt": "2999-01-01T00:00:00Z", "scopes": ["rth:sync"],
+    })
+}
+
+const SESSION: &str = "POST /cloud/api/v1/workspaces/workspace/relayhistory/session";
+const ORIGIN: &str = "GET /cloud/api/v1/workspaces/workspace/relayhistory/origin";
+
+/// An install that shares everything, has one session to upload and signed in
+/// to `site` while its History was `history`.
+struct Installed {
+    directory: std::path::PathBuf,
+    config: Config,
+}
+
+impl Installed {
+    fn at(home: &Path, site: &str, history: &str) -> Self {
+        let directory = home.join("install");
+        fs::create_dir_all(&directory).unwrap();
+        std::env::set_var("RELAYHISTORY_HOME", &directory);
+        std::env::set_var("CLOUD_API_ACCESS_TOKEN", "cld_at_person");
+        let account = destination::account_id("org", Some("workspace"));
+        let conn = delivery::open_db(&directory.join("history.db")).unwrap();
+        delivery::test_evidence(&conn)
+            .execute(
+                "INSERT INTO sessions(source,session_id,first_prompt,last_activity_ms) VALUES ('claude','one','Fix it',10)",
+                [],
+            )
+            .unwrap();
+        let job = delivery::create_job(&conn, &job_config(&account, true), now()).unwrap();
+        let config: Config = serde_json::from_value(json!({
+            "version": 1, "site_url": site, "account_id": "account", "org_id": "org",
+            "workspace_id": "workspace", "history_url": history, "delivery_account": account,
+            "job_id": job.job_id, "include_existing": true, "sharing_mode": "all",
+            "acknowledge_uninspected_schedules": true,
+        }))
+        .unwrap();
+        save_json(&directory.join("config.json"), &config).unwrap();
+        let mut auth: StoredAuth = StoredAuth {
+            base_url: history.to_owned(),
+            access_token: "rth_at_old".into(),
+            refresh_token: Some("rth_rt_old".into()),
+            ..Default::default()
+        };
+        auth.org_id = Some("org".into());
+        auth.workspace_id = Some("workspace".into());
+        cloud::save_auth(&auth).unwrap();
+        Self { directory, config }
+    }
+
+    fn conn(&self) -> Connection {
+        delivery::open_db(&self.directory.join("history.db")).unwrap()
+    }
+
+    /// One delivery pass, whatever it ends in.
+    fn pass(&self) {
+        let _ = deliver_captured(&self.directory, &self.config, false);
+    }
+
+    fn verdict(&self) -> (String, Option<String>) {
+        let status = delivery::status(&self.conn(), &self.config.job_id).unwrap();
+        (status.state, status.failure)
+    }
+
+    /// Makes the job's failure one that has lasted, with its retry due.
+    fn age(&self) {
+        let conn = self.conn();
+        let long_ago = now() - crate::history::delivery_status::SUSTAINED_FAILURE_MS - 60_000;
+        conn.execute(
+            "UPDATE delivery_jobs SET attempts=3,next_attempt_ms=0 WHERE id=?",
+            [&self.config.job_id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE delivery_batches SET created_ms=? WHERE job_id=?",
+            rusqlite::params![long_ago, self.config.job_id],
+        )
+        .unwrap();
+    }
+
+    fn moved_to(&self) -> Option<String> {
+        finish_move(&self.directory);
+        let now = read_config(&self.directory).unwrap();
+        (now.job_id != self.config.job_id).then_some(now.history_url)
+    }
+}
+
+/// The origin the workspace moved away from: every route is a 404.
+fn gone() -> Server {
+    Server::start(|_| ("404 Not Found", json!("not found")))
+}
+
+fn child(name: &str) -> Option<std::path::PathBuf> {
+    isolated_home(&format!(
+        "history::probe::collector::renewal::tests::{name}"
+    ))
+}
+
+/// The session is refused and the old origin has no refresh route: the job
+/// blocks on sign-in, and Cloud's answer moves it.
+#[test]
+fn a_refused_session_at_a_gone_history_moves_the_install() {
+    let Some(home) = child("a_refused_session_at_a_gone_history_moves_the_install") else {
+        return;
+    };
+    let (old, new) = (gone(), gone());
+    let mut site = Cloud::naming(&new.url);
+    site.credentials = ("401 Unauthorized", "unauthorized");
+    let site = site.start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    install.pass();
+    assert!(old.asked("POST /v1/auth/token/refresh") >= 1);
+    assert_eq!(
+        install.verdict(),
+        ("blocked".into(), Some("authentication_required".into()))
+    );
+    install.pass();
+    assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
+    let kept = |url: &str| cloud::load_auth(Some(url)).unwrap();
+    assert_eq!(kept(&new.url).unwrap().access_token, "rth_at_new");
+    assert!(kept(&old.url).is_none());
+
+    // The collector started next asks with the new session, and a refusal of
+    // that one is refreshed there. The old origin hears nothing more.
+    let before = old.asked("");
+    let config = read_config(&install.directory).unwrap();
+    let _ = deliver_captured(&install.directory, &config, false);
+    assert_eq!(old.asked(""), before);
+    assert!(new.asked("POST /v1/auth/token/refresh") >= 1);
+    let asked = site.asked.lock().unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|(line, bearer)| line.ends_with("/upload-credentials")
+                && bearer == "Bearer rth_at_new"),
+        "{asked:?}"
+    );
+}
+
+/// Direct uploads are off and the batch route is a 404, so nothing ever
+/// refuses the session. Cloud is asked once that has lasted, not before.
+#[test]
+fn direct_uploads_off_and_no_batch_route_moves_the_install_once_it_lasts() {
+    let Some(home) = child("direct_uploads_off_and_no_batch_route_moves_the_install_once_it_lasts")
+    else {
+        return;
+    };
+    let (old, new) = (gone(), gone());
+    let site = Cloud::naming(&new.url).start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    install.pass();
+    assert_eq!(old.asked("POST /v1/delivery/batches"), 1);
+    assert_eq!(
+        install.verdict(),
+        ("active".into(), Some("transient".into()))
+    );
+    install.pass();
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (0, 0));
+    assert_eq!(install.moved_to(), None);
+
+    install.age();
+    install.pass();
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 1));
+    assert_eq!(install.moved_to().as_deref(), Some(new.url.as_str()));
+    // The next collector posts to the new History, with its session.
+    let config = read_config(&install.directory).unwrap();
+    let _ = deliver_captured(&install.directory, &config, false);
+    let asked = new.asked.lock().unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|(line, bearer)| line == "POST /v1/delivery/batches"
+                && bearer == "Bearer rth_at_new"),
+        "{asked:?}"
+    );
+}
+
+/// A History that is down, and one whose refresh is failing, stay where they
+/// are however long it lasts: Cloud still names the same origin, is asked
+/// once per interval, and issues nothing.
+#[test]
+fn a_history_outage_moves_nothing() {
+    let Some(home) = child("a_history_outage_moves_nothing") else {
+        return;
+    };
+    let down = Server::start(|line| match line {
+        "POST /v1/delivery/batches" => ("401 Unauthorized", json!({})),
+        _ => ("503 Service Unavailable", json!({})),
+    });
+    let site = Cloud::naming(&down.url).start();
+    let install = Installed::at(&home, &site.url, &down.url);
+    install.pass();
+    // The progress heartbeat may refresh beside the upload.
+    assert!(down.asked("POST /v1/auth/token/refresh") >= 1);
+    assert_eq!(
+        install.verdict(),
+        ("active".into(), Some("transient".into()))
+    );
+    for _ in 0..3 {
+        install.age();
+        install.pass();
+    }
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 0));
+    assert_eq!(
+        install.verdict(),
+        ("active".into(), Some("transient".into()))
+    );
+    assert_eq!(install.moved_to(), None);
+}
+
+/// Cloud failing beside the History names nothing to move to.
+#[test]
+fn a_cloud_outage_moves_nothing() {
+    let Some(home) = child("a_cloud_outage_moves_nothing") else {
+        return;
+    };
+    let (old, new) = (gone(), gone());
+    let mut site = Cloud::naming(&new.url);
+    site.status = "503 Service Unavailable";
+    let site = site.start();
+    let install = Installed::at(&home, &site.url, &old.url);
+    install.pass();
+    install.age();
+    install.pass();
+    assert_eq!((site.asked(ORIGIN), site.asked(SESSION)), (1, 0));
+    assert_eq!(install.moved_to(), None);
+}
+
+/// Only a session for the same organization, workspace and person, at an
+/// origin this build trusts from that site, is a move. None of them is saved.
+#[test]
+fn only_the_same_organization_workspace_and_person_move() {
+    let _guard = crate::history::cloud::tests::ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let new = "http://127.0.0.1:9";
+    let renew = |change: &dyn Fn(&mut Cloud)| {
+        let mut answers = Cloud::naming(new);
+        change(&mut answers);
+        let site = answers.start();
+        cloud::renew_workspace_session(
+            &format!("{}/cloud", site.url),
+            "cld",
+            "workspace",
+            "http://127.0.0.1:8",
+            "org",
+            "account",
+        )
+        .unwrap()
+    };
+    let store = tempfile::tempdir().unwrap();
+    let previous = std::env::var_os("RELAYHISTORY_HOME");
+    std::env::set_var("RELAYHISTORY_HOME", store.path());
+    let outcomes = [
+        renew(&|_| {}),
+        renew(&|cloud| cloud.org = "another"),
+        renew(&|cloud| cloud.workspace = "another"),
+        renew(&|cloud| cloud.user = "another"),
+        renew(&|cloud| cloud.history = "http://history.moved.example".into()),
+    ];
+    let saved = cloud::load_auth(Some(new)).unwrap();
+    match previous {
+        Some(value) => std::env::set_var("RELAYHISTORY_HOME", value),
+        None => std::env::remove_var("RELAYHISTORY_HOME"),
+    }
+    assert!(saved.is_none());
+    let [same, org, workspace, user, untrusted] = outcomes;
+    assert!(matches!(same, Renewal::Moved(session) if session.base_url == new));
+    for refused in [org, workspace, user] {
+        assert!(
+            matches!(refused, Renewal::Failed(RenewalFailure::WrongDestination)),
+            "{refused:?}"
+        );
+    }
+    assert!(matches!(
+        untrusted,
+        Renewal::Failed(RenewalFailure::CloudRefused)
+    ));
+}
+
+/// Both control planes' answers are read; an origin that is not trusted from
+/// that site, or an answer that names none, is not a move.
+#[test]
+fn a_named_origin_is_a_move_only_when_it_is_another_trusted_one() {
+    let (here, there) = ("http://127.0.0.1:8", "http://127.0.0.1:9");
+    let moved = |status: &'static str, answer: serde_json::Value| {
+        let site = Server::start(move |_| (status, answer.clone()));
+        cloud::history_moved(&format!("{}/cloud", site.url), "cld", "workspace", here)
+    };
+    assert!(moved("200 OK", json!({"origin": there})));
+    assert!(moved(
+        "200 OK",
+        json!({"relayhistoryOrigin": there, "defaultOrigin": here})
+    ));
+    assert!(moved(
+        "200 OK",
+        json!({"relayhistoryOrigin": null, "defaultOrigin": there})
+    ));
+    assert!(!moved("200 OK", json!({"origin": here})));
+    assert!(!moved(
+        "200 OK",
+        json!({"relayhistoryOrigin": here, "defaultOrigin": there})
+    ));
+    assert!(!moved(
+        "200 OK",
+        json!({"origin": "http://history.moved.example"})
+    ));
+    assert!(!moved("200 OK", json!({})));
+    assert!(!moved("403 Forbidden", json!({"origin": there})));
+    assert!(!moved("503 Service Unavailable", json!({"origin": there})));
+}
+
+/// A move waits while another control action holds the install, or has
+/// changed it since this run read it.
+#[test]
+fn a_move_never_races_another_change_to_the_install() {
+    let Some(home) = child("a_move_never_races_another_change_to_the_install") else {
+        return;
+    };
+    let install = Installed::at(&home, "http://127.0.0.1:7", "http://127.0.0.1:8");
+    let session = StoredAuth {
+        base_url: "http://127.0.0.1:9".into(),
+        ..Default::default()
+    };
+    let conn = install.conn();
+    let record =
+        |config: &Config| record_move(&conn, &install.directory, config, &session).unwrap();
+    let held = bridge::control_lock(&install.directory).unwrap();
+    assert!(!record(&install.config));
+    drop(held);
+    let mut stale = install.config.clone();
+    stale.job_id = "older".into();
+    assert!(!record(&stale));
+    assert!(!bridge::change_pending(&install.directory));
+    assert!(record(&install.config));
+    // One move is recorded once.
+    assert!(!record(&install.config));
+}

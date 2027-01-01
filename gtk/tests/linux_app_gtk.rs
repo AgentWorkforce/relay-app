@@ -68,6 +68,8 @@ mod tools;
 mod beta_features;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
+#[path = "linux_app_gtk/uploaded_chat.rs"]
+mod uploaded_chat;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -6664,8 +6666,8 @@ fn owner_notice_discards_stale_reply_and_coalesces_polls(runtime: &tokio::runtim
     let mut b = workspace_snapshot();
     b["account"]["person"]["id"] = json!("user_2");
     case.set_state(b);
-    gate.notify_one();
     case.pump(|case| case.app.with_state(|state| state.account().person.as_ref().is_some_and(|person| person.id.as_deref() == Some("user_2"))));
+    gate.notify_one();
     case.settle();
     assert!(case.desktop.notified.borrow().is_empty(), "A's late answer is not B's notice");
     assert!(case.called("owner_refusals.acknowledge").is_empty());
@@ -7753,6 +7755,7 @@ fn main() -> ExitCode {
     let selected: Vec<&(&str, Test)> = TESTS
         .iter()
         .chain(pages::TESTS)
+        .chain(uploaded_chat::TESTS)
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)

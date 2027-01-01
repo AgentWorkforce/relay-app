@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 mod connect_seats;
+mod coordination;
 mod owner_refusals;
 mod sign_in_calls;
 mod usage_calls;
@@ -44,22 +45,6 @@ pub(super) fn mcp_installer(
     installer
 }
 
-impl Account {
-    /// The core's turn-end advisories: always registered (plugins are fixed at
-    /// startup), handing out nothing while the setting is off. The account
-    /// starts their poller with its other watchers.
-    pub fn register_coordination_advisories(
-        self: &Arc<Self>,
-        config: &agent_relay_node::relay::daemon::Config,
-        plugins: &mut agent_relay_node::relay::daemon::Plugins,
-    ) {
-        let cloud: std::sync::Weak<dyn agent_relay_node::relay::cloud_session::CloudAccess> =
-            Arc::downgrade(self) as _;
-        let advisories = crate::coordination_advisories::for_account(config, cloud);
-        plugins.turn_end_advisories = Some(advisories.clone());
-        let _ = self.coordination_advisories.set(advisories);
-    }
-}
 
 /// The claims folder every Agent Relay build on this computer shares, in
 /// the person's own home on every platform, whichever build's data folder
@@ -370,6 +355,7 @@ impl AccountPlugin for Plugin {
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {
+        self.0.native_claude_chat.invalidate();
         Box::pin(Account::shutdown(&self.0))
     }
 
@@ -452,6 +438,9 @@ impl AccountPlugin for Plugin {
         uid: u32,
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
+        if request.path == "/claude-chat/mcp" && request.method == "POST" {
+            return Some(Box::pin(self.0.native_claude_chat.route(outbound, pid, uid, request)));
+        }
         let server = agent_relay_node::relay::hosted_mcp::server_for(outbound.core.config());
         if let Some(fields) = codex_join_request(&server, request) {
             return Some(Box::pin(crate::codex_join::route(

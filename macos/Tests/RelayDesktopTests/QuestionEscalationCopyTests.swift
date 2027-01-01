@@ -61,6 +61,7 @@ final class QuestionEscalationCopyTests: XCTestCase {
             ["openclaw", "OpenClaw", ""],
             ["hermes", "Hermes", ""],
             ["antigravity", "Antigravity", ""],
+            ["aside", "Aside", ""],
         ])
     }
 

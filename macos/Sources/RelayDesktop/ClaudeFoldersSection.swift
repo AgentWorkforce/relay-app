@@ -12,10 +12,10 @@ struct ClaudeFoldersSection: View {
 
     let folders: [ClaudeConfigDir]
     @Binding var isExpanded: Bool
+    var showsCloudAccess = true
     @Environment(AppModel.self) private var model
     @State private var error: String?
     @State private var accountNote: String?
-    @State private var showsInboxDelivery = false
 
     /// How many watched folders are shared, in a few words.
     static func summary(_ folders: [ClaudeConfigDir]) -> String {
@@ -29,9 +29,13 @@ struct ClaudeFoldersSection: View {
     var body: some View {
         SettingsSection(title: Self.title) {
             VStack(spacing: 0) {
-                disclosureRow
-                if isExpanded { folderRows }
-                cloudRow
+                if showsCloudAccess {
+                    disclosureRow
+                    if isExpanded { folderRows }
+                    cloudRow
+                } else {
+                    folderRows
+                }
                 if let accountNote {
                     SettingsDivider()
                     Label(accountNote, systemImage: "person.crop.circle.badge.plus")
@@ -124,46 +128,7 @@ struct ClaudeFoldersSection: View {
     @ViewBuilder private var cloudRow: some View {
         if let cloud = model.settings?.claudeCloudSessions {
             SettingsDivider()
-            HStack(alignment: .top, spacing: 14) {
-                SettingsIcon(systemImage: "cloud")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ClaudeFolders.cloudTitle).zoomFont(.body, weight: .medium)
-                    Text(ClaudeFolders.cloudDetail)
-                        .zoomFont(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if cloud {
-                        let health = model.status?.claudeCloud
-                        Label(ClaudeCloudHealthCopy.label(health), systemImage: healthIcon(health))
-                            .zoomFont(.footnote, weight: .semibold)
-                            .foregroundStyle(healthColor(health))
-                            .zoomPadding(.top, 4)
-                        Text(ClaudeCloudHealthCopy.detail(health))
-                            .zoomFont(.footnote).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if ClaudeCloudHealthCopy.offersSignIn(health) {
-                            Button(ClaudeCloudHealthCopy.signInLabel) {
-                                Task { error = await model.signInToClaudeCode() }
-                            }
-                            .help(ClaudeCloudHealthCopy.signInHelp)
-                            .zoomPadding(.top, 4)
-                        }
-                    }
-                    Button("Claude Chat inboxes…") { showsInboxDelivery = true }
-                        .zoomPadding(.top, 4)
-                        .sheet(isPresented: $showsInboxDelivery) { ClaudeInboxSheet() }
-                }
-                Spacer(minLength: 12)
-                Toggle(ClaudeFolders.cloudTitle, isOn: Binding(
-                    get: { cloud },
-                    set: { on in
-                        Task { error = await model.setSetting(SettingsChange(claudeCloudSessions: on)) }
-                    }
-                ))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .actionCursor()
-            }
-            .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+            ClaudeCloudAccessRow(cloud: cloud, error: $error)
         }
     }
 
@@ -201,20 +166,4 @@ struct ClaudeFoldersSection: View {
         }
     }
 
-    private func healthIcon(_ health: ClaudeCloudHealth?) -> String {
-        switch health?.state {
-        case .working?: return "checkmark.circle.fill"
-        case .checking?, nil: return "clock.fill"
-        case .blocked?, .needsAttention?: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    private func healthColor(_ health: ClaudeCloudHealth?) -> Color {
-        switch health?.state {
-        case .working?: return .green
-        case .checking?, nil: return .secondary
-        case .blocked?, .needsAttention?: return .orange
-        }
-    }
 }
-

@@ -1,156 +1,6 @@
 import SwiftUI
 import RelayDesktopCore
 
-@MainActor
-@Observable
-final class LocalTranscriptModel {
-    private(set) var entries: [LocalTranscriptEntry] = [] {
-        didSet {
-            groups = transcriptGroups(entries)
-            tableBudget.observe(entries)
-        }
-    }
-    /// The entries as the transcript shows them: a run of tool calls is one group.
-    private(set) var groups: [[LocalTranscriptEntry]] = []
-    private(set) var tableBudget = TranscriptTableBudget()
-    private(set) var cursor: LocalTranscriptCursor?
-    private(set) var loading = false
-    private(set) var error: String?
-    @ObservationIgnored private let client: CoreClient
-    let row: LocalSessionRow
-    fileprivate let followsLocalSession: Bool
-    /// The row's session as last read: a spawned agent's changes as it is
-    /// taken over.
-    private(set) var session: LocalSession?
-    /// Where following continues once the whole transcript is read, and the
-    /// spawned agent read from (nil: the session's transcript).
-    @ObservationIgnored private var followFrom: LocalTranscriptCursor?
-    @ObservationIgnored private var followReady = false
-    @ObservationIgnored private var readAgent: String?
-    /// Bumped by every read: a follow that a read overtook drops its page.
-    @ObservationIgnored private var reads = 0
-    /// Keeps `session` as the relay lists it while the transcript shows.
-    @ObservationIgnored private var sessionFeed: ModelReaction<LocalSession?>?
-    /// Reads a spawned agent's new output every 3 s while it shows: the
-    /// core announces no transcript growth.
-    @ObservationIgnored private var followTask: Task<Void, Never>?
-    @ObservationIgnored private var shown = false
-
-    init(row: LocalSessionRow, client: CoreClient, relay: RelayModel? = nil, followsLocalSession: Bool = false) {
-        self.row = row
-        self.followsLocalSession = followsLocalSession
-        self.client = client
-        session = row.relay
-        if let relay, let id = row.relay?.id {
-            sessionFeed = ModelReaction(read: { relay.sessions.first { $0.id == id } }, apply: { [weak self] listed in
-                guard let self, let listed, listed != self.session else { return }
-                self.session = listed
-                self.followSpawnedAgent()
-            })
-        }
-    }
-
-    /// The transcript came on screen or left it, its window included.
-    func setShown(_ shown: Bool) {
-        guard self.shown != shown else { return }
-        self.shown = shown
-        if shown { sessionFeed?.start() } else { sessionFeed?.stop() }
-        followSpawnedAgent()
-    }
-
-    private func followSpawnedAgent() {
-        guard shown, SpawnHandover.of(session) != nil || (followsLocalSession && session?.running != false && session != nil) else {
-            followTask?.cancel()
-            followTask = nil
-            return
-        }
-        guard followTask == nil else { return }
-        followTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                guard let self, self.shown else { return }
-                await self.follow(self.session)
-            }
-        }
-    }
-
-    /// One page: a spawned agent's own output while Agent Relay runs it
-    /// headless, else the session's transcript.
-    private func page(_ cursor: LocalTranscriptCursor?, sessionID: String, agent: String?, following: Bool = false) async throws -> LocalTranscriptPage {
-        if let agent { return try await client.agentsTranscript(AgentTranscriptParams(cursor: cursor, name: agent)) }
-        return try await client.sessionsTranscript(LocalTranscriptParams(cursor: cursor, following: following, sessionId: sessionID, source: row.source))
-    }
-
-    func load(more: Bool = false, following: Bool = false) async {
-        guard !loading else { return }
-        guard let sessionID = row.upload?.sessionId ?? row.relay?.target.id else { return }
-        loading = true
-        reads += 1
-        if !more { cursor = nil }
-        error = nil
-        followReady = false
-        let agent = SpawnHandover.transcriptAgent(session)
-        readAgent = agent
-        defer { loading = false }
-        do {
-            var next = more ? cursor : nil
-            var seen = Set<LocalTranscriptCursor>()
-            var replace = !more
-            repeat {
-                try Task.checkCancellation()
-                let requested = next
-                let page = try await page(next, sessionID: sessionID, agent: agent, following: following)
-                try Task.checkCancellation()
-                if replace {
-                    tableBudget = TranscriptTableBudget()
-                    entries = page.entries
-                    replace = false
-                } else {
-                    let existing = Set(entries.map(\.id))
-                    entries += page.entries.filter { !existing.contains($0.id) }
-                }
-                cursor = page.nextCursor
-                if let cursor, cursor == next || !seen.insert(cursor).inserted {
-                    error = "The transcript stopped advancing. Try refreshing this session."
-                    return
-                }
-                if page.nextCursor == nil {
-                    followFrom = SpawnHandover.followCursor(requested: requested, page: page)
-                    followReady = true
-                }
-                next = cursor
-                await Task.yield()
-            } while next != nil
-        } catch {
-            guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
-        }
-    }
-
-    /// Reads what a spawned agent wrote since the last read; reads it all
-    /// again when what it is read from changed (it was taken over).
-    func follow(_ session: LocalSession?) async {
-        self.session = session ?? self.session
-        guard !loading, error == nil, followReady,
-              let sessionID = row.upload?.sessionId ?? row.relay?.target.id else { return }
-        let agent = SpawnHandover.transcriptAgent(self.session)
-        if agent != readAgent { return await load(following: true) }
-        let read = reads
-        var next = followFrom
-        while let page = try? await page(next, sessionID: sessionID, agent: agent, following: true) {
-            // A refresh or take-over read replaced the transcript meanwhile.
-            guard read == reads, !loading, !Task.isCancelled else { return }
-            let existing = Set(entries.map(\.id))
-            entries += page.entries.filter { !existing.contains($0.id) }
-            guard let more = page.nextCursor, more != next else {
-                followFrom = SpawnHandover.followCursor(requested: next, page: page)
-                return
-            }
-            next = more
-        }
-    }
-}
-
 struct LocalTranscriptView: View {
     @Environment(AppModel.self) private var model
     @State private var transcript: LocalTranscriptModel
@@ -171,6 +21,14 @@ struct LocalTranscriptView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
+                if transcript.usesUploadedCopy {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(UploadedChatHistory.title).zoomFont(.caption, weight: .semibold)
+                        Text(UploadedChatHistory.detail).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                        Button(UploadedChatHistory.localAction) { Task { await transcript.readLocalTranscript() } }
+                            .disabled(transcript.loading)
+                    }.zoomPadding(12).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 TranscriptScroll(transcript: transcript)
                 if let chatActivity {
                     chatControls(chatActivity)
@@ -190,7 +48,13 @@ struct LocalTranscriptView: View {
             }
         }
         .background(CloudTheme.background)
-        .task { await transcript.load() }
+        .task {
+            transcript.setReadScope { [weak model] in model?.transcriptReadScope }
+            await transcript.load()
+        }
+        .onChange(of: model.transcriptReadScope) {
+            transcript.setReadScope { [weak model] in model?.transcriptReadScope }
+        }
         // A spawned agent's transcript is followed live while it is shown.
         .onAppear { onScreen = true; transcript.setShown(windowIsVisible) }
         .onDisappear { onScreen = false; transcript.setShown(false) }
@@ -253,8 +117,9 @@ struct TranscriptScroll: View {
                 if transcript.groups.isEmpty && transcript.cursor == nil && !transcript.loading && transcript.error == nil {
                     VStack(spacing: 10) {
                         Image(systemName: "text.bubble").zoomFont(size: 28).foregroundStyle(CloudTheme.secondary.opacity(0.7))
-                        Text("No local transcript available").zoomFont(.headline)
-                        Text("This session’s contents are not available on this machine.").foregroundStyle(CloudTheme.secondary)
+                        Text(transcript.usesUploadedCopy ? UploadedChatHistory.unavailable : "No local transcript available").zoomFont(.headline)
+                        if !transcript.usesUploadedCopy { Text("This session’s contents are not available on this machine.").foregroundStyle(CloudTheme.secondary) }
+                        uploadedCopyAction
                     }.frame(maxWidth: .infinity).zoomPadding(.vertical, 60)
                 }
                 ForEach(transcript.groups, id: \.first!.id) { entries in
@@ -267,12 +132,15 @@ struct TranscriptScroll: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("Couldn’t read this session", systemImage: "exclamationmark.triangle").zoomFont(.headline)
                         Text(error).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).textSelection(.enabled)
-                        Button("Try again") { Task { await transcript.load(more: transcript.cursor != nil) } }
+                        HStack {
+                            Button("Try again") { Task { await transcript.load(more: transcript.cursor != nil) } }
+                            uploadedCopyAction
+                        }
                     }.zoomPadding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                 }
                 if transcript.loading {
-                    HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading local transcript…").foregroundStyle(CloudTheme.secondary) }
+                    HStack(spacing: 10) { ProgressView().controlSize(.small); Text(transcript.usesUploadedCopy ? "Reading uploaded transcript…" : "Reading local transcript…").foregroundStyle(CloudTheme.secondary) }
                         .frame(maxWidth: .infinity).zoomPadding(20)
                 }
                 Color.clear.zoomFrame(height: 24).id("conversation-end")
@@ -314,6 +182,13 @@ struct TranscriptScroll: View {
                 .frame(maxWidth: .infinity)
         }
         }
+        }
+    }
+
+    @ViewBuilder private var uploadedCopyAction: some View {
+        if transcript.canReadUploadedCopy && !transcript.usesUploadedCopy {
+            Button(UploadedChatHistory.action) { Task { await transcript.readUploadedCopy() } }
+                .disabled(transcript.loading)
         }
     }
 

@@ -29,6 +29,7 @@ use std::time::Duration;
 mod earlier;
 mod jump;
 mod reading;
+mod uploaded;
 
 /// How often the conversation shown is read for what was written since.
 const FOLLOW_EVERY: Duration = Duration::from_secs(3);
@@ -63,6 +64,7 @@ pub struct Thread {
     pub messages: gtk::Box,
     pending: gtk::Box,
     placeholder: gtk::Label,
+    uploaded: uploaded::Reader,
     /// Shown while the agent's last turn is not a reply yet.
     working: gtk::Box,
     ids: RefCell<HashSet<String>>,
@@ -108,6 +110,7 @@ impl Thread {
     pub fn build() -> Thread {
         let (column, holder) = widgets::column(760);
         super::super::zoom::spacing(&column, 20);
+        let uploaded = uploaded::Reader::build(&column);
         let earlier = earlier::button();
         column.append(&earlier);
         let messages = vbox(20, &[]);
@@ -139,6 +142,7 @@ impl Thread {
             messages,
             pending,
             placeholder,
+            uploaded,
             working,
             ids: RefCell::default(),
             group: RefCell::default(),
@@ -176,6 +180,10 @@ impl Thread {
         self.loading.borrow_mut().clear();
         self.showing.set(0);
         self.earlier.set_visible(false);
+        // Never remember an uploaded copy as an unlabeled local transcript.
+        if self.uploaded.reset(self.shown.borrow().as_str(), &agent.key()) {
+            self.kept.borrow_mut().clear();
+        }
         self.remember(agent.key());
         self.elsewhere
             .set(matches!(agent.place, ChatPlace::Elsewhere(_)));

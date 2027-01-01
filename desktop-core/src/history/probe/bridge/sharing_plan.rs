@@ -49,18 +49,7 @@ pub(super) fn make_plan(
             }
         }
     }
-    // A subagent is part of its session, never a selection of its own: one
-    // the manifest kept from before it was known to be one is dropped, and is
-    // shared through its session.
-    let mut kept = Vec::with_capacity(selected.len());
-    for id in selected {
-        if delivery::delegating_session(conn, &id)?.is_none()
-            && !delivery::native_grok_subagent(conn, &id)?
-        {
-            kept.push(id);
-        }
-    }
-    let selected = kept;
+    let selected = without_subagents(conn, selected)?;
     let mut job = old.config;
     job.selection = collector::selection(mode(&config) == SharingMode::All);
     Ok(ChangePlan {
@@ -72,7 +61,26 @@ pub(super) fn make_plan(
         paused: old.state == "paused",
         delta: incremental.then(|| (identities_requested.to_vec(), include)),
         cloud_selection: None,
+        moved_from: None,
     })
+}
+
+/// A subagent is part of its session, never a selection of its own: one the
+/// manifest kept from before it was known to be one is dropped, and is shared
+/// through its session.
+pub(super) fn without_subagents(
+    conn: &Connection,
+    selected: Vec<SessionIdentity>,
+) -> Result<Vec<SessionIdentity>> {
+    let mut kept = Vec::with_capacity(selected.len());
+    for id in selected {
+        if delivery::delegating_session(conn, &id)?.is_none()
+            && !delivery::native_grok_subagent(conn, &id)?
+        {
+            kept.push(id);
+        }
+    }
+    Ok(kept)
 }
 
 /// Whether the install already carries this request, which then replies

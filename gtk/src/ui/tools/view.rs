@@ -132,7 +132,17 @@ impl App {
         check.set_sensitive(chooser_eligible(tool) && !ui.busy && !ui.loading);
         let id = tool.id.clone();
         let weak = self.downgrade();
+        // Ticking Claude Desktop Chat shows its Claude plugin step right away.
+        let handoff = (tool.id == "claude-chat" && tool.supported).then(|| {
+            let handoff = self.claude_chat_plugin_steps();
+            handoff.set_visible(ui.selected.contains(&tool.id));
+            handoff
+        });
+        let shown = handoff.as_ref().map(|handoff| handoff.downgrade());
         check.connect_toggled(move |check| {
+            if let Some(handoff) = shown.as_ref().and_then(|handoff| handoff.upgrade()) {
+                handoff.set_visible(check.is_active());
+            }
             if let Some(app) = weak.upgrade() {
                 app.update_state(|state| state.tools.choose(&id, check.is_active()));
                 app.sync_chooser_choices();
@@ -162,6 +172,15 @@ impl App {
         words.append(&title);
         let account = self.with_state(|state| state.account());
         words.append(&text(provider_onboarding_detail(tool, &account), &["settings-row-detail"]).wrapped());
+        self.tool_setup_words(&words, tool, ui, action);
+        if let Some(handoff) = handoff {
+            words.append(&handoff);
+        }
+        row.append(&words);
+        row
+    }
+
+    fn tool_setup_words(&self, words: &gtk::Box, tool: &ToolIntegration, ui: &ToolsUi, action: OnboardingAction) {
         if let Some(setup) = self.cloud_setup_button(&tool.id) {
             setup.set_halign(gtk::Align::Start);
             setup.set_sensitive(!ui.busy && !ui.loading);
@@ -184,8 +203,6 @@ impl App {
                 words.append(&connections);
             }
         }
-        row.append(&words);
-        row
     }
 
     fn sync_chooser_choices(&self) {
@@ -231,17 +248,7 @@ impl App {
     pub(in crate::ui) fn tools_pane(&self, column: &gtk::Box) {
         self.start_tools_poll();
         let ui = self.with_state(|state| state.tools.clone());
-        let chosen = ui.report.as_ref().and_then(|report| {
-            if ui.provider_overview {
-                return None;
-            }
-            let visible = visible_providers(report);
-            visible
-                .iter()
-                .copied()
-                .find(|tool| Some(&tool.id) == ui.provider_id.as_ref())
-                .or_else(|| visible.first().copied())
-        });
+        let chosen = chosen_provider(&ui);
         if let Some(tool) = chosen {
             // Identity and next step, settings, then collapsed diagnostics.
             self.provider_connection_detail(column, tool, &ui);
@@ -249,6 +256,9 @@ impl App {
             self.external_provider_setup(column, &tool.id);
             self.provider_spawn_settings(column, &tool.id);
             self.provider_preferences(column, &tool.id);
+            if tool.id == "claude-chat" && tool.supported {
+                column.append(&self.claude_chat_access_section());
+            }
             let diagnostics = vbox(10, &[]);
             let health = ui.report.as_ref().and_then(|r| r.account_health.as_deref());
             self.provider_connection_facts(&diagnostics, tool, &ui, health);

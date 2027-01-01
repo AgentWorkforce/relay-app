@@ -18,6 +18,7 @@ impl App {
         let Some(generation) = self.with_chat(|page| page.thread.reset(&agent)) else {
             return;
         };
+        self.prepare_uploaded_chat(&agent, generation);
         // What was read before shows at once; the read below adds what is
         // new, and what is already drawn is not drawn again.
         let person = self.person_name();
@@ -50,6 +51,7 @@ impl App {
                 Ok(page) => page,
                 Err(error) => {
                     app.chat_read_ended();
+                    app.offer_uploaded_chat(generation);
                     app.with_chat(|chat| {
                         // A remembered conversation stays; the failure is
                         // noted under the box.
@@ -84,6 +86,9 @@ impl App {
                         *chat.thread.cursor.borrow_mut() = Some(next.or(follow));
                         chat.thread.scroll_to_latest();
                     });
+                    if app.with_chat(|chat| chat.thread.ids.borrow().is_empty()) == Some(true) {
+                        app.offer_uploaded_chat(generation);
+                    }
                 }
             }
         });
@@ -106,9 +111,15 @@ impl App {
         if self.page() != crate::ui::state::Page::Chat || !self.window().is_visible() {
             return;
         }
+        if self.uploaded_scope_changed() {
+            return;
+        }
         let connection = self.with_state(|state| state.generation);
         let Some((key, cursor, generation)) = self
             .with_chat(|page| {
+                if page.thread.uploaded.active.get() {
+                    return None;
+                }
                 let key = page.selected.borrow().clone()?;
                 let cursor = page.thread.cursor.borrow().clone()?;
                 let tick = page.thread.ticks.get().wrapping_add(1);

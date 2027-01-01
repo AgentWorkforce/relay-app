@@ -64,7 +64,7 @@ impl Thread {
     }
 
     /// Forgets what is drawn, keeping what was read.
-    fn clear_drawn(&self) {
+    pub(super) fn clear_drawn(&self) {
         clear(&self.messages);
         self.ids.borrow_mut().clear();
         self.relay_seen.borrow_mut().clear();
