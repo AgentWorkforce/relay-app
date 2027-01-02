@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: Signing in to Claude again retries cloud-session discovery after an expired or unreadable login.** Temporary provider failures still keep their normal retry interval.
+
 - **macOS and Windows: A Claude sign-in refresh no longer rejects the next native Chat send merely because the provider login changed.** Older pending calls remain revoked, and cancellation, sign-out and the original verification deadlines still apply.
 
 - **Linux and Windows: Retrying a connection shows a repeated error when the background service is still unavailable.** The retry screen no longer stays on the loading indicator after the same failure returns.

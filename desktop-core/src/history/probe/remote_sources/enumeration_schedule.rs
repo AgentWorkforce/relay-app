@@ -19,13 +19,8 @@ pub(super) fn normal_due_for(host: &Host, db: &Path) -> bool {
     due(db)
         || !listed_by_this_version(db)
         || last_enumeration(db).connectors.iter().any(|connector| {
-            if connector.connector == CLAUDE_WEB_CONNECTOR
-                && matches!(
-                    connector.reason.as_deref(),
-                    Some(claude_cloud::EXPIRED | claude_cloud::UNREADABLE)
-                )
-            {
-                return login_changed_since(host, connector.at_ms);
+            if claude_login_changed_since_failure(host, connector) {
+                return true;
             }
             if connector.state != "unavailable" {
                 return false;
@@ -53,6 +48,17 @@ pub(super) fn normal_due_for(host: &Host, db: &Path) -> bool {
                 _ => false,
             }
         })
+}
+
+/// A changed login retries only a failure that named that login unusable.
+/// Metadata alone is sufficient; this never reads or prompts for credentials.
+pub(super) fn claude_login_changed_since_failure(host: &Host, row: &ConnectorReport) -> bool {
+    row.connector == CLAUDE_WEB_CONNECTOR
+        && matches!(
+            row.reason.as_deref(),
+            Some(claude_cloud::EXPIRED | claude_cloud::UNREADABLE)
+        )
+        && login_changed_since(host, row.at_ms)
 }
 
 /// Whether Claude Code's login changed after `at_ms`: its credentials file

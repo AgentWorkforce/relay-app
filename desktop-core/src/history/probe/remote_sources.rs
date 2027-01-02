@@ -1553,12 +1553,24 @@ pub(crate) mod tests {
     }
 
     fn backdate(db: &Path) {
-        std::fs::File::options()
-            .write(true)
-            .open(marker(db))
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() - ENUMERATE_INTERVAL * 2)
-            .unwrap();
+        let elapsed = ENUMERATE_INTERVAL * 2;
+        for path in [marker(db), claude_marker(db)] {
+            if path == claude_marker(db) && !path.exists() {
+                continue;
+            }
+            let mut report: Enumeration =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            for row in &mut report.connectors {
+                row.at_ms = row.at_ms.saturating_sub(elapsed.as_millis() as i64);
+            }
+            std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - elapsed)
+                .unwrap();
+        }
     }
 
     fn private_homes_left(db: &Path) -> usize {

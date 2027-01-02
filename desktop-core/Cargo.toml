@@ -153,9 +153,9 @@ service-callers-dev-attest = []
 agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "150014baf7a4d95b1867fe74e6dd341ed885a6d9", default-features = false }
 # Native Chat sources include verified cache activity refresh and same-pass
 # validated display metadata. Both crates share one ai-hist and SQLite.
-ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3", features = ["opencode-backup", "git-hooks", "fs-events"] }
+ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "2d7174f55b95d64bf910a56b40a59dc61777e0dd", features = ["opencode-backup", "git-hooks", "fs-events"] }
 # Remote source connectors for session history (`devin-cloud`, `cursor-cloud`).
-history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "e278e80a8ddf6bfc225e59de7fe6b3a0f58ba8e3" }
+history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "2d7174f55b95d64bf910a56b40a59dc61777e0dd" }
 # The watcher ai-hist's own watch is built on, for selected mode's catalog
 # (src/probe/inventory.rs), which ai-hist's sync-driven watch cannot serve.
 notify = "8"
