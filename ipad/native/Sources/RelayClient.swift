@@ -2663,14 +2663,15 @@ private enum SecureStore {
                 }
             }
             guard let store = self.sessionEvents[id], !store.unavailable, let spec = request(store) else { return }
+            let reconcileBase = resync || store.needsResync
             let askedAt = Date()
             if !older { self.sessionEventLastRead[id] = askedAt }
             do {
                 let page = try await self.fetchSessionEventPage(id, workspaceID: workspaceID, spec: spec)
                 guard self.sessionEventsGeneration == generation else { return }
                 guard var updated = self.sessionEvents[id] else { return }
-                let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: resync)
-                if store.backend != nil, updated.backend != store.backend {
+                let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: reconcileBase)
+                if (store.backend != nil && updated.backend != store.backend) || (store.needsResync && !updated.needsResync) {
                     self.retainSessionLiveRetry(id)
                     self.sessionLiveRevisions[id, default: 0] += 1
                     self.sessionLiveUnsupported[id] = nil
@@ -2679,7 +2680,8 @@ private enum SecureStore {
                     self.sessionLiveConnected.remove(id)
                     self.sessionEventBaseAt[id] = nil
                 }
-                if spec.cursor == nil { self.sessionEventBaseAt[id] = askedAt }
+                if spec.cursor == nil, !updated.needsResync { self.sessionEventBaseAt[id] = askedAt }
+                if updated.needsResync { self.sessionEventBaseAt[id] = nil }
                 // An unchanged poll publishes nothing, so the open chat is not re-rendered.
                 if updated != self.sessionEvents[id] { self.sessionEvents[id] = updated }
                 if changed {
@@ -2806,7 +2808,8 @@ private enum SecureStore {
     }
 
     private func sessionLiveBaseIsFresh(_ id: String) -> Bool {
-        guard sessionEvents[id]?.loaded == true, let at = sessionEventBaseAt[id] else { return false }
+        guard sessionEvents[id]?.loaded == true, sessionEvents[id]?.needsResync != true,
+              let at = sessionEventBaseAt[id] else { return false }
         return Date().timeIntervalSince(at) < SessionLiveFollower.baseLifetime
     }
 
@@ -2843,7 +2846,7 @@ private enum SecureStore {
         // must not restore them. Revision metadata matters without visible changes.
         if updated != sessionEvents[id] { sessionEvents[id] = updated }
         if changed { scheduleSessionLiveSave(id, workspaceID: workspaceID) }
-        return true
+        return !updated.needsResync
     }
 
     private func scheduleSessionLiveSave(_ id: String, workspaceID: String?) {

@@ -89,6 +89,55 @@ final class SessionEventCacheTests: XCTestCase {
         XCTAssertLessThanOrEqual(size ?? .max, 20_000)
     }
 
+    func testDefaultDiskLimitReplacesPriorFileAfterLargeReplayAndDeletion() async throws {
+        let cache = SessionEventDiskCache(directory: directory)
+        let old = snapshot("s1", events: 1)
+        cache.save(old, workspaceID: "ws")
+        cache.flush()
+        var store = SessionEventStore(sessionID: "s1")
+        store.apply(SessionEventPage(sessionID: "s1", events: old.events, nextCursor: nil, backend: .reader),
+                    for: SessionEventsRequest.newest)
+        let streamed = (0..<300).map { index in
+            SessionEvent(key: .init(source: "fixture", machineID: "m", kind: "assistant", eventID: "stream-\(index)"),
+                         ts: Date(timeIntervalSince1970: 1_790_000_001 + Double(index)), kind: "assistant",
+                         content: String(repeating: "x", count: 16_000))
+        }
+        store.applyLive(.init(events: streamed, removed: [old.events[0].key]))
+        XCTAssertLessThan(try JSONEncoder().encode(store.snapshot.keepingNewest(0)).count,
+                          SessionEventMutation.maximumBytes, "replay payloads do not remain in an invisible overlay")
+        cache.save(store.snapshot, workspaceID: "ws")
+        cache.flush()
+        let loaded = await cache.load(workspaceID: "ws", sessionID: "s1")
+        let fresh = try XCTUnwrap(loaded, "the default cache can retain a bounded newest replay window")
+        XCTAssertFalse(fresh.events.contains { $0.key == old.events[0].key })
+        XCTAssertEqual(fresh.events.last?.key.eventID, "stream-299")
+        let size = try cache.fileURL(workspaceID: "ws", sessionID: "s1").resourceValues(forKeys: [.fileSizeKey]).fileSize
+        XCTAssertLessThanOrEqual(try XCTUnwrap(size), SessionEventDiskCache.defaultBytesPerSession)
+        var restored = SessionEventStore(snapshot: fresh)
+        restored.apply(SessionEventPage(sessionID: "s1", events: old.events, nextCursor: nil, backend: .reader),
+                       for: SessionEventsRequest.newest)
+        XCTAssertFalse(restored.events.contains { $0.key == old.events[0].key }, "a lagging poll cannot restore the deletion")
+    }
+
+    func testOversizedProtectionInvalidatesPriorFileInsteadOfLeavingDeletedRows() async throws {
+        let cache = SessionEventDiskCache(directory: directory)
+        let old = snapshot("s1", events: 1)
+        cache.save(old, workspaceID: "ws")
+        cache.flush()
+        let pending = (0..<300).map { index -> SessionEventMutation in
+            let event = SessionEvent(key: .init(source: "fixture", machineID: "m", kind: "assistant", eventID: "edit-\(index)"),
+                                     ts: Date(timeIntervalSince1970: Double(index)), content: String(repeating: "x", count: 16_000))
+            return SessionEventMutation(key: event.key, event: event, ts: event.ts)
+        }
+        let unsafe = SessionEventSnapshot(sessionID: "s1", events: [], olderCursor: nil, reachedStart: false, backend: .reader,
+            mutations: pending + [SessionEventMutation(key: old.events[0].key, event: nil, ts: old.events[0].ts, removed: true)])
+        cache.save(unsafe, workspaceID: "ws")
+        cache.flush()
+        let loaded = await cache.load(workspaceID: "ws", sessionID: "s1")
+        XCTAssertNil(loaded)
+        XCTAssertFalse(exists(cache, "s1"), "failed protection writes must invalidate the stale prior file")
+    }
+
     func testTotalCapEvictsTheLeastRecentlyUsed() async throws {
         let probe = cache()
         probe.save(snapshot("probe", events: 20), workspaceID: "ws")
@@ -171,7 +220,7 @@ final class SessionEventCacheTests: XCTestCase {
     }
 
     func testDefaultCaps() {
-        XCTAssertEqual(SessionEventDiskCache.formatVersion, 4)
+        XCTAssertEqual(SessionEventDiskCache.formatVersion, 5)
         XCTAssertEqual(SessionEventDiskCache.defaultEventsPerSession, 1_000)
         XCTAssertEqual(SessionEventDiskCache.defaultBytesPerSession, 4 * 1024 * 1024)
         XCTAssertEqual(SessionEventDiskCache.defaultTotalBytes, 50 * 1024 * 1024)

@@ -410,6 +410,76 @@ final class SessionLiveStoreTests: XCTestCase {
         XCTAssertEqual(store.events.first?.content, "new history revision")
     }
 
+    func testUnchangedReplayAllowsNewerPollContentButActualEditsStayProtected() {
+        let original = event("1", at: 10)
+        var store = store([original], next: nil)
+        XCTAssertFalse(store.applyLive(.init(events: [original])))
+        XCTAssertNil(store.snapshot.mutations)
+        store.apply(page([event("1", at: 10, content: "new poll revision")], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.events.first?.content, "new poll revision")
+        store.applyLive(.init(events: [event("1", at: 10, content: "actual live edit")]))
+        store.apply(page([original], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.events.first?.content, "actual live edit")
+        store.applyLive(.init(removed: [original.key]))
+        store.apply(page([original], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertTrue(store.events.isEmpty)
+    }
+
+    func testReplayMarkersShrinkWithTranscriptAndNeverRetainPayloads() throws {
+        var store = store([event("0", at: 0)], next: "older")
+        for batch in 0..<11 {
+            let rows = (1...100).map { offset in
+                event("stream-\(batch * 100 + offset)", at: Double(batch * 100 + offset), content: String(repeating: "x", count: 16_000))
+            }
+            store.applyLive(.init(events: rows))
+            XCTAssertLessThanOrEqual(store.retainedMutationCount, SessionEventStore.liveLimit)
+            XCTAssertLessThanOrEqual(store.retainedMutationBytes, SessionEventMutation.maximumBytes)
+        }
+        XCTAssertEqual(store.events.count, SessionEventStore.liveLimit)
+        XCTAssertNil(store.snapshot.mutations, "append/replay observations are not persistent edits")
+        XCTAssertLessThan(try JSONEncoder().encode(store.snapshot.keepingNewest(0)).count, 1_000)
+    }
+
+    func testHeldEditsUseCompactMarkersAndOversizedTrimInvalidatesSnapshot() throws {
+        let rows = (1...300).map { event("\($0)", at: Double($0)) }
+        var store = store(rows, next: nil)
+        store.applyLive(.init(events: (1...300).map {
+            event("\($0)", at: Double($0), content: String(repeating: "x", count: 16_000))
+        }))
+        XCTAssertFalse(store.needsResync)
+        XCTAssertEqual(store.snapshot.mutations?.count, 300)
+        XCTAssertTrue(store.snapshot.mutations?.allSatisfy { $0.event == nil && !$0.removed } == true)
+        XCTAssertLessThan(store.retainedMutationBytes, SessionEventMutation.maximumBytes)
+        let trimmed = store.snapshot.keepingNewest(0)
+        XCTAssertEqual(trimmed.requiresResync, true)
+        XCTAssertTrue(trimmed.mutationBudgetValid)
+        XCTAssertLessThan(try JSONEncoder().encode(trimmed).count, SessionEventMutation.maximumBytes)
+    }
+
+    func testUnloadedMutationOverflowRequiresAFreshResyncBeforeMergingPages() {
+        var store = store([event("held", at: 10_000)], next: "older")
+        let oldSequence = store.liveSequence
+        store.applyLive(.init(events: (1...300).map {
+            event("pending-\($0)", at: Double($0), content: String(repeating: "x", count: 16_000))
+        }))
+        XCTAssertTrue(store.needsResync)
+        XCTAssertFalse(store.acceptsLive)
+        XCTAssertLessThanOrEqual(store.retainedMutationCount, SessionEventMutation.maximumCount)
+        XCTAssertLessThanOrEqual(store.retainedMutationBytes, SessionEventMutation.maximumBytes)
+        XCTAssertTrue(store.snapshot.mutationBudgetValid)
+        XCTAssertEqual(store.snapshot.requiresResync, true)
+        let stale = page([event("held", at: 10_000, content: "stale")], next: nil)
+        XCTAssertFalse(store.apply(stale, for: SessionEventsRequest.newest))
+        XCTAssertFalse(store.apply(stale, for: SessionEventsRequest.newest, liveSequence: oldSequence, resync: true),
+                       "a request preceding the overflow cannot clear the recovery requirement")
+        XCTAssertEqual(store.events.first?.content, "text held")
+        store.apply(page([event("fresh", at: 20_000)], next: nil), for: SessionEventsRequest.newest,
+                    liveSequence: store.liveSequence, resync: true)
+        XCTAssertFalse(store.needsResync)
+        XCTAssertTrue(store.acceptsLive)
+        XCTAssertEqual(ids(store), ["fresh"])
+    }
+
     func testBackendSurvivesSnapshotAndTrimming() throws {
         let original = store([event("1", at: 10), event("2", at: 20)], next: "reader-cursor")
         let data = try JSONEncoder().encode(original.snapshot.keepingNewest(1))

@@ -13,7 +13,8 @@ final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendabl
     /// while it was empty, which hid the history that arrived later.
     /// 3: pages and cursors carry backend provenance. Discard mixed legacy copies.
     /// 4: snapshots retain revisions and tombstones, including unloaded rows.
-    static let formatVersion = 4
+    /// 5: loaded revisions use compact markers; unsafe snapshots are invalidated.
+    static let formatVersion = 5
     /// The newest events kept for one session.
     static let defaultEventsPerSession = 1_000
     /// The largest file kept for one session; older events go first.
@@ -100,7 +101,8 @@ final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendabl
         guard (try? JSONDecoder().decode(Version.self, from: data))?.version == Self.formatVersion,
               let file = try? JSONDecoder().decode(File.self, from: data),
               file.workspaceID == workspaceID, file.sessionID == sessionID,
-              file.snapshot.sessionID == sessionID else {
+              file.snapshot.sessionID == sessionID,
+              file.snapshot.requiresResync != true, file.snapshot.mutationBudgetValid else {
             // Another version, a corrupt file or someone else's: read it from the network.
             try? FileManager.default.removeItem(at: url)
             return nil
@@ -111,15 +113,23 @@ final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendabl
     }
 
     private func write(_ snapshot: SessionEventSnapshot, workspaceID: String) {
+        let target = fileURL(workspaceID: workspaceID, sessionID: snapshot.sessionID)
         var kept = snapshot.keepingNewest(eventsPerSession)
         var data: Data?
         while true {
+            guard kept.requiresResync != true, kept.mutationBudgetValid else {
+                try? FileManager.default.removeItem(at: target)
+                return
+            }
             data = try? JSONEncoder().encode(File(version: Self.formatVersion, workspaceID: workspaceID,
                                                   sessionID: kept.sessionID, snapshot: kept))
             guard let size = data?.count, size > bytesPerSession, !kept.events.isEmpty else { break }
             kept = kept.keepingNewest(kept.events.count / 2)
         }
-        guard let data, data.count <= bytesPerSession, prepareDirectory() else { return }
+        guard let data, data.count <= bytesPerSession, prepareDirectory() else {
+            try? FileManager.default.removeItem(at: target)
+            return
+        }
         var url = fileURL(workspaceID: workspaceID, sessionID: kept.sessionID)
         do {
             #if os(iOS)
@@ -131,6 +141,8 @@ final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendabl
             values.isExcludedFromBackup = true
             try? url.setResourceValues(values)
         } catch {
+            // A prior file can contain rows the failed update deleted.
+            try? FileManager.default.removeItem(at: target)
             return
         }
         evict(keeping: url)

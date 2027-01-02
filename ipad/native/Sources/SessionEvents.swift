@@ -297,11 +297,17 @@ enum SessionEventsRequest {
     }
 }
 
-/// An unacknowledged live/resync revision or deletion. A nil event is a tombstone.
+/// Persisted protection for an actual edit or deletion; loaded edits reuse the row payload.
 struct SessionEventMutation: Codable, Equatable, Sendable {
+    static let maximumCount = 5_000
+    static let maximumBytes = 1024 * 1024
+
     var key: SessionEvent.Key
+    /// Only pending edits below the loaded range carry a payload. A loaded
+    /// edited row is already in `events`; its mutation is a compact marker.
     var event: SessionEvent?
     var ts: Date?
+    var removed = false
 }
 
 /// The transcript and mutation metadata kept together on disk.
@@ -312,13 +318,47 @@ struct SessionEventSnapshot: Codable, Equatable, Sendable {
     var reachedStart: Bool
     var backend: SessionEventsBackend? = nil
     var mutations: [SessionEventMutation]? = nil
+    /// Protection overflow requires a new base. Such a snapshot cannot be cached.
+    var requiresResync: Bool? = nil
 
-    /// The newest `count` events. Dropping older ones loses the place the
-    /// older cursor points after, so paging restarts from the newest page.
+    var mutationBudgetValid: Bool {
+        guard let mutations else { return true }
+        guard mutations.count <= SessionEventMutation.maximumCount,
+              let data = try? JSONEncoder().encode(mutations) else { return false }
+        return data.count <= SessionEventMutation.maximumBytes
+    }
+
+    /// Preserve the bounded protection of a trimmed edited row as a pending
+    /// payload. If it cannot fit, invalidate the cache rather than lose edits.
     func keepingNewest(_ count: Int) -> SessionEventSnapshot {
         guard events.count > count else { return self }
-        return SessionEventSnapshot(sessionID: sessionID, events: Array(events.suffix(max(count, 0))),
-                                    olderCursor: nil, reachedStart: false, backend: backend, mutations: mutations)
+        var kept = self
+        kept.events = Array(events.suffix(max(count, 0)))
+        kept.olderCursor = nil
+        kept.reachedStart = false
+        guard mutationBudgetValid else {
+            kept.mutations = nil
+            kept.requiresResync = true
+            return kept
+        }
+        let dropped = Dictionary(events.prefix(events.count - kept.events.count).map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
+        var bytes = (try? JSONEncoder().encode(mutations ?? []))?.count ?? 0
+        for index in kept.mutations?.indices ?? 0..<0 {
+            guard var mutation = kept.mutations?[index], !mutation.removed, mutation.event == nil,
+                  let event = dropped[mutation.key] else { continue }
+            let oldBytes = (try? JSONEncoder().encode(mutation))?.count ?? 0
+            mutation.event = event
+            let newBytes = (try? JSONEncoder().encode(mutation))?.count ?? Int.max
+            guard newBytes <= SessionEventMutation.maximumBytes,
+                  bytes - oldBytes <= SessionEventMutation.maximumBytes - newBytes else {
+                kept.mutations = nil
+                kept.requiresResync = true
+                break
+            }
+            bytes += newBytes - oldBytes
+            kept.mutations?[index] = mutation
+        }
+        return kept
     }
 }
 
@@ -365,7 +405,7 @@ struct SessionEventStore: Equatable, Sendable {
     /// Oldest first, by time and then key.
     private(set) var events: [SessionEvent] = []
     private(set) var backend: SessionEventsBackend?
-    var acceptsLive: Bool { loaded && backend == .reader }
+    var acceptsLive: Bool { loaded && backend == .reader && !needsResync }
     /// The cursor for the next older page; nil before the first page and
     /// after a lost cursor.
     private(set) var olderCursor: String?
@@ -408,9 +448,16 @@ struct SessionEventStore: Equatable, Sendable {
         var sequence: Int
         var event: SessionEvent?
         var ts: Date?
+        var isEdit = true
+        var removed = false
+        var byteSize = 0
     }
-    /// Includes edits below the loaded window and tombstones for unloaded rows.
-    /// Ordinary pages use these revisions; only a later resync acknowledges them.
+    private(set) var needsResync = false
+    private var unsafeAfterSequence = 0
+    private(set) var retainedMutationBytes = 0
+    var retainedMutationCount: Int { liveChanges.count }
+    /// Actual edits and tombstones protect lagging reads. New appends have
+    /// temporary sequence markers so pages already in flight cannot erase them.
     private var liveChanges: [SessionEvent.Key: LiveChange] = [:]
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
@@ -444,19 +491,30 @@ struct SessionEventStore: Equatable, Sendable {
         restarting = snapshot.olderCursor == nil && !reachedStart
         rewalking = restarting
         merge(snapshot.events)
-        if let mutations = snapshot.mutations, !mutations.isEmpty {
+        if snapshot.requiresResync == true {
+            invalidateProtection()
+        } else if let mutations = snapshot.mutations, !mutations.isEmpty {
             liveSequence = 1
             for mutation in mutations {
-                liveChanges[mutation.key] = LiveChange(sequence: 1, event: mutation.event, ts: mutation.ts)
+                if !mutation.removed, mutation.event == nil, !keys.contains(mutation.key) {
+                    invalidateProtection()
+                    break
+                }
+                setChange(mutation.key, LiveChange(sequence: 1,
+                    event: keys.contains(mutation.key) ? nil : mutation.event,
+                    ts: mutation.ts, removed: mutation.removed))
             }
         }
     }
 
     var snapshot: SessionEventSnapshot {
-        SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor, reachedStart: reachedStart, backend: backend,
-                             mutations: liveChanges.isEmpty ? nil : liveChanges.keys.sorted().map {
-                                 SessionEventMutation(key: $0, event: liveChanges[$0]?.event, ts: liveChanges[$0]?.ts)
-                             })
+        let mutations = liveChanges.keys.sorted().compactMap { key -> SessionEventMutation? in
+            guard let change = liveChanges[key], change.isEdit else { return nil }
+            return mutation(key, change)
+        }
+        return SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor,
+            reachedStart: reachedStart, backend: backend, mutations: mutations.isEmpty ? nil : mutations,
+            requiresResync: needsResync ? true : nil)
     }
 
     var newest: SessionEvent? { events.last }
@@ -468,6 +526,7 @@ struct SessionEventStore: Equatable, Sendable {
     /// when the cursor was lost, nil when the start was reached or the
     /// session is unavailable.
     var olderRequest: SessionEventsRequest.Spec? {
+        if needsResync, !unavailable { return SessionEventsRequest.newest }
         guard hasOlder else { return nil }
         guard let olderCursor, !restarting else { return SessionEventsRequest.newest }
         return .init(order: .desc, limit: SessionEventsRequest.pageLimit, cursor: olderCursor)
@@ -487,9 +546,12 @@ struct SessionEventStore: Equatable, Sendable {
         guard page.sessionID == sessionID else { return false }
         // IDs and cursors are meaningful only within the backend that issued them.
         let switched = backend != nil && backend != page.backend
-        if switched { forgetEvents() }
+        let restartingProtection = needsResync && resync && spec.cursor == nil
+            && (askedAt ?? liveSequence) >= unsafeAfterSequence
+        guard !needsResync || switched || restartingProtection else { return false }
+        if switched || restartingProtection { forgetEvents() }
         backend = page.backend
-        let asked = switched ? liveSequence : (askedAt ?? liveSequence)
+        let asked = switched || restartingProtection ? liveSequence : (askedAt ?? liveSequence)
         let snapshotBefore = snapshot
         failures = 0
         retryAt = nil
@@ -518,13 +580,20 @@ struct SessionEventStore: Equatable, Sendable {
         let authoritative = resync && spec.cursor == nil
         if authoritative {
             reconcile(page, oldest: pageOldest, asked: asked)
+            if needsResync { return true }
         }
         let countBefore = events.count
+        let held = Dictionary(events.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
         let current = page.events.compactMap { event -> SessionEvent? in
-            guard let change = liveChanges[event.key] else { return event }
-            return change.event
+            guard let change = liveChanges[event.key], change.isEdit || change.sequence > asked else { return event }
+            return change.removed ? nil : (change.event ?? held[event.key])
         }
         var merged = merge(current)
+        for event in page.events {
+            if let change = liveChanges[event.key], !change.isEdit, change.sequence <= asked {
+                removeChange(event.key)
+            }
+        }
         if let next = page.nextCursor, let oldest = pageOldest, keys.contains(oldest.key) {
             pageCursors[oldest.key] = PageCursor(cursor: next, oldest: oldest)
         }
@@ -545,6 +614,7 @@ struct SessionEventStore: Equatable, Sendable {
         } else if trimToCap() {
             merged = true
         }
+        compactChanges()
         if events.isEmpty {
             reachedStart = false
             startSaidByNewestPage = false
@@ -560,34 +630,51 @@ struct SessionEventStore: Equatable, Sendable {
         return switched || merged || before.0 != olderCursor || before.1 != reachedStart || snapshotBefore != snapshot
     }
 
-    /// Hold revisions outside the loaded window without displaying a gap.
-    /// Their eventual older page uses the live payload instead of stale content.
+    /// Unchanged replay rows are observations, not edits. New appended rows
+    /// need only transient sequence markers; actual revisions and deletions
+    /// protect against lagging pages and survive snapshots.
     @discardableResult
     mutating func applyLive(_ delta: SessionLiveDelta) -> Bool {
         guard acceptsLive else { return false }
         let before = snapshot
         let floor = reachedStart ? nil : events.lazy.compactMap(\.ts).first
-        let incoming = delta.events.filter { event in
-            guard let floor, let ts = event.ts, ts < floor else { return true }
-            return keys.contains(event.key) || liveChanges[event.key].map { $0.event == nil } == true
-        }
+        let held = Dictionary(events.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
+        let revisions = Dictionary(delta.events.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last }).values
+        var incoming: [SessionEvent] = []
         if !delta.isEmpty { liveSequence += 1 }
-        for event in delta.events {
-            liveChanges[event.key] = LiveChange(sequence: liveSequence, event: event, ts: event.ts)
+        for event in revisions {
+            let prior = liveChanges[event.key]
+            let below = floor.map { floor in event.ts.map { $0 < floor } ?? false } ?? false
+            let display = !below || held[event.key] != nil || prior?.removed == true
+            if display { incoming.append(event) }
+            if let previous = held[event.key] {
+                if previous != event {
+                    setChange(event.key, LiveChange(sequence: liveSequence, event: nil, ts: event.ts))
+                }
+            } else if prior?.removed == true || !display || prior?.isEdit == true {
+                if prior?.event != event || prior?.removed == true {
+                    setChange(event.key, LiveChange(sequence: liveSequence,
+                        event: display ? nil : event, ts: event.ts))
+                }
+            } else {
+                setChange(event.key, LiveChange(sequence: liveSequence, event: nil, ts: event.ts, isEdit: false))
+            }
         }
         merge(incoming)
         for key in delta.removed {
-            let ts = liveChanges[key]?.ts ?? events.first(where: { $0.key == key })?.ts
-            liveChanges[key] = LiveChange(sequence: liveSequence, event: nil, ts: ts)
+            if liveChanges[key]?.removed != true {
+                let ts = liveChanges[key]?.ts ?? held[key]?.ts
+                setChange(key, LiveChange(sequence: liveSequence, event: nil, ts: ts, removed: true))
+            }
             drop([key])
         }
         _ = trimToCap()
+        compactChanges()
         return before != snapshot
     }
 
-    /// Resync is authoritative only over its page and only up to the sequence
-    /// captured before the request. A missing row becomes a persisted tombstone,
-    /// so a later ordinary poll from a lagging index cannot restore it.
+    /// Resync acknowledges earlier edits only in the covered range. Rows
+    /// changed after the request remain protected by their sequence.
     private mutating func reconcile(_ page: SessionEventPage, oldest: SessionEvent?, asked: Int) {
         let whole = page.nextCursor == nil && !page.cursorMissing
         let returned = Dictionary(page.events.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
@@ -595,28 +682,86 @@ struct SessionEventStore: Equatable, Sendable {
         func covered(_ key: SessionEvent.Key, _ ts: Date?) -> Bool {
             if whole || present.contains(key) { return true }
             guard let start = oldest?.ts, let ts else { return false }
-            // The page may end among rows sharing one timestamp.
             return ts > start
         }
+        var acknowledged: [SessionEvent] = []
         for (key, change) in liveChanges where change.sequence <= asked && covered(key, change.ts) {
             if let event = returned[key] {
-                // Update the protected revision rather than leaving its old
-                // live payload frozen or protecting every ordinary page row.
-                liveChanges[key] = LiveChange(sequence: asked, event: event, ts: event.ts)
+                if change.isEdit {
+                    acknowledged.append(event)
+                    setChange(key, LiveChange(sequence: asked, event: nil, ts: event.ts))
+                } else {
+                    removeChange(key)
+                }
             } else {
-                liveChanges[key] = LiveChange(sequence: asked, event: nil, ts: change.ts)
+                setChange(key, LiveChange(sequence: asked, event: nil, ts: change.ts, removed: true))
             }
         }
+        guard !needsResync else { return }
+        merge(acknowledged)
         let gone = events.filter { event in
             covered(event.key, event.ts) && !present.contains(event.key)
                 && (liveChanges[event.key]?.sequence ?? 0) <= asked
         }
         for event in gone {
-            liveChanges[event.key] = LiveChange(sequence: asked, event: nil, ts: event.ts)
+            setChange(event.key, LiveChange(sequence: asked, event: nil, ts: event.ts, removed: true))
         }
+        guard !needsResync else { return }
         drop(Set(gone.map(\.key)))
-        // History never merges live rows, so it needs no live overlay.
-        if backend != .reader { liveChanges = [:] }
+        if backend != .reader {
+            liveChanges = [:]
+            retainedMutationBytes = 0
+        }
+    }
+
+    private func mutation(_ key: SessionEvent.Key, _ change: LiveChange) -> SessionEventMutation {
+        SessionEventMutation(key: key, event: change.event, ts: change.ts, removed: change.removed)
+    }
+
+    /// Bound both metadata and pending payloads. Overflow stops live merging
+    /// and invalidates the cache until a newly requested base replaces it.
+    private mutating func setChange(_ key: SessionEvent.Key, _ value: LiveChange) {
+        guard !needsResync else { return }
+        var change = value
+        guard let encoded = try? JSONEncoder().encode(mutation(key, change)) else {
+            invalidateProtection()
+            return
+        }
+        // Include an array separator per entry and reserve its enclosing brackets.
+        let cost = encoded.count + 1
+        let previous = liveChanges[key]?.byteSize ?? 0
+        guard liveChanges.count + (liveChanges[key] == nil ? 1 : 0) <= SessionEventMutation.maximumCount,
+              cost <= SessionEventMutation.maximumBytes - 2,
+              retainedMutationBytes - previous <= SessionEventMutation.maximumBytes - 2 - cost else {
+            invalidateProtection()
+            return
+        }
+        change.byteSize = cost
+        retainedMutationBytes += cost - previous
+        liveChanges[key] = change
+    }
+
+    private mutating func removeChange(_ key: SessionEvent.Key) {
+        if let previous = liveChanges.removeValue(forKey: key) { retainedMutationBytes -= previous.byteSize }
+    }
+
+    private mutating func invalidateProtection() {
+        needsResync = true
+        unsafeAfterSequence = liveSequence
+        liveChanges = [:]
+        retainedMutationBytes = 0
+    }
+
+    private mutating func compactChanges() {
+        for (key, change) in liveChanges where !change.removed {
+            if keys.contains(key), change.event != nil {
+                var compact = change
+                compact.event = nil
+                setChange(key, compact)
+            } else if !keys.contains(key), !change.isEdit {
+                removeChange(key)
+            }
+        }
     }
 
     private mutating func drop(_ gone: Set<SessionEvent.Key>) {
@@ -671,6 +816,9 @@ struct SessionEventStore: Equatable, Sendable {
         reachedStart = false
         startSaidByNewestPage = false
         liveChanges = [:]
+        retainedMutationBytes = 0
+        needsResync = false
+        unsafeAfterSequence = 0
         liveSequence = 0
         loaded = false
         restarting = false
@@ -689,7 +837,17 @@ struct SessionEventStore: Equatable, Sendable {
     private mutating func trimToCap() -> Bool {
         guard events.count > cap else { return false }
         let dropped = events.prefix(events.count - cap)
-        for event in dropped { keys.remove(event.key) }
+        for event in dropped {
+            if var change = liveChanges[event.key], !change.removed {
+                if change.isEdit {
+                    change.event = event
+                    setChange(event.key, change)
+                } else {
+                    removeChange(event.key)
+                }
+            }
+            keys.remove(event.key)
+        }
         events.removeFirst(dropped.count)
         pageCursors = pageCursors.filter { keys.contains($0.key) }
         let resume = pageCursors.values.min { Self.ordered($0.oldest, $1.oldest) }
