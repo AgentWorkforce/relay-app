@@ -525,12 +525,15 @@ private enum SecureStore {
     /// Opens a session's live stream instead of Cloud; unit tests set it.
     typealias SessionLiveOpen = @MainActor (_ sessionID: String, _ source: String, _ cursor: String?) async throws -> SessionLiveStream
     private let sessionLiveOpen: SessionLiveOpen?
-    /// Sessions whose live stream is open; their chat does not poll. A
-    /// stream that renews stays here until a reopen fails.
+    /// Sessions whose current stream delivered a complete replay.
     @Published private(set) var sessionLiveConnected: Set<String> = []
     /// Each followed session's stream state, its cursor included, kept while
     /// the chat is closed or the app is in the background.
     private var sessionLiveFollowers: [String: SessionLiveFollower] = [:]
+    /// Retry deadlines outlive cursor/follower invalidation on a backend change.
+    private var sessionLiveRetryAt: [String: Date] = [:]
+    /// Restart the view task after every backend transition, even on one harness.
+    private var sessionLiveRevisions: [String: Int] = [:]
     /// The run that follows each session now; an older run changes nothing.
     private var sessionLiveRuns: [String: UUID] = [:]
     /// When the server last said a session has no live stream.
@@ -2668,6 +2671,9 @@ private enum SecureStore {
                 guard var updated = self.sessionEvents[id] else { return }
                 let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: resync)
                 if store.backend != nil, updated.backend != store.backend {
+                    self.retainSessionLiveRetry(id)
+                    self.sessionLiveRevisions[id, default: 0] += 1
+                    self.sessionLiveUnsupported[id] = nil
                     self.sessionLiveFollowers[id] = nil
                     self.sessionLiveRuns[id] = nil
                     self.sessionLiveConnected.remove(id)
@@ -2730,6 +2736,20 @@ private enum SecureStore {
         sessionEvents[agent.sessionID]?.acceptsLive == true && sessionLiveConnected.contains(agent.sessionID)
     }
 
+    func sessionLiveTaskRevision(for agent: RelayAgent) -> Int {
+        sessionLiveRevisions[agent.sessionID, default: 0]
+    }
+
+    func sessionLiveRetryWait(for agent: RelayAgent, now: Date = Date()) -> TimeInterval {
+        let deadlines = [sessionLiveRetryAt[agent.sessionID], sessionLiveFollowers[agent.sessionID]?.retryAt].compactMap { $0 }
+        return max(0, (deadlines.max() ?? now).timeIntervalSince(now))
+    }
+
+    private func retainSessionLiveRetry(_ id: String) {
+        let deadlines = [sessionLiveRetryAt[id], sessionLiveFollowers[id]?.retryAt].compactMap { $0 }
+        sessionLiveRetryAt[id] = deadlines.max().flatMap { $0 > Date() ? $0 : nil }
+    }
+
     /// Follows `agent`'s session live until the calling task is cancelled or
     /// the server has no stream for it: new events merge into
     /// `sessionEvents` as they arrive. The chat polls whenever
@@ -2737,7 +2757,8 @@ private enum SecureStore {
     func followSessionLive(for agent: RelayAgent) async {
         let id = agent.sessionID
         guard !Task.isCancelled, let source = sessionLiveSource(for: agent), sessionEvents[id]?.unavailable != true else { return }
-        let retryDeadline = sessionLiveFollowers[id]?.retryAt
+        retainSessionLiveRetry(id)
+        let retryDeadline = sessionLiveRetryAt[id]
         if sessionLiveFollowers[id]?.source != source {
             sessionLiveFollowers[id] = nil
             sessionLiveUnsupported[id] = nil
@@ -2775,6 +2796,7 @@ private enum SecureStore {
                       self.sessionLiveConnected.contains(id) != connected else { return }
                 if connected { self.sessionLiveConnected.insert(id) } else { self.sessionLiveConnected.remove(id) }
             }, isCurrent: isCurrent))
+        if self.sessionEventsGeneration == generation { retainSessionLiveRetry(id) }
         guard isCurrent() else { return }
         sessionLiveRuns[id] = nil
         if sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
@@ -2973,6 +2995,8 @@ private enum SecureStore {
         sessionLiveSaves.values.forEach { $0.cancel() }
         sessionLiveSaves = [:]
         sessionLiveFollowers = [:]
+        sessionLiveRetryAt = [:]
+        sessionLiveRevisions = [:]
         sessionLiveRuns = [:]
         sessionLiveUnsupported = [:]
         if !sessionLiveConnected.isEmpty { sessionLiveConnected = [] }

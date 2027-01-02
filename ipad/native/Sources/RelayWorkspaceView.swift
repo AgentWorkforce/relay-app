@@ -1643,7 +1643,7 @@ struct RelayWorkspaceView: View {
         let pollID = "\(agent.id)|\(agent.sessionID)|\(sessionApplies)|\(scenePhase == .active)|"
             + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")|\(sessionIsLive)"
         // Following the live stream does not restart on a message.
-        let liveID = "live|\(agent.id)|\(agent.sessionID)|\(client.sessionLiveSource(for: agent) ?? "")|"
+        let liveID = "live|\(agent.id)|\(agent.sessionID)|\(client.sessionLiveSource(for: agent) ?? "")|\(client.sessionLiveTaskRevision(for: agent))|"
             + "\(client.cloudWorkspaceID ?? "")|\(client.sessionGeneration)|\(scenePhase == .active)"
         return VStack(spacing: 0) {
             if agent.source == .drive {

@@ -241,7 +241,7 @@ final class SessionLiveStoreTests: XCTestCase {
 
     func testAnEventBelowWhatIsHeldIsLeftToItsPage() throws {
         var store = store([event("8", at: 80), event("9", at: 90)], next: "c1")
-        XCTAssertFalse(store.applyLive(.init(events: [event("3", at: 30)])))
+        XCTAssertTrue(store.applyLive(.init(events: [event("3", at: 30)])), "the pending revision is persisted without displaying a gap")
         XCTAssertEqual(ids(store), ["8", "9"], "no gap shows")
         store.apply(page([event("3", at: 30), event("4", at: 40)], next: nil), for: try XCTUnwrap(store.olderRequest))
         XCTAssertEqual(ids(store), ["3", "4", "8", "9"])
@@ -316,17 +316,98 @@ final class SessionLiveStoreTests: XCTestCase {
         XCTAssertEqual(SessionEventsBackend(header: "reader"), .reader)
     }
 
-    func testLaggingPollAndResyncCannotUndoLiveEditsOrTombstones() {
+    func testLaggingOrdinaryPollsCannotUndoLiveEditsOrTombstones() {
         var store = store([event("1", at: 10), event("2", at: 20)], next: "c")
         store.applyLive(.init(events: [event("2", at: 20, content: "live edit")], removed: [event("1", at: 10).key]))
-        for resync in [false, true, false] {
+        for _ in 0..<3 {
             store.apply(page([event("1", at: 10), event("2", at: 20)], next: nil),
-                        for: SessionEventsRequest.newest, liveSequence: store.liveSequence, resync: resync)
+                        for: SessionEventsRequest.newest, liveSequence: store.liveSequence)
             XCTAssertEqual(ids(store), ["2"])
             XCTAssertEqual(store.events.first?.content, "live edit")
         }
         store.applyLive(.init(events: [event("1", at: 10, content: "restored live")]))
         XCTAssertEqual(ids(store), ["1", "2"])
+    }
+
+    func testResyncReplacesEarlierLiveRevisionsAndRemovesStaleLiveRows() {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: "c")
+        store.applyLive(.init(events: [event("1", at: 10, content: "live v2"), event("3", at: 30)]))
+        let asked = store.liveSequence
+        store.apply(page([event("1", at: 10, content: "resync v3"), event("2", at: 20)], next: nil),
+                    for: SessionEventsRequest.newest, liveSequence: asked, resync: true)
+        XCTAssertEqual(ids(store), ["1", "2"])
+        XCTAssertEqual(store.events.first?.content, "resync v3")
+        // The resync's acknowledged deletion/revision survives another lagging poll.
+        store.apply(page([event("1", at: 10), event("3", at: 30)], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(store), ["1", "2"])
+        XCTAssertEqual(store.events.first?.content, "resync v3")
+    }
+
+    func testResyncAcknowledgesOldTombstonesButKeepsConcurrentLiveChanges() {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: "c")
+        store.applyLive(.init(removed: [event("1", at: 10).key]))
+        let asked = store.liveSequence
+        store.applyLive(.init(events: [event("2", at: 20, content: "concurrent"), event("3", at: 30)]))
+        store.apply(page([event("1", at: 10, content: "restored by resync"), event("2", at: 20)], next: nil),
+                    for: SessionEventsRequest.newest, liveSequence: asked, resync: true)
+        XCTAssertEqual(ids(store), ["1", "2", "3"])
+        XCTAssertEqual(store.events[0].content, "restored by resync")
+        XCTAssertEqual(store.events[1].content, "concurrent")
+    }
+
+    func testAnEmptyResyncRemovesOldRowsButDoesNotClaimTheStart() {
+        var store = store([event("1", at: 10)], next: nil)
+        store.applyLive(.init(events: [event("2", at: 20)]))
+        store.apply(page([], next: nil), for: SessionEventsRequest.newest, resync: true)
+        XCTAssertTrue(store.events.isEmpty)
+        XCTAssertFalse(store.reachedStart)
+        // An old index repeating deleted rows cannot pin a false empty start.
+        store.apply(page([event("1", at: 10)], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertTrue(store.events.isEmpty)
+        XCTAssertFalse(store.reachedStart)
+        store.apply(page([event("3", at: 30)], next: "older"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.olderCursor, "older")
+    }
+
+    func testOlderPageUsesBufferedUnloadedRevisionsIncludingAfterSnapshotRestore() throws {
+        var store = store([event("8", at: 80), event("9", at: 90)], next: "older")
+        XCTAssertTrue(store.applyLive(.init(events: [event("1", at: 10, content: "edit v2")])))
+        store.applyLive(.init(events: [event("1", at: 10, content: "edit v3")]))
+        XCTAssertEqual(ids(store), ["8", "9"], "no isolated old row creates a gap")
+        // A newest-page resync cannot acknowledge mutations outside its window.
+        store.apply(page([event("8", at: 80), event("9", at: 90)], next: "older"),
+                    for: SessionEventsRequest.newest, resync: true)
+        let encoded = try JSONEncoder().encode(store.snapshot)
+        var restored = SessionEventStore(snapshot: try JSONDecoder().decode(SessionEventSnapshot.self, from: encoded))
+        restored.apply(page([event("1", at: 10)], next: nil), for: try XCTUnwrap(restored.olderRequest))
+        XCTAssertEqual(ids(restored), ["1", "8", "9"])
+        XCTAssertEqual(restored.events.first?.content, "edit v3")
+    }
+
+    func testFirstPollAfterSnapshotRestorePreservesLiveEditsAndDeletions() throws {
+        var store = store([event("1", at: 10), event("2", at: 20)], next: nil)
+        store.applyLive(.init(events: [event("2", at: 20, content: "persisted edit")], removed: [event("1", at: 10).key]))
+        let encoded = try JSONEncoder().encode(store.snapshot)
+        var restored = SessionEventStore(snapshot: try JSONDecoder().decode(SessionEventSnapshot.self, from: encoded))
+        restored.apply(page([event("1", at: 10), event("2", at: 20)], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(restored), ["2"])
+        XCTAssertEqual(restored.events.first?.content, "persisted edit")
+        restored.apply(page([event("1", at: 10), event("2", at: 20, content: "authoritative")], next: nil),
+                       for: SessionEventsRequest.newest, liveSequence: restored.liveSequence, resync: true)
+        XCTAssertEqual(ids(restored), ["1", "2"])
+        XCTAssertEqual(restored.events.last?.content, "authoritative")
+    }
+
+    func testResyncFallbackDoesNotFreezeHistoryPollingRevisions() {
+        var store = store([event("reader", at: 10)], next: nil)
+        var fallback = page([event("history", at: 10)], next: nil)
+        fallback.backend = .history
+        store.apply(fallback, for: SessionEventsRequest.newest, resync: true)
+        fallback = page([event("history", at: 10, content: "new history revision")], next: nil)
+        fallback.backend = .history
+        store.apply(fallback, for: SessionEventsRequest.newest)
+        XCTAssertEqual(ids(store), ["history"])
+        XCTAssertEqual(store.events.first?.content, "new history revision")
     }
 
     func testBackendSurvivesSnapshotAndTrimming() throws {
@@ -446,7 +527,7 @@ final class SessionLiveFollowerTests: XCTestCase {
         ])
         let outcome = await script.run()
         XCTAssertEqual(outcome, .cancelled)
-        XCTAssertEqual(script.log, ["open -", "apply 1 opening", "apply 2 opening", "live", "apply 3", "open c3", "polling", "apply 4", "live"])
+        XCTAssertEqual(script.log, ["open -", "apply 1 opening", "apply 2 opening", "live", "apply 3", "polling", "open c3", "apply 4", "live", "polling"])
     }
 
     func testADroppedStreamFallsBackToPollingAndResumesFromItsCursor() async {
@@ -505,6 +586,36 @@ final class SessionLiveFollowerTests: XCTestCase {
             _ = await script.run()
             XCTAssertFalse(script.log.contains("live"), script.log.joined(separator: ","))
         }
+    }
+
+    func testPollingResumesWhileRenewalRequestIsStillOpening() async {
+        let replacementStarted = expectation(description: "replacement request opening")
+        var replacement: CheckedContinuation<SessionLiveStream, Error>?
+        var opens = 0
+        var connected = false
+        let follower = SessionLiveFollower(sessionID: "s1")
+        let hooks = SessionLiveFollower.Hooks(open: { _ in
+            opens += 1
+            if opens == 1 {
+                return SessionLiveStream(frames: AsyncThrowingStream { continuation in
+                    continuation.yield(.ready(sessionID: "s1"))
+                    continuation.yield(.events(.init(), cursor: "complete"))
+                    continuation.yield(.end(reason: "renew", cursor: "complete"))
+                    continuation.finish()
+                })
+            }
+            XCTAssertFalse(connected, "the open request itself must not pause polling")
+            return try await withCheckedThrowingContinuation { continuation in
+                replacement = continuation
+                replacementStarted.fulfill()
+            }
+        }, baseIsFresh: { true }, baseAllowsLive: { true }, loadBase: { _ in true }, baseRetryDelay: { 1 },
+            apply: { _, _ in true }, connected: { connected = $0 }, sleep: { _ in })
+        let following = Task { await follower.run(hooks) }
+        await fulfillment(of: [replacementStarted], timeout: 2)
+        XCTAssertFalse(connected)
+        replacement?.resume(throwing: CancellationError())
+        _ = await following.value
     }
 
     func testRenewalWithoutCompletedReplayResumesPolling() async {

@@ -207,6 +207,81 @@ final class SessionLiveClientTests: XCTestCase {
         await following.value
     }
 
+    func testFirstClientPollAfterDiskRestoreKeepsLiveMutations() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("LiveRestore-\(UUID().uuidString)")
+        let cache = SessionEventDiskCache(directory: directory)
+        defer {
+            cache.flush()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let client = RelayClient(sessionEventSnapshots: cache, sessionEventFetch: { _, _ in self.page([1, 2]) })
+        client.cloudWorkspaceID = "9f1c2d3e-4b5a-4c6d-8e7f-901234567890"
+        var original = SessionEventStore(sessionID: "s1")
+        original.apply(page([1, 2]), for: SessionEventsRequest.newest)
+        let prior = event("e2", at: 2)
+        let edit = SessionEvent(key: prior.key, ts: prior.ts, kind: "assistant", actorRole: "assistant", content: "disk edit")
+        original.applyLive(.init(events: [edit], removed: [event("e1", at: 1).key]))
+        cache.save(original.snapshot, workspaceID: client.cloudWorkspaceID!)
+        cache.flush()
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(ids(client), ["e2"])
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.first?.content, "disk edit")
+    }
+
+    func testBackendTransitionsKeepTheLiveRetryDeadline() async {
+        let streams = Streams()
+        streams.refusal = .init(status: 429, retryAfter: 90)
+        var backend = SessionEventsBackend.reader
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            var page = self.page([1])
+            page.backend = backend
+            return page
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let first = Task { await client.followSessionLive(for: self.agent) }
+        await until("the retry deadline is recorded") { client.sessionLiveRetryWait(for: self.agent) > 80 }
+        backend = .history
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertGreaterThan(client.sessionLiveRetryWait(for: agent), 80)
+        backend = .reader
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertGreaterThan(client.sessionLiveRetryWait(for: agent), 80)
+        let reopened = Task { await client.followSessionLive(for: self.agent) }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(streams.opened.count, 1, "backend invalidation cannot bypass Retry-After")
+        first.cancel()
+        reopened.cancel()
+        await first.value
+        await reopened.value
+    }
+
+    func testHistoryToReaderRestartsTheLiveTaskOnTheSameHarness() async {
+        let streams = Streams()
+        var backend = SessionEventsBackend.history
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            var page = self.page([1])
+            page.backend = backend
+            return page
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let source = client.sessionLiveSource(for: agent)
+        let historyRevision = client.sessionLiveTaskRevision(for: agent)
+        await client.followSessionLive(for: agent)
+        XCTAssertTrue(streams.opened.isEmpty)
+        backend = .reader
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(client.sessionLiveSource(for: agent), source)
+        XCTAssertNotEqual(client.sessionLiveTaskRevision(for: agent), historyRevision,
+                          "the view task restarts even when the harness stays unchanged")
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("Reader stream opens") { streams.live.count == 1 }
+        XCTAssertNil(streams.opened.first?.cursor)
+        streams.live[0].yield(.events(.init(), cursor: "complete"))
+        await until("Reader replay is live") { client.sessionIsLive(for: self.agent) }
+        following.cancel()
+        await following.value
+    }
+
     // MARK: Transport
 
     func testTheTransportReadsFramesAndRefusals() async throws {

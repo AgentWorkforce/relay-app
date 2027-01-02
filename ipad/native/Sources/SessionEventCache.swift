@@ -12,7 +12,8 @@ final class SessionEventDiskCache: SessionEventSnapshotStore, @unchecked Sendabl
     /// 2: version 1 could say the start was reached for a session first read
     /// while it was empty, which hid the history that arrived later.
     /// 3: pages and cursors carry backend provenance. Discard mixed legacy copies.
-    static let formatVersion = 3
+    /// 4: snapshots retain revisions and tombstones, including unloaded rows.
+    static let formatVersion = 4
     /// The newest events kept for one session.
     static let defaultEventsPerSession = 1_000
     /// The largest file kept for one session; older events go first.

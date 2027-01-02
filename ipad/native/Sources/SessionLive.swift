@@ -380,6 +380,7 @@ final class SessionLiveFollower {
     private enum StreamEnd { case renew, disconnected, resync, stale, unsupported, cancelled }
 
     func run(_ hooks: Hooks) async -> Outcome {
+        hooks.connected(false)
         if let retryAt {
             let remaining = retryAt.timeIntervalSince(hooks.now())
             if remaining > 0 { await hooks.sleep(remaining) }
@@ -406,6 +407,8 @@ final class SessionLiveFollower {
                 needsBase = false
             }
             guard hooks.baseAllowsLive() else { return .unsupported }
+            // The previous stream ended. Poll while its replacement opens too.
+            hooks.connected(false)
             let openedAt = hooks.now()
             let stream: SessionLiveStream
             do {
@@ -451,7 +454,6 @@ final class SessionLiveFollower {
 
     private func read(_ stream: SessionLiveStream, _ hooks: Hooks) async -> StreamEnd {
         // Every connection must deliver a completed replay, even a renewal.
-        hooks.connected(false)
         var opening = policy.cursor == nil
         guard hooks.baseAllowsLive() else { return .unsupported }
         // Checked once a stream is open, not before every try: without a
@@ -479,6 +481,7 @@ final class SessionLiveFollower {
                     policy.resynced()
                     return .resync
                 case .end(let reason, let cursor):
+                    hooks.connected(false)
                     policy.advanced(to: cursor, changed: false)
                     return reason == "renew" ? .renew : .disconnected
                 }
