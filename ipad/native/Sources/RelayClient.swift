@@ -749,13 +749,15 @@ private enum SecureStore {
                       onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
         try await call(RelayRequestSpec(url: url, token: token, method: method, body: body), onHTTPStatus: onHTTPStatus)
     }
-    private func call(_ spec: RelayRequestSpec, onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
+    private func call(_ spec: RelayRequestSpec, onHTTPStatus: ((Int) -> Void)? = nil,
+                      onHTTPResponse: ((HTTPURLResponse) -> Void)? = nil) async throws -> JSONObject {
         let maximumAttempts = RelayRequestRetry.automaticAttempts(method: spec.method)
         for attempt in 0..<maximumAttempts {
             let request = try spec.urlRequest()
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RelayAPIError(message: "No response from Agent Relay") }
             onHTTPStatus?(http.statusCode)
+            onHTTPResponse?(http)
             let json = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject ?? [:]
             guard !(200..<300).contains(http.statusCode) else { return json }
             let problem = object(json["error"])
@@ -936,7 +938,8 @@ private enum SecureStore {
             })
     }
     private func cloudCall(_ path: String, token: String? = nil, method: String? = nil, body: JSONObject? = nil,
-                           onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
+                           onHTTPStatus: ((Int) -> Void)? = nil,
+                           onHTTPResponse: ((HTTPURLResponse) -> Void)? = nil) async throws -> JSONObject {
         #if DEBUG
         if NativeFullSessionFixture.enabled { return try NativeFullSessionFixture.response(path, token: token, method: method, body: body) }
         #endif
@@ -944,7 +947,7 @@ private enum SecureStore {
         // Skip can use history tools before answering (Control allows 90s).
         let timeout: TimeInterval = path.hasSuffix("/skip/chat") ? 120 : 25
         return try await call(RelayRequestSpec(url: url, token: token, method: method ?? (body == nil ? "GET" : "POST"),
-                                              body: body, timeout: timeout), onHTTPStatus: onHTTPStatus)
+                                              body: body, timeout: timeout), onHTTPStatus: onHTTPStatus, onHTTPResponse: onHTTPResponse)
     }
     /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
     private var ownerApprovalConfirmationScope: String?
@@ -1099,6 +1102,7 @@ private enum SecureStore {
     }
     private func authorizedCloudCall(_ path: String, method: String = "GET", body: JSONObject? = nil,
                                      onHTTPStatus: ((Int) -> Void)? = nil,
+                                     onHTTPResponse: ((HTTPURLResponse) -> Void)? = nil,
                                      checkScope: () throws -> Void = {}) async throws -> JSONObject {
         try checkScope()
         let access: String
@@ -1108,12 +1112,12 @@ private enum SecureStore {
             access = SecureStore.read("cloudAccessToken") ?? ""
         }
         try checkScope()
-        do { return try await cloudCall(path, token: access, method: method, body: body, onHTTPStatus: onHTTPStatus) }
+        do { return try await cloudCall(path, token: access, method: method, body: body, onHTTPStatus: onHTTPStatus, onHTTPResponse: onHTTPResponse) }
         catch let failure as RelayAPIError where failure.status == 401 {
             try checkScope()
             let renewed = try await refreshCloudToken()
             try checkScope()
-            return try await cloudCall(path, token: renewed, method: method, body: body, onHTTPStatus: onHTTPStatus)
+            return try await cloudCall(path, token: renewed, method: method, body: body, onHTTPStatus: onHTTPStatus, onHTTPResponse: onHTTPResponse)
         }
     }
     /// Read as the current Cloud account, through the same origin and token
@@ -2663,6 +2667,12 @@ private enum SecureStore {
                 guard self.sessionEventsGeneration == generation else { return }
                 guard var updated = self.sessionEvents[id] else { return }
                 let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: resync)
+                if store.backend != nil, updated.backend != store.backend {
+                    self.sessionLiveFollowers[id] = nil
+                    self.sessionLiveRuns[id] = nil
+                    self.sessionLiveConnected.remove(id)
+                    self.sessionEventBaseAt[id] = nil
+                }
                 if spec.cursor == nil { self.sessionEventBaseAt[id] = askedAt }
                 // An unchanged poll publishes nothing, so the open chat is not re-rendered.
                 if updated != self.sessionEvents[id] { self.sessionEvents[id] = updated }
@@ -2716,7 +2726,9 @@ private enum SecureStore {
     }
 
     /// Whether `agent`'s session is live: its chat need not poll.
-    func sessionIsLive(for agent: RelayAgent) -> Bool { sessionLiveConnected.contains(agent.sessionID) }
+    func sessionIsLive(for agent: RelayAgent) -> Bool {
+        sessionEvents[agent.sessionID]?.acceptsLive == true && sessionLiveConnected.contains(agent.sessionID)
+    }
 
     /// Follows `agent`'s session live until the calling task is cancelled or
     /// the server has no stream for it: new events merge into
@@ -2725,6 +2737,11 @@ private enum SecureStore {
     func followSessionLive(for agent: RelayAgent) async {
         let id = agent.sessionID
         guard !Task.isCancelled, let source = sessionLiveSource(for: agent), sessionEvents[id]?.unavailable != true else { return }
+        let retryDeadline = sessionLiveFollowers[id]?.retryAt
+        if sessionLiveFollowers[id]?.source != source {
+            sessionLiveFollowers[id] = nil
+            sessionLiveUnsupported[id] = nil
+        }
         if let refused = sessionLiveUnsupported[id] {
             guard Date().timeIntervalSince(refused) >= Self.sessionLiveUnsupportedLifetime else { return }
             sessionLiveUnsupported[id] = nil
@@ -2733,7 +2750,7 @@ private enum SecureStore {
         // A run of this session that was cancelled but has not ended keeps
         // its own follower: two runs never share a cursor.
         if sessionLiveRuns[id] != nil { sessionLiveFollowers[id] = nil }
-        let follower = sessionLiveFollowers[id] ?? SessionLiveFollower(sessionID: id)
+        let follower = sessionLiveFollowers[id] ?? SessionLiveFollower(sessionID: id, source: source, retryAt: retryDeadline)
         sessionLiveFollowers[id] = follower
         let run = UUID()
         sessionLiveRuns[id] = run
@@ -2746,6 +2763,7 @@ private enum SecureStore {
                 return try await self.openSessionLive(id, workspaceID: workspaceID, source: source, cursor: cursor)
             },
             baseIsFresh: { self.sessionLiveBaseIsFresh(id) },
+            baseAllowsLive: { self.sessionEvents[id]?.acceptsLive == true },
             loadBase: { resync in await self.loadSessionLiveBase(for: agent, resync: resync, isCurrent: isCurrent) },
             baseRetryDelay: { self.sessionEventPollDelay(for: agent) ?? SessionEventPolling.maximumBackoff },
             apply: { delta, opening in
@@ -2753,7 +2771,8 @@ private enum SecureStore {
                 return self.applySessionLive(delta, id: id, opening: opening, workspaceID: workspaceID)
             },
             connected: { connected in
-                guard isCurrent(), self.sessionLiveConnected.contains(id) != connected else { return }
+                guard isCurrent(), (!connected || self.sessionEvents[id]?.acceptsLive == true),
+                      self.sessionLiveConnected.contains(id) != connected else { return }
                 if connected { self.sessionLiveConnected.insert(id) } else { self.sessionLiveConnected.remove(id) }
             }))
         guard isCurrent() else { return }
@@ -2794,15 +2813,13 @@ private enum SecureStore {
         return !resync || at >= asked
     }
 
-    /// Merges what the stream delivered. False when its ids are not the held
-    /// events' ids (see `SessionEventStore.namesEventsDifferently`).
+    /// Merge only into pages verified as Reader, including older-page reads.
     private func applySessionLive(_ delta: SessionLiveDelta, id: String, opening: Bool, workspaceID: String?) -> Bool {
-        guard var updated = sessionEvents[id] else { return true }
-        if opening, updated.namesEventsDifferently(delta.events) { return false }
+        guard var updated = sessionEvents[id], updated.acceptsLive else { return false }
         let changed = updated.applyLive(delta)
-        // Published for a visible change only, unless a page is on its way:
-        // then the store must know what the stream sent after it was asked for.
-        if changed || sessionEventReads[id] != nil { sessionEvents[id] = updated }
+        // Keep tombstones even for rows not loaded yet: a later older-page read
+        // must not restore them. Revision metadata matters without visible changes.
+        if updated != sessionEvents[id] { sessionEvents[id] = updated }
         if changed { scheduleSessionLiveSave(id, workspaceID: workspaceID) }
         return true
     }
@@ -2918,10 +2935,16 @@ private enum SecureStore {
         guard let workspaceID, let path = SessionEventsRequest.path(workspaceID: workspaceID, sessionID: id, spec: spec) else {
             throw RelayAPIError(message: "Sign in again to view this session")
         }
-        let response = try await authorizedCloudCall(path, onHTTPStatus: { status = $0 }, checkScope: {
+        var backend = SessionEventsBackend.history
+        let response = try await authorizedCloudCall(path, onHTTPStatus: { status = $0 }, onHTTPResponse: { http in
+            if (200..<300).contains(http.statusCode) {
+                backend = SessionEventsBackend(header: http.value(forHTTPHeaderField: "X-Sessions-Read-Served-By"))
+            }
+        }, checkScope: {
             guard generation == self.sessionEventsGeneration, workspaceID == self.cloudWorkspaceID else { throw CancellationError() }
         })
-        let page = try SessionEventPage.decode(try JSONSerialization.data(withJSONObject: response), sessionID: id)
+        var page = try SessionEventPage.decode(try JSONSerialization.data(withJSONObject: response), sessionID: id)
+        page.backend = backend
         decoded = page.events.count
         return page
     }

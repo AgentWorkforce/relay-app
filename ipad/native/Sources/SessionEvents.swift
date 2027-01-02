@@ -72,6 +72,12 @@ struct SessionEvent: Identifiable, Hashable, Codable, Sendable {
     var role: Role { entryRole.sessionRole }
 }
 
+/// Only the routing wrapper can establish Reader provenance. Unknown is History.
+enum SessionEventsBackend: String, Codable, Sendable {
+    case reader, history
+    init(header: String?) { self = header == "reader" ? .reader : .history }
+}
+
 /// One page of a session's events.
 struct SessionEventPage: Equatable, Sendable {
     let sessionID: String
@@ -81,6 +87,7 @@ struct SessionEventPage: Equatable, Sendable {
     /// The body had no readable `nextCursor`, not even null: it does not say
     /// whether older events exist.
     var cursorMissing = false
+    var backend: SessionEventsBackend = .history
 
     enum DecodeError: Error, Equatable {
         /// Cloud answered for another session.
@@ -297,13 +304,14 @@ struct SessionEventSnapshot: Codable, Equatable, Sendable {
     var events: [SessionEvent]
     var olderCursor: String?
     var reachedStart: Bool
+    var backend: SessionEventsBackend? = nil
 
     /// The newest `count` events. Dropping older ones loses the place the
     /// older cursor points after, so paging restarts from the newest page.
     func keepingNewest(_ count: Int) -> SessionEventSnapshot {
         guard events.count > count else { return self }
         return SessionEventSnapshot(sessionID: sessionID, events: Array(events.suffix(max(count, 0))),
-                                    olderCursor: nil, reachedStart: false)
+                                    olderCursor: nil, reachedStart: false, backend: backend)
     }
 }
 
@@ -349,6 +357,8 @@ struct SessionEventStore: Equatable, Sendable {
     let sessionID: String
     /// Oldest first, by time and then key.
     private(set) var events: [SessionEvent] = []
+    private(set) var backend: SessionEventsBackend?
+    var acceptsLive: Bool { loaded && backend == .reader }
     /// The cursor for the next older page; nil before the first page and
     /// after a lost cursor.
     private(set) var olderCursor: String?
@@ -389,8 +399,8 @@ struct SessionEventStore: Equatable, Sendable {
     private(set) var liveSequence = 0
     /// The change that last delivered each event.
     private var liveTouched: [SessionEvent.Key: Int] = [:]
-    /// Events the stream removed, by the change that did: a page served from
-    /// a slower index does not bring them back. A resync's page settles them.
+    /// Events the stream removed: pages from a slower index cannot restore them.
+    /// A backend change or a later live event clears the tombstone.
     private var liveRemoved: [SessionEvent.Key: Int] = [:]
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
@@ -415,6 +425,7 @@ struct SessionEventStore: Equatable, Sendable {
 
     init(snapshot: SessionEventSnapshot) {
         sessionID = snapshot.sessionID
+        backend = snapshot.backend ?? .history
         olderCursor = snapshot.olderCursor
         reachedStart = snapshot.reachedStart && !snapshot.events.isEmpty
         startSaidByNewestPage = reachedStart
@@ -426,7 +437,7 @@ struct SessionEventStore: Equatable, Sendable {
     }
 
     var snapshot: SessionEventSnapshot {
-        SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor, reachedStart: reachedStart)
+        SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor, reachedStart: reachedStart, backend: backend)
     }
 
     var newest: SessionEvent? { events.last }
@@ -447,15 +458,18 @@ struct SessionEventStore: Equatable, Sendable {
     /// the first time, after a restart, and when it shares no event with
     /// what is held (a gap: older pages are read again and merge in), while
     /// the start is not known, and when it shows that older history arrived.
-    /// `liveSequence`: the store's when the page was asked for; what the live
-    /// stream changed since then stands. `resync`: the page replaces what is
-    /// held in the time it covers, so events the server no longer has go.
+    /// Streamed edits and tombstones remain authoritative within this backend:
+    /// a later request may still hit a lagging index. `resync` replaces unmodified
+    /// rows in the time the page covers.
     /// Returns whether anything a snapshot holds changed.
     @discardableResult
     mutating func apply(_ page: SessionEventPage, for spec: SessionEventsRequest.Spec,
-                        liveSequence askedAt: Int? = nil, resync: Bool = false) -> Bool {
+                        liveSequence _: Int? = nil, resync: Bool = false) -> Bool {
         guard page.sessionID == sessionID else { return false }
-        let asked = askedAt ?? liveSequence
+        // IDs and cursors are meaningful only within the backend that issued them.
+        let switched = backend != nil && backend != page.backend
+        if switched { forgetEvents() }
+        backend = page.backend
         failures = 0
         retryAt = nil
         unknownNotImplemented = 0
@@ -482,12 +496,12 @@ struct SessionEventStore: Equatable, Sendable {
         }
         var merged = false
         if resync, spec.cursor == nil {
-            merged = dropMissing(from: page, oldest: pageOldest, whole: saysStart, asked: asked)
+            merged = dropMissing(from: page, oldest: pageOldest, whole: saysStart)
         }
         let countBefore = events.count
         let current = page.events.filter { event in
             let key = heldKey(for: event.key) ?? event.key
-            return liveTouched[key, default: 0] <= asked && liveRemoved[key] == nil
+            return liveTouched[key] == nil && liveRemoved[key] == nil
         }
         if merge(current) { merged = true }
         if let next = page.nextCursor, let oldest = pageOldest, keys.contains(oldest.key) {
@@ -510,7 +524,15 @@ struct SessionEventStore: Equatable, Sendable {
         } else if trimToCap() {
             merged = true
         }
-        return merged || before.0 != olderCursor || before.1 != reachedStart
+        if switched, spec.cursor != nil {
+            // A later page cannot establish the newest end of a new transcript.
+            olderCursor = nil
+            reachedStart = false
+            restarting = true
+            rewalking = true
+            loaded = false
+        }
+        return switched || merged || before.0 != olderCursor || before.1 != reachedStart
     }
 
     /// Applies what the live stream delivered: new and revised events merge by
@@ -519,10 +541,11 @@ struct SessionEventStore: Equatable, Sendable {
     /// Returns whether anything a snapshot holds changed.
     @discardableResult
     mutating func applyLive(_ delta: SessionLiveDelta) -> Bool {
+        guard acceptsLive else { return false }
         let floor = reachedStart ? nil : events.lazy.compactMap(\.ts).first
         let incoming = delta.events.filter { event in
             guard let floor, let ts = event.ts, ts < floor else { return true }
-            return heldKey(for: event.key) != nil
+            return heldKey(for: event.key) != nil || liveRemoved[event.key] != nil
         }
         // Counted without a visible change too: a page asked for earlier may
         // hold an older revision.
@@ -545,33 +568,16 @@ struct SessionEventStore: Equatable, Sendable {
         return changed
     }
 
-    /// Whether the stream names these events by other ids than the held ones:
-    /// none is held, but one says the same thing at the same time as a held
-    /// event. `/events` can be answered by a backend that numbers events its
-    /// own way; merging both would show every event twice.
-    func namesEventsDifferently(_ incoming: [SessionEvent]) -> Bool {
-        guard !incoming.contains(where: { heldKey(for: $0.key) != nil }) else { return false }
-        var contents: [Date: Set<String>] = [:]
-        for event in events where !event.content.isEmpty {
-            if let ts = event.ts { contents[ts, default: []].insert(event.content) }
-        }
-        return incoming.contains { event in
-            guard let ts = event.ts else { return false }
-            return contents[ts]?.contains(event.content) == true
-        }
-    }
-
-    /// For a resync: drops the held events in the time `page` covers that it
-    /// does not have, except what the stream delivered after it was asked for.
-    private mutating func dropMissing(from page: SessionEventPage, oldest: SessionEvent?, whole: Bool, asked: Int) -> Bool {
-        liveRemoved = liveRemoved.filter { $0.value > asked }
+    /// A resync drops unmodified rows missing from the covered time range.
+    /// Live changes remain authoritative even when the page was requested later.
+    private mutating func dropMissing(from page: SessionEventPage, oldest: SessionEvent?, whole: Bool) -> Bool {
         guard let oldest else { return false }
         let present = Set(page.events.map { heldKey(for: $0.key) ?? $0.key })
         // Strictly newer: the page may have ended among events of one time.
         let start = oldest.ts ?? .distantPast
         let gone = Set(events.filter { event in
             (whole || (event.ts ?? .distantPast) > start) && !present.contains(event.key)
-                && liveTouched[event.key, default: 0] <= asked
+                && liveTouched[event.key] == nil
         }.map(\.key))
         guard !gone.isEmpty else { return false }
         drop(gone)
@@ -587,16 +593,10 @@ struct SessionEventStore: Equatable, Sendable {
         }
     }
 
-    /// The key `key`'s event is held under. An event read without a machine
-    /// id is the same event as the one that names its machine.
+    /// Only the complete backend-local key identifies a row. Missing machine
+    /// information cannot establish that it is the same event on another host.
     private func heldKey(for key: SessionEvent.Key) -> SessionEvent.Key? {
-        if keys.contains(key) { return key }
-        if key.machineID.isEmpty {
-            return events.last { $0.key.eventID == key.eventID && $0.key.kind == key.kind && $0.key.source == key.source }?.key
-        }
-        var unnamed = key
-        unnamed.machineID = ""
-        return keys.contains(unnamed) ? unnamed : nil
+        keys.contains(key) ? key : nil
     }
 
     /// Records a failed read. A lost cursor restarts paging from the newest
@@ -631,6 +631,7 @@ struct SessionEventStore: Equatable, Sendable {
     /// shows nothing from a session this account may no longer read.
     mutating func forgetEvents() {
         events = []
+        backend = nil
         keys = []
         olderCursor = nil
         reachedStart = false

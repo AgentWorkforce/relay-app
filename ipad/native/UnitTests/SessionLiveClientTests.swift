@@ -14,7 +14,7 @@ final class SessionLiveClientTests: XCTestCase {
     }
 
     private func page(_ ids: [Int], next: String? = "c") -> SessionEventPage {
-        SessionEventPage(sessionID: "s1", events: ids.map { event("e\($0)", at: TimeInterval($0)) }, nextCursor: next)
+        SessionEventPage(sessionID: "s1", events: ids.map { event("e\($0)", at: TimeInterval($0)) }, nextCursor: next, backend: .reader)
     }
 
     /// Streams the test feeds, one per open.
@@ -60,8 +60,10 @@ final class SessionLiveClientTests: XCTestCase {
         XCTAssertEqual(streams.opened.first?.source, "codex")
         XCTAssertNil(streams.opened.first?.cursor)
         streams.live[0].yield(.ready(sessionID: "s1"))
-        await until("live") { client.sessionIsLive(for: self.agent) }
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(client.sessionIsLive(for: agent), "ready has delivered no replay")
         streams.live[0].yield(.events(.init(events: [event("e3", at: 3), event("e2", at: 2)]), cursor: "c1"))
+        await until("live") { client.sessionIsLive(for: self.agent) }
         await until("the event shows") { self.ids(client) == ["e1", "e2", "e3"] }
         XCTAssertEqual(reads, 1, "no poll brought it")
 
@@ -114,6 +116,7 @@ final class SessionLiveClientTests: XCTestCase {
         let following = Task { await client.followSessionLive(for: self.agent) }
         await until("the stream opens") { streams.live.count == 1 }
         streams.live[0].yield(.ready(sessionID: "s1"))
+        streams.live[0].yield(.events(.init(), cursor: "complete"))
         await until("live") { client.sessionIsLive(for: self.agent) }
         client.advanceSessionGeneration()
         XCTAssertFalse(client.sessionIsLive(for: agent))
@@ -121,6 +124,85 @@ final class SessionLiveClientTests: XCTestCase {
         streams.live[0].finish()
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertNil(client.sessionEvents["s1"], "nothing of the old account comes back")
+        following.cancel()
+        await following.value
+    }
+
+    func testChangingSourcesNeverReusesThePreviousLiveCursor() async throws {
+        let streams = Streams()
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in self.page([1]) },
+                                 sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let first = Task { await client.followSessionLive(for: self.agent) }
+        await until("first stream") { streams.live.count == 1 }
+        streams.live[0].yield(.events(.init(events: [event("e2", at: 2)]), cursor: "codex-only"))
+        await until("first replay") { client.sessionIsLive(for: self.agent) }
+        first.cancel()
+        await first.value
+        client.noteSummarySearchResult(try XCTUnwrap(SummarySearchResult([
+            "sessionId": "s1", "source": "claude", "sessionURL": "https://example.test/s1"
+        ])))
+        let second = Task { await client.followSessionLive(for: self.agent) }
+        await until("new source") { streams.opened.count == 2 }
+        XCTAssertEqual(streams.opened[1].source, "claude")
+        XCTAssertNil(streams.opened[1].cursor)
+        second.cancel()
+        await second.value
+    }
+
+    func testFallbackDuringPollingOrOlderPagingStopsLiveAndReplacesRows() async {
+        for older in [false, true] {
+            let streams = Streams()
+            var fallback = false
+            let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+                if fallback {
+                    return SessionEventPage(sessionID: "s1", events: [self.event("history-e1", at: 1)], nextCursor: "history-cursor")
+                }
+                return self.page([1, 2])
+            }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+            await client.refreshSessionEvents(for: agent)
+            let following = Task { await client.followSessionLive(for: self.agent) }
+            await until("stream opens") { streams.live.count == 1 }
+            streams.live[0].yield(.events(.init(events: [event("e3", at: 3)]), cursor: "reader-cursor"))
+            await until("replay applied") { client.sessionIsLive(for: self.agent) }
+            fallback = true
+            if older { await client.loadOlderSessionEvents(for: agent) } else { await client.refreshSessionEvents(for: agent) }
+            XCTAssertEqual(ids(client), ["history-e1"])
+            XCTAssertFalse(client.sessionIsLive(for: agent))
+            streams.live[0].yield(.events(.init(events: [event("e4", at: 4)]), cursor: "old-run"))
+            try? await Task.sleep(for: .milliseconds(20))
+            XCTAssertEqual(ids(client), ["history-e1"])
+            following.cancel()
+            await following.value
+        }
+    }
+
+    func testMissingHeaderNeverOpensLiveEvenWithoutOverlappingContent() async {
+        let streams = Streams()
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            SessionEventPage(sessionID: "s1", events: [], nextCursor: nil)
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        client.noteSummarySearchResult(SummarySearchResult([
+            "sessionId": "s1", "source": "codex", "sessionURL": "https://example.test/s1"
+        ])!)
+        await client.refreshSessionEvents(for: agent)
+        await client.followSessionLive(for: agent)
+        XCTAssertTrue(streams.opened.isEmpty)
+        XCTAssertFalse(client.sessionIsLive(for: agent))
+    }
+
+    func testRemovalOfAnUnloadedRowSurvivesUntilItsOlderPageArrives() async {
+        let streams = Streams()
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, spec in
+            spec.cursor == nil ? self.page([5, 6]) : self.page([1, 2], next: nil)
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("stream opens") { streams.live.count == 1 }
+        streams.live[0].yield(.events(.init(removed: [event("e1", at: 1).key]), cursor: "removed"))
+        await until("removal recorded") { client.sessionIsLive(for: self.agent) }
+        await client.loadOlderSessionEvents(for: agent)
+        XCTAssertEqual(ids(client), ["e2", "e5", "e6"])
         following.cancel()
         await following.value
     }

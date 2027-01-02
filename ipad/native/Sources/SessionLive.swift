@@ -339,13 +339,14 @@ final class SessionLiveFollower {
         /// `/events` was read recently enough for a stream without a cursor
         /// to reach back to it.
         var baseIsFresh: @MainActor () -> Bool
+        /// All held pages report Reader. A missing header is never proof.
+        var baseAllowsLive: @MainActor () -> Bool = { true }
         /// Reads the newest page of `/events`; whether it landed.
         var loadBase: @MainActor (_ resync: Bool) async -> Bool
         /// The wait after a base read that failed.
         var baseRetryDelay: @MainActor () -> TimeInterval
-        /// Applies a delta. `opening`: it belongs to the recent window a
-        /// stream without a cursor starts with. False: its ids are not the
-        /// held events' ids, so following would show events twice.
+        /// Applies a delta. `opening`: the stream is replaying its recent window.
+        /// False: the transcript can no longer accept live rows.
         var apply: @MainActor (_ delta: SessionLiveDelta, _ opening: Bool) -> Bool
         var connected: @MainActor (Bool) -> Void
         var sleep: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
@@ -357,32 +358,52 @@ final class SessionLiveFollower {
     static let baseLifetime: TimeInterval = 30
 
     let sessionID: String
+    let source: String?
+    private(set) var retryAt: Date?
     private(set) var policy = SessionLivePolicy()
 
-    init(sessionID: String) { self.sessionID = sessionID }
+    init(sessionID: String, source: String? = nil, retryAt: Date? = nil) {
+        self.sessionID = sessionID
+        self.source = source
+        self.retryAt = retryAt
+    }
+
+    /// Keep the deadline when cancellation interrupts a wait (closing a chat).
+    private func pause(_ seconds: TimeInterval, _ hooks: Hooks) async {
+        retryAt = hooks.now().addingTimeInterval(seconds)
+        await hooks.sleep(seconds)
+        if !Task.isCancelled { retryAt = nil }
+    }
 
     private enum StreamEnd { case renew, disconnected, resync, stale, unsupported, cancelled }
 
     func run(_ hooks: Hooks) async -> Outcome {
+        if let retryAt {
+            let remaining = retryAt.timeIntervalSince(hooks.now())
+            if remaining > 0 { await hooks.sleep(remaining) }
+            if Task.isCancelled { return .cancelled }
+            self.retryAt = nil
+        }
         var needsBase = policy.cursor == nil && !hooks.baseIsFresh()
         while !Task.isCancelled {
             if needsBase || policy.owesResync {
                 if policy.owesResync, policy.resyncWait > 0 {
                     // Resyncs that keep coming: the chat polls meanwhile.
                     hooks.connected(false)
-                    await hooks.sleep(policy.resyncWait)
+                    await pause(policy.resyncWait, hooks)
                     if Task.isCancelled { return .cancelled }
                 }
                 let landed = await hooks.loadBase(policy.owesResync)
                 if Task.isCancelled { return .cancelled }
                 guard landed else {
                     hooks.connected(false)
-                    await hooks.sleep(hooks.baseRetryDelay())
+                    await pause(hooks.baseRetryDelay(), hooks)
                     continue
                 }
                 policy.resyncLanded()
                 needsBase = false
             }
+            guard hooks.baseAllowsLive() else { return .unsupported }
             let openedAt = hooks.now()
             let stream: SessionLiveStream
             do {
@@ -395,7 +416,7 @@ final class SessionLiveFollower {
                 case .signedOut: return .signedOut
                 case .wait(let seconds):
                     hooks.connected(false)
-                    await hooks.sleep(seconds)
+                    await pause(seconds, hooks)
                 }
                 continue
             } catch is CancellationError {
@@ -404,7 +425,7 @@ final class SessionLiveFollower {
             } catch {
                 if Task.isCancelled { return .cancelled }
                 hooks.connected(false)
-                await hooks.sleep(policy.disconnected())
+                await pause(policy.disconnected(), hooks)
                 continue
             }
             let end = await read(stream, hooks)
@@ -416,11 +437,11 @@ final class SessionLiveFollower {
             case .stale: needsBase = true
             case .renew:
                 if hooks.now().timeIntervalSince(openedAt) < SessionLivePolicy.minimumStream {
-                    await hooks.sleep(SessionLivePolicy.minimumStream)
+                    await pause(SessionLivePolicy.minimumStream, hooks)
                 }
             case .disconnected:
                 hooks.connected(false)
-                await hooks.sleep(policy.disconnected())
+                await pause(policy.disconnected(), hooks)
             }
         }
         return .cancelled
@@ -428,6 +449,7 @@ final class SessionLiveFollower {
 
     private func read(_ stream: SessionLiveStream, _ hooks: Hooks) async -> StreamEnd {
         var opening = policy.cursor == nil
+        guard hooks.baseAllowsLive() else { return .unsupported }
         // Checked once a stream is open, not before every try: without a
         // stream to follow, nothing is read again just to retry.
         if opening, !hooks.baseIsFresh() { return .stale }
@@ -437,14 +459,19 @@ final class SessionLiveFollower {
                 switch frame {
                 case .ready(let id):
                     guard id.isEmpty || id == sessionID else { return .unsupported }
-                    policy.ready()
-                    hooks.connected(true)
+                    // Ready only acknowledges the connection. It promises no replay.
                 case .events(let delta, let cursor):
+                    guard hooks.baseAllowsLive() else { return .unsupported }
                     if !delta.isEmpty, !hooks.apply(delta, opening) { return .unsupported }
                     policy.advanced(to: cursor, changed: !delta.isEmpty)
                     // The cursor comes on the last frame of the opening.
-                    if cursor != nil { opening = false }
+                    if cursor != nil {
+                        opening = false
+                        policy.ready()
+                        hooks.connected(true)
+                    }
                 case .resync:
+                    hooks.connected(false)
                     policy.resynced()
                     return .resync
                 case .end(let reason, let cursor):
