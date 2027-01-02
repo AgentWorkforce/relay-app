@@ -340,7 +340,7 @@ final class SessionLiveFollower {
         /// to reach back to it.
         var baseIsFresh: @MainActor () -> Bool
         /// All held pages report Reader. A missing header is never proof.
-        var baseAllowsLive: @MainActor () -> Bool = { true }
+        var baseAllowsLive: @MainActor () -> Bool
         /// Reads the newest page of `/events`; whether it landed.
         var loadBase: @MainActor (_ resync: Bool) async -> Bool
         /// The wait after a base read that failed.
@@ -349,6 +349,8 @@ final class SessionLiveFollower {
         /// False: the transcript can no longer accept live rows.
         var apply: @MainActor (_ delta: SessionLiveDelta, _ opening: Bool) -> Bool
         var connected: @MainActor (Bool) -> Void
+        /// The client invalidates a run when its transcript backend changes.
+        var isCurrent: @MainActor () -> Bool = { true }
         var sleep: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
         var now: @MainActor () -> Date = { Date() }
     }
@@ -381,20 +383,20 @@ final class SessionLiveFollower {
         if let retryAt {
             let remaining = retryAt.timeIntervalSince(hooks.now())
             if remaining > 0 { await hooks.sleep(remaining) }
-            if Task.isCancelled { return .cancelled }
+            if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
             self.retryAt = nil
         }
         var needsBase = policy.cursor == nil && !hooks.baseIsFresh()
-        while !Task.isCancelled {
+        while !Task.isCancelled && hooks.isCurrent() {
             if needsBase || policy.owesResync {
                 if policy.owesResync, policy.resyncWait > 0 {
                     // Resyncs that keep coming: the chat polls meanwhile.
                     hooks.connected(false)
                     await pause(policy.resyncWait, hooks)
-                    if Task.isCancelled { return .cancelled }
+                    if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
                 }
                 let landed = await hooks.loadBase(policy.owesResync)
-                if Task.isCancelled { return .cancelled }
+                if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
                 guard landed else {
                     hooks.connected(false)
                     await pause(hooks.baseRetryDelay(), hooks)
@@ -409,7 +411,7 @@ final class SessionLiveFollower {
             do {
                 stream = try await hooks.open(policy.cursor)
             } catch let refusal as SessionLiveRefusal {
-                if Task.isCancelled { return .cancelled }
+                if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
                 switch policy.refused(refusal) {
                 case .resync: break
                 case .unsupported: return .unsupported
@@ -423,7 +425,7 @@ final class SessionLiveFollower {
                 // Closed, or the account or workspace changed while it opened.
                 return .cancelled
             } catch {
-                if Task.isCancelled { return .cancelled }
+                if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
                 hooks.connected(false)
                 await pause(policy.disconnected(), hooks)
                 continue
@@ -448,6 +450,8 @@ final class SessionLiveFollower {
     }
 
     private func read(_ stream: SessionLiveStream, _ hooks: Hooks) async -> StreamEnd {
+        // Every connection must deliver a completed replay, even a renewal.
+        hooks.connected(false)
         var opening = policy.cursor == nil
         guard hooks.baseAllowsLive() else { return .unsupported }
         // Checked once a stream is open, not before every try: without a
@@ -455,7 +459,7 @@ final class SessionLiveFollower {
         if opening, !hooks.baseIsFresh() { return .stale }
         do {
             for try await frame in stream.frames {
-                if Task.isCancelled { return .cancelled }
+                if Task.isCancelled || !hooks.isCurrent() { return .cancelled }
                 switch frame {
                 case .ready(let id):
                     guard id.isEmpty || id == sessionID else { return .unsupported }
@@ -480,8 +484,8 @@ final class SessionLiveFollower {
                 }
             }
         } catch {
-            return Task.isCancelled ? .cancelled : .disconnected
+            return Task.isCancelled || !hooks.isCurrent() ? .cancelled : .disconnected
         }
-        return Task.isCancelled ? .cancelled : .disconnected
+        return Task.isCancelled || !hooks.isCurrent() ? .cancelled : .disconnected
     }
 }

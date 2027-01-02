@@ -382,6 +382,8 @@ final class SessionLiveFollowerTests: XCTestCase {
         var log: [String] = []
         var fresh = true
         var allowsLive = true
+        var current = true
+        var invalidateDuringBase = false
         var cancelOnWait = false
         var baseLands = true
         var accepts = true
@@ -410,6 +412,7 @@ final class SessionLiveFollowerTests: XCTestCase {
                 }
             }, baseIsFresh: { self.fresh }, baseAllowsLive: { self.allowsLive }, loadBase: { resync in
                 self.log.append(resync ? "resync read" : "read")
+                if self.invalidateDuringBase { self.current = false; return false }
                 if self.baseLands { self.fresh = true }
                 defer { self.baseLands = true }
                 return self.baseLands
@@ -419,7 +422,7 @@ final class SessionLiveFollowerTests: XCTestCase {
             }, connected: { connected in
                 if connected != self.isConnected { self.log.append(connected ? "live" : "polling") }
                 self.isConnected = connected
-            }, sleep: {
+            }, isCurrent: { self.current }, sleep: {
                 self.log.append("wait \(Int($0))")
                 if self.cancelOnWait { self.task?.cancel() } else { self.clock += $0 }
             }, now: { self.clock })
@@ -436,14 +439,14 @@ final class SessionLiveFollowerTests: XCTestCase {
     private let ready = SessionLiveFrame.ready(sessionID: "s1")
     private func events(_ id: String, _ cursor: String?) -> SessionLiveFrame { .events(.init(events: [event(id, at: 1)]), cursor: cursor) }
 
-    func testARenewedStreamResumesAtOnceAndStaysLive() async {
+    func testARenewedStreamResumesAtOnceAndConfirmsReplayBeforePausingPolls() async {
         let script = Script([
             .frames([ready, events("1", nil), events("2", "c1"), events("3", "c2"), .end(reason: "renew", cursor: "c3")]),
             .frames([ready, events("4", "c4"), .end(reason: "renew", cursor: nil)]),
         ])
         let outcome = await script.run()
         XCTAssertEqual(outcome, .cancelled)
-        XCTAssertEqual(script.log, ["open -", "apply 1 opening", "apply 2 opening", "live", "apply 3", "open c3", "apply 4"])
+        XCTAssertEqual(script.log, ["open -", "apply 1 opening", "apply 2 opening", "live", "apply 3", "open c3", "polling", "apply 4", "live"])
     }
 
     func testADroppedStreamFallsBackToPollingAndResumesFromItsCursor() async {
@@ -502,6 +505,23 @@ final class SessionLiveFollowerTests: XCTestCase {
             _ = await script.run()
             XCTAssertFalse(script.log.contains("live"), script.log.joined(separator: ","))
         }
+    }
+
+    func testRenewalWithoutCompletedReplayResumesPolling() async {
+        let script = Script([.frames([ready, events("1", "c1"), .end(reason: "renew", cursor: nil)]),
+                             .frames([ready, .end(reason: "renew", cursor: nil)]), .refused(.init(status: 501))])
+        _ = await script.run()
+        XCTAssertEqual(script.log.filter { $0 == "live" }.count, 1)
+        XCTAssertFalse(script.isConnected, "a ready-only renewal cannot keep polling paused")
+    }
+
+    func testInvalidatedResyncEndsInsteadOfRetryingAnObsoleteRun() async {
+        let script = Script([.frames([ready, events("1", "c1"), .resync(reason: "backend changed")])])
+        script.invalidateDuringBase = true
+        let outcome = await script.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertFalse(script.log.contains(where: { $0.hasPrefix("wait ") }))
+        XCTAssertFalse(script.isConnected)
     }
 
     func testEmptyCompletedReplayCanStopPolling() async {

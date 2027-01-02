@@ -2774,7 +2774,7 @@ private enum SecureStore {
                 guard isCurrent(), (!connected || self.sessionEvents[id]?.acceptsLive == true),
                       self.sessionLiveConnected.contains(id) != connected else { return }
                 if connected { self.sessionLiveConnected.insert(id) } else { self.sessionLiveConnected.remove(id) }
-            }))
+            }, isCurrent: isCurrent))
         guard isCurrent() else { return }
         sessionLiveRuns[id] = nil
         if sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
