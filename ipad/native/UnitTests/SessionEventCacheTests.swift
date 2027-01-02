@@ -220,7 +220,7 @@ final class SessionEventCacheTests: XCTestCase {
     }
 
     func testDefaultCaps() {
-        XCTAssertEqual(SessionEventDiskCache.formatVersion, 5)
+        XCTAssertEqual(SessionEventDiskCache.formatVersion, 6)
         XCTAssertEqual(SessionEventDiskCache.defaultEventsPerSession, 1_000)
         XCTAssertEqual(SessionEventDiskCache.defaultBytesPerSession, 4 * 1024 * 1024)
         XCTAssertEqual(SessionEventDiskCache.defaultTotalBytes, 50 * 1024 * 1024)

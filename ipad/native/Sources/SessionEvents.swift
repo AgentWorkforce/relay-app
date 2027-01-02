@@ -308,6 +308,8 @@ struct SessionEventMutation: Codable, Equatable, Sendable {
     var event: SessionEvent?
     var ts: Date?
     var removed = false
+    /// False for a row first seen live, awaiting a matching Reader page.
+    var isEdit = true
 }
 
 /// The transcript and mutation metadata kept together on disk.
@@ -342,7 +344,11 @@ struct SessionEventSnapshot: Codable, Equatable, Sendable {
             return kept
         }
         let dropped = Dictionary(events.prefix(events.count - kept.events.count).map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
-        var bytes = (try? JSONEncoder().encode(mutations ?? []))?.count ?? 0
+        // A bounded cache may forget new rows outside its retained window.
+        // Actual edits/deletions still retain protection when rows are trimmed.
+        kept.mutations = kept.mutations?.filter { $0.isEdit || $0.removed || dropped[$0.key] == nil }
+        if kept.mutations?.isEmpty == true { kept.mutations = nil }
+        var bytes = (try? JSONEncoder().encode(kept.mutations ?? []))?.count ?? 0
         for index in kept.mutations?.indices ?? 0..<0 {
             guard var mutation = kept.mutations?[index], !mutation.removed, mutation.event == nil,
                   let event = dropped[mutation.key] else { continue }
@@ -456,8 +462,8 @@ struct SessionEventStore: Equatable, Sendable {
     private var unsafeAfterSequence = 0
     private(set) var retainedMutationBytes = 0
     var retainedMutationCount: Int { liveChanges.count }
-    /// Actual edits and tombstones protect lagging reads. New appends have
-    /// temporary sequence markers so pages already in flight cannot erase them.
+    /// Actual edits and tombstones protect lagging reads. First-seen live rows
+    /// have compact markers until Reader confirms their payload.
     private var liveChanges: [SessionEvent.Key: LiveChange] = [:]
     /// What a newest-page merge trims to; nil until an older page is read
     /// (then `liveLimit` no longer applies).
@@ -502,14 +508,14 @@ struct SessionEventStore: Equatable, Sendable {
                 }
                 setChange(mutation.key, LiveChange(sequence: 1,
                     event: keys.contains(mutation.key) ? nil : mutation.event,
-                    ts: mutation.ts, removed: mutation.removed))
+                    ts: mutation.ts, isEdit: mutation.isEdit, removed: mutation.removed))
             }
         }
     }
 
     var snapshot: SessionEventSnapshot {
         let mutations = liveChanges.keys.sorted().compactMap { key -> SessionEventMutation? in
-            guard let change = liveChanges[key], change.isEdit else { return nil }
+            guard let change = liveChanges[key] else { return nil }
             return mutation(key, change)
         }
         return SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor,
@@ -585,12 +591,17 @@ struct SessionEventStore: Equatable, Sendable {
         let countBefore = events.count
         let held = Dictionary(events.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
         let current = page.events.compactMap { event -> SessionEvent? in
-            guard let change = liveChanges[event.key], change.isEdit || change.sequence > asked else { return event }
-            return change.removed ? nil : (change.event ?? held[event.key])
+            guard let change = liveChanges[event.key] else { return event }
+            let live = change.event ?? held[event.key]
+            // First-seen live rows remain unconfirmed until Reader returns the
+            // same payload. A differing first poll can be a lagging revision.
+            guard change.isEdit || change.sequence > asked || live != event else { return event }
+            return change.removed ? nil : live
         }
         var merged = merge(current)
         for event in page.events {
-            if let change = liveChanges[event.key], !change.isEdit, change.sequence <= asked {
+            if let change = liveChanges[event.key], !change.isEdit, change.sequence <= asked,
+               event == (change.event ?? held[event.key]) {
                 removeChange(event.key)
             }
         }
@@ -630,9 +641,8 @@ struct SessionEventStore: Equatable, Sendable {
         return switched || merged || before.0 != olderCursor || before.1 != reachedStart || snapshotBefore != snapshot
     }
 
-    /// Unchanged replay rows are observations, not edits. New appended rows
-    /// need only transient sequence markers; actual revisions and deletions
-    /// protect against lagging pages and survive snapshots.
+    /// Unchanged held replay rows are observations, not edits. First-seen live
+    /// rows require Reader confirmation; actual edits/deletions stay protected.
     @discardableResult
     mutating func applyLive(_ delta: SessionLiveDelta) -> Bool {
         guard acceptsLive else { return false }
@@ -715,7 +725,7 @@ struct SessionEventStore: Equatable, Sendable {
     }
 
     private func mutation(_ key: SessionEvent.Key, _ change: LiveChange) -> SessionEventMutation {
-        SessionEventMutation(key: key, event: change.event, ts: change.ts, removed: change.removed)
+        SessionEventMutation(key: key, event: change.event, ts: change.ts, removed: change.removed, isEdit: change.isEdit)
     }
 
     /// Bound both metadata and pending payloads. Overflow stops live merging

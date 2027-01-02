@@ -33,8 +33,8 @@ final class SessionLiveClientTests: XCTestCase {
         }
     }
 
-    private func until(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) async {
-        for _ in 0..<500 {
+    private func until(_ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, _ done: () -> Bool) async {
+        for _ in 0..<Int(timeout * 100) {
             if done() { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -303,35 +303,73 @@ final class SessionLiveClientTests: XCTestCase {
         XCTAssertEqual(client.sessionEvents["s1"]?.events.first?.content, "newer fallback poll")
     }
 
-    func testMutationOverflowRecoversThroughANewBaseAndRestartsLiveTask() async {
+    func testOpeningOverflowAutomaticallyRecoversInADormantChatWithoutManualRefresh() async {
         let streams = Streams()
         let spy = SpySessionEventSnapshots()
-        var recovered = false
+        var reads = 0
         let client = RelayClient(sessionEventSnapshots: spy, sessionEventFetch: { _, _ in
-            self.page(recovered ? [20_000] : [10_000])
+            reads += 1
+            return self.page(reads == 1 ? [10_000] : [20_000])
         }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
         await client.refreshSessionEvents(for: agent)
-        let revision = client.sessionLiveTaskRevision(for: agent)
+        let dormant = event("e10000", at: 10_000).ts!.addingTimeInterval(8 * 86_400)
+        XCTAssertNil(client.sessionEventPollDelay(for: agent, now: dormant), "this chat has no poll timer")
         let following = Task { await client.followSessionLive(for: self.agent) }
         await until("first stream") { streams.live.count == 1 }
+        XCTAssertFalse(client.sessionIsLive(for: agent), "the opening replay has not completed")
         let pending = (1...300).map { index -> SessionEvent in
             let row = event("pending-\(index)", at: Double(index))
             return SessionEvent(key: row.key, ts: row.ts, kind: "assistant", content: String(repeating: "x", count: 16_000))
         }
-        streams.live[0].yield(.events(.init(events: pending), cursor: "overflow"))
-        await following.value
-        XCTAssertTrue(client.sessionEvents["s1"]?.needsResync == true)
-        XCTAssertEqual(spy.saved.last?.requiresResync, true, "the unsafe prior cache is invalidated")
-        recovered = true
-        await client.refreshSessionEvents(for: agent)
+        // No cursor: overflow occurs before the chat ever becomes live. No
+        // manual refresh or view poll task drives the recovery below.
+        streams.live[0].yield(.events(.init(events: pending), cursor: nil))
+        await until("automatic base reload", timeout: 8) {
+            reads >= 2 && client.sessionEvents["s1"]?.needsResync == false
+        }
+        await until("automatic replacement stream") { streams.live.count >= 2 }
         XCTAssertEqual(ids(client), ["e20000"])
-        XCTAssertFalse(client.sessionEvents["s1"]?.needsResync == true)
-        XCTAssertNotEqual(client.sessionLiveTaskRevision(for: agent), revision)
-        let restarted = Task { await client.followSessionLive(for: self.agent) }
-        await until("recovery stream") { streams.live.count == 2 }
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(spy.removed.contains("s1"), "overflow immediately invalidates the unsafe prior cache")
         XCTAssertNil(streams.opened.last?.cursor)
-        restarted.cancel()
-        await restarted.value
+        guard streams.live.count >= 2 else {
+            following.cancel()
+            await following.value
+            return
+        }
+        streams.live[1].yield(.events(.init(), cursor: "complete"))
+        await until("automatically live again") { client.sessionIsLive(for: self.agent) }
+        following.cancel()
+        await following.value
+    }
+
+    func testDifferingFallbackPollDoesNotReplaceFirstSeenLiveRevision() async {
+        let streams = Streams()
+        let base = event("base", at: 1)
+        let x = event("X", at: 2)
+        func revision(_ text: String) -> SessionEvent {
+            SessionEvent(key: x.key, ts: x.ts, kind: "assistant", actorRole: "assistant", content: text)
+        }
+        var rows = [base]
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            SessionEventPage(sessionID: "s1", events: rows, nextCursor: nil, backend: .reader)
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("opening stream") { streams.live.count == 1 }
+        streams.live[0].yield(.events(.init(events: [revision("v2")]), cursor: "complete"))
+        await until("live v2") { client.sessionIsLive(for: self.agent) }
+        streams.refusal = .init(status: 501)
+        streams.live[0].finish()
+        await following.value
+        rows = [base, revision("v1")]
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.last?.content, "v2")
+        rows = [base, revision("v2")]
+        await client.refreshSessionEvents(for: agent)
+        rows = [base, revision("v3")]
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.last?.content, "v3")
     }
 
     // MARK: Transport

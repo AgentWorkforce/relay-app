@@ -341,6 +341,8 @@ final class SessionLiveFollower {
         var baseIsFresh: @MainActor () -> Bool
         /// All held pages report Reader. A missing header is never proof.
         var baseAllowsLive: @MainActor () -> Bool
+        /// Local protection overflow needs a new base, not a route refusal.
+        var baseNeedsResync: @MainActor () -> Bool = { false }
         /// Reads the newest page of `/events`; whether it landed.
         var loadBase: @MainActor (_ resync: Bool) async -> Bool
         /// The wait after a base read that failed.
@@ -389,6 +391,7 @@ final class SessionLiveFollower {
         }
         var needsBase = policy.cursor == nil && !hooks.baseIsFresh()
         while !Task.isCancelled && hooks.isCurrent() {
+            if hooks.baseNeedsResync(), !policy.owesResync { policy.resynced() }
             if needsBase || policy.owesResync {
                 if policy.owesResync, policy.resyncWait > 0 {
                     // Resyncs that keep coming: the chat polls meanwhile.
@@ -406,7 +409,10 @@ final class SessionLiveFollower {
                 policy.resyncLanded()
                 needsBase = false
             }
-            guard hooks.baseAllowsLive() else { return .unsupported }
+            guard hooks.baseAllowsLive() else {
+                if hooks.baseNeedsResync() { policy.resynced(); continue }
+                return .unsupported
+            }
             // The previous stream ended. Poll while its replacement opens too.
             hooks.connected(false)
             let openedAt = hooks.now()
@@ -452,10 +458,17 @@ final class SessionLiveFollower {
         return .cancelled
     }
 
+    private func rejectedBase(_ hooks: Hooks) -> StreamEnd {
+        guard hooks.baseNeedsResync() else { return .unsupported }
+        hooks.connected(false)
+        policy.resynced()
+        return .resync
+    }
+
     private func read(_ stream: SessionLiveStream, _ hooks: Hooks) async -> StreamEnd {
         // Every connection must deliver a completed replay, even a renewal.
         var opening = policy.cursor == nil
-        guard hooks.baseAllowsLive() else { return .unsupported }
+        guard hooks.baseAllowsLive() else { return rejectedBase(hooks) }
         // Checked once a stream is open, not before every try: without a
         // stream to follow, nothing is read again just to retry.
         if opening, !hooks.baseIsFresh() { return .stale }
@@ -467,8 +480,8 @@ final class SessionLiveFollower {
                     guard id.isEmpty || id == sessionID else { return .unsupported }
                     // Ready only acknowledges the connection. It promises no replay.
                 case .events(let delta, let cursor):
-                    guard hooks.baseAllowsLive() else { return .unsupported }
-                    if !delta.isEmpty, !hooks.apply(delta, opening) { return .unsupported }
+                    guard hooks.baseAllowsLive() else { return rejectedBase(hooks) }
+                    if !delta.isEmpty, !hooks.apply(delta, opening) { return rejectedBase(hooks) }
                     policy.advanced(to: cursor, changed: !delta.isEmpty)
                     // The cursor comes on the last frame of the opening.
                     if cursor != nil {

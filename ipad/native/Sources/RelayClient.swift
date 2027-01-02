@@ -2671,7 +2671,7 @@ private enum SecureStore {
                 guard self.sessionEventsGeneration == generation else { return }
                 guard var updated = self.sessionEvents[id] else { return }
                 let changed = updated.apply(page, for: spec, liveSequence: store.liveSequence, resync: reconcileBase)
-                if (store.backend != nil && updated.backend != store.backend) || (store.needsResync && !updated.needsResync) {
+                if store.backend != nil && updated.backend != store.backend {
                     self.retainSessionLiveRetry(id)
                     self.sessionLiveRevisions[id, default: 0] += 1
                     self.sessionLiveUnsupported[id] = nil
@@ -2679,6 +2679,15 @@ private enum SecureStore {
                     self.sessionLiveRuns[id] = nil
                     self.sessionLiveConnected.remove(id)
                     self.sessionEventBaseAt[id] = nil
+                } else if store.needsResync && !updated.needsResync {
+                    self.sessionLiveUnsupported[id] = nil
+                    // An active follower owns this resync and can resume itself.
+                    // With no active run, the view must start a fresh follower.
+                    if self.sessionLiveRuns[id] == nil {
+                        self.retainSessionLiveRetry(id)
+                        self.sessionLiveRevisions[id, default: 0] += 1
+                        self.sessionLiveFollowers[id] = nil
+                    }
                 }
                 if spec.cursor == nil, !updated.needsResync { self.sessionEventBaseAt[id] = askedAt }
                 if updated.needsResync { self.sessionEventBaseAt[id] = nil }
@@ -2787,6 +2796,7 @@ private enum SecureStore {
             },
             baseIsFresh: { self.sessionLiveBaseIsFresh(id) },
             baseAllowsLive: { self.sessionEvents[id]?.acceptsLive == true },
+            baseNeedsResync: { self.sessionEvents[id]?.needsResync == true },
             loadBase: { resync in await self.loadSessionLiveBase(for: agent, resync: resync, isCurrent: isCurrent) },
             baseRetryDelay: { self.sessionEventPollDelay(for: agent) ?? SessionEventPolling.maximumBackoff },
             apply: { delta, opening in
@@ -2819,16 +2829,16 @@ private enum SecureStore {
     private func loadSessionLiveBase(for agent: RelayAgent, resync: Bool, isCurrent: @MainActor () -> Bool) async -> Bool {
         let id = agent.sessionID
         let asked = Date()
-        if !resync, let running = sessionEventReads[id] {
+        if let running = sessionEventReads[id] {
             await running.task.value
-            if isCurrent(), sessionLiveBaseIsFresh(id) { return true }
+            if isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id], !resync || at >= asked { return true }
         }
         let wait = sessionEventReadWait(for: agent)
         if wait > 0 {
             // A long pause (Retry-After) is not live.
             if wait > SessionEventPolling.minimumSpacing, sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
             try? await Task.sleep(for: .seconds(wait))
-            if !resync, isCurrent(), sessionLiveBaseIsFresh(id) { return true }
+            if isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id], !resync || at >= asked { return true }
         }
         guard !Task.isCancelled, isCurrent() else { return false }
         await readSessionEvents(id, available: sessionEventsAvailable(for: agent), older: false, resync: resync) { _ in
@@ -2845,7 +2855,12 @@ private enum SecureStore {
         // Keep tombstones even for rows not loaded yet: a later older-page read
         // must not restore them. Revision metadata matters without visible changes.
         if updated != sessionEvents[id] { sessionEvents[id] = updated }
-        if changed { scheduleSessionLiveSave(id, workspaceID: workspaceID) }
+        if updated.needsResync {
+            dropSessionLiveSave(id)
+            sessionEventSnapshots.remove(workspaceID: workspaceID ?? "", sessionID: id)
+        } else if changed {
+            scheduleSessionLiveSave(id, workspaceID: workspaceID)
+        }
         return !updated.needsResync
     }
 

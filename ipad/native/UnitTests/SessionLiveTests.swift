@@ -425,6 +425,31 @@ final class SessionLiveStoreTests: XCTestCase {
         XCTAssertTrue(store.events.isEmpty)
     }
 
+    func testFirstReaderPollCannotRevertARowFirstSeenLive() {
+        var store = store([event("base", at: 10)], next: nil)
+        let live = event("X", at: 20, content: "v2")
+        store.applyLive(.init(events: [live]))
+        store.apply(page([event("X", at: 20, content: "v1")], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.events.last?.content, "v2", "the differing first poll has not confirmed the live revision")
+        store.apply(page([live], next: nil), for: SessionEventsRequest.newest)
+        store.apply(page([event("X", at: 20, content: "v3")], next: nil), for: SessionEventsRequest.newest)
+        XCTAssertEqual(store.events.last?.content, "v3", "matching Reader confirmation releases first-seen protection")
+    }
+
+    func testUnconfirmedLiveRowsSurviveSnapshotAndReleaseAfterReaderConfirmation() throws {
+        var store = store([event("base", at: 10)], next: "older")
+        let live = event("X", at: 20, content: "v2")
+        store.applyLive(.init(events: [live]))
+        let encoded = try JSONEncoder().encode(store.snapshot)
+        var restored = SessionEventStore(snapshot: try JSONDecoder().decode(SessionEventSnapshot.self, from: encoded))
+        restored.apply(page([event("X", at: 20, content: "v1")], next: "older"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(restored.events.last?.content, "v2")
+        restored.apply(page([live], next: "older"), for: SessionEventsRequest.newest)
+        XCTAssertFalse(restored.snapshot.mutations?.contains { $0.key == live.key } == true)
+        restored.apply(page([event("X", at: 20, content: "v3")], next: "older"), for: SessionEventsRequest.newest)
+        XCTAssertEqual(restored.events.last?.content, "v3")
+    }
+
     func testReplayMarkersShrinkWithTranscriptAndNeverRetainPayloads() throws {
         var store = store([event("0", at: 0)], next: "older")
         for batch in 0..<11 {
@@ -436,7 +461,8 @@ final class SessionLiveStoreTests: XCTestCase {
             XCTAssertLessThanOrEqual(store.retainedMutationBytes, SessionEventMutation.maximumBytes)
         }
         XCTAssertEqual(store.events.count, SessionEventStore.liveLimit)
-        XCTAssertNil(store.snapshot.mutations, "append/replay observations are not persistent edits")
+        XCTAssertTrue(store.snapshot.mutations?.allSatisfy { !$0.isEdit && $0.event == nil && !$0.removed } == true,
+                      "first-seen markers stay compact until Reader confirms them")
         XCTAssertLessThan(try JSONEncoder().encode(store.snapshot.keepingNewest(0)).count, 1_000)
     }
 

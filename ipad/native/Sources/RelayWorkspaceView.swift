@@ -1641,7 +1641,7 @@ struct RelayWorkspaceView: View {
         // drops, and stops in the background: no reads there.
         let sessionIsLive = client.sessionIsLive(for: agent)
         let pollID = "\(agent.id)|\(agent.sessionID)|\(sessionApplies)|\(scenePhase == .active)|"
-            + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")|\(sessionIsLive)"
+            + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")|\(sessionIsLive)|\(store?.needsResync == true)"
         // Following the live stream does not restart on a message.
         let liveID = "live|\(agent.id)|\(agent.sessionID)|\(client.sessionLiveSource(for: agent) ?? "")|\(client.sessionLiveTaskRevision(for: agent))|"
             + "\(client.cloudWorkspaceID ?? "")|\(client.sessionGeneration)|\(scenePhase == .active)"
