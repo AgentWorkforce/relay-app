@@ -372,6 +372,44 @@ final class SessionLiveClientTests: XCTestCase {
         XCTAssertEqual(client.sessionEvents["s1"]?.events.last?.content, "v3")
     }
 
+    func testOrdinaryPollDuringServerResyncWaitCannotSatisfyReconciliation() async {
+        let streams = Streams()
+        let first = event("e1", at: 1)
+        let second = event("e2", at: 2)
+        let removed = event("e3", at: 3)
+        func revision(_ content: String) -> SessionEvent {
+            SessionEvent(key: first.key, ts: first.ts, kind: "assistant", actorRole: "assistant", content: content)
+        }
+        var reads = 0
+        let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, _ in
+            reads += 1
+            return SessionEventPage(sessionID: "s1", events: reads == 1 ? [first, second] : [revision("Reader v3"), second],
+                                    nextCursor: nil, backend: .reader)
+        }, sessionLiveOpen: { _, source, cursor in try streams.open(source, cursor) })
+        await client.refreshSessionEvents(for: agent)
+        let following = Task { await client.followSessionLive(for: self.agent) }
+        await until("first stream") { streams.live.count == 1 }
+        streams.live[0].yield(.events(.init(events: [revision("live v2"), removed]), cursor: "complete"))
+        await until("live replay") { client.sessionIsLive(for: self.agent) }
+        streams.live[0].yield(.resync(reason: "missed changes"))
+        await until("server resync starts waiting") { !client.sessionIsLive(for: self.agent) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(reads, 1, "the follower is waiting for read spacing")
+        // This ordinary poll lands after the resync began. It deliberately
+        // cannot remove e3 or replace the protected live revision of e1.
+        await client.refreshSessionEvents(for: agent)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(ids(client), ["e1", "e2", "e3"])
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.first?.content, "live v2")
+        await until("authoritative resync reopens the stream", timeout: 8) { streams.live.count >= 2 }
+        XCTAssertEqual(reads, 3, "the ordinary poll must not discharge the server resync")
+        XCTAssertEqual(ids(client), ["e1", "e2"])
+        XCTAssertEqual(client.sessionEvents["s1"]?.events.first?.content, "Reader v3")
+        XCTAssertNil(streams.opened.last?.cursor)
+        following.cancel()
+        await following.value
+    }
+
     // MARK: Transport
 
     func testTheTransportReadsFramesAndRefusals() async throws {

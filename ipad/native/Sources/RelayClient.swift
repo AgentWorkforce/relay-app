@@ -540,8 +540,12 @@ private enum SecureStore {
     private var sessionLiveUnsupported: [String: Date] = [:]
     /// How long that answer stands before opening the chat asks again.
     static let sessionLiveUnsupportedLifetime: TimeInterval = 10 * 60
-    /// When the newest page that last landed was asked for.
-    private var sessionEventBaseAt: [String: Date] = [:]
+    private struct SessionEventBaseRead {
+        let askedAt: Date
+        /// A successful response is not proof that the store reconciled it.
+        let reconciled: Bool
+    }
+    private var sessionEventBaseReads: [String: SessionEventBaseRead] = [:]
     /// Disk writes of streamed events, at most one per session every
     /// `sessionLiveSaveDelay`: a snapshot is written whole.
     private var sessionLiveSaves: [String: Task<Void, Never>] = [:]
@@ -2678,7 +2682,7 @@ private enum SecureStore {
                     self.sessionLiveFollowers[id] = nil
                     self.sessionLiveRuns[id] = nil
                     self.sessionLiveConnected.remove(id)
-                    self.sessionEventBaseAt[id] = nil
+                    self.sessionEventBaseReads[id] = nil
                 } else if store.needsResync && !updated.needsResync {
                     self.sessionLiveUnsupported[id] = nil
                     // An active follower owns this resync and can resume itself.
@@ -2689,8 +2693,10 @@ private enum SecureStore {
                         self.sessionLiveFollowers[id] = nil
                     }
                 }
-                if spec.cursor == nil, !updated.needsResync { self.sessionEventBaseAt[id] = askedAt }
-                if updated.needsResync { self.sessionEventBaseAt[id] = nil }
+                if spec.cursor == nil, !updated.needsResync, updated.loaded, page.sessionID == id {
+                    self.sessionEventBaseReads[id] = SessionEventBaseRead(askedAt: askedAt, reconciled: reconcileBase)
+                }
+                if updated.needsResync { self.sessionEventBaseReads[id] = nil }
                 // An unchanged poll publishes nothing, so the open chat is not re-rendered.
                 if updated != self.sessionEvents[id] { self.sessionEvents[id] = updated }
                 if changed {
@@ -2707,7 +2713,7 @@ private enum SecureStore {
                     // This account may no longer read it: off the screen and the disk.
                     self.dropSessionLiveSave(id)
                     self.sessionEvents[id]?.forgetEvents()
-                    self.sessionEventBaseAt[id] = nil
+                    self.sessionEventBaseReads[id] = nil
                     // A resumed stream would not send again what was forgotten.
                     self.sessionLiveFollowers[id] = nil
                     self.sessionLiveRuns[id] = nil
@@ -2817,35 +2823,43 @@ private enum SecureStore {
         if sessionLiveSaves[id] != nil { saveSessionLive(id, workspaceID: workspaceID) }
     }
 
-    private func sessionLiveBaseIsFresh(_ id: String) -> Bool {
+    private func sessionLiveBaseIsFresh(_ id: String, reconciledAfter required: Date? = nil) -> Bool {
         guard sessionEvents[id]?.loaded == true, sessionEvents[id]?.needsResync != true,
-              let at = sessionEventBaseAt[id] else { return false }
-        return Date().timeIntervalSince(at) < SessionLiveFollower.baseLifetime
+              let read = sessionEventBaseReads[id],
+              Date().timeIntervalSince(read.askedAt) < SessionLiveFollower.baseLifetime else { return false }
+        guard let required else { return true }
+        return read.reconciled && read.askedAt >= required
     }
 
-    /// Reads the newest page for the stream to build on, or again for a
-    /// resync, at the polls' spacing. Joins a read already running, except
-    /// for a resync, which needs one asked for after it.
+    /// A server resync can reuse only a base explicitly reconciled by a read
+    /// requested after the signal. A newer ordinary poll cannot satisfy it.
     private func loadSessionLiveBase(for agent: RelayAgent, resync: Bool, isCurrent: @MainActor () -> Bool) async -> Bool {
         let id = agent.sessionID
         let asked = Date()
-        if let running = sessionEventReads[id] {
-            await running.task.value
-            if isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id], !resync || at >= asked { return true }
+        func landed() -> Bool {
+            isCurrent() && sessionLiveBaseIsFresh(id, reconciledAfter: resync ? asked : nil)
         }
-        let wait = sessionEventReadWait(for: agent)
-        if wait > 0 {
-            // A long pause (Retry-After) is not live.
-            if wait > SessionEventPolling.minimumSpacing, sessionLiveConnected.contains(id) { sessionLiveConnected.remove(id) }
-            try? await Task.sleep(for: .seconds(wait))
-            if isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id], !resync || at >= asked { return true }
+        while !Task.isCancelled, isCurrent() {
+            if let running = sessionEventReads[id] {
+                await running.task.value
+                if landed() { return true }
+            }
+            if landed() { return true }
+            let wait = sessionEventReadWait(for: agent)
+            if wait > 0 {
+                if wait > SessionEventPolling.minimumSpacing { sessionLiveConnected.remove(id) }
+                try? await Task.sleep(for: .seconds(wait))
+                // A poll may have landed during the wait. Recheck both its
+                // reconciliation evidence and the current spacing/retry deadline.
+                continue
+            }
+            guard !Task.isCancelled, isCurrent() else { return false }
+            await readSessionEvents(id, available: sessionEventsAvailable(for: agent), older: false, resync: resync) { _ in
+                SessionEventsRequest.newest
+            }
+            return landed()
         }
-        guard !Task.isCancelled, isCurrent() else { return false }
-        await readSessionEvents(id, available: sessionEventsAvailable(for: agent), older: false, resync: resync) { _ in
-            SessionEventsRequest.newest
-        }
-        guard isCurrent(), sessionLiveBaseIsFresh(id), let at = sessionEventBaseAt[id] else { return false }
-        return !resync || at >= asked
+        return false
     }
 
     /// Merge only into pages verified as Reader, including older-page reads.
@@ -3009,7 +3023,7 @@ private enum SecureStore {
         sessionEventReads.values.forEach { $0.task.cancel() }
         sessionEventReads = [:]
         sessionEventLastRead = [:]
-        sessionEventBaseAt = [:]
+        sessionEventBaseReads = [:]
         sessionLiveSaves.values.forEach { $0.cancel() }
         sessionLiveSaves = [:]
         sessionLiveFollowers = [:]
