@@ -48,6 +48,7 @@ struct Signed {
     launcher: Mutex<HashSet<PathBuf>>,
     desktop_live: Mutex<HashSet<i32>>,
     launcher_live: Mutex<HashSet<i32>>,
+    replace_file_on_desktop_live: Mutex<Option<(PathBuf, PathBuf)>>,
 }
 impl Signatures for Signed {
     fn claude_desktop(&self, executable: &Path) -> bool {
@@ -57,6 +58,9 @@ impl Signatures for Signed {
         self.launcher.lock().unwrap().contains(executable)
     }
     fn claude_desktop_live(&self, pid: i32) -> bool {
+        if let Some((from, to)) = self.replace_file_on_desktop_live.lock().unwrap().take() {
+            std::fs::rename(from, to).unwrap();
+        }
         self.desktop_live.lock().unwrap().contains(&pid)
     }
     fn claude_launcher_live(&self, pid: i32) -> bool {
@@ -303,6 +307,84 @@ fn an_executable_change_during_verification_refuses_as_changed() {
         .lock()
         .unwrap()
         .insert(HELPER, vec![f.helper.clone(), f.copy.clone()]);
+    assert_eq!(check(&table, &signed, &f), Err(Refusal::PeerChanged));
+}
+
+fn helper_alias(f: &Files, table: &FakeProcesses) -> PathBuf {
+    let alias = f.helper.with_file_name("Agent Relay Helper (Sessions)");
+    std::fs::hard_link(&f.helper, &alias).unwrap();
+    table
+        .executable_sequence
+        .lock()
+        .unwrap()
+        .insert(HELPER, vec![f.helper.clone(), alias.clone()]);
+    alias
+}
+
+#[test]
+fn helper_hardlink_change_during_verification_keeps_same_file_identity() {
+    let f = files();
+    let (table, signed) = macos_chain(&f);
+    helper_alias(&f, &table);
+    let verified = check(&table, &signed, &f).unwrap();
+    assert_eq!(verified.incarnation().helper, (HELPER, 30));
+    assert!(verified.still_live(&table));
+}
+
+#[test]
+fn a_helper_hardlink_does_not_bypass_trust_arguments_or_runtime_signatures() {
+    for change in ["helper trust", "helper arguments", "runtime signature"] {
+        let f = files();
+        let (table, signed) = macos_chain(&f);
+        helper_alias(&f, &table);
+        match change {
+            "helper trust" => table.trusted_relay_helpers.lock().unwrap().clear(),
+            "helper arguments" => {
+                let mut helper = table.process_record(HELPER).unwrap();
+                helper.arguments.push("--untrusted".into());
+                table.insert(HELPER, helper);
+            }
+            _ => signed.desktop_live.lock().unwrap().clear(),
+        }
+        let expected = if change == "runtime signature" {
+            Refusal::RuntimeUnverified
+        } else {
+            Refusal::PeerUnavailable
+        };
+        assert_eq!(check(&table, &signed, &f), Err(expected), "{change}");
+    }
+}
+
+#[test]
+fn runtime_hardlink_change_during_verification_still_refuses() {
+    let f = files();
+    let (table, signed) = macos_chain(&f);
+    let alias = f.claude.with_file_name("Claude hardlink");
+    std::fs::hard_link(&f.claude, &alias).unwrap();
+    table
+        .executable_sequence
+        .lock()
+        .unwrap()
+        .insert(RUNTIME, vec![f.claude.clone(), alias]);
+    assert_eq!(check(&table, &signed, &f), Err(Refusal::PeerChanged));
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_the_installed_helper_path_during_verification_refuses() {
+    let f = files();
+    let (table, signed) = macos_chain(&f);
+    *signed.replace_file_on_desktop_live.lock().unwrap() = Some((f.copy.clone(), f.helper.clone()));
+    assert_eq!(check(&table, &signed, &f), Err(Refusal::PeerChanged));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_helper_hardlink_cannot_hide_replacement_of_the_installed_path() {
+    let f = files();
+    let (table, signed) = macos_chain(&f);
+    helper_alias(&f, &table);
+    *signed.replace_file_on_desktop_live.lock().unwrap() = Some((f.copy.clone(), f.helper.clone()));
     assert_eq!(check(&table, &signed, &f), Err(Refusal::PeerChanged));
 }
 

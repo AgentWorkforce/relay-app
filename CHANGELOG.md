@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: Claude Chat connects when macOS reports the helper through its Sessions name.** Native setup keeps checking the same installed executable even when its kernel-reported hardlink name changes during verification.
+
 - **macOS, Linux and Windows: Signing in to Claude again retries cloud-session discovery after an expired or unreadable login.** Temporary provider failures still keep their normal retry interval.
 
 - **macOS and Windows: A Claude sign-in refresh no longer rejects the next native Chat send merely because the provider login changed.** Older pending calls remain revoked, and cancellation, sign-out and the original verification deadlines still apply.

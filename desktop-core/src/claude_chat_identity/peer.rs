@@ -186,7 +186,7 @@ pub(crate) fn verify_chain(
     windows: bool,
 ) -> Result<Verified, Refusal> {
     let table = table.uncached().unwrap_or(table);
-    let (helper, executable, installed) = verify_helper(table, expected, pid, uid)?;
+    let (helper, helper_file, installed) = verify_helper(table, expected, pid, uid)?;
     let chain = RuntimeChain {
         table,
         signatures,
@@ -204,9 +204,11 @@ pub(crate) fn verify_chain(
         runtime,
     };
     // Nothing changed while the slow signature checks ran, and the kernel
-    // still names the same executables.
+    // still names the same executables. macOS can name either hardlink of
+    // the installed helper, so compare with the open file captured before
+    // verification, not with the spelling of that first kernel path.
     if !verified.still_live(table)
-        || table.executable(pid).as_deref() != Some(executable.as_path())
+        || !helper_file_unchanged(table, pid, &installed, &helper_file)
         || table.executable(runtime.pid).as_deref() != Some(runtime_exe.as_path())
     {
         return Err(Refusal::PeerChanged);
@@ -214,12 +216,25 @@ pub(crate) fn verify_chain(
     Ok(verified)
 }
 
+fn helper_file_unchanged(
+    table: &dyn ProcessTable,
+    pid: i32,
+    installed: &Path,
+    initial: &same_file::Handle,
+) -> bool {
+    let current = table
+        .executable(pid)
+        .and_then(|path| same_file::Handle::from_path(path).ok());
+    let installed = same_file::Handle::from_path(installed).ok();
+    current.as_ref() == Some(initial) && installed.as_ref() == Some(initial)
+}
+
 fn verify_helper(
     table: &dyn ProcessTable,
     expected: &Expected,
     pid: i32,
     uid: u32,
-) -> Result<(ProcessInfo, PathBuf, PathBuf), Refusal> {
+) -> Result<(ProcessInfo, same_file::Handle, PathBuf), Refusal> {
     // 1. The exact installed helper, exact arguments, this user.
     let helper = table
         .process(pid)
@@ -228,6 +243,8 @@ fn verify_helper(
     let executable = table.executable(pid).ok_or(Refusal::PeerUnavailable)?;
     let installed =
         std::fs::canonicalize(&expected.helper).map_err(|_| Refusal::PeerUnavailable)?;
+    let helper_file =
+        same_file::Handle::from_path(&executable).map_err(|_| Refusal::PeerUnavailable)?;
     let argv = table.arguments(pid);
     if !same_file(&executable, &installed)
         || !table.is_trusted_relay_helper(pid, &executable)
@@ -235,7 +252,7 @@ fn verify_helper(
     {
         return Err(Refusal::PeerUnavailable);
     }
-    Ok((helper, executable, installed))
+    Ok((helper, helper_file, installed))
 }
 
 struct RuntimeChain<'a> {
