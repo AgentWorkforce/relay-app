@@ -140,6 +140,7 @@ extension SessionKind {
         case .pi: return "Pi"
         case .omp: return "Oh My Pi"
         case .antigravity: return "Antigravity"
+        case .aside: return "Aside"
         case .external: return "External session"
         case .unknown(let kind): return kind
         }
@@ -171,6 +172,7 @@ extension SessionKind {
         case .pi: return "pi"
         case .omp: return "omp"
         case .antigravity: return "antigravity"
+        case .aside: return "aside"
         case .external: return "external"
         case .unknown(let kind): return kind
         }

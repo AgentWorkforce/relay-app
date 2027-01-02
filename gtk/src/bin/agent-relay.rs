@@ -21,6 +21,15 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    // Stamp the executable before the shared core reads its build identity.
+    if let Err(refused) = agent_relay_node::build_info::stamp(agent_relay_node::build_info::BuildInfo {
+        version: agent_relay_build_info::VERSION,
+        revision: agent_relay_build_info::BUILD_REVISION,
+    }) {
+        eprintln!("{refused}");
+        return ExitCode::FAILURE;
+    }
+
     agent_relay_node::platform::adopt_profile_home();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.iter().any(|argument| argument == "--headless") {

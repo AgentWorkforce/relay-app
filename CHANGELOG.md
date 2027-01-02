@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- Linux, macOS: Discover unified Grok Build sessions through their verified shared daemon, including versioned agent-host installations. Preserve retryable socket discovery failures and reject clients that have moved to another daemon.
+
+## v2027.01.1
+
 - **Linux: clicking an ownerless chat warning opens its support link.** The system notice now opens the owner review guidance when clicked, including when the notice was queued before the window connected. A notification service restart cannot make an unrelated notice open the old link.
 - **macOS, Linux and Windows: ownerless chats get a system notification after an update.** When Cloud cannot verify a local agent's owner, Activity and a system notification name the affected chat and direct a workspace owner or administrator to review it. Identity sync does not delete the local registration or its message history.
 - **macOS, Linux and Windows: a self-hosted site's single sign-on has its own sign-in button.** When the site sets up an OIDC provider, the sign-in screen shows **Continue with** and the provider's name in place of **Continue in browser**, with the Google mark when the provider is Google, and starts that sign-in directly. When the site also allows a password or an email link, a button such as **Continue with a password** opens the site's sign-in page.

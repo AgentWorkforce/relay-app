@@ -50,7 +50,7 @@ fn command() -> Command {
     let collector = crate::history::probe::surface::commands();
     let named = |(name, about): &(&'static str, &'static str)| Command::new(*name).about(*about);
     Command::new("agent-relay-probe")
-        .version(agent_relay_node::VERSION)
+        .version(agent_relay_node::version())
         .about("Connect coding sessions to Agent Relay")
         .subcommands(DESKTOP_COMMANDS.iter().map(named))
         .subcommands(CORE_COMMANDS.iter().map(named))
@@ -72,7 +72,7 @@ pub fn answer(arguments: &[String]) -> Option<(String, i32)> {
             Some((command().render_help().to_string(), 0))
         }
         [only] if ["-V", "--version"].contains(&only.as_str()) => Some((
-            format!("agent-relay-probe {}\n", agent_relay_node::VERSION),
+            format!("agent-relay-probe {}\n", agent_relay_node::version()),
             0,
         )),
         _ => None,
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             version,
-            format!("agent-relay-probe {}\n", agent_relay_node::VERSION)
+            format!("agent-relay-probe {}\n", agent_relay_node::version())
         );
         assert_eq!(answer(&[]).unwrap().1, 2);
         assert!(answer(&["status".to_string()]).is_none());

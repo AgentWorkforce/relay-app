@@ -201,7 +201,7 @@ pub fn run() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().collect();
     if let Ok(exe) = agent_relay_desktop_core::install::current_exe() {
         arguments.extend(crate::launch::launch_arguments(
-            agent_relay_node::VERSION,
+            agent_relay_node::version(),
             &exe,
         ));
     }

@@ -91,7 +91,7 @@ impl<'a> CloudFeed<'a> {
             profile: Profile::BUILT,
             profile_id: build_profile::profile_id(),
             public_key: build_profile::feed_public_key(),
-            installed_version: agent_relay_node::VERSION,
+            installed_version: agent_relay_node::version(),
         }
     }
 }

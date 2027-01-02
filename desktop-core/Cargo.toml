@@ -28,7 +28,10 @@ test-site = []
 service-callers-dev-attest = []
 
 [dependencies]
-# Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
+agent-relay-build-info = { git = "https://github.com/AgentWorkforce/relay", rev = "eb9d1800b29bd0fb086221d148759ef8d2e88f51" }
+# Relay's public core through eb9d1800: unified Grok discovery (#2641),
+# with the build identity API and session surface contract from v18.28.1.
+# Previous pin history (AgentWorkforce/relay crates/relay-node):
 # 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
 # 40c8438: #2528 (CLI-managed Devin question hook), f5ba2d6: #2534
 # (background Antigravity commands), and 9a19778: #2527 (Codex Guardian
@@ -147,7 +150,7 @@ service-callers-dev-attest = []
 # post-quantum X25519MLKEM768 key exchange first.
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "a0d979f7245a6029fabc881f59fa109a4dc63339", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "eb9d1800b29bd0fb086221d148759ef8d2e88f51", default-features = false }
 # Reviewed native Claude Chat history sources from relayhistory#655, including
 # equal-timestamp cache exclusions. Both crates share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "a2477886e553cf4735514609edd71620fc61a422", features = ["opencode-backup", "git-hooks", "fs-events"] }

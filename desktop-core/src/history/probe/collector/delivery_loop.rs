@@ -65,7 +65,7 @@ fn deliver_live_until_stopped(
                 delivery::retry_job_for_build(
                     session.connection()?,
                     &id,
-                    agent_relay_node::VERSION,
+                    agent_relay_node::version(),
                     None,
                 )?;
                 retried = Some(id.clone());

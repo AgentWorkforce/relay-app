@@ -515,7 +515,7 @@ fn held_back(db: &Path) -> BTreeSet<String> {
 /// Stamp the marker after a pass ran, whatever each connector did: its
 /// failures are in the report and wait out the interval.
 fn mark_enumerated(db: &Path, report: &mut Enumeration) -> Result<()> {
-    report.version = Some(agent_relay_node::VERSION.to_string());
+    report.version = Some(agent_relay_node::version().to_string());
     let previous = last_enumeration(db);
     let previous_marker_ms = std::fs::metadata(marker(db))
         .and_then(|metadata| metadata.modified())

@@ -140,7 +140,7 @@ pub fn status(directory: &Path, replace_same_release: bool) -> Result<Value> {
                 // The job's own state, when it can still be read; unknown (null)
                 // otherwise, never reported as running.
                 result["paused"] = paused(directory, &config).map_or(Value::Null, Value::Bool);
-                result["probe_version"] = json!(agent_relay_node::VERSION);
+                result["probe_version"] = json!(agent_relay_node::version());
                 result["last_cycle"] = report;
                 result["collector_outdated"] =
                     json!(result["running"] == true && outdated(directory, replace_same_release));
@@ -194,7 +194,7 @@ fn store_status_in(
         excluded: 0,
     });
     let mut result = profile(directory, config, job.state == "paused")?;
-    result["probe_version"] = json!(agent_relay_node::VERSION);
+    result["probe_version"] = json!(agent_relay_node::version());
     result["upload_policy_revision"] = json!(match delivery::policy_revision(&conn) {
         Ok(revision) => Some(revision),
         Err(error) if delivery::is_upgrade_pending(&error) => None,

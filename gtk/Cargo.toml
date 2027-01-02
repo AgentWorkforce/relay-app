@@ -35,7 +35,10 @@ gtk = ["dep:gtk4", "dep:ksni"]
 [workspace]
 
 [dependencies]
-# Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
+agent-relay-build-info = { git = "https://github.com/AgentWorkforce/relay", rev = "eb9d1800b29bd0fb086221d148759ef8d2e88f51" }
+# Relay's public core through eb9d1800: unified Grok discovery (#2641),
+# with the build identity API and session surface contract from v18.28.1.
+# Previous pin history (AgentWorkforce/relay crates/relay-node):
 # 9f4ea00 for #2535 (Windows Antigravity chat attribution), over relay main
 # 40c8438: #2528 (CLI-managed Devin question hook), f5ba2d6: #2534
 # (background Antigravity commands), and 9a19778: #2527 (Codex Guardian
@@ -144,7 +147,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # post-quantum X25519MLKEM768 key exchange first.
 # #2585 adds a session's work status, `sessions.navigation` and the `external`
 # session kind to the contract; Desktop does not display or act on them yet.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "a0d979f7245a6029fabc881f59fa109a4dc63339", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "eb9d1800b29bd0fb086221d148759ef8d2e88f51", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

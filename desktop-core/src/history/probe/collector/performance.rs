@@ -145,7 +145,7 @@ impl Window {
         self.cpu = cpu;
         Some(json!({
             "operation": "collector_performance", "schema_version": 1, "at_ms": super::now(),
-            "version": agent_relay_node::VERSION, "role": "sessions",
+            "version": agent_relay_node::version(), "role": "sessions",
             "window_elapsed_ms": elapsed.as_millis(),
             "process_cpu_ms": cpu_delta.map(|cpu| cpu.as_millis()),
             "process_cpu_percent_one_core": cpu_percent,

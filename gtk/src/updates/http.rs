@@ -45,7 +45,7 @@ fn agent(redirects: u32) -> ureq::Agent {
         .timeout_connect(TIMEOUT)
         .timeout_read(TIMEOUT)
         .redirects(redirects)
-        .user_agent(&format!("AgentRelay/{}", agent_relay_node::VERSION))
+        .user_agent(&format!("AgentRelay/{}", agent_relay_node::version()))
         .build()
 }
 

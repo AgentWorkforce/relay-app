@@ -118,6 +118,7 @@ pub enum SessionOpenAction {
     Unavailable,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DesktopSessionResumeCommand")]
 pub struct SessionResumeCommand {
     pub executable: String,
     pub args: Vec<String>,

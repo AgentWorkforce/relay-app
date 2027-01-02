@@ -19,7 +19,7 @@ pub const POLICY_REVISION_HEADER: &str = "X-Agent-Relay-Policy-Revision";
 pub fn user_agent() -> String {
     format!(
         "AgentRelayDesktop/{} ({})",
-        release(agent_relay_node::VERSION),
+        release(agent_relay_node::version()),
         crate::telemetry::platform()
     )
 }
@@ -97,7 +97,7 @@ mod tests {
             user_agent(),
             format!(
                 "AgentRelayDesktop/{} ({platform})",
-                agent_relay_node::VERSION
+                agent_relay_node::version()
             )
         );
     }

@@ -7,6 +7,15 @@ use agent_relay_desktop_core::{
 use agent_relay_node::relay::daemon::{self, PluginBuilder};
 
 fn main() {
+    // Stamp the executable before the shared core reads its build identity.
+    if let Err(refused) = agent_relay_node::build_info::stamp(agent_relay_node::build_info::BuildInfo {
+        version: agent_relay_build_info::VERSION,
+        revision: agent_relay_build_info::BUILD_REVISION,
+    }) {
+        eprintln!("{refused}");
+        std::process::exit(1);
+    }
+
     let given: Vec<String> = std::env::args().skip(1).collect();
     let arguments = command_line::without_relay_word(given.clone());
     // Offline maintenance never enters install/profile/account/daemon startup.

@@ -24,6 +24,7 @@ public enum CoreMethod {
     public static let daemonShutdown = "daemon.shutdown"
     public static let sessionsList = "sessions.list"
     public static let sessionsNavigation = "sessions.navigation"
+    public static let sessionsSurfaces = "sessions.surfaces"
     public static let sessionsTitleCapability = "sessions.title.capability"
     public static let sessionsTitleSet = "sessions.title.set"
     public static let sessionsManagedLaunch = "sessions.managed.launch"
@@ -4671,6 +4672,45 @@ public enum DeliverySettlement: RawRepresentable, Codable, CaseIterable, Hashabl
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
+    }
+}
+
+public struct DesktopSessionResumeCommand: Codable, Equatable, Hashable, Sendable {
+    public let args: [String]
+    public let cwd: String
+    /// Some(map), including empty, clears PROVIDER_ENVIRONMENT_KEYS before
+    /// applying these paths. None retains legacy current-configuration behavior.
+    public let environment: [String: String]?
+    public let executable: String
+
+    public init(args: [String], cwd: String, environment: [String: String]? = nil, executable: String) {
+        self.args = args
+        self.cwd = cwd
+        self.environment = environment
+        self.executable = executable
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case args
+        case cwd
+        case environment
+        case executable
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.args = try c.decode([String].self, forKey: .args)
+        self.cwd = try c.decode(String.self, forKey: .cwd)
+        self.environment = try c.decodeIfPresent([String: String].self, forKey: .environment)
+        self.executable = try c.decode(String.self, forKey: .executable)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.args, forKey: .args)
+        try c.encode(self.cwd, forKey: .cwd)
+        try c.encodeIfPresent(self.environment, forKey: .environment)
+        try c.encode(self.executable, forKey: .executable)
     }
 }
 
@@ -9608,10 +9648,15 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
     /// `language_server`, reached through lifecycle hooks in
     /// `~/.gemini/config/hooks.json` (`relay::antigravity`).
     case antigravity
+    /// A chat a person started in the Aside browser, held by Aside's local
+    /// daemon and reached through its CLI's `session queue`
+    /// (`relay::aside`). It joins only when the person turns it on: a
+    /// message there acts with the chat's signed-in browser.
+    case aside
     /// A value this build does not know, as the core sent it.
     case unknown(String)
 
-    public static let allCases: [SessionKind] = [.external, .droid, .pi, .omp, .codex, .claudeTerminal, .claudeCloud, .grok, .grokOpen, .opencode, .museOpen, .opencodeOpen, .devin, .cursorCli, .copilot, .openclaw, .hermes, .antigravity]
+    public static let allCases: [SessionKind] = [.external, .droid, .pi, .omp, .codex, .claudeTerminal, .claudeCloud, .grok, .grokOpen, .opencode, .museOpen, .opencodeOpen, .devin, .cursorCli, .copilot, .openclaw, .hermes, .antigravity, .aside]
 
     public init(rawValue: String) {
         switch rawValue {
@@ -9633,6 +9678,7 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
         case "openclaw": self = .openclaw
         case "hermes": self = .hermes
         case "antigravity": self = .antigravity
+        case "aside": self = .aside
         default: self = .unknown(rawValue)
         }
     }
@@ -9657,6 +9703,7 @@ public enum SessionKind: RawRepresentable, Codable, CaseIterable, Hashable, Send
         case .openclaw: return "openclaw"
         case .hermes: return "hermes"
         case .antigravity: return "antigravity"
+        case .aside: return "aside"
         case .unknown(let value): return value
         }
     }
@@ -9997,12 +10044,12 @@ public struct SessionOpenPlan: Codable, Equatable, Hashable, Sendable {
     public let action: SessionOpenAction
     public let canResumeDefault: Bool
     public let choices: [SessionLocation]
-    public let command: SessionResumeCommand?
+    public let command: DesktopSessionResumeCommand?
     public let location: SessionLocation?
     public let reason: String?
     public let url: String?
 
-    public init(action: SessionOpenAction, canResumeDefault: Bool = false, choices: [SessionLocation], command: SessionResumeCommand? = nil, location: SessionLocation? = nil, reason: String? = nil, url: String? = nil) {
+    public init(action: SessionOpenAction, canResumeDefault: Bool = false, choices: [SessionLocation], command: DesktopSessionResumeCommand? = nil, location: SessionLocation? = nil, reason: String? = nil, url: String? = nil) {
         self.action = action
         self.canResumeDefault = canResumeDefault
         self.choices = choices
@@ -10027,7 +10074,7 @@ public struct SessionOpenPlan: Codable, Equatable, Hashable, Sendable {
         self.action = try c.decode(SessionOpenAction.self, forKey: .action)
         self.canResumeDefault = try c.decodeIfPresent(Bool.self, forKey: .canResumeDefault) ?? false
         self.choices = try c.decode([SessionLocation].self, forKey: .choices)
-        self.command = try c.decodeIfPresent(SessionResumeCommand.self, forKey: .command)
+        self.command = try c.decodeIfPresent(DesktopSessionResumeCommand.self, forKey: .command)
         self.location = try c.decodeIfPresent(SessionLocation.self, forKey: .location)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
         self.url = try c.decodeIfPresent(String.self, forKey: .url)
@@ -10339,42 +10386,43 @@ public struct SessionRegistration: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A command line that resumes a session, as plain data: the app picks the
+/// terminal and starts it there.
 public struct SessionResumeCommand: Codable, Equatable, Hashable, Sendable {
-    public let args: [String]
-    public let cwd: String
-    /// Some(map), including empty, clears PROVIDER_ENVIRONMENT_KEYS before
-    /// applying these paths. None retains legacy current-configuration behavior.
-    public let environment: [String: String]?
-    public let executable: String
+    /// The executable's absolute path, then its arguments.
+    public let argv: [String]
+    /// The folder to start it in, when the harness needs one.
+    public let directory: String?
+    /// Variables to set for it, beyond the app's own environment: only those
+    /// that pick the harness's home and store (`CLAUDE_CONFIG_DIR`,
+    /// `CODEX_HOME`, `CODEX_SQLITE_HOME`, `GROK_HOME`, OpenCode's
+    /// `XDG_DATA_HOME`).
+    public let env: [String: String]?
 
-    public init(args: [String], cwd: String, environment: [String: String]? = nil, executable: String) {
-        self.args = args
-        self.cwd = cwd
-        self.environment = environment
-        self.executable = executable
+    public init(argv: [String], directory: String? = nil, env: [String: String]? = nil) {
+        self.argv = argv
+        self.directory = directory
+        self.env = env
     }
 
     enum CodingKeys: String, CodingKey {
-        case args
-        case cwd
-        case environment
-        case executable
+        case argv
+        case directory
+        case env
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.args = try c.decode([String].self, forKey: .args)
-        self.cwd = try c.decode(String.self, forKey: .cwd)
-        self.environment = try c.decodeIfPresent([String: String].self, forKey: .environment)
-        self.executable = try c.decode(String.self, forKey: .executable)
+        self.argv = try c.decode([String].self, forKey: .argv)
+        self.directory = try c.decodeIfPresent(String.self, forKey: .directory)
+        self.env = try c.decodeIfPresent([String: String].self, forKey: .env)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(self.args, forKey: .args)
-        try c.encode(self.cwd, forKey: .cwd)
-        try c.encodeIfPresent(self.environment, forKey: .environment)
-        try c.encode(self.executable, forKey: .executable)
+        try c.encode(self.argv, forKey: .argv)
+        try c.encode(self.directory, forKey: .directory)
+        try c.encodeIfPresent(self.env, forKey: .env)
     }
 }
 
@@ -10426,6 +10474,207 @@ public struct SessionSpawn: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.canTakeOver, forKey: .canTakeOver)
         try c.encode(self.harness, forKey: .harness)
         try c.encode(self.takenOver, forKey: .takenOver)
+    }
+}
+
+/// One surface of a session.
+public struct SessionSurface: Codable, Equatable, Hashable, Sendable {
+    public let available: Bool
+    /// For `terminal`: the command that resumes the session.
+    public let command: SessionResumeCommand?
+    /// A sentence to show with an unavailable option: for `other_computer`,
+    /// it names that computer.
+    public let detail: String?
+    public let kind: SessionSurfaceKind
+    /// What its button says, such as `Resume in Codex`.
+    public let label: String
+    /// Why it is not available; `null` when it is.
+    public let reason: SessionSurfaceReason?
+    /// For `app` and `web`: the link to open. For `focus`: the app link the
+    /// focus plan uses, when it is one.
+    public let url: String?
+
+    public init(available: Bool, command: SessionResumeCommand? = nil, detail: String? = nil, kind: SessionSurfaceKind, label: String, reason: SessionSurfaceReason? = nil, url: String? = nil) {
+        self.available = available
+        self.command = command
+        self.detail = detail
+        self.kind = kind
+        self.label = label
+        self.reason = reason
+        self.url = url
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case command
+        case detail
+        case kind
+        case label
+        case reason
+        case url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = try c.decode(Bool.self, forKey: .available)
+        self.command = try c.decodeIfPresent(SessionResumeCommand.self, forKey: .command)
+        self.detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        self.kind = try c.decode(SessionSurfaceKind.self, forKey: .kind)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.reason = try c.decodeIfPresent(SessionSurfaceReason.self, forKey: .reason)
+        self.url = try c.decodeIfPresent(String.self, forKey: .url)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.available, forKey: .available)
+        try c.encodeIfPresent(self.command, forKey: .command)
+        try c.encodeIfPresent(self.detail, forKey: .detail)
+        try c.encode(self.kind, forKey: .kind)
+        try c.encode(self.label, forKey: .label)
+        try c.encodeIfPresent(self.reason, forKey: .reason)
+        try c.encodeIfPresent(self.url, forKey: .url)
+    }
+}
+
+public enum SessionSurfaceKind: RawRepresentable, Codable, CaseIterable, Hashable, Sendable {
+    /// Bring the running session to the front. The plan itself comes from
+    /// `sessions.navigation`, asked again at click time.
+    case focus
+    /// A deep link into the harness's own desktop app.
+    case app
+    /// Resume the session in a new terminal.
+    case terminal
+    /// The session's page on the web, for a cloud session.
+    case web
+    /// A value this build does not know, as the core sent it.
+    case unknown(String)
+
+    public static let allCases: [SessionSurfaceKind] = [.focus, .app, .terminal, .web]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "focus": self = .focus
+        case "app": self = .app
+        case "terminal": self = .terminal
+        case "web": self = .web
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .focus: return "focus"
+        case .app: return "app"
+        case .terminal: return "terminal"
+        case .web: return "web"
+        case .unknown(let value): return value
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public enum SessionSurfaceReason: String, Codable, CaseIterable, Hashable, Sendable {
+    /// A cloud session (Claude on the web, Devin Cloud, Cursor Cloud, Capy,
+    /// Replicas): only its web page, when it has one, can open it.
+    case remote
+    /// It runs on another computer on the relay, which `detail` names.
+    case otherComputer = "other_computer"
+    /// The harness is not installed, or not usable, here.
+    case notInstalled = "not_installed"
+    /// The harness records nothing that can bring the session back.
+    case noResume = "no_resume"
+    /// The session was deleted, or archived where it cannot be resumed.
+    case ended
+    /// Something on this computer holds the session now, and a second
+    /// client would compete with it: focus it instead.
+    case inUse = "in_use"
+    /// Not enough evidence to say. Relay refuses rather than guesses.
+    case unknown
+
+    /// A value this build does not know reads as `unknown`.
+    public init(from decoder: Decoder) throws {
+        self = SessionSurfaceReason(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+/// `sessions.surfaces`'s result.
+public struct SessionSurfaces: Codable, Equatable, Hashable, Sendable {
+    /// What holds the session's transcript, where its harness says
+    /// (`sessions.list`'s `holder`).
+    public let holder: SessionHolder?
+    /// Whether the session is running on this computer now: discovery found
+    /// it running, or its facet found a process holding it (an `in_use`
+    /// surface); `null` when it is not this computer's to say (a cloud session, one on
+    /// another computer).
+    public let running: Bool?
+    /// One entry per surface the session's harness has, available or
+    /// not, in the order an app offers them. A way its harness does not have
+    /// at all (an app link for Grok) is left out.
+    public let surfaces: [SessionSurface]
+
+    public init(holder: SessionHolder? = nil, running: Bool? = nil, surfaces: [SessionSurface]) {
+        self.holder = holder
+        self.running = running
+        self.surfaces = surfaces
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case holder
+        case running
+        case surfaces
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.holder = try c.decodeIfPresent(SessionHolder.self, forKey: .holder)
+        self.running = try c.decodeIfPresent(Bool.self, forKey: .running)
+        self.surfaces = try c.decode([SessionSurface].self, forKey: .surfaces)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.holder, forKey: .holder)
+        try c.encode(self.running, forKey: .running)
+        try c.encode(self.surfaces, forKey: .surfaces)
+    }
+}
+
+/// A session by its catalog identity, as `sessions.title.capability` takes
+/// it: its source (`claude`, `codex`, `capy`) and its session id. No
+/// client-supplied path, command or URL.
+public struct SessionSurfacesParams: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+    public let source: String
+
+    public init(sessionId: String, source: String) {
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
     }
 }
 
@@ -10676,6 +10925,9 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
     /// Adds or removes Agent Relay's lifecycle hooks in Antigravity's
     /// `~/.gemini/config/hooks.json`.
     public let antigravityDirectDelivery: Bool?
+    /// Lets a waiting message open the Aside browser on this computer, or
+    /// stops it. Only the person turns it on.
+    public let asideOpenToDeliver: Bool?
     public let autoActivate: Bool?
     /// Whether agents registered from now on join #general.
     public let autoJoinGeneral: Bool?
@@ -10795,11 +11047,12 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
     /// Replaces the relay senders trusted like the person.
     public let trustedRelaySenders: [String]?
 
-    public init(acceptSpawns: Bool? = nil, allowSelfRegistration: Bool? = nil, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool? = nil, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDir: ClaudeConfigDirChange? = nil, claudeConfigDirs: [String]? = nil, claudeSessionHook: Bool? = nil, codexHome: CodexHomeChange? = nil, codexHomes: [String]? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryDefault: Bool? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileNativeContinuation: Bool? = nil, openclawGateway: Bool? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationInbox: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAccountMostUsageClaude: Bool? = nil, spawnAccountMostUsageCodex: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnNodeName: String? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil) {
+    public init(acceptSpawns: Bool? = nil, allowSelfRegistration: Bool? = nil, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, asideOpenToDeliver: Bool? = nil, autoActivate: Bool? = nil, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDir: ClaudeConfigDirChange? = nil, claudeConfigDirs: [String]? = nil, claudeSessionHook: Bool? = nil, codexHome: CodexHomeChange? = nil, codexHomes: [String]? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryDefault: Bool? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileNativeContinuation: Bool? = nil, openclawGateway: Bool? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationInbox: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAccountMostUsageClaude: Bool? = nil, spawnAccountMostUsageCodex: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnNodeName: String? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil) {
         self.acceptSpawns = acceptSpawns
         self.allowSelfRegistration = allowSelfRegistration
         self.analyticsEnabled = analyticsEnabled
         self.antigravityDirectDelivery = antigravityDirectDelivery
+        self.asideOpenToDeliver = asideOpenToDeliver
         self.autoActivate = autoActivate
         self.autoJoinGeneral = autoJoinGeneral
         self.autoJoinRepositories = autoJoinRepositories
@@ -10857,6 +11110,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         case allowSelfRegistration = "allow_self_registration"
         case analyticsEnabled = "analytics_enabled"
         case antigravityDirectDelivery = "antigravity_direct_delivery"
+        case asideOpenToDeliver = "aside_open_to_deliver"
         case autoActivate = "auto_activate"
         case autoJoinGeneral = "auto_join_general"
         case autoJoinRepositories = "auto_join_repositories"
@@ -10915,6 +11169,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         self.allowSelfRegistration = try c.decodeIfPresent(Bool.self, forKey: .allowSelfRegistration)
         self.analyticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .analyticsEnabled)
         self.antigravityDirectDelivery = try c.decodeIfPresent(Bool.self, forKey: .antigravityDirectDelivery)
+        self.asideOpenToDeliver = try c.decodeIfPresent(Bool.self, forKey: .asideOpenToDeliver)
         self.autoActivate = try c.decodeIfPresent(Bool.self, forKey: .autoActivate)
         self.autoJoinGeneral = try c.decodeIfPresent(Bool.self, forKey: .autoJoinGeneral)
         self.autoJoinRepositories = try c.decodeIfPresent([String].self, forKey: .autoJoinRepositories)
@@ -10973,6 +11228,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.allowSelfRegistration, forKey: .allowSelfRegistration)
         try c.encodeIfPresent(self.analyticsEnabled, forKey: .analyticsEnabled)
         try c.encodeIfPresent(self.antigravityDirectDelivery, forKey: .antigravityDirectDelivery)
+        try c.encodeIfPresent(self.asideOpenToDeliver, forKey: .asideOpenToDeliver)
         try c.encodeIfPresent(self.autoActivate, forKey: .autoActivate)
         try c.encodeIfPresent(self.autoJoinGeneral, forKey: .autoJoinGeneral)
         try c.encodeIfPresent(self.autoJoinRepositories, forKey: .autoJoinRepositories)
@@ -11046,6 +11302,12 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     /// messages between invocations or when its turn ends. Off unless turned
     /// on. Absent where Antigravity has never run.
     public let antigravityDirectDelivery: Bool?
+    /// Whether a message waiting for an Aside chat on the relay may open the
+    /// Aside browser on this computer when it is closed. Off unless the
+    /// person turns it on: the message then waits until they open Aside. Of
+    /// this computer only, and never applied to a chat that is not on the
+    /// relay. Absent in older cores.
+    public let asideOpenToDeliver: Bool?
     /// Newly found live sessions are registered.
     public let autoActivate: Bool
     /// Whether agents registered from now on join #general, so its posts
@@ -11318,12 +11580,13 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     /// off, signed out, or Cloud's list has not been read lately.
     public let workspaceMembers: [TrustedWorkspaceMember]?
 
-    public init(acceptSpawns: Bool? = nil, agentChanges: [AgentSettingsChange]? = nil, allowSelfRegistration: Bool, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDirs: [ClaudeConfigDir]? = nil, claudeSessionHook: Bool? = nil, codexHomes: [CodexHome]? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, detectedTools: [String]? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryManaged: String? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileClaudeHandoffSupported: Bool? = nil, mobileNativeContinuation: Bool? = nil, mobileNativeContinuationSupported: Bool? = nil, openclawGateway: Bool? = nil, openclawUnlimitedVersion: String? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, organizationPolicy: OrganizationPolicyState? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationCoverage: [String: QuestionCoverage]? = nil, questionEscalationInbox: String? = nil, questionEscalationStatus: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAccountMostUsageClaude: Bool? = nil, spawnAccountMostUsageCodex: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnNodeName: String? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil, workspaceLeaders: WorkspaceLeaders? = nil, workspaceMembers: [TrustedWorkspaceMember]? = nil) {
+    public init(acceptSpawns: Bool? = nil, agentChanges: [AgentSettingsChange]? = nil, allowSelfRegistration: Bool, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, asideOpenToDeliver: Bool? = nil, autoActivate: Bool, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDirs: [ClaudeConfigDir]? = nil, claudeSessionHook: Bool? = nil, codexHomes: [CodexHome]? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, detectedTools: [String]? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryManaged: String? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileClaudeHandoffSupported: Bool? = nil, mobileNativeContinuation: Bool? = nil, mobileNativeContinuationSupported: Bool? = nil, openclawGateway: Bool? = nil, openclawUnlimitedVersion: String? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, organizationPolicy: OrganizationPolicyState? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationCoverage: [String: QuestionCoverage]? = nil, questionEscalationInbox: String? = nil, questionEscalationStatus: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAccountMostUsageClaude: Bool? = nil, spawnAccountMostUsageCodex: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnNodeName: String? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil, workspaceLeaders: WorkspaceLeaders? = nil, workspaceMembers: [TrustedWorkspaceMember]? = nil) {
         self.acceptSpawns = acceptSpawns
         self.agentChanges = agentChanges
         self.allowSelfRegistration = allowSelfRegistration
         self.analyticsEnabled = analyticsEnabled
         self.antigravityDirectDelivery = antigravityDirectDelivery
+        self.asideOpenToDeliver = asideOpenToDeliver
         self.autoActivate = autoActivate
         self.autoJoinGeneral = autoJoinGeneral
         self.autoJoinRepositories = autoJoinRepositories
@@ -11389,6 +11652,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         case allowSelfRegistration = "allow_self_registration"
         case analyticsEnabled = "analytics_enabled"
         case antigravityDirectDelivery = "antigravity_direct_delivery"
+        case asideOpenToDeliver = "aside_open_to_deliver"
         case autoActivate = "auto_activate"
         case autoJoinGeneral = "auto_join_general"
         case autoJoinRepositories = "auto_join_repositories"
@@ -11455,6 +11719,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         self.allowSelfRegistration = try c.decode(Bool.self, forKey: .allowSelfRegistration)
         self.analyticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .analyticsEnabled)
         self.antigravityDirectDelivery = try c.decodeIfPresent(Bool.self, forKey: .antigravityDirectDelivery)
+        self.asideOpenToDeliver = try c.decodeIfPresent(Bool.self, forKey: .asideOpenToDeliver)
         self.autoActivate = try c.decode(Bool.self, forKey: .autoActivate)
         self.autoJoinGeneral = try c.decodeIfPresent(Bool.self, forKey: .autoJoinGeneral)
         self.autoJoinRepositories = try c.decodeIfPresent([String].self, forKey: .autoJoinRepositories)
@@ -11521,6 +11786,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.allowSelfRegistration, forKey: .allowSelfRegistration)
         try c.encodeIfPresent(self.analyticsEnabled, forKey: .analyticsEnabled)
         try c.encodeIfPresent(self.antigravityDirectDelivery, forKey: .antigravityDirectDelivery)
+        try c.encodeIfPresent(self.asideOpenToDeliver, forKey: .asideOpenToDeliver)
         try c.encode(self.autoActivate, forKey: .autoActivate)
         try c.encodeIfPresent(self.autoJoinGeneral, forKey: .autoJoinGeneral)
         try c.encodeIfPresent(self.autoJoinRepositories, forKey: .autoJoinRepositories)
@@ -15336,6 +15602,12 @@ extension CoreClient {
     @discardableResult
     public func sessionsNavigation(_ params: SessionNavigationParams) async throws -> SessionNavigation {
         try await call(CoreMethod.sessionsNavigation, params)
+    }
+
+    /// `sessions.surfaces`.
+    @discardableResult
+    public func sessionsSurfaces(_ params: SessionSurfacesParams) async throws -> SessionSurfaces {
+        try await call(CoreMethod.sessionsSurfaces, params)
     }
 
     /// `sessions.title.capability`.

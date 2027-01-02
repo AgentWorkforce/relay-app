@@ -8,14 +8,14 @@ import XCTest
                         pid: pid, processStart: start, tty: tty)
     }
     private func plan(_ action: SessionOpenAction = .focus, location: SessionLocation? = nil,
-                      command: SessionResumeCommand? = nil, url: String? = nil) -> SessionOpenPlan {
+                      command: DesktopSessionResumeCommand? = nil, url: String? = nil) -> SessionOpenPlan {
         SessionOpenPlan(action: action, canResumeDefault: false, choices: [], command: command, location: location, url: url)
     }
     private func operations(focus: @escaping (SessionLocation) async -> String? = { _ in nil },
                             authorize: @escaping (String) async -> String? = { _ in nil },
                             isCurrent: @escaping (SessionLocation) -> Bool = { _ in true },
                             link: @escaping (URL) -> Bool = { _ in true },
-                            resume: @escaping (SessionResumeCommand, SessionLocation?) async -> String? = { _, _ in nil }) -> SessionPlanExecutor.Operations {
+                            resume: @escaping (DesktopSessionResumeCommand, SessionLocation?) async -> String? = { _, _ in nil }) -> SessionPlanExecutor.Operations {
         .init(isCurrent: isCurrent, authorize: authorize, focus: focus, show: { _ in true }, openLink: link, resume: resume)
     }
 
@@ -65,9 +65,9 @@ import XCTest
     }
 
     func testResumePreservesPlannerCommandAndOriginalHostAndReportsDispatchOnly() async {
-        let command = SessionResumeCommand(args: ["--resume", "cli-id"], cwd: "/my repo", executable: "claude")
+        let command = DesktopSessionResumeCommand(args: ["--resume", "cli-id"], cwd: "/my repo", executable: "claude")
         let expected = plan(.resume, location: target(), command: command)
-        var received: SessionResumeCommand?, host: SessionLocation?
+        var received: DesktopSessionResumeCommand?, host: SessionLocation?
         let executor = SessionPlanExecutor(store: TestPendingResumeStore(), operations: operations(resume: { received = $0; host = $1; return nil }))
         let result = await executor.execute(key: "claude:cli-id", plan: expected) { expected }
         XCTAssertEqual(received, command)
@@ -127,7 +127,7 @@ import XCTest
     }
 
     func testSlowProviderStartupBlocksRepeatedResumeAfterTerminalCreation() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let expected = plan(.resume, location: target(), command: command)
         var terminalsCreated = 0
         let executor = SessionPlanExecutor(store: TestPendingResumeStore(), operations: operations(resume: { _, _ in
@@ -150,7 +150,7 @@ import XCTest
     }
 
     func testOnlyObservedOwnershipAcknowledgesPendingResume() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         for owner in [plan(location: target()), plan(.showApplication, location: target()),
                       plan(.openLink, location: target(), url: "codex://threads/id"),
@@ -173,7 +173,7 @@ import XCTest
     }
 
     func testFreshOwnershipOnRepeatedOpenAcknowledgesWithoutLaunchingAgain() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command), owner = plan(location: target())
         var launches = 0
         let executor = SessionPlanExecutor(store: TestPendingResumeStore(), operations: operations(resume: { _, _ in launches += 1; return nil }))
@@ -187,7 +187,7 @@ import XCTest
     }
 
     func testExplicitResolutionAllowsRetryButCannotClearActiveDispatch() async {
-        let command = SessionResumeCommand(args: ["--resume", "id"], cwd: "/repo", executable: "claude")
+        let command = DesktopSessionResumeCommand(args: ["--resume", "id"], cwd: "/repo", executable: "claude")
         let resume = plan(.resume, command: command)
         var release: CheckedContinuation<Void, Never>?, started = false, launches = 0
         let executor = SessionPlanExecutor(store: TestPendingResumeStore(), operations: operations(resume: { _, _ in
@@ -210,7 +210,7 @@ import XCTest
     }
 
     func testAmbiguousResumeErrorStillNeedsOwnershipOrExplicitResolution() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         var launches = 0
         let executor = SessionPlanExecutor(store: TestPendingResumeStore(), operations: operations(resume: { _, _ in
@@ -233,7 +233,7 @@ import XCTest
 
     func testRecreatedExecutorBlocksResumeWhileEarlierShellHasNotStartedProvider() async throws {
         let file = try temporaryStoreFile()
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         var launches = 0
         let native = operations(resume: { _, _ in
@@ -255,7 +255,7 @@ import XCTest
     }
 
     func testOwnershipAndExplicitResolutionPersistAcrossExecutorInstances() async throws {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         for hasFreshOwner in [true, false] {
             let file = try temporaryStoreFile()
@@ -275,7 +275,7 @@ import XCTest
 
     func testOverlappingExecutorsReloadReservationBeforeDispatch() async throws {
         let file = try temporaryStoreFile()
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         var release: CheckedContinuation<Void, Never>?, started = false, launches = 0
         let native = operations(resume: { _, _ in
@@ -308,7 +308,7 @@ import XCTest
                 else { XCTAssertTrue(clearer.resolvePendingResume(key: "a")) }
                 XCTAssertTrue(stale.pendingResumes.contains("a"))
                 if reserveAnother {
-                    let resume = plan(.resume, command: SessionResumeCommand(args: ["resume", "b"], cwd: "/repo", executable: "codex"))
+                    let resume = plan(.resume, command: DesktopSessionResumeCommand(args: ["resume", "b"], cwd: "/repo", executable: "codex"))
                     _ = await stale.execute(key: "b", plan: resume) { resume }
                     XCTAssertEqual(try store.load(), ["b", "c"])
                 } else {
@@ -320,7 +320,7 @@ import XCTest
     }
 
     func testReadAndReservationWriteFailuresNeverDispatchResume() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         for failRead in [true, false] {
             let store = TestPendingResumeStore()
@@ -339,7 +339,7 @@ import XCTest
 
     func testReservationRechecksDiskAfterPermissionDialog() async throws {
         let file = try temporaryStoreFile()
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         let otherInstance = SessionPendingResumeStore(file: file)
         var launches = 0
@@ -355,7 +355,7 @@ import XCTest
     }
 
     func testCorruptAndUnreadableFilesBlockResume() async throws {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         for data in ["{broken", "{\"version\":2,\"pending\":[]}", "{\"version\":1,\"pending\":[\"id\",\"id\"]}"] {
             let file = try temporaryStoreFile()
@@ -378,7 +378,7 @@ import XCTest
     }
 
     func testFailedClearRetainsReservationAndBlocksAnotherResume() async {
-        let command = SessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
+        let command = DesktopSessionResumeCommand(args: ["resume", "id"], cwd: "/repo", executable: "codex")
         let resume = plan(.resume, command: command)
         for hasFreshOwner in [true, false] {
             let store = TestPendingResumeStore()

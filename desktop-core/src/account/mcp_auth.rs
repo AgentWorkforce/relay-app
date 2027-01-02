@@ -445,7 +445,7 @@ mod codex_credential_tests {
 pub(super) async fn probe_tools(site: &str, token: &Secret) -> Result<(), CloudError> {
     let initialize = json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params": {
             "protocolVersion":"2025-06-18", "capabilities":{},
-            "clientInfo":{"name":"agent-relay-desktop-health", "version":agent_relay_node::VERSION}}});
+            "clientInfo":{"name":"agent-relay-desktop-health", "version":agent_relay_node::version()}}});
     let initialized = hosted_read(site, token, initialize).await?;
     capability::validate_native_capability(&initialized)?;
     if !initialized["result"]["serverInfo"].is_object() {

@@ -222,8 +222,8 @@ pub struct DeliveryLease {
 pub static THIS_BUILD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}@{}",
-        agent_relay_node::VERSION,
-        agent_relay_node::BUILD_REVISION
+        agent_relay_node::version(),
+        agent_relay_node::build_revision()
     )
 });
 

@@ -4,7 +4,7 @@
 //! The build's own version decides, never a preference: release builds are
 //! built with `AGENT_RELAY_PROBE_VERSION` set to the release
 //! (`scripts/build-gtk.sh`, `scripts/build-windows.sh`), which
-//! `agent_relay_node::VERSION` carries. A beta release is `YYYY.M.N-beta.K`,
+//! `agent_relay_node::version()` carries. A beta release is `YYYY.M.N-beta.K`,
 //! the channel `desktop-release.yml` publishes it on; a stable release has
 //! no suffix, so a stable build can never show a beta feature. Local and CI
 //! builds (`X.Y.Z-dev+<revision>`) count as beta. The Mac's `BetaFeatures`
@@ -21,7 +21,7 @@ static STABLE_FOR_TESTS: AtomicBool = AtomicBool::new(false);
 
 /// Whether this build shows beta features.
 pub fn enabled() -> bool {
-    !STABLE_FOR_TESTS.load(Ordering::Relaxed) && is_beta_version(agent_relay_node::VERSION)
+    !STABLE_FOR_TESTS.load(Ordering::Relaxed) && is_beta_version(agent_relay_node::version())
 }
 
 /// Whether a build of `version` shows beta features: a beta release
@@ -91,9 +91,9 @@ mod tests {
     #[test]
     fn this_build_is_a_development_build_and_can_be_run_as_stable() {
         assert!(
-            agent_relay_node::VERSION.contains("-dev"),
+            agent_relay_node::version().contains("-dev"),
             "{}",
-            agent_relay_node::VERSION
+            agent_relay_node::version()
         );
         assert!(enabled());
         let stable = StableForTests::start();

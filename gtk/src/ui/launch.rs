@@ -17,7 +17,7 @@ impl App {
     /// takes over: this instance relaunches into it with the launch's own
     /// arguments.
     pub fn command_line(&self, arguments: &[String]) {
-        let newer = launch::newer_launch(arguments, agent_relay_node::VERSION)
+        let newer = launch::newer_launch(arguments, agent_relay_node::version())
             .filter(|launcher| launcher.is_file());
         if let Some(launcher) = newer {
             let own = launch::without_launch_arguments(arguments);
