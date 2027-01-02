@@ -221,7 +221,7 @@ extension Target {
         // Every route names a session by its harness's own id.
         case .codex, .claudeTerminal, .grok, .grokOpen, .opencode, .opencodeOpen, .museOpen, .devin, .copilot, .cursorCli, .antigravity:
             return "\(kind.source):\(id)"
-        case .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .external, .unknown: return nil
+        case .claudeCloud, .openclaw, .hermes, .droid, .pi, .omp, .aside, .external, .unknown: return nil
         }
     }
 }
